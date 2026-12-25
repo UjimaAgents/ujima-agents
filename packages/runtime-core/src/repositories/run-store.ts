@@ -31,4 +31,5 @@ export interface RunStore {
     limit?: number,
   ): RunStep[];
   listActiveRuns(organizationId: string): RunState[];
+  agentTurnsSinceHumanMessage(organizationId: string, threadId: string): { turns: number; since: string };
 }

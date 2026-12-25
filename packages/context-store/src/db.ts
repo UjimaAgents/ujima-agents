@@ -1781,6 +1781,20 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE runs ADD COLUMN error_code TEXT;
     `,
   },
+  {
+    id: "064_goal_task_nudge_count",
+    up: `
+      ALTER TABLE goal_tasks ADD COLUMN nudge_count INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    // Finds the latest human message of an organization without a full scan.
+    id: "065_messages_org_kind_index",
+    up: `
+      CREATE INDEX IF NOT EXISTS idx_messages_org_kind
+        ON messages(organization_id, kind, created_at);
+    `,
+  },
 ];
 
 export interface DbOptions {

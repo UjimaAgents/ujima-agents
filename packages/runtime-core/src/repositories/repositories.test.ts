@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'vitest';
-import { MessageSchema, OrganizationSchema } from '@ujima/shared';
+import { MessageSchema, OrganizationSchema, type Member, type RunState } from '@ujima/shared';
 import { openDatabase } from '@ujima/context-store';
 import type { SecretStore } from '../secret-store.js';
 import { Repository } from './index.js';
@@ -236,6 +236,47 @@ test('getLatestHumanMessageInThread returns newest human by timestamp', () => {
   const latest = repo.getLatestHumanMessageInThread(orgId, 'general');
   expect(latest?.id).toBe('h-new');
   expect(latest?.metadata).toEqual({ goalMode: true });
+});
+
+test('agentTurnsSinceHumanMessage counts turns agents started since a person last wrote', () => {
+  const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+  const orgId = randomUUID();
+  const at = (second: number) => `2026-05-04T19:07:${String(second).padStart(2, '0')}.000Z`;
+  repo.saveOrganization(
+    OrganizationSchema.parse({ id: orgId, name: 'Turns', workspace: { root: '/tmp/turns', roleScopes: {} } }),
+  );
+  for (const [id, kind] of [['ava', 'agent'], ['ben', 'agent'], ['pat', 'human']] as const) {
+    repo.saveMember({ id, organizationId: orgId, name: id, kind, roleName: 'member', presence: 'online' } as Member);
+  }
+  for (const id of ['general', 'dm:ava:ben']) {
+    repo.ensureThread({ id, organizationId: orgId, title: id, memberIds: [], createdAt: at(0) });
+  }
+  const run = (threadId: string, second: number, byMemberId: string, wakeReason: string | null = 'mention') =>
+    repo.saveRun({
+      id: randomUUID(), organizationId: orgId, agentId: 'ava', threadId, status: 'completed', step: 'completed',
+      summary: '', startedAt: at(second), byMemberId, wakeReason,
+    } as RunState);
+  const write = (threadId: string, second: number, kind: 'human' | 'system') =>
+    repo.saveMessage(
+      MessageSchema.parse({
+        id: randomUUID(), organizationId: orgId, threadId, senderId: 'pat', senderKind: 'human', kind, content: 'x', createdAt: at(second),
+      }),
+    );
+
+  run('general', 1, 'ben');
+  write('general', 2, 'human');
+  run('general', 3, 'ben');
+  run('general', 4, 'ben');
+  run('general', 5, 'pat');
+  run('general', 6, 'system');
+  run('general', 7, 'ben', null); // a workflow step, not a wake
+  write('general', 8, 'system');
+  expect(repo.agentTurnsSinceHumanMessage(orgId, 'general')).toEqual({ turns: 2, since: at(2) });
+
+  // Nobody writes in a DM between agents, so a human message anywhere resets it.
+  run('dm:ava:ben', 1, 'ben');
+  run('dm:ava:ben', 9, 'ben');
+  expect(repo.agentTurnsSinceHumanMessage(orgId, 'dm:ava:ben')).toEqual({ turns: 1, since: at(2) });
 });
 
 // L10 race-safety: migration 021 enforces uniqueness in the DB.

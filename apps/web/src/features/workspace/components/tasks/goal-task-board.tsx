@@ -17,7 +17,7 @@ import type {
   GoalTaskStatus,
   InteractiveQuestion,
 } from "@ujima/shared/browser";
-import { goalTaskColumnLabel } from "@ujima/shared/browser";
+import { MAX_TASK_NUDGES, goalTaskColumnLabel } from "@ujima/shared/browser";
 import { Avatar, StatusBadge } from "../chat/primitives";
 import { TASK_STATUS_PILL_CLASS } from "../../lib/status-tones";
 import { QuestionCard } from "../chat/question-card";
@@ -310,7 +310,7 @@ export function TaskCard({
             </div>
           )}
 
-          {task.status === "pending" && task.lastNudgedAt && (
+          {task.status === "pending" && task.lastNudgedAt && (task.nudgeCount ?? 0) < MAX_TASK_NUDGES && (
             <NudgeCountdown lastNudgedAtIso={task.lastNudgedAt} />
           )}
 

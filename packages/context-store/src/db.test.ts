@@ -274,4 +274,26 @@ describe('database migrations', () => {
 
     db.close();
   });
+
+  it('adds the reminder count to goal tasks saved before it existed', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ujima-db-migration-'));
+    tempDirs.push(dir);
+    const dbPath = join(dir, 'before-064.sqlite');
+    const before = openDatabase({ dbPath });
+    before.exec(`
+      ALTER TABLE goal_tasks DROP COLUMN nudge_count;
+      DELETE FROM schema_migrations WHERE id = '064_goal_task_nudge_count';
+      INSERT INTO goals (id, organization_id, channel_id, title, status, supervisor_id, created_at, updated_at)
+        VALUES ('goal', 'org', 'general', 'Ship', 'running', 'ava', 'then', 'then');
+      INSERT INTO goal_tasks (id, organization_id, goal_id, title, status, assignee_id, created_by, created_at, updated_at, last_nudged_at)
+        VALUES ('task', 'org', 'goal', 'Build', 'pending', 'ben', 'ava', 'then', 'then', 'then');
+    `);
+    before.close();
+
+    const after = openDatabase({ dbPath });
+    expect(after.prepare('SELECT title, last_nudged_at, nudge_count FROM goal_tasks').all()).toEqual([
+      { title: 'Build', last_nudged_at: 'then', nudge_count: 0 },
+    ]);
+    after.close();
+  });
 });

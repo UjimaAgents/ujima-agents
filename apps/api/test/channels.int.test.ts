@@ -301,7 +301,7 @@ describe('E3 channels and mentions', () => {
     expect(alerted).toEqual([]);
   });
 
-  it('throttles the 11th mention in 60 seconds and posts a system message to general', async () => {
+  it('never throttles mentions from a person', async () => {
     const fixture = await createFixture({ agentNames: ['frontend-alice'] });
     tempDirs.push(fixture.archiveRoot);
     const realtime = createRealtimeCollector();
@@ -321,18 +321,7 @@ describe('E3 channels and mentions', () => {
       });
     }
 
-    await waitFor(() => {
-      const generalMessages = fixture.repo.listChannelMessages(fixture.organizationId, 'general', {
-        limit: 20,
-      }).data;
-      expect(generalMessages.some((message) => message.kind === 'system')).toBe(true);
-    });
-
-    expect(alerted).toHaveLength(10);
-    const throttled = fixture.repo.listChannelMessages(fixture.organizationId, 'general', {
-      limit: 20,
-    }).data.find((message) => message.kind === 'system');
-    expect(throttled?.content).toMatch(/member\.alert_throttled/i);
+    await waitFor(() => expect(alerted).toHaveLength(11));
   });
 
   it('archives retained messages and channel.read search still finds archived rows', async () => {

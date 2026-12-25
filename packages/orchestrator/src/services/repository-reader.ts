@@ -336,6 +336,7 @@ export interface ApiRepository extends ConversationRepository {
     limit?: number,
   ): PaginatedRuns;
   listActiveRuns(organizationId: string): RunState[];
+  agentTurnsSinceHumanMessage(organizationId: string, threadId: string): { turns: number; since: string };
   listThreadRuns(
     organizationId: string,
     threadId: string,

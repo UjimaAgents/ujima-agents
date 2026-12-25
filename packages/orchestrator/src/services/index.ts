@@ -315,7 +315,40 @@ interface WakeMemberDeps {
   realtime: Pick<ApiServiceContext['realtime'], 'emit'>;
   repo: PendingThreadAlertRepository &
     Pick<ApiRepository, 'listActiveRuns'> &
-    Partial<Pick<ApiRepository, 'getMessage'>>;
+    Partial<Pick<ApiRepository, 'getMessage' | 'getMember' | 'getLatestHumanMessageInThread' | 'agentTurnsSinceHumanMessage'>>;
+  conversations?: Pick<ConversationService, 'publishMessage'>;
+}
+
+/**
+ * Turns agents may start in one thread before a person has to write again.
+ *
+ * A reply that hands a task on wakes the next agent and also the one it answers,
+ * so a handoff takes 2 turns. 30 lets a task pass through a team of 8 (14 turns)
+ * and once more for corrections. Two agents that only answer each other stop
+ * after 15 exchanges.
+ */
+const AGENT_TURN_BUDGET = 30;
+
+/** Returns why an agent may not wake another one now, and says so in the thread once. */
+function agentTurnBudgetError(deps: WakeMemberDeps, input: WakeMemberInput): string | undefined {
+  const { organizationId, threadId } = input;
+  if (deps.repo.getMember?.(organizationId, input.byMemberId)?.kind !== AGENT_KIND) return undefined;
+  const spent = deps.repo.agentTurnsSinceHumanMessage?.(organizationId, threadId);
+  if (!spent || spent.turns < AGENT_TURN_BUDGET) return undefined;
+
+  const where = deps.repo.getLatestHumanMessageInThread?.(organizationId, threadId) ? 'here' : 'in any channel';
+  const notice = `Agents took ${AGENT_TURN_BUDGET} turns here without a message from a person, so they stopped. Write ${where} to let them go on.`;
+  // One notice for each time the budget runs out.
+  const id = `agent-turn-budget:${threadId}:${spent.since}`;
+  if (!deps.repo.getMessage?.(organizationId, id)) {
+    deps.conversations?.publishMessage(
+      { ...buildSystemMessage({ organizationId, threadId, channelId: input.channelId, content: notice }), id },
+      [],
+      undefined,
+      { wakePolicy: 'never' },
+    );
+  }
+  return notice;
 }
 
 const createRunMutex = new AsyncMutex();
@@ -690,6 +723,11 @@ export async function wakeMemberWithFailureEvents(
   }
 
   const createWakeRun = async (): Promise<string | undefined> => {
+    const budgetError = agentTurnBudgetError(deps, input);
+    if (budgetError) {
+      emitMemberAlertFailed(deps.realtime, input, 'run_create', budgetError);
+      return budgetError;
+    }
     let run: Awaited<ReturnType<SpiritService['createRun']>>;
     try {
       run = await deps.runs.createRun({
@@ -1433,6 +1471,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     runs: spirits,
     realtime: context.realtime,
     repo: context.repo,
+    conversations,
   };
 
   // Wake routing — replaces the simple `runs.createRun` fan-out.

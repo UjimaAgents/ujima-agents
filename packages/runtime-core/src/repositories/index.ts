@@ -161,6 +161,7 @@ import {
 import {
   findActiveRunForMemberThread as readActiveRunForMemberThread,
   getRun as readRun,
+  agentTurnsSinceHumanMessage as readAgentTurnsSinceHumanMessage,
   listActiveRuns as readActiveRuns,
   listRuns as readRuns,
   listRunsByIds as readRunsByIds,
@@ -616,6 +617,8 @@ export class Repository {
     threadId: string,
   ): RunState | null => readActiveRunForMemberThread(this.db, organizationId, agentId, threadId);
   listActiveRuns = (organizationId: string): RunState[] => readActiveRuns(this.db, organizationId);
+  agentTurnsSinceHumanMessage = (organizationId: string, threadId: string): { turns: number; since: string } =>
+    readAgentTurnsSinceHumanMessage(this.db, organizationId, threadId);
   listRunsByIds = (organizationId: string, runIds: readonly string[]): RunState[] =>
     readRunsByIds(this.db, organizationId, runIds);
   saveRunStep = (step: RunStep): RunStep => writeRunStep(this.db, step);

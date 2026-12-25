@@ -196,6 +196,89 @@ describe('waking agents from a channel post', () => {
   });
 });
 
+describe('the budget of agent-started turns', () => {
+  type Team = Awaited<ReturnType<typeof createTeam>>;
+  const post = (team: Team, body: string) =>
+    team.services.conversations.postToChannel({
+      organizationId: team.organizationId,
+      senderId: team.ownerId,
+      channelId: 'general',
+      body,
+    });
+  /** Finished turns in the channel that agents started. */
+  const spend = (team: Team, turns: number, from = Date.now() + 1) => {
+    for (let index = 0; index < turns; index += 1) {
+      team.repo.saveRun({
+        ...team.startParentRun('ava'),
+        id: `spent-${index}-${Math.random()}`,
+        status: 'completed',
+        startedAt: new Date(from + index).toISOString(),
+        wakeReason: 'mention',
+        byMemberId: 'ben',
+      });
+    }
+    team.repo.saveRun({ ...team.startParentRun('ava'), status: 'completed' });
+  };
+  const notices = (team: Team) =>
+    team.repo
+      .listMessages(team.organizationId, 'general', undefined, 200)
+      .data.filter((message) => message.kind === 'system' && message.content.includes('without a message from a person'));
+  const handTo = (request: ModelRequest, name: string, body: string): ModelReply => ({
+    tool: 'channel_reply',
+    args: {
+      message_id: /<source-message-id>([^<]+)/.exec(lastText(request))?.[1],
+      body: `@${name} ${body}`,
+      mentions: [name],
+    },
+  });
+
+  it('lets a task pass through a whole team', async () => {
+    const names = ['a1', 'b2', 'c3', 'd4', 'e5', 'f6', 'g7', 'h8'];
+    const handedOn = new Set<string>();
+    const team = await createTeam(names, (request) => {
+      const agent = /You are (\w+),/.exec(JSON.stringify(request.messages[0]))![1]!;
+      const next = names[names.indexOf(agent) + 1];
+      // A reply also mentions the agent it answers, so most agents get a second turn.
+      if (!next || handedOn.has(agent)) return 'Noted.';
+      handedOn.add(agent);
+      return handTo(request, next, 'my part is done, please go on');
+    });
+    post(team, '@a1 please start');
+    await vi.waitFor(() => expect(team.runs().map((run) => run.agentId)).toContain('h8'), 20_000);
+    await team.settled();
+    expect(new Set(team.runs().map((run) => run.agentId))).toEqual(new Set(names));
+    expect(notices(team)).toEqual([]);
+  });
+
+  it('stops agents that keep waking each other, says so once, and goes on after a human message', async () => {
+    const team = await createTeam(['ava', 'ben'], (request) =>
+      handTo(request, lastText(request).includes('<from>ava') ? 'ava' : 'ben', 'your turn'),
+    );
+    const agentStarted = () => team.runs().filter((run) => run.byMemberId === 'ava' || run.byMemberId === 'ben').length;
+    spend(team, 27, Date.now() - 60_000);
+    post(team, '@ava please start'); // these 27 no longer count
+    spend(team, 27);
+    expect(agentStarted()).toBe(54);
+
+    await vi.waitFor(() => expect(notices(team)).toHaveLength(1), 15_000);
+    await team.settled();
+    expect(agentStarted()).toBe(27 + 30);
+    // An agent cannot start it again, and the notice is not repeated.
+    team.services.conversations.postToChannel({
+      organizationId: team.organizationId,
+      senderId: 'ava',
+      channelId: 'general',
+      body: '@ben are you there?',
+    });
+    await team.settled();
+    expect(agentStarted()).toBe(27 + 30);
+    expect(notices(team)).toHaveLength(1);
+
+    post(team, '@ava go on');
+    await vi.waitFor(() => expect(agentStarted()).toBeGreaterThan(27 + 30), 10_000);
+  });
+});
+
 describe('agent.delegate', () => {
   const task = 'Count the TODO comments';
 
