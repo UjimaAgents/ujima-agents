@@ -284,7 +284,97 @@ describe('createPermissionGatedToolService', () => {
   });
 });
 
+/** A ToolServiceImpl over a real temporary workspace, with one engineer agent and stubbed storage. */
+function engineerService(options: {
+  root?: string;
+  policies?: Record<string, unknown>;
+  goalMode?: boolean;
+  isGranted?: (scope: string) => boolean;
+}) {
+  const requested: { resourcePath: string; approvalScope?: string }[] = [];
+  const reviewed: unknown[] = [];
+  const root = options.root ?? process.cwd();
+  const store = createTeamStore();
+  store.setTeam(
+    loadAgentTeam({
+      name: 'Org',
+      workspace: { root },
+      policies: options.policies,
+      providers: { openai: { kind: 'openai', defaultModel: 'gpt-5.4', models: ['gpt-5.4'] } },
+      roles: [{
+        name: 'engineer',
+        title: 'Engineer',
+        instructions: 'Build.',
+        provider: 'openai',
+        model: 'gpt-5.4',
+        workspaceScopes: ['.'],
+        channels: ['general'],
+      }],
+      agents: [{ name: 'Agent', roleName: 'engineer' }],
+      channels: [{ name: 'general', kind: 'general', topic: 'General' }],
+    } as Record<string, unknown>),
+    'org-1',
+  );
+  const service = new ToolServiceImpl(
+    store,
+    {
+      getRun: () => ({ id: 'run-1', threadId: 'thread-1', status: 'running' }),
+      getOrganization: () => ({ id: 'org-1', workspace: { root } }),
+      getWorkspaceMember: () => null,
+      saveWorkspaceMember: (workspaceMember: unknown) => workspaceMember,
+      getMember: () => ({ id: 'agent-1', organizationId: 'org-1', kind: 'agent', roleName: 'engineer', name: 'Agent' }),
+      getLatestHumanMessageInThread: () => (options.goalMode ? { metadata: { goalMode: true } } : null),
+      hasApprovalGrant: (input: { approvalScope: string }) => options.isGranted?.(input.approvalScope) ?? false,
+      saveAuditEvent: () => undefined,
+      listRunSteps: () => [],
+      saveRunStep: () => undefined,
+    } as never,
+    {
+      requestApproval: (input) => {
+        requested.push(input);
+        return { id: `approval-${requested.length}` };
+      },
+    },
+    {} as never,
+    {} as never,
+    { emit: () => undefined } as never,
+    {} as never,
+    new ApprovedRunScopeTracker(),
+    undefined,
+    () => ({}) as never,
+    {
+      review: async (input: unknown) => {
+        reviewed.push(input);
+        return { decision: 'approve', rationale: 'ok' };
+      },
+    },
+  );
+  const call = (invocation: Record<string, unknown>) =>
+    service.invoke({
+      organizationId: 'org-1',
+      runId: 'run-1',
+      memberId: 'agent-1',
+      threadId: 'thread-1',
+      toolCallId: 'tool-1',
+      ...invocation,
+    } as never);
+  const shell = (command: string) =>
+    call({ toolId: 'shell', action: 'execute', resourceType: 'shell', resourcePath: root, input: { command, cwd: root } });
+  return { service, call, shell, requested, reviewed };
+}
+
 describe('ToolServiceImpl goal mode', () => {
+  it('keeps human review when the workspace asks for it', async () => {
+    const { shell, requested, reviewed } = engineerService({
+      policies: { shellApprovalMode: 'always_review' },
+      goalMode: true,
+    });
+    const result = await shell('printf ok');
+    expect((result.output as { status: string }).status).toBe('waiting_for_approval');
+    expect(requested).toHaveLength(1);
+    expect(reviewed).toHaveLength(0);
+  });
+
   it('uses auto-review approval instead of creating a human approval', async () => {
     let approvals = 0;
     let modelResolves = 0;

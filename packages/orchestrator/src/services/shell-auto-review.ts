@@ -137,7 +137,7 @@ function isCodexResponsesModel(model: LanguageModel): boolean {
   return meta.provider === 'openai.responses';
 }
 
-export function parseReviewerJson(
+function parseReviewerJson(
   raw: string,
 ): ShellAutoReviewDecision | null {
   const trimmed = raw.trim();

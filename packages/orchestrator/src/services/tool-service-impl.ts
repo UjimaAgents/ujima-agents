@@ -49,14 +49,11 @@ import { pathEscapeToolResult } from "./tool-service.js";
 import { isGoalModeActiveForThread } from "./goal-mode-prompt.js";
 import { normalizeShellScope } from "./shell-scope.js";
 import type { ModelResolver } from "./spirit-types.js";
-import { generateText, streamText, type LanguageModel } from 'ai';
-import { ShellAutoReviewService, parseReviewerJson, type ShellAutoReviewDecision } from "./shell-auto-review.js";
+import { ShellAutoReviewService } from "./shell-auto-review.js";
 import { materializeMcpDef, type McpRuntimePool } from "./mcp-runtime.js";
 import { isServerAttachedToSpirit } from "../tools/connector-meta-tools.js";
 import type { ApprovedRunScopeTracker } from "../utils/approved-run-scopes.js";
 import { isPathScopedToolId, usesPathResolution } from "../path-scoped-tools.js";
-
-const REVIEW_TIMEOUT_MS = 30_000;
 
 /** Merge top-level invocation fields into `input` for client / reasoning-trace payloads. */
 function toolCallArgsForClient(inv: ToolInvocationInput): Record<string, unknown> {
@@ -271,13 +268,6 @@ export class ToolServiceImpl implements ToolService {
             effectiveShellApprovalMode,
           },
         );
-
-    // In goal mode, auto-review handles actions that already require approval.
-    if (goalModeActive) {
-      if (policy.requiresApproval) {
-        policy.shellAutoReview = true;
-      }
-    }
 
     if (!policy.allowed) {
       this.audit(preparedInvocation, "blocked", { reason: policy.reason });
@@ -906,36 +896,27 @@ export class ToolServiceImpl implements ToolService {
         }),
       );
 
-      const isShell =
-        input.invocation.toolId === 'shell' ||
-        input.invocation.resourceType === 'shell';
-      let review: ShellAutoReviewDecision;
-
-      if (isShell) {
-        const scope = normalizeShellScope({
-          input: input.invocation.input ?? {},
-          resourcePath: input.invocation.resourcePath,
-        });
-        console.info('[approval-auto-review]', {
-          organizationId: input.invocation.organizationId,
-          runId: input.invocation.runId,
-          memberId: input.invocation.memberId,
-          toolCallId: input.invocation.toolCallId,
-          toolId: input.invocation.toolId,
-          approvalScope: input.approvalScope,
-          command: [scope.command, ...(scope.args ?? [])].filter(Boolean).join(' '),
-          cwd: scope.cwd,
-          status: 'started',
-        });
-        review = await this.shellAutoReview.review({
-          model,
-          scope,
-          memberName: input.member.name,
-          roleName: input.teamRoleName,
-        });
-      } else {
-        review = await this.reviewGenericTool(input, model);
-      }
+      const scope = normalizeShellScope({
+        input: input.invocation.input ?? {},
+        resourcePath: input.invocation.resourcePath,
+      });
+      console.info('[approval-auto-review]', {
+        organizationId: input.invocation.organizationId,
+        runId: input.invocation.runId,
+        memberId: input.invocation.memberId,
+        toolCallId: input.invocation.toolCallId,
+        toolId: input.invocation.toolId,
+        approvalScope: input.approvalScope,
+        command: [scope.command, ...(scope.args ?? [])].filter(Boolean).join(' '),
+        cwd: scope.cwd,
+        status: 'started',
+      });
+      const review = await this.shellAutoReview.review({
+        model,
+        scope,
+        memberName: input.member.name,
+        roleName: input.teamRoleName,
+      });
 
       const note = review.rationale.trim() || "Auto review";
       console.info('[approval-auto-review]', {
@@ -965,8 +946,7 @@ export class ToolServiceImpl implements ToolService {
         reason: `auto_review:escalated;note=${note}`,
       });
     } catch (error) {
-      const details = describeReviewError(error);
-      const message = details.message || "Auto review failed";
+      const message = (error instanceof Error && error.message) || "Auto review failed";
       console.info('[approval-auto-review]', {
         organizationId: input.invocation.organizationId,
         runId: input.invocation.runId,
@@ -976,7 +956,6 @@ export class ToolServiceImpl implements ToolService {
         approvalScope: input.approvalScope,
         status: 'error',
         reason: message,
-        error: details,
       });
       this.audit(input.invocation, "ok", {
         status: "auto_review_escalated",
@@ -984,132 +963,6 @@ export class ToolServiceImpl implements ToolService {
       });
     }
   }
-
-  private async reviewGenericTool(
-    input: {
-      invocation: ToolInvocationInput;
-      member: Member;
-    },
-    model: LanguageModel,
-  ): Promise<ShellAutoReviewDecision> {
-    const inv = input.invocation;
-    const inputSummary = inv.input
-      ? JSON.stringify(inv.input).slice(0, 2000)
-      : '(no input)';
-
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), REVIEW_TIMEOUT_MS);
-      try {
-        const text = isCodexResponsesModel(model)
-          ? await streamText({
-              model,
-              system: [
-                'You are a security reviewer for AI agent tool calls.',
-                'Respond with a single JSON object only — no markdown fences, no prose.',
-                'Shape: {"decision":"approve"|"escalate","rationale":"short reason"}',
-                'Approve only when the operation is clearly safe, scoped, and aligned with normal development work.',
-                'Escalate when the operation could be destructive, exfiltrate secrets, or intent is unclear.',
-                'When uncertain, escalate.',
-              ].join('\n'),
-              prompt: [
-                `Agent: ${input.member.name}`,
-                `Tool: ${inv.toolId}`,
-                inv.action ? `Action: ${inv.action}` : null,
-                inv.resourceType ? `Resource type: ${inv.resourceType}` : null,
-                inv.resourcePath ? `Resource path: ${inv.resourcePath}` : null,
-                `Input: ${inputSummary}`,
-              ]
-                .filter(Boolean)
-                .join('\n'),
-              maxOutputTokens: 512,
-              abortSignal: controller.signal,
-            }).text
-          : (await generateText({
-              model,
-              system: [
-                'You are a security reviewer for AI agent tool calls.',
-                'Respond with a single JSON object only — no markdown fences, no prose.',
-                'Shape: {"decision":"approve"|"escalate","rationale":"short reason"}',
-                'Approve only when the operation is clearly safe, scoped, and aligned with normal development work.',
-                'Escalate when the operation could be destructive, exfiltrate secrets, or intent is unclear.',
-                'When uncertain, escalate.',
-              ].join('\n'),
-              prompt: [
-                `Agent: ${input.member.name}`,
-                `Tool: ${inv.toolId}`,
-                inv.action ? `Action: ${inv.action}` : null,
-                inv.resourceType ? `Resource type: ${inv.resourceType}` : null,
-                inv.resourcePath ? `Resource path: ${inv.resourcePath}` : null,
-                `Input: ${inputSummary}`,
-              ]
-                .filter(Boolean)
-                .join('\n'),
-              maxOutputTokens: 512,
-              abortSignal: controller.signal,
-            })).text;
-
-        const parsed = parseReviewerJson(text);
-        if (!parsed) {
-          return { decision: 'escalate', rationale: 'Reviewer returned unparseable JSON' };
-        }
-        return parsed;
-      } finally {
-        clearTimeout(timeout);
-      }
-    } catch (error) {
-      const details = describeReviewError(error);
-      const message =
-        typeof details.message === 'string' && details.message.length > 0
-          ? details.message
-          : 'Reviewer failed';
-      console.info('[approval-auto-review]', {
-        status: 'error',
-        toolId: inv.toolId,
-        action: inv.action,
-        resourceType: inv.resourceType,
-        resourcePath: inv.resourcePath,
-        input: inputSummary,
-        error: details,
-      });
-      return { decision: 'escalate', rationale: message };
-    }
-  }
-}
-
-function isCodexResponsesModel(model: LanguageModel): boolean {
-  const meta = model as { provider?: unknown };
-  return meta.provider === 'openai.responses';
-}
-
-function describeReviewError(error: unknown): Record<string, unknown> {
-  if (!error || typeof error !== 'object') {
-    return { message: String(error) };
-  }
-
-  const record = error as Record<string, unknown>;
-  const response = record.response as { status?: unknown; statusText?: unknown; body?: unknown } | undefined;
-  const cause = record.cause as Record<string, unknown> | Error | undefined;
-  return {
-    name: typeof record.name === 'string' ? record.name : undefined,
-    message: typeof record.message === 'string' ? record.message : String(record.message ?? ''),
-    stack: typeof record.stack === 'string' ? record.stack : undefined,
-    code: typeof record.code === 'string' ? record.code : undefined,
-    statusCode: typeof record.statusCode === 'number' ? record.statusCode : undefined,
-    responseStatus: response?.status,
-    responseStatusText: response?.statusText,
-    responseBody: typeof response?.body === 'string' ? response.body : undefined,
-    cause:
-      cause instanceof Error
-        ? { name: cause.name, message: cause.message }
-        : cause && typeof cause === 'object'
-          ? {
-              name: typeof cause.name === 'string' ? cause.name : undefined,
-              message: typeof cause.message === 'string' ? cause.message : undefined,
-              code: typeof cause.code === 'string' ? cause.code : undefined,
-            }
-          : cause,
-  };
 }
 
 function isWaitingForInputResult(value: unknown): value is { status: "waiting_for_input"; questionId: string } {
