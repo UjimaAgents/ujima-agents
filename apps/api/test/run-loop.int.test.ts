@@ -204,8 +204,29 @@ describe('direct run loop', () => {
       summary: 'Stopped at the limit of 8 steps before the work was finished.',
     });
     expect(agentMessages(fixture, source.threadId).map(({ content }) => content).filter(Boolean)).toEqual([
-      'I stopped after 8 steps, before I finished. Reply "continue" and I will go on from here.',
+      'I stopped after 8 steps, before I finished. Ask me to continue and I will go on from here.',
     ]);
+  });
+
+  it('fails a task session turn that stops at the step limit', async () => {
+    const { model } = makeScriptedModel(
+      Array.from({ length: 8 }, (_, index) => toolCallParts(`list-${index}`, 'channel_list', {})),
+    );
+    const fixture = await setup({ staticModel: model });
+    const ids = { organizationId: fixture.organizationId };
+    const { session } = fixture.taskSessions.create({
+      ...ids,
+      requestedBy: fixture.ownerId,
+      prompt: 'Check every channel',
+      team: [AGENT],
+    });
+
+    await expect(
+      fixture.spirits.run({ ...ids, taskSessionId: session.id, memberId: AGENT }),
+    ).rejects.toThrow('Stopped at the limit of 8 steps');
+
+    expect(fixture.repo.listRuns(fixture.organizationId, undefined, 10).data.map((run) => run.status)).toEqual(['failed']);
+    expect(agentMessages(fixture, session.channelId).at(-1)?.content).toContain('I stopped after 8 steps');
   });
 
   it('treats only the text after the last tool as the answer when the provider runs the tools', async () => {

@@ -416,7 +416,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       this.publishWithoutWake(
         { ...chunkRun, threadId: params.threadId },
         {
-          content: `I stopped after ${steps.length} steps, before I finished. Reply "continue" and I will go on from here.`,
+          content: `I stopped after ${steps.length} steps, before I finished. Ask me to continue and I will go on from here.`,
           metadata: { runId: params.runId },
         },
       );
