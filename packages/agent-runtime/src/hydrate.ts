@@ -1,8 +1,8 @@
 import type { AgentDef, TaskDef, UjimaEvent } from '@ujima/shared';
 import {
-  buildCollaborationProtocol,
   buildEnvironmentContext,
   buildTeamHierarchySection,
+  COLLABORATION_PROTOCOL,
   SHARED_AGENT_SYSTEM_PROMPT,
 } from '@ujima/shared';
 import type { ContextEntry, ContextStore, ApprovalTracker } from '@ujima/context-store';
@@ -174,7 +174,7 @@ function buildSystemPrompt(opts: {
   }
 
   // ── Collaboration protocol: how to work with teammates ──
-  sections.push(`\n${buildCollaborationProtocol('channel')}`);
+  sections.push(`\n${COLLABORATION_PROTOCOL}`);
 
   // ── Tooling: what the agent has access to ──
   if (mcpMeta) {

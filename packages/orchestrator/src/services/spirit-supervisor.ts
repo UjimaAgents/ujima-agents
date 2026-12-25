@@ -5,7 +5,6 @@ import {
   orgRoom,
   type Message,
 } from '@ujima/shared';
-import { MESSAGE_TOOL_USAGE_GUIDANCE } from '@ujima/framework';
 import type {
   SpiritAlertDispatchResult,
   SpiritAlertInput,
@@ -180,7 +179,6 @@ export class SpiritServiceSupervisor extends SpiritServiceAgentRun {
 
     return [
       'You are answering a quick supervisor question or carrying out a direct action request.',
-      ...MESSAGE_TOOL_USAGE_GUIDANCE,
       'If the request is only asking for status, give a short one-paragraph update.',
       `Reason: ${input.reason}`,
       `From: ${fromMember?.name ?? input.byMemberId}`,

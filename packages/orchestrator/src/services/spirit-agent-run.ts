@@ -473,7 +473,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       taskSessionId: '',
       role: 'worker' as SpiritRole,
     });
-    const { toolDefs, attachedMcpServers, availableConnectors, wakeReplyPolicy } = wakePalette;
+    const { toolDefs, attachedMcpServers, availableConnectors } = wakePalette;
 
     const availableToolIds = Object.keys(toolDefs);
     const availableSkills = this.repo.listOrganizationSkillInstalls?.(input.organizationId) ?? [];
@@ -492,7 +492,6 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       availableSkills,
       availableToolIds,
       attachedMcpServers.map((s) => ({ name: s.serverName, toolNames: s.toolNames })),
-      wakeReplyPolicy.conversationKind,
       availableConnectors,
       model,
     );

@@ -1,7 +1,6 @@
 import { resolveWorkspacePath } from '@ujima/shared/workspace';
 import { ROLE_INDUSTRY_PRESETS, ROLE_PRESETS, STARTER_ROLE_PRESET_KEYS } from './roles/index.js';
 import { RoleConfigSchema, type RoleConfig, type RolePreset } from './schemas.js';
-import { getSkillInstructions } from './skills.js';
 import { normalizeProviderKey } from './providers.js';
 
 function toTitle(name: string): string {
@@ -87,14 +86,8 @@ export function defineRole(role: unknown): RoleConfig {
 export function normalizeRoles(roles: unknown[] = [], workspaceRoot: string): RoleConfig[] {
   return roles.map((role) => {
     const parsed = defineRole(role);
-    const skillInstructions = getSkillInstructions(parsed);
-    const instructions = skillInstructions
-      ? `${parsed.instructions}${skillInstructions}`
-      : parsed.instructions;
-
     return {
       ...parsed,
-      instructions,
       workspaceScopes: parsed.workspaceScopes.map((scope) =>
         resolveWorkspacePath(workspaceRoot, scope),
       ),

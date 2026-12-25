@@ -204,7 +204,7 @@ export async function listProcedures(
  * Used by the system-prompt loader. Returns a compact list of
  * `name: description` lines — NOT the full bodies — so the cache-
  * stable prefix doesn't balloon with every procedure the agent has
- * ever written. The agent calls `procedure view(name, scope:"self")` to
+ * ever written. The agent calls `procedure` with operation "view" to
  * pull a body on demand.
  */
 export async function loadProceduresForSystemPrompt(
@@ -215,7 +215,7 @@ export async function loadProceduresForSystemPrompt(
   if (all.length === 0) return undefined;
   const lines = all.map((p) => `- ${p.name}: ${p.description}`);
   return [
-    '## Procedures available (call `procedure view(name, scope:"self")` to read a body):',
+    '## Procedures available (to read one, call procedure with operation "view" and its name):',
     ...lines,
   ].join('\n');
 }

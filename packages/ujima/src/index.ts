@@ -41,7 +41,6 @@ export type {
 
 export {
   buildAgentSystemPrompt,
-  MESSAGE_TOOL_USAGE_GUIDANCE,
   SHARED_AGENT_SYSTEM_PROMPT,
 } from './prompts.js';
 

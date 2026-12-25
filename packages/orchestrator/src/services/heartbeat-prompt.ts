@@ -17,7 +17,7 @@ You are running in heartbeat mode. Your task is to:
 2. If you have a real update, insight, or concern — respond with it.
 3. If everything is fine and there's nothing to report — **stay silent**.
    Do not post acknowledgements, confirmations, or "all clear" messages.
-4. Do not use the channel.post tool unless you have something
+4. Do not call channel.reply unless you have something
    genuinely useful to share.
 
 Being silent is the expected behavior. Only speak up when you have
@@ -33,8 +33,8 @@ You are running in self-improvement mode. Your task is to:
 2. Identify patterns, gaps, or opportunities for improvement.
 3. Use \`memory.write\` to record important observations, patterns,
    or lessons learned.
- 4. Use \`procedure add\` to capture reusable procedures that
-   would help future runs.
+4. Use \`procedure\` with operation "add" to capture reusable
+   procedures that would help future runs.
 5. **Stay silent** unless you have a meaningful change to report.
    Do not post acknowledgements or "all clear" messages.
 

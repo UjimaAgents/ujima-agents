@@ -63,6 +63,13 @@ describe('resolveWakeReplyPolicy — suppressPassTool matrix', () => {
     expect(policy.scaffoldBlock).toContain('ANOTHER AGENT');
   });
 
+  it.each([true, false])('keeps the DM scaffold the same for every wake reason (agent peer: %s)', (dmPeerIsAgent) => {
+    const scaffolds = [null, 'mention', 'channel-read'].map((wakeReason) =>
+      resolveWakeReplyPolicy({ threadId: DM_THREAD, dmPeerIsAgent, wakeReason: wakeReason as never }).scaffoldBlock);
+    expect(new Set(scaffolds).size).toBe(1);
+    expect(scaffolds[0]).toContain('channel.close');
+  });
+
   it('private task command thread uses DM semantics', () => {
     const policy = resolveWakeReplyPolicy({ threadId: 'task:run-1:p' });
     expect(policy.conversationKind).toBe('dm');

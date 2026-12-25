@@ -104,6 +104,7 @@ export interface DirectAgentTurnHost {
   applyDashboardTeamOverrides(organizationId: string): void;
   resolveSystemPromptSuffix(input: {
     organizationId: string;
+    agentId: string;
     threadId?: string;
     wakeReason?: string | null;
   }): string | undefined;
@@ -211,6 +212,7 @@ export interface AgentTurnHost {
   buildWakeToolPalette(input: AgentTurnPaletteInput): Promise<AgentTurnPalette>;
   resolveSystemPromptSuffix(input: {
     organizationId: string;
+    agentId: string;
     taskSessionId?: string;
     threadId?: string;
     extraSuffix?: string;
@@ -346,7 +348,7 @@ export class AgentTurn {
       taskSessionId: input.taskSessionId,
       role,
     });
-    const { toolDefs, attachedMcpServers, availableConnectors, wakeReplyPolicy } = wakePalette;
+    const { toolDefs, attachedMcpServers, availableConnectors } = wakePalette;
     const availableSkills = this.host.repo.listOrganizationSkillInstalls?.(input.organizationId) ?? [];
     const visibleChannels = resolveVisiblePromptChannels(
       team.channels,
@@ -370,12 +372,12 @@ export class AgentTurn {
       availableSkills,
       Object.keys(toolDefs),
       attachedMcpServers.map((server) => ({ name: server.serverName, toolNames: server.toolNames })),
-      wakeReplyPolicy.conversationKind,
       availableConnectors,
       model,
     );
     const systemPromptSuffix = this.host.resolveSystemPromptSuffix({
       organizationId: input.organizationId,
+      agentId: input.memberId,
       taskSessionId: input.taskSessionId,
       threadId: session.channelId,
       extraSuffix: input.systemPromptSuffix,
@@ -694,6 +696,7 @@ export class AgentTurn {
       const systemPromptSuffix = [
         this.host.resolveSystemPromptSuffix({
           organizationId: run.organizationId,
+          agentId: run.agentId,
           threadId: run.threadId ?? '',
           wakeReason: run.wakeReason,
         }),

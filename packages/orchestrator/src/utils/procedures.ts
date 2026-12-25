@@ -309,12 +309,12 @@ export async function aggregateProcedures(input: { workspaceRoot: string; organi
 
   const sections: string[] = [];
   if (fittedOrg.length > 0 || fittedChannel.length > 0 || fittedAgent.length > 0) {
-    sections.push('These are guidelines. When two conflict, pick the more specific scope and continue. Any LAW rule above always wins.');
+    sections.push('These are guidelines. When two conflict, pick the more specific scope and continue. Any LAW rule above always wins. To read a full body, call procedure with operation "view", its name and its scope.');
   }
 
-  appendProcedureSection(sections, 'Workspace Culture — applies to everyone in this org. Call `procedure.view(name, scope:"org")` for the full body.', fittedOrg);
-  appendProcedureSection(sections, 'Channel Culture — applies in this channel. Call `procedure.view(name, scope:"channel")` for the full body.', fittedChannel);
-  appendProcedureSection(sections, 'Your own procedures — what you have learned. Call `procedure view(name, scope:"self")` for the full body.', fittedAgent);
+  appendProcedureSection(sections, 'Workspace Culture — applies to everyone in this org (scope "org"):', fittedOrg);
+  appendProcedureSection(sections, 'Channel Culture — applies in this channel (scope "channel"):', fittedChannel);
+  appendProcedureSection(sections, 'Your own procedures — what you have learned (scope "self"):', fittedAgent);
 
   return {
     lawText: lawEntries.length > 0

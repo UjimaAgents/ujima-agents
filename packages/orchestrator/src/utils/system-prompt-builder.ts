@@ -1,39 +1,16 @@
-import { createHash } from 'node:crypto';
 import type { ModelMessage } from 'ai';
 import { normalizeToDottedToolName } from '@ujima/agent-core';
 import { buildEnvironmentTimestamp, buildEnvironmentTimezone, type WakeReason } from '@ujima/shared';
-import { ANTI_MIRROR_SCAFFOLD_LINE, BASE_WAKE_SCAFFOLD_LINES } from './wake-reply-policy.js';
+import { ANTI_MIRROR_SCAFFOLD_LINE } from './wake-reply-policy.js';
 import { loadProceduresForSystemPrompt as loadProceduresIndex } from '../tools/self-procedure.js';
 import { aggregateProcedures, type AggregatorOutput } from './procedures.js';
 
 /**
- * Bet 1 — cache-stable system prompt.
- *
- * Today's wake-run path bakes per-wake mutations (anti-mirror line
- * for gemini-flash) into the
- * `system` string before handing it to the AI-SDK. Every wake of
- * the same agent+thread therefore busts Anthropic's prefix cache,
- * even though 80%+ of the prompt is identical.
- *
- * The structural fix:
- *
- *   - `system: string` carries only Zone 1 (truly invariant per
- *     agent+thread): role identity, collaboration protocol, base
- *     scaffold, the agent's own procedural memory.
- *   - Per-wake variations live
- *     in a SEPARATE block appended to the messages array AFTER the
- *     cache breakpoint. They mutate freely without invalidating the
- *     cached prefix.
- *
- * Procedures.md (Bet 7) loads into Zone 1 because it is per-agent
- * stable: an agent's own playbook changes only when the agent
- * explicitly calls `procedure add/remove`. The cache busts on
- * those (rare) writes — every other wake is a cache hit.
- *
- * `cacheHashFor(system)` returns a deterministic SHA-256 so the CI
- * lint at packages/orchestrator/test/cache-stability.test.ts can
- * assert that two simulated wakes on the same (member, channel,
- * wakeReason) produce byte-identical system prompts.
+ * The system prompt is a cached prefix: every byte that changes between two
+ * wakes of the same agent and thread makes the provider read all of it again.
+ * So it holds only what is stable for (agent, thread). What changes with the
+ * wake, such as the time, goes into `buildWakeContextMessages`, which the
+ * prompt places after the history.
  */
 
 /** When and what to save. Loaded only when the agent has `memory.write`. */
@@ -54,14 +31,6 @@ export const PROCEDURES_GUIDANCE: readonly string[] = Object.freeze([
   '- Use operation "remove" when a procedure is no longer true.',
 ]);
 
-/**
- * Re-exported from `wake-reply-policy.ts` (the canonical owner of
- * scaffold prose). The cache-stability test imports this name; the
- * underlying lines are now sourced from `SCAFFOLD_RULES` so a single
- * rule edit lands in every consumer (base + channel + DM).
- */
-export const BASE_WAKE_SCAFFOLD: readonly string[] = BASE_WAKE_SCAFFOLD_LINES;
-
 export interface CacheableSystemInput {
   /** Output of `buildAgentSystemPrompt` — stable per (agent, thread). */
   baseSystem: string;
@@ -70,13 +39,8 @@ export interface CacheableSystemInput {
   /** One-line workspace, channel, and agent procedure index. */
   proceduresText?: string;
   /**
-   * Per-thread base scaffold (DM vs channel) from
-   * `resolveWakeReplyPolicy().scaffoldBlock`. Stable for the
-   * lifetime of a thread — DM threads get the DM scaffold, channel
-   * threads get the channel scaffold; neither flips per wake. When
-   * omitted, falls back to the joined `BASE_WAKE_SCAFFOLD` for
-   * backwards-compatibility with non-policy-driven callers (tests
-   * and any legacy code path).
+   * How to end the turn, from `resolveWakeReplyPolicy().scaffoldBlock`.
+   * It depends on the kind of thread and does not change per wake.
    */
   baseScaffold?: string;
   /**
@@ -87,14 +51,7 @@ export interface CacheableSystemInput {
   availableToolIds?: readonly string[];
 }
 
-export interface CacheableSystemOutput {
-  /** Final `system` string for the AI-SDK. Zone 1 + procedures + base scaffold. */
-  system: string;
-  /** SHA-256 of the cacheable prefix, for the CI stability test. */
-  hash: string;
-}
-
-export function buildCacheableSystem(input: CacheableSystemInput): CacheableSystemOutput {
+export function buildCacheableSystem(input: CacheableSystemInput): string {
   const sections: string[] = [input.baseSystem];
   if (input.lawText) sections.push(input.lawText);
   // Bet 1b — memory/procedure write-policy guidance, gated on
@@ -106,10 +63,8 @@ export function buildCacheableSystem(input: CacheableSystemInput): CacheableSyst
   if (input.proceduresText) {
     sections.push(input.proceduresText);
   }
-  sections.push(input.baseScaffold ?? BASE_WAKE_SCAFFOLD.join('\n'));
-  const system = sections.filter(Boolean).join('\n\n');
-  const hash = createHash('sha256').update(system).digest('hex');
-  return { system, hash };
+  if (input.baseScaffold) sections.push(input.baseScaffold);
+  return sections.join('\n\n');
 }
 
 export interface WakeContextInput {
@@ -148,7 +103,7 @@ export function buildWakeContextMessages(input: WakeContextInput): ModelMessage[
  *
  * Bet 2 (Hermes-inspired): the system prompt loads only
  * `name: description` lines for each procedure, NOT the full
- * bodies. The agent calls `procedure view(name)` on demand.
+ * bodies. The agent calls `procedure` with operation "view" on demand.
  * This keeps the cache-stable prefix lean even when the agent
  * accumulates many playbooks.
  */
@@ -161,16 +116,6 @@ export async function loadProceduresForSystemPrompt(
   } catch {
     return undefined;
   }
-}
-
-/**
- * Hash arbitrary text for the CI stability lint. Exported so tests
- * can hash blocks of the prompt individually (system, scaffold,
- * thread-state) and pinpoint exactly which zone broke when a
- * regression fires.
- */
-export function hashPromptZone(text: string): string {
-  return createHash('sha256').update(text).digest('hex');
 }
 
 export async function loadCultureForSystemPrompt(input: {

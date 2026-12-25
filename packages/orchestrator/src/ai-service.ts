@@ -160,7 +160,6 @@ export class AiService {
       availableSkills,
       Object.keys(toolDefs),
       [],
-      "channel",
       undefined,
       model
     );
@@ -169,7 +168,7 @@ export class AiService {
       team.workspace.root,
       member.id
     );
-    const {system} = buildCacheableSystem({
+    const system = buildCacheableSystem({
       baseSystem: baseSystemPrompt,
       proceduresText,
       baseScaffold: [

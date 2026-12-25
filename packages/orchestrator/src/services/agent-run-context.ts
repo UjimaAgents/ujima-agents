@@ -124,7 +124,7 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
     repo.recordProceduresApplied?.({ organizationId, runId, applied: culture.applied });
   }
 
-  const { system } = buildCacheableSystem({
+  const system = buildCacheableSystem({
     baseSystem: baseSystemPrompt,
     lawText: culture.lawText,
     proceduresText: culture.cultureText,
