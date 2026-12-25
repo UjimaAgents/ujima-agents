@@ -21,16 +21,11 @@ import {
   type SpiritRole,
   type WakeReason,
 } from '@ujima/shared';
-import { type AgentTeamHandle, buildAgentSystemPrompt, normalizeProviderKey } from '@ujima/framework';
+import { type AgentTeamHandle, buildAgentSystemPrompt } from '@ujima/framework';
 import { resolveVisiblePromptChannels } from '../utils/visible-prompt-channels.js';
 import { runAgentWithRetry, type AgentLoopChunk, type AgentLoopStep, type HumanPause } from './agent-loop.js';
 import { requireTeam } from '../utils/require-team.js';
 import { applyDashboardTeamOverrides } from './dashboard-team-overrides.js';
-import {
-  resolveSpiritModel,
-  makeProviderModelsInUseLookup,
-  defaultResolveModelId,
-} from '../utils/to-model-messages.js';
 import {
   listEffectiveAgentToolIds,
 } from '../tools/index.js';
@@ -445,18 +440,11 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     const sourceMessage = sourceMessageId ? this.repo.getMessage(input.organizationId, sourceMessageId) : null;
     const reasoningEffort = sourceMessage?.metadata?.reasoningEffort as ReasoningEffort | undefined;
 
-    const model = await resolveSpiritModel({
+    const model = await this.modelResolver({
       organizationId: input.organizationId,
       memberId: input.agentId,
-      role: 'worker' as SpiritRole,
-      member,
-      team,
-      getProviderCredential: (orgId, key) => this.repo.getProviderCredential(orgId, key),
-      resolveProviderName: (m, r) => normalizeProviderKey(m.llm ?? r.provider ?? ''),
+      role: 'worker',
       reasoningEffort,
-      resolveModelId: defaultResolveModelId,
-      listConfiguredProviders: () => this.repo.listProviderCredentials(input.organizationId),
-      listProviderModelsInUse: makeProviderModelsInUseLookup(this.repo, input.organizationId),
     });
 
     const wakeReason = (runRow?.wakeReason ?? null) as WakeReason | null;
