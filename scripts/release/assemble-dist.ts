@@ -91,6 +91,7 @@ async function bundleApi(): Promise<void> {
     external: nativeRuntimeExternals,
   });
   copySwaggerUiStatic();
+  cpSync(join(REPO_ROOT, "packages/ujima/roles"), join(API_RUNTIME_DIR, "roles"), {recursive: true});
   log("Vendoring rg/fd for all platforms and copying into API runtime…");
   await copyApiBinariesToRuntime(API_RUNTIME_DIR);
 }

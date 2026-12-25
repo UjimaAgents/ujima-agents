@@ -1,5 +1,6 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { resolveWorkspacePath } from '@ujima/shared/workspace';
-import { ROLE_INDUSTRY_PRESETS, ROLE_PRESETS, STARTER_ROLE_PRESET_KEYS } from './roles/index.js';
 import { RoleConfigSchema, type RoleConfig, type RolePreset } from './schemas.js';
 import { getSkillInstructions } from './skills.js';
 import { normalizeProviderKey } from './providers.js';
@@ -26,27 +27,71 @@ export interface RoleIndustryCatalog {
   presets: RoleIndustryPreset[];
 }
 
-export function listRolePresets(): RolePreset[] {
-  return Object.values(ROLE_PRESETS).map((preset) => ({ ...preset }));
+const STARTER_ROLES = [
+  'frontend-engineer',
+  'backend-engineer',
+  'pm',
+  'code-reviewer',
+  'engineering-manager',
+  'qa-engineer',
+];
+
+/** Each role prompt is `roles/<industry>/<name>.md`. A release copies the folder beside the daemon. */
+function rolesDirectory(): string {
+  const candidates = [
+    join(__dirname, '..', 'roles'), // this package, from src or dist
+    join(__dirname, 'roles'), // packaged daemon
+    join(__dirname, 'runtime', 'api', 'roles'), // packaged CLI
+  ];
+  const directory = candidates.find((candidate) => existsSync(candidate));
+  if (!directory) throw new Error(`Role prompts not found. Searched: ${candidates.join(', ')}`);
+  return directory;
 }
 
-export function listStarterRolePresets(): RolePreset[] {
-  return STARTER_ROLE_PRESET_KEYS.map((key) => ({ ...ROLE_PRESETS[key] }));
+function readRolePreset(industry: string, file: string): RoleIndustryPreset {
+  const text = readFileSync(join(rolesDirectory(), industry, file), 'utf8').replace(/\r\n/g, '\n');
+  const [, title, description, instructions] =
+    /^---\ntitle: (.+)\ndescription: (.+)\n---\n([\s\S]+)$/.exec(text) ?? [];
+  if (!title || !description || !instructions) {
+    throw new Error(`Role prompt ${industry}/${file} needs a title, a description and a prompt.`);
+  }
+  const name = file.slice(0, -'.md'.length);
+  return {
+    industry,
+    key: name.replace(/-(.)/g, (_, letter: string) => letter.toUpperCase()),
+    name,
+    title: JSON.parse(title) as string,
+    description: JSON.parse(description) as string,
+    instructions: instructions.trim(),
+    workspaceScopes: ['.'],
+    tools: [],
+    channels: ['general'],
+    skills: [],
+  };
 }
+
+let roleLibrary: RoleIndustryCatalog[] | undefined;
 
 export function listRoleIndustries(): RoleIndustryCatalog[] {
-  return Object.entries(ROLE_INDUSTRY_PRESETS).map(([industry, presets]) => ({
-    industry,
-    presets: Object.entries(presets).map(([key, preset]) => ({
+  roleLibrary ??= readdirSync(rolesDirectory())
+    .sort()
+    .map((industry) => ({
       industry,
-      key,
-      ...preset,
-    })),
-  }));
+      presets: readdirSync(join(rolesDirectory(), industry))
+        .sort()
+        .map((file) => readRolePreset(industry, file)),
+    }));
+  return roleLibrary;
 }
 
 export function getRolePreset(name: string): RolePreset | undefined {
-  return Object.entries(ROLE_PRESETS).find(([key, preset]) => key === name || preset.name === name)?.[1];
+  return listRoleIndustries()
+    .flatMap((group) => group.presets)
+    .find((preset) => preset.key === name || preset.name === name);
+}
+
+export function listStarterRolePresets(): RolePreset[] {
+  return STARTER_ROLES.flatMap((name) => getRolePreset(name) ?? []);
 }
 
 export function createRoleFromPreset(

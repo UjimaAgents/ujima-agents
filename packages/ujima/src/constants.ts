@@ -1,4 +1,3 @@
-import { ROLE_PRESETS } from './roles/index.js';
 import type { PersonalityPreset } from './schemas.js';
 import type { ToolCapability } from '@ujima/shared';
 export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
@@ -273,5 +272,3 @@ export const PERSONALITY_PRESETS: Record<string, PersonalityPreset> = {
       'Choose the smallest implementation that solves the problem. Avoid unnecessary abstraction and keep decisions grounded in current constraints.',
   },
 };
-
-export { ROLE_PRESETS };

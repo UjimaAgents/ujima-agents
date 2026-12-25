@@ -5,12 +5,14 @@ import {
   createAgent,
   createOrganizationChart,
   createPersonalityFromPreset,
-  ROLE_PRESETS,
+  getRolePreset,
+  listRoleIndustries,
   createRoleFromPreset,
   createEmptyWorkspaceTeamConfig,
   defineProvider,
   defineTool,
   migrateAgentTeamConfig,
+  RolePresetSchema,
 } from './index.js';
 
 test('empty workspace config has roles but no agents', () => {
@@ -97,7 +99,7 @@ test('AgentTeam normalizes and validates the team config', () => {
       {
         name: 'pm',
         title: 'Product Manager',
-        instructions: ROLE_PRESETS.pm?.instructions ?? '',
+        instructions: getRolePreset('pm')?.instructions ?? '',
         workspaceScopes: ['.'],
         tools: ['filesystem'],
         channels: ['general'],
@@ -105,7 +107,7 @@ test('AgentTeam normalizes and validates the team config', () => {
       {
         name: 'frontend-engineer',
         title: 'Frontend Engineer',
-        instructions: ROLE_PRESETS.frontendEngineer?.instructions ?? '',
+        instructions: getRolePreset('frontendEngineer')?.instructions ?? '',
         provider: 'openai',
         model: 'gpt-5.4',
         workspaceScopes: ['apps/web'],
@@ -161,4 +163,15 @@ test('team config migration preserves existing providers and role tools', () => 
     'google',
   ]);
   expect((result.config.roles as { tools: string[] }[])[0]?.tools).toEqual([]);
+});
+
+test('every role prompt loads and works in any project folder', () => {
+  const presets = listRoleIndustries().flatMap((group) => group.presets);
+
+  expect(presets.length).toBeGreaterThan(170);
+  expect(new Set(presets.map((preset) => preset.name)).size).toBe(presets.length);
+  for (const preset of presets) {
+    expect(RolePresetSchema.safeParse(preset).success, preset.name).toBe(true);
+    expect(preset.workspaceScopes, preset.name).toEqual(['.']);
+  }
 });

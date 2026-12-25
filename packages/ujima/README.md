@@ -10,7 +10,7 @@ Validates and normalizes the [team config](../../docs/configuration.md), and hol
 | `DEFAULT_TOOL_CATALOG` | Tools a role can name |
 | `buildAgentSystemPrompt` | Build the system prompt for an agent |
 
-Role presets are in `src/roles/<industry>/`, one file per role.
+Role presets are in `roles/<industry>/`, one Markdown file per role: title and description on top, then the prompt.
 
 ```bash
 bun --cwd packages/ujima run build
