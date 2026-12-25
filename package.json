@@ -31,12 +31,8 @@
     "test:unit:ci": "vitest run --minWorkers=1 --maxWorkers=4 --exclude '**/*.int.test.ts' --exclude '**/*.integration.test.ts'",
     "test:integration:ci": "vitest run --minWorkers=1 --maxWorkers=4 'int.test.ts' 'integration.test.ts'",
     "test:watch": "vitest",
-    "test:e2e": "playwright test --pass-with-no-tests",
     "verify": "bun run lint && bun run typecheck && bun run test",
-    "verify:thorough": "bun run verify && bun run test:e2e",
-    "verify:full": "bun run verify:thorough && bun run test:e2e",
-    "prepush": "bun run verify:thorough",
-    "codegen:webview": "playwright codegen http://localhost:5173/dev-harness.html?view=governance",
+    "prepush": "bun run verify",
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,json,md}\"",
     "clean": "turbo run clean && rm -rf node_modules"
@@ -44,7 +40,6 @@
   "devDependencies": {
     "@eslint/js": "^9.9.0",
     "@ujima/framework": "workspace:*",
-    "@playwright/test": "^1.46.0",
     "@tailwindcss/postcss": "4",
     "@types/node": "^20.14.10",
     "@typescript-eslint/eslint-plugin": "^8.0.0",
