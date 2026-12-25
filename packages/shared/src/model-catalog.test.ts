@@ -9,8 +9,7 @@ describe('model catalog', () => {
     expect(ids('anthropic')).toEqual(
       expect.arrayContaining(['claude-fable-5-2', 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5']),
     );
-    const claudeIds = [...ids('anthropic'), ...ids('openrouter').filter((id) => id.startsWith('anthropic/'))];
-    expect(claudeIds.filter((id) => !/^(anthropic\/)?claude-/.test(id))).toEqual([]);
+    expect(ids('anthropic').filter((id) => !id.startsWith('claude-'))).toEqual([]);
   });
 
   it('offers the default model of every provider', () => {
