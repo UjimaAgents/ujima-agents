@@ -1,10 +1,10 @@
 import type { SocketEventName } from '@ujima/shared';
-import type { RepositoryReader } from './repository-reader.js';
+import type { ApiRepository } from './repository-reader.js';
 import type { TeamStore } from './team-store.js';
 
 export interface ApiServiceContext {
   teamStore: TeamStore;
-  repo: RepositoryReader;
+  repo: ApiRepository;
   realtime: RealtimeService;
 }
 

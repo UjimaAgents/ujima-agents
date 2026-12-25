@@ -9,9 +9,9 @@ import {
   createTeamStore,
   persistTeamConfig,
 } from '@ujima/orchestrator';
-import { createBufferLogger } from './logger.js';
-import { Repository } from './repositories/index.js';
-import { createRuntimeHost, type RuntimeHost } from './runtime-host.js';
+import { createBufferLogger } from '@ujima/runtime-core';
+import { Repository } from '@ujima/runtime-core';
+import { createRuntimeHost, type RuntimeHost } from '@ujima/runtime-core';
 import {
   migrateUnifiedWorkspaceOrg,
   ORGANIZATION_WORKSPACE_IDS_KEY,

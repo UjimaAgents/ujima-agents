@@ -211,16 +211,7 @@ export {
   assertWorkspaceRootPathExists,
   requireOrganizationWorkspaceRoot,
 } from './workspace-root.js';
-export type {
-  ApiRepository,
-  BootstrapSnapshot,
-  ConversationRepository,
-  PaginatedChannels,
-  PaginatedMessages,
-  PaginatedRuns,
-  PaginatedTaskSessions,
-  RepositoryReader,
-} from './repository-reader.js';
+export type { ApiRepository } from './repository-reader.js';
 export {
   listProviderStatuses,
   summarizeTeam,

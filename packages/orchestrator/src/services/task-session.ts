@@ -10,7 +10,7 @@ import {
   type TaskSessionStatus,
 } from '@ujima/shared';
 import type { ConversationService } from './conversation.js';
-import type { ApiRepository, PaginatedTaskSessions } from './repository-reader.js';
+import type { ApiRepository } from './repository-reader.js';
 import type { SpiritService } from './spirit.js';
 import { buildSystemCardMessage } from './message-factory.js';
 import { publishStoredMessage } from './message-publisher.js';
@@ -393,7 +393,7 @@ export class TaskSessionService {
   list(
     organizationId: string,
     options: { cursor?: string; limit?: number; status?: TaskSessionStatus } = {},
-  ): PaginatedTaskSessions {
+  ): ReturnType<ApiRepository['listTaskSessions']> {
     requireOrganization(this.repo, organizationId);
     return this.repo.listTaskSessions(organizationId, options);
   }

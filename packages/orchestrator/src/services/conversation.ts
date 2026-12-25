@@ -14,10 +14,8 @@ import type { RealtimeService } from './context.js';
 import { ensureDirectMessageConversation, selfChannelId } from './member-channels.js';
 import { buildMessage } from './message-factory.js';
 import { formatTimestampedContent, isCompactionSummarySystemMessage } from './conversation-summary.js';
-import type {
-  ConversationStore,
-  PaginatedMessages,
-} from './repository-reader.js';
+import type { PaginatedMessages } from '@ujima/runtime-core';
+import type { ConversationStore } from './repository-reader.js';
 import { MessageWriter } from './message-writer.js';
 import { MentionResolver } from './mention-resolver.js';
 import { WakeDispatcher } from './wake-dispatcher.js';

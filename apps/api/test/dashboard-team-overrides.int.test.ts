@@ -11,7 +11,7 @@ import {
 import { OrganizationSchema } from '@ujima/shared';
 import { createAgent, createStarterAgentTeamConfig, loadAgentTeam } from '@ujima/framework';
 import { AGENT_KIND } from '@ujima/shared';
-import { Repository } from './repositories/index.js';
+import { Repository } from '@ujima/runtime-core';
 
 describe('dashboard team overrides', () => {
   it('removes a deleted dashboard agent from the live team', () => {

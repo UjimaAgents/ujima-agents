@@ -3,7 +3,7 @@ import type { RunState } from '@ujima/shared';
 import type { z } from 'zod';
 import type { ConversationService } from '../services/conversation.js';
 import type { GoalSystemService } from '../services/goal-system.js';
-import type { ApiRepository, RepositoryReader } from '../services/repository-reader.js';
+import type { ApiRepository } from '../services/repository-reader.js';
 import type { DelegateKind } from '../utils/delegate-turn.js';
 import type { ToolInvocationInput } from '../services/tool-service.js';
 import type {
@@ -133,7 +133,7 @@ export interface ToolExecutionContext {
 export interface BuildSchemaContext {
   organizationId: string;
   memberId: string;
-  repo: RepositoryReader;
+  repo: ApiRepository;
 }
 
 export interface OrchestratorTool<TArgs extends z.ZodTypeAny = z.ZodTypeAny> {

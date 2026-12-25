@@ -23,7 +23,5 @@
     "@ujima/shared": "workspace:*",
     "fuse.js": "^7.4.2"
   },
-  "devDependencies": {
-    "@ujima/orchestrator": "workspace:*"
-  }
+  "devDependencies": {}
 }

@@ -21,6 +21,7 @@
     "@ujima/llm": "workspace:*",
     "@ujima/mcp-client": "workspace:*",
     "@ujima/permissions": "workspace:*",
+    "@ujima/runtime-core": "workspace:*",
     "@ujima/shared": "workspace:*",
     "ai": "^6.0.168",
     "diff": "^9.0.0",

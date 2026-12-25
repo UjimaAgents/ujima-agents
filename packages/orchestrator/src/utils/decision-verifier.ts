@@ -4,7 +4,7 @@ import type {
   ChannelPassReason,
   DecisionVerificationFailure,
 } from '@ujima/shared';
-import type { ConversationRepository } from '../services/repository-reader.js';
+import type { ApiRepository } from '../services/repository-reader.js';
 import { isDirectMessageThread } from '@ujima/shared';
 
 /**
@@ -52,7 +52,7 @@ function fail(...kinds: DecisionVerificationFailure[]): VerificationResult {
 
 export function verifyChannelPass(
   input: VerifyChannelPassInput,
-  repo: ConversationRepository,
+  repo: ApiRepository,
 ): VerificationResult {
   switch (input.reason) {
     case 'not_addressed_to_me':
@@ -74,7 +74,7 @@ export function verifyChannelPass(
 
 function verifyNotAddressedToMe(
   input: VerifyChannelPassInput,
-  repo: ConversationRepository,
+  repo: ApiRepository,
 ): VerificationResult {
   const sourceMessage = resolveSourceMessage(input, repo);
   if (!sourceMessage) return ALL_PASS;
@@ -108,7 +108,7 @@ function verifyNotAddressedToMe(
 
 function verifyAlreadyHandled(
   input: VerifyChannelPassInput,
-  repo: ConversationRepository,
+  repo: ApiRepository,
 ): VerificationResult {
   const failures: DecisionVerificationFailure[] = [];
   const sourceMessage = resolveSourceMessage(input, repo);
@@ -155,7 +155,7 @@ function verifyAlreadyHandled(
 
 function verifyDuplicateReply(
   input: VerifyChannelPassInput,
-  repo: ConversationRepository,
+  repo: ApiRepository,
 ): VerificationResult {
   const failures: DecisionVerificationFailure[] = [];
   const recent = listRecentMessages(input.organizationId, input.threadId, repo);
@@ -180,7 +180,7 @@ function verifyDuplicateReply(
 
 function verifyAwaitingHuman(
   input: VerifyChannelPassInput,
-  repo: ConversationRepository,
+  repo: ApiRepository,
 ): VerificationResult {
   const recent = listRecentMessages(input.organizationId, input.threadId, repo);
   if (recent.length === 0) return ALL_PASS;
@@ -194,7 +194,7 @@ function verifyAwaitingHuman(
 
 function resolveSourceMessage(
   input: VerifyChannelPassInput,
-  repo: ConversationRepository,
+  repo: ApiRepository,
 ): Message | null {
   return input.sourceMessageId
     ? repo.getMessage(input.organizationId, input.sourceMessageId)
@@ -204,7 +204,7 @@ function resolveSourceMessage(
 function listRecentMessages(
   organizationId: string,
   threadId: string,
-  repo: ConversationRepository,
+  repo: ApiRepository,
   limit = 50,
 ): Message[] {
   const page = repo.listMessages(organizationId, threadId, undefined, limit);

@@ -80,7 +80,7 @@ export function buildMemberMentionEntries(
  * construction.
  *
  * Exposes only the repo methods it needs — a narrower port than the full
- * ConversationRepository.
+ * ApiRepository.
  */
 export interface MentionResolverRepo {
   listMembers(

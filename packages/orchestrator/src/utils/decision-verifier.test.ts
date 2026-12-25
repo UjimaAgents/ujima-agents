@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { verifyChannelPass } from './decision-verifier.js';
-import type { ConversationRepository } from '../services/repository-reader.js';
+import type { ApiRepository } from '../services/repository-reader.js';
 import type { Message } from '@ujima/shared';
 
 function buildMessage(overrides: Partial<Message>): Message {
@@ -21,7 +21,7 @@ function buildMessage(overrides: Partial<Message>): Message {
   } as Message;
 }
 
-function buildRepo(messages: Message[]): ConversationRepository {
+function buildRepo(messages: Message[]): ApiRepository {
   return {
     listMessages: (_org: string, _thread: string, _cursor?: string, _limit?: number) => ({
       data: messages,
@@ -29,7 +29,7 @@ function buildRepo(messages: Message[]): ConversationRepository {
       nextCursor: undefined,
     }),
     getMessage: (_org: string, id: string) => messages.find((m) => m.id === id) ?? null,
-  } as unknown as ConversationRepository;
+  } as unknown as ApiRepository;
 }
 
 describe('verifyChannelPass — shadow-mode verifier', () => {

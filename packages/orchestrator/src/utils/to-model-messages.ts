@@ -18,7 +18,7 @@ import type {
 import { z } from 'zod';
 import type { ToolService } from '../services/tool-service.js';
 import type { OrchestratorTool } from '../tools/types.js';
-import type { RepositoryReader } from '../services/repository-reader.js';
+import type { ApiRepository } from '../services/repository-reader.js';
 import { ORCHESTRATOR_TOOLS } from '../tools/index.js';
 import { mcpTool } from '../tools/mcp.js';
 import { filterVisibleMessages } from './message-visibility.js';
@@ -45,7 +45,7 @@ export function toModelMessages(
 
 /** Display name per member id, for `toModelMessages`. */
 export function speakerNames(
-  repo: Pick<RepositoryReader, 'listMembers'>,
+  repo: Pick<ApiRepository, 'listMembers'>,
   organizationId: string,
 ): ReadonlyMap<string, string> {
   return new Map(repo.listMembers(organizationId).map((member) => [member.id, member.name]));
@@ -544,7 +544,7 @@ export interface BuildToolDefContext {
    * roster state at tool-build time. Optional for backwards
    * compatibility with narrower call sites.
    */
-  repo?: RepositoryReader;
+  repo?: ApiRepository;
 }
 
 export function buildToolDefinition(

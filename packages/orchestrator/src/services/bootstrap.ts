@@ -1,5 +1,6 @@
 import type { AuthState } from './auth.js';
-import type { BootstrapSnapshot, ApiRepository } from './repository-reader.js';
+import type { BootstrapSnapshot } from '@ujima/runtime-core';
+import type { ApiRepository } from './repository-reader.js';
 import type { SkillInstall } from '@ujima/shared';
 import type { TeamStore } from './team-store.js';
 import type { TeamSummary } from './team.js';

@@ -10,7 +10,7 @@ import {
   type ToolInvocationResult,
   type ToolService,
 } from '@ujima/orchestrator';
-import { Repository } from './repositories/index.js';
+import { Repository } from '@ujima/runtime-core';
 
 // Three load-bearing invariants for the V2 spawn:
 //   1. Native attachments produce typed-palette tool entries with the
