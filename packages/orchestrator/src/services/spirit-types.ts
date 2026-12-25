@@ -8,6 +8,7 @@ import type {
   SpiritRole,
   WakeReason,
 } from '@ujima/shared';
+import type { FallbackProvider } from '@ujima/framework';
 import type { ActiveSpiritRegistry } from './active-spirit-registry.js';
 import type { AttachmentCaptureClosure } from './agent-attachment-closure.js';
 import type { ConversationService } from './conversation.js';
@@ -21,6 +22,8 @@ export interface ModelResolverInput {
   reasoningEffort?: ReasoningEffort;
   /** Summaries and reviews: prefer a cheap model from the same provider. */
   background?: boolean;
+  /** Use this provider and model instead of the member's own. */
+  fallback?: FallbackProvider;
 }
 
 export type ModelResolver = (input: ModelResolverInput) => LanguageModel | Promise<LanguageModel>;

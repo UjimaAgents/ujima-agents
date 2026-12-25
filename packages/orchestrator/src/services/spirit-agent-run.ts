@@ -1,4 +1,5 @@
 import { stepCountIs, tool, type LanguageModel, type ModelMessage, type ToolSet } from 'ai';
+import { isTransientProviderError, providerDisplayName } from '@ujima/llm';
 import { classifyTool, type McpToolDescriptor } from '@ujima/shared';
 import { toModelToolErrorOutput, toModelToolOutput } from './tool-loop-result.js';
 import type { SpiritMcpResolution } from './spirit-types.js';
@@ -23,8 +24,9 @@ import {
 } from '@ujima/shared';
 import { type AgentTeamHandle, buildAgentSystemPrompt } from '@ujima/framework';
 import { resolveVisiblePromptChannels } from '../utils/visible-prompt-channels.js';
-import { runAgentWithRetry, stepTerminatesRun, type AgentLoopChunk, type AgentLoopStep, type HumanPause } from './agent-loop.js';
+import { runAgentWithRetry, stepTerminatesRun, type AgentLoopChunk, type AgentLoopStep } from './agent-loop.js';
 import { requireTeam } from '../utils/require-team.js';
+import { defaultResolveProviderName } from '../utils/to-model-messages.js';
 import { applyDashboardTeamOverrides } from './dashboard-team-overrides.js';
 import {
   listEffectiveAgentToolIds,
@@ -33,9 +35,10 @@ import type { ApiRepository } from './repository-reader.js';
 import { takeInterruptMessages } from '../utils/interrupt-loader.js';
 import { wrapToolCallsAsCards } from '../utils/step-tool-calls.js';
 import { buildAgentStepMessages, prepareAgentStepPublication } from './agent-step-publish.js';
-import { buildAgentMessage } from './message-factory.js';
+import { buildAgentMessage, buildSystemMessage } from './message-factory.js';
 import type { RunTurnPublisher } from './run-turn-publisher.js';
 import type {
+  ModelResolverInput,
   RunSpiritInput,
   RunSpiritOutcome,
 } from './spirit-types.js';
@@ -295,6 +298,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     abortSignal: AbortSignal;
     onChunk?: (chunk: AgentLoopChunk) => void;
     onStepFinish?: (step: AgentLoopStep, currentSteps: AgentLoopStep[]) => Promise<void>;
+    onFailedStep?: (error: unknown) => Promise<LanguageModel | null>;
     customEmitTokens?: (organizationId: string, runId: string, threadId: string | null, memberId: string, currentSteps: AgentLoopStep[]) => void;
   }): Promise<{
     steps: AgentLoopStep[];
@@ -400,6 +404,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
           });
         return compacted?.summaryMessage ? params.rebuildMessages() : null;
       },
+      onFailedStep: params.onFailedStep,
     });
 
     const { steps, usage } = result;
@@ -438,21 +443,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     };
   }
 
-  async generateRunReply(
-    input: {
-      organizationId: string;
-      agentId: string;
-      threadId: string;
-      runId: string;
-      summary?: string;
-      systemPromptSuffix?: string;
-      additionalToolIds?: readonly string[];
-      abortSignal?: AbortSignal;
-      onChunk?: (chunk: AgentLoopChunk) => PromiseLike<void> | void;
-      onStepFinish?: (step: AgentLoopStep, steps: AgentLoopStep[]) => PromiseLike<void> | void;
-      detectExternalPause?: () => HumanPause | null;
-    },
-  ): Promise<Awaited<ReturnType<typeof runAgentWithRetry>>> {
+  async generateRunReply(input: DirectRunReplyInput): Promise<Awaited<ReturnType<typeof runAgentWithRetry>>> {
     const { team, organization, member, agent, role } = this.resolveMemberAgentRole(input.organizationId, input.agentId);
 
     const runRow = this.repo.getRun?.(input.organizationId, input.runId);
@@ -460,12 +451,13 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     const sourceMessage = sourceMessageId ? this.repo.getMessage(input.organizationId, sourceMessageId) : null;
     const reasoningEffort = sourceMessage?.metadata?.reasoningEffort as ReasoningEffort | undefined;
 
-    const model = await this.modelResolver({
+    const modelInput = {
       organizationId: input.organizationId,
       memberId: input.agentId,
       role: 'worker',
       reasoningEffort,
-    });
+    } as const;
+    const model = await this.modelResolver(modelInput);
 
     const wakeReason = (runRow?.wakeReason ?? null) as WakeReason | null;
     const wakePalette = await this.buildWakeToolPalette({
@@ -560,10 +552,50 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
         ? (chunk) => { input.onChunk?.(chunk); }
         : undefined,
       onStepFinish,
+      onFailedStep: (error) => this.takeFallbackModel(input, modelInput, error),
       customEmitTokens: undefined,
     });
 
     return loopResult.rawResult;
+  }
+
+  /** The workspace's fallback model, when the member's own provider is down or limits requests. */
+  private async takeFallbackModel(
+    input: DirectRunReplyInput,
+    modelInput: ModelResolverInput,
+    error: unknown,
+  ): Promise<LanguageModel | null> {
+    const { team, member, role } = this.resolveMemberAgentRole(input.organizationId, input.agentId);
+    const fallback = team.config.fallbackProvider;
+    if (!fallback || !isTransientProviderError(error)) return null;
+    const own = defaultResolveProviderName(member, role);
+    if (own === fallback.provider) return null;
+    let model: LanguageModel;
+    try {
+      model = await this.modelResolver({ ...modelInput, fallback });
+    } catch (fallbackError) {
+      console.warn(`[agent-loop] fallback provider "${fallback.provider}" cannot be used`, fallbackError);
+      return null;
+    }
+    if (input.abortSignal?.aborted) return null;
+    console.warn(`[agent-loop] provider "${own}" is down, using "${fallback.provider}" for the rest of the run`, error);
+    input.onProviderFallback?.(fallback);
+    if (input.threadId) {
+      const nameOf = (provider: string) => providerDisplayName(team.getProvider(provider)?.kind ?? provider);
+      this.conversations?.publishMessage(
+        buildSystemMessage({
+          organizationId: input.organizationId,
+          threadId: input.threadId,
+          channelId: this.repo.getThread(input.organizationId, input.threadId)?.channelId,
+          content: `${nameOf(own)} is down or limiting requests, so ${member.name} is using ${nameOf(fallback.provider)} (${fallback.model}) for this reply.`,
+          metadata: { runId: input.runId },
+        }),
+        [],
+        undefined,
+        { wakePolicy: 'never', suppressDmAlerts: true },
+      );
+    }
+    return model;
   }
 
   async run(input: RunSpiritInput): Promise<RunSpiritOutcome> {

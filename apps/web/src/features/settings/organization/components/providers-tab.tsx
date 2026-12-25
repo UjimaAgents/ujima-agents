@@ -42,7 +42,7 @@ export const ProvidersTab = memo(function ProvidersTab({
     [configured],
   );
 
-  const saveProvider = useCallback(async (name: string, apiKey: string, authMode: "apikey" | "codex" | "claude-code", baseUrl: string) => {
+  const saveProvider = useCallback(async (name: string, apiKey: string, authMode: "apikey" | "codex" | "claude-code", baseUrl: string, fallbackModel: string) => {
     if (!orgId) return;
     const normalizedName = normalizeProviderKey(name);
     const backendAuthMode = authMode === "codex" ? "chatgpt" : authMode === "claude-code" ? "claude-code" : "apikey";
@@ -56,6 +56,7 @@ export const ProvidersTab = memo(function ProvidersTab({
           providerKeys: apiKey ? { [normalizedName]: apiKey } : {},
           providerAuthModes: { [normalizedName]: backendAuthMode },
           providerBaseUrls: { [normalizedName]: baseUrl },
+          providerFallbackModels: { [normalizedName]: fallbackModel },
         }),
       },
       "Failed to save provider.",
@@ -133,7 +134,8 @@ export const ProvidersTab = memo(function ProvidersTab({
         <SettingsList>
           {configured.map((provider) => {
             const statusLabel = credentialStatusLabel(provider.name, provider.hasKey, provider.authMode);
-            const secondary = provider.baseUrl ? `${statusLabel} · ${provider.baseUrl}` : statusLabel;
+            const fallbackLabel = provider.fallbackModel && `Fallback: ${provider.fallbackModel}`;
+            const secondary = [statusLabel, provider.baseUrl, fallbackLabel].filter(Boolean).join(" · ");
             return (
               <SettingsListRow
                 key={provider.name}
@@ -189,6 +191,7 @@ export const ProvidersTab = memo(function ProvidersTab({
         mode="update"
         initialName={editTarget?.name ?? ""}
         initialBaseUrl={editTarget?.baseUrl ?? ""}
+        initialFallbackModel={editTarget?.fallbackModel ?? ""}
       />
 
       <ConfirmDialog

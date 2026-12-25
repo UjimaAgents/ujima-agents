@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { isKeylessProviderKind } from "@ujima/shared/browser";
+import { defaultModelForProvider, isKeylessProviderKind } from "@ujima/shared/browser";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { TextInput } from "@/components/ui/form-fields";
@@ -22,10 +22,11 @@ export function ProviderFormModal(props: {
   isOpen: boolean;
   onClose: () => void;
   usedProviderNames: Set<string>;
-  onSave: (name: string, apiKey: string, authMode: ProviderAuthModeUI, baseUrl: string) => Promise<void>;
+  onSave: (name: string, apiKey: string, authMode: ProviderAuthModeUI, baseUrl: string, fallbackModel: string) => Promise<void>;
   mode?: "add" | "update";
   initialName?: string;
   initialBaseUrl?: string;
+  initialFallbackModel?: string;
 }) {
   if (!props.isOpen) return null;
   return <ProviderFormModalActive {...props} />;
@@ -38,14 +39,16 @@ function ProviderFormModalActive({
   mode = "add",
   initialName = "",
   initialBaseUrl = "",
+  initialFallbackModel = "",
 }: {
   isOpen: boolean;
   onClose: () => void;
   usedProviderNames: Set<string>;
-  onSave: (name: string, apiKey: string, authMode: ProviderAuthModeUI, baseUrl: string) => Promise<void>;
+  onSave: (name: string, apiKey: string, authMode: ProviderAuthModeUI, baseUrl: string, fallbackModel: string) => Promise<void>;
   mode?: "add" | "update";
   initialName?: string;
   initialBaseUrl?: string;
+  initialFallbackModel?: string;
 }) {
   const [uiProvider, setUiProvider] = useState(resolveUiProviderToken(initialName));
   const [authMode, setAuthMode] = useState<ProviderAuthModeUI>(
@@ -53,6 +56,7 @@ function ProviderFormModalActive({
   );
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState(initialBaseUrl);
+  const [fallbackModel, setFallbackModel] = useState(initialFallbackModel);
   const [codexConnected, setCodexConnected] = useState(false);
   const [claudeCodeConnected, setClaudeCodeConnected] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -64,7 +68,7 @@ function ProviderFormModalActive({
   const isCodexMode = internalToken === "openai-codex";
   const isClaudeCodeMode = internalToken === "anthropic-claude-code";
   const canSave = Boolean(
-    internalToken && (apiKey.trim() || isKeylessProviderKind(internalToken) || (isCodexMode && codexConnected) || (isClaudeCodeMode && claudeCodeConnected) || (isUpdate && baseUrl.trim() !== initialBaseUrl.trim())),
+    internalToken && (apiKey.trim() || isKeylessProviderKind(internalToken) || (isCodexMode && codexConnected) || (isClaudeCodeMode && claudeCodeConnected) || (isUpdate && (baseUrl.trim() !== initialBaseUrl.trim() || fallbackModel.trim() !== initialFallbackModel))),
   );
 
   const handleClose = () => onClose();
@@ -74,7 +78,7 @@ function ProviderFormModalActive({
     setSaving(true);
     setError(null);
     try {
-      await onSave(internalToken, apiKey.trim(), authMode, baseUrl.trim());
+      await onSave(internalToken, apiKey.trim(), authMode, baseUrl.trim(), fallbackModel.trim());
       handleClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save.");
@@ -96,6 +100,7 @@ function ProviderFormModalActive({
     setUiProvider(next);
     setApiKey("");
     setBaseUrl("");
+    setFallbackModel("");
     setCodexConnected(false);
     setClaudeCodeConnected(false);
     setAuthMode("apikey");
@@ -166,6 +171,28 @@ function ProviderFormModalActive({
                 value={baseUrl}
                 onChange={(e) => setBaseUrl(e.target.value)}
                 placeholder="https://example.com/v1"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
+          </div>
+        ) : null}
+
+        {uiProvider ? (
+          <div>
+            <label htmlFor="fallback-model" className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              Fallback model <span className="font-normal text-zinc-500 dark:text-zinc-400">(optional)</span>
+            </label>
+            <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+              Agents use this model when their own provider is down or limiting requests. Only one provider can be
+              the fallback.
+            </p>
+            <div className="mt-2">
+              <TextInput
+                id="fallback-model"
+                value={fallbackModel}
+                onChange={(e) => setFallbackModel(e.target.value)}
+                placeholder={defaultModelForProvider(internalToken)}
                 autoComplete="off"
                 spellCheck={false}
               />

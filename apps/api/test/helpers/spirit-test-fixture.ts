@@ -24,6 +24,8 @@ import { spiritsOnboardTeam } from './onboarded-team-presets.js';
 export interface SpiritFixtureOptions {
   modelByCall?: LanguageModel[];
   staticModel?: LanguageModel;
+  /** Adds a provider `backup` that the workspace falls back to, answered by this model. */
+  fallbackModel?: LanguageModel;
   agentNames?: string[];
   realToolPipeline?: boolean;
   mcpPool?: SpiritServiceOptions['mcpPool'];
@@ -55,10 +57,19 @@ export interface SpiritFixture {
 
 export async function createSpiritTestFixture(opts: SpiritFixtureOptions = {}): Promise<SpiritFixture> {
   const agentNames = opts.agentNames ?? ['frontend-alice'];
+  const team = spiritsOnboardTeam(agentNames);
   const base = await createOnboardedFixture({
     organizationName: 'Phase 2 Org',
     providerKeys: { local: 'sk-test' },
-    team: spiritsOnboardTeam(agentNames),
+    team: {
+      ...team,
+      ...(opts.fallbackModel
+        ? {
+            providers: { ...team.providers, backup: { kind: 'anthropic' } },
+            fallbackProvider: { provider: 'backup', model: 'mock-backup-v1' },
+          }
+        : {}),
+    },
   });
 
   const conversations = new ConversationService(base.repo, noopRealtime(), {
@@ -70,7 +81,9 @@ export async function createSpiritTestFixture(opts: SpiritFixtureOptions = {}): 
   let queueIndex = 0;
   const modelResolver: ModelResolver = (input) => {
     let resolved: LanguageModel;
-    if (opts.modelByCall?.length) {
+    if (input.fallback) {
+      resolved = opts.fallbackModel!;
+    } else if (opts.modelByCall?.length) {
       resolved = opts.modelByCall[queueIndex % opts.modelByCall.length]!;
       queueIndex += 1;
     } else if (opts.staticModel) {

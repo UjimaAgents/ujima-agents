@@ -177,6 +177,7 @@ export function registerSettingsRoutes(
         req.body.providerKeys,
         req.body.providerAuthModes,
         req.body.providerBaseUrls,
+        req.body.providerFallbackModels,
       ),
     }),
   });

@@ -27,6 +27,7 @@ function rowToRun(row: Row): RunState {
     sourceMessageId: optionalRowString(row, 'source_message_id') ?? null,
     byMemberId: optionalRowString(row, 'by_member_id') ?? null,
     errorCode: optionalRowString(row, 'error_code'),
+    fallbackModel: optionalRowString(row, 'fallback_model'),
   });
 }
 
@@ -48,9 +49,10 @@ export function saveRun(db: DbHandle, run: RunState): RunState {
        wake_reason,
        source_message_id,
        by_member_id,
-       error_code
+       error_code,
+       fallback_model
      )
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        status = excluded.status,
        step = excluded.step,
@@ -60,7 +62,8 @@ export function saveRun(db: DbHandle, run: RunState): RunState {
        wake_reason = excluded.wake_reason,
        source_message_id = excluded.source_message_id,
        by_member_id = excluded.by_member_id,
-       error_code = excluded.error_code`,
+       error_code = excluded.error_code,
+       fallback_model = excluded.fallback_model`,
   ).run(
     payload.id,
     payload.organizationId,
@@ -76,6 +79,7 @@ export function saveRun(db: DbHandle, run: RunState): RunState {
     payload.sourceMessageId ?? null,
     payload.byMemberId ?? null,
     payload.errorCode ?? null,
+    payload.fallbackModel ?? null,
   );
 
   return payload;

@@ -42,6 +42,24 @@ describe('createSpiritModelResolver background jobs', () => {
   });
 });
 
+describe('createSpiritModelResolver fallback', () => {
+  const resolve = (provider: string) =>
+    resolverFor({ kind: 'anthropic' }, 'claude-opus-4-8')({
+      organizationId: 'org-1',
+      memberId: 'ada',
+      role: 'worker',
+      fallback: { provider, model: 'claude-haiku-4-5' },
+    });
+
+  it('uses the given provider and model instead of those of the member', async () => {
+    expect(await resolve('main')).toMatchObject({ modelId: 'claude-haiku-4-5' });
+  });
+
+  it('takes no third provider when the given one is not set up', async () => {
+    await expect(resolve('missing')).rejects.toThrow('No usable provider');
+  });
+});
+
 describe('runOnBackgroundModel', () => {
   const resolve = async (background: boolean) =>
     ({ modelId: background ? 'cheap' : 'main' }) as unknown as LanguageModel;

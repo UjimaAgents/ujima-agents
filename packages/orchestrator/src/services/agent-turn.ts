@@ -8,7 +8,7 @@ import {
   type SpiritRole,
   type WakeReason,
 } from '@ujima/shared';
-import { type AgentTeamHandle, buildAgentSystemPrompt } from '@ujima/framework';
+import { type AgentTeamHandle, type FallbackProvider, buildAgentSystemPrompt } from '@ujima/framework';
 import type { ConversationService } from './conversation.js';
 import type { RealtimeService } from './context.js';
 import type {
@@ -74,6 +74,8 @@ export interface DirectRunReplyInput {
   onChunk?: (chunk: AgentLoopChunk) => PromiseLike<void> | void;
   onStepFinish?: (step: AgentLoopStep, steps: AgentLoopStep[]) => PromiseLike<void> | void;
   detectExternalPause?: () => HumanPause | null;
+  /** The member's own provider is down, and this one takes over. */
+  onProviderFallback?: (fallback: FallbackProvider) => void;
 }
 
 export type DirectRunReply = Awaited<ReturnType<typeof runAgentWithRetry>>;
@@ -163,6 +165,7 @@ export interface AgentTurnLoopInput {
   abortSignal: AbortSignal;
   onChunk?: (chunk: AgentLoopChunk) => void;
   onStepFinish?: (step: AgentLoopStep, currentSteps: AgentLoopStep[]) => Promise<void>;
+  onFailedStep?: (error: unknown) => Promise<LanguageModel | null>;
   customEmitTokens?: (
     organizationId: string,
     runId: string,
@@ -646,7 +649,7 @@ export class AgentTurn {
       return preCancel;
     }
 
-    const running = this.host.saveRunAndEmit(eventName, {
+    let running = this.host.saveRunAndEmit(eventName, {
       ...run,
       status: 'running',
       step: 'running',
@@ -664,6 +667,7 @@ export class AgentTurn {
     const streamedTrace: StreamedRunTrace = { text: '', reasoning: '' };
     let persistedStepCount = 0;
     let sawTerminatingTool = false;
+    let answeringMember = member;
     const turn = new RunTurnPublisher(
       (message, options) => {
         this.host.conversations?.publishMessage(message, undefined, undefined, options);
@@ -700,6 +704,13 @@ export class AgentTurn {
         additionalToolIds,
         abortSignal: abortController.signal,
         detectExternalPause: () => this.host.detectRunPauseForHuman(run.organizationId, run.id),
+        onProviderFallback: ({ provider, model }) => {
+          answeringMember = { ...member, llm: provider, model };
+          running = this.host.saveRunAndEmit(SocketEventNames.runUpdated, {
+            ...running,
+            fallbackModel: `${provider}/${model}`,
+          });
+        },
         onChunk: (chunk) => {
           if (abortController.signal.aborted) return;
           if (chunk.restart) Object.assign(streamedTrace, { text: '', reasoning: '' });
@@ -999,7 +1010,7 @@ export class AgentTurn {
         agentId: run.agentId,
         error: error instanceof Error ? (error.stack ?? error.message) : String(error),
       });
-      const failure = describeRunFailure(error, runFailureContextForMember(team, member));
+      const failure = describeRunFailure(error, runFailureContextForMember(team, answeringMember));
       if (failure.code) {
         console.warn('[agent-turn] provider error detail', {
           runId: run.id,

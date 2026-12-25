@@ -270,14 +270,19 @@ function stepHasPendingToolCall(step: AgentLoopStep): boolean {
 const MAX_STEP_RETRIES = 2;
 const STEP_RETRY_DELAY_MS = 500;
 
-export async function runAgentLoop(input: {
+export interface LoopModel {
   model: LanguageModel;
+  temperature?: number;
+  /** True for a failure that can go away by itself, such as a lost connection. */
+  isTransientError?: (error: unknown) => boolean;
+}
+
+export async function runAgentLoop(input: LoopModel & {
   system: string;
   messages: NonNullable<Parameters<typeof streamText>[0]['messages']>;
   tools: ToolSet;
   stopWhen: NonNullable<Parameters<typeof streamText>[0]['stopWhen']>;
   maxOutputTokens?: number;
-  temperature?: number;
   providerOptions?: Parameters<typeof streamText>[0]['providerOptions'];
   toolChoice?: Parameters<typeof streamText>[0]['toolChoice'];
   abortSignal?: AbortSignal;
@@ -286,8 +291,11 @@ export async function runAgentLoop(input: {
   onChunk?: (chunk: AgentLoopChunk) => PromiseLike<void> | void;
   onStepFinish?: (step: AgentLoopStep, steps: AgentLoopStep[]) => PromiseLike<void> | void;
   detectExternalPause?: () => HumanPause | null;
-  /** True for a failure that can go away by itself, such as a lost connection. */
-  isTransientError?: (error: unknown) => boolean;
+  /**
+   * Returns the model that goes on from the last finished step, or null to give up. Called once,
+   * when retries did not help and the step has not produced anything.
+   */
+  onFailedStep?: (error: unknown) => Promise<LoopModel | null>;
   /** Returns shorter messages that include the finished steps, or null to give up. Called once. */
   onContextLengthExceeded?: (error: ContextLengthExceededError) => Promise<ModelMessage[] | null>;
 }): Promise<AgentLoopResult> {
@@ -296,8 +304,10 @@ export async function runAgentLoop(input: {
   let responseMessages: ModelMessage[] = [];
   let stepIsOpen = false;
   let stepCalledTool = false;
+  let stepHasOutput = false;
   let stepRetries = 0;
   let contextReduced = false;
+  let current: LoopModel = input;
   const userStopWhen = input.stopWhen;
   const onChunk = input.onChunk;
   // The SDK builds the messages again at each step and leaves out what an earlier step added.
@@ -321,30 +331,23 @@ export async function runAgentLoop(input: {
   const execute = async (): Promise<AgentLoopResult> => {
     let stepBroke = false;
     const result = streamText({
-      model: input.model,
+      model: current.model,
       system: input.system,
       messages,
       tools: input.tools,
       stopWhen,
       ...(input.maxOutputTokens !== undefined ? { maxOutputTokens: input.maxOutputTokens } : {}),
-      ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
+      ...(current.temperature !== undefined ? { temperature: current.temperature } : {}),
       ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
       ...(input.abortSignal ? { abortSignal: input.abortSignal } : {}),
       ...(input.toolChoice !== undefined ? { toolChoice: input.toolChoice } : {}),
-      ...(onChunk
-        ? {
-            onChunk: async ({ chunk }) => {
-              const delta = chunkDelta(chunk);
-              if (chunk.type === 'text-delta') {
-                if (delta) await onChunk({ kind: 'text', delta });
-                return;
-              }
-              if (chunk.type === 'reasoning-delta' && delta) {
-                await onChunk({ kind: 'reasoning', delta });
-              }
-            },
-          }
-        : {}),
+      onChunk: async ({ chunk }) => {
+        stepHasOutput = true;
+        const delta = chunkDelta(chunk);
+        if (!delta) return;
+        if (chunk.type === 'text-delta') await onChunk?.({ kind: 'text', delta });
+        if (chunk.type === 'reasoning-delta') await onChunk?.({ kind: 'reasoning', delta });
+      },
       prepareStep: async ({ stepNumber, messages: nextMessages }) => {
         if (stepNumber === 0) return undefined;
         const pause = input.detectExternalPause?.();
@@ -363,6 +366,7 @@ export async function runAgentLoop(input: {
         const loopStep = step as unknown as AgentLoopStep;
         steps.push(loopStep);
         responseMessages = step.response?.messages ?? [];
+        stepHasOutput = false;
         stepRetries = 0;
         const pause = humanPauseFromSteps([loopStep]) ?? input.detectExternalPause?.();
         if (pause) throwHumanPause(pause);
@@ -405,11 +409,18 @@ export async function runAgentLoop(input: {
     }
     // A call that failed before the stream opened was already retried by the SDK,
     // and a tool that this step called would run a second time.
-    if (!stepIsOpen || stepCalledTool || stepRetries === MAX_STEP_RETRIES) return null;
-    if (!input.isTransientError?.(error)) return null;
-    stepRetries += 1;
-    console.warn('[agent-loop] model stream broke, asking the step again', { retry: stepRetries, error });
-    await sleep(STEP_RETRY_DELAY_MS * stepRetries, undefined, { signal: input.abortSignal });
+    const canRetry = stepIsOpen && !stepCalledTool && stepRetries < MAX_STEP_RETRIES;
+    if (canRetry && current.isTransientError?.(error)) {
+      stepRetries += 1;
+      console.warn('[agent-loop] model stream broke, asking the step again', { retry: stepRetries, error });
+      await sleep(STEP_RETRY_DELAY_MS * stepRetries, undefined, { signal: input.abortSignal });
+    } else {
+      if (stepHasOutput || current !== input) return null;
+      const next = await input.onFailedStep?.(error);
+      if (!next) return null;
+      current = next;
+      stepRetries = 0;
+    }
     return withInterrupts([...messages, ...responseMessages], interrupts);
   };
 

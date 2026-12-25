@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LanguageModel } from 'ai';
 import { CONVERSATION_SUMMARY_MARKER, SocketEventNames, type Message, type RunChunkEvent, type RunState } from '@ujima/shared';
 import { createSpiritTestFixture, type SpiritFixture, type SpiritFixtureOptions } from './helpers/spirit-test-fixture.js';
-import { makeScriptedModel, textParts, toolCallParts } from './helpers/mock-language-models.js';
+import { makeScriptedModel, textParts, toolCallParts, untilAborted } from './helpers/mock-language-models.js';
 
 const AGENT = 'frontend-alice';
 const SUMMARY = `${CONVERSATION_SUMMARY_MARKER}\nWe covered the old topics.`;
@@ -186,6 +186,113 @@ describe('direct run loop', () => {
       const { run } = await askAfterOldTopics(model, () => Promise.reject(new Error('summarizer is down')));
 
       expect(run).toMatchObject({ status: 'failed', summary: expect.stringContaining('Context window exceeded') });
+    });
+  });
+
+  describe('when the provider of the agent is down', () => {
+    const overloaded = () => {
+      throw Object.assign(new Error('Overloaded'), { statusCode: 529 });
+    };
+
+    async function askWithFallback(own: LanguageModel, fallbackModel?: LanguageModel) {
+      const fixture = await setup({ staticModel: own, fallbackModel, realToolPipeline: true });
+      const source = ask(fixture, '@frontend-alice which channels exist?');
+      const run = await startRun(fixture, source);
+      const { data } = fixture.repo.listMessages(fixture.organizationId, source.threadId, undefined, 100);
+      return {
+        fixture,
+        run,
+        saved: fixture.repo.getRun(fixture.organizationId, run.id),
+        notices: data.filter((message) => message.kind === 'system').map(({ content }) => content),
+      };
+    }
+
+    it('goes on with the fallback from the last finished step, and says so', async () => {
+      const own = makeScriptedModel([toolCallParts('list', 'channel_list', {}), overloaded]);
+      const fallback = makeScriptedModel([textParts('There are two channels.')]);
+      const { fixture, run, saved, notices } = await askWithFallback(own.model, fallback.model);
+
+      expect(run).toMatchObject({ status: 'completed', summary: 'There are two channels.' });
+      expect(saved?.fallbackModel).toBe('backup/mock-backup-v1');
+      expect(notices).toEqual([
+        'OpenAI is down or limiting requests, so frontend-alice is using Anthropic (mock-backup-v1) for this reply.',
+      ]);
+      expect(own.prompts).toHaveLength(2);
+      expect(fallback.prompts).toEqual([own.prompts[1]]);
+      expect(fixture.repo.listRunSteps(fixture.organizationId, run.id)).toHaveLength(1);
+      const usage = fixture.repo.listTokenUsage(fixture.organizationId, '2000-01-01');
+      expect(usage).toMatchObject([{ memberId: AGENT, inputTokens: 11, outputTokens: 12 }]);
+    });
+
+    it('blames the fallback when that fails too', async () => {
+      const fallback = makeScriptedModel([
+        () => {
+          throw Object.assign(new Error('invalid x-api-key'), { statusCode: 401 });
+        },
+      ]);
+      const { run } = await askWithFallback(makeScriptedModel([overloaded]).model, fallback.model);
+
+      expect(run).toMatchObject({ status: 'failed', errorCode: 'auth', summary: expect.stringMatching(/^Anthropic /) });
+      expect(fallback.prompts).toHaveLength(1);
+    });
+
+    const dropped = new TypeError('terminated');
+    const partialText = [...textParts('There are ').slice(0, 2), dropped];
+    it.each([
+      ['it already streamed text', [partialText, [dropped]]],
+      ['it already called a tool', [[...toolCallParts('list', 'channel_list', {}).slice(0, 1), dropped]]],
+      [
+        'it rejects the key',
+        [
+          () => {
+            throw Object.assign(new Error('invalid x-api-key'), { statusCode: 401 });
+          },
+        ],
+      ],
+      [
+        'it rejects the request',
+        [
+          () => {
+            throw Object.assign(new Error('invalid schema'), { statusCode: 400 });
+          },
+        ],
+      ],
+    ])('does not use the fallback when %s', async (_name, script) => {
+      const own = makeScriptedModel(script);
+      const fallback = makeScriptedModel([textParts('Never asked.')]);
+      const { run, saved, notices } = await askWithFallback(own.model, fallback.model);
+
+      expect(run.status).toBe('failed');
+      expect(own.prompts).toHaveLength(script.length);
+      expect(fallback.prompts).toHaveLength(0);
+      expect(saved?.fallbackModel).toBeUndefined();
+      expect(notices).toEqual([]);
+    });
+
+    it('fails as before without a fallback', async () => {
+      const { run, notices } = await askWithFallback(makeScriptedModel([overloaded]).model);
+
+      expect(run).toMatchObject({ status: 'failed', summary: 'Overloaded' });
+      expect(notices).toEqual([]);
+    });
+
+    it('stops while the fallback is answering', async () => {
+      const fallback = makeScriptedModel([
+        (options) => {
+          const [active] = fixture.repo.listRuns(fixture.organizationId, undefined, 1).data;
+          setTimeout(() => fixture.spirits.cancelRun(fixture.organizationId, active!.id));
+          return untilAborted(options);
+        },
+      ]);
+      const fixture = await setup({
+        staticModel: makeScriptedModel([overloaded]).model,
+        fallbackModel: fallback.model,
+      });
+      const source = ask(fixture, '@frontend-alice hello');
+
+      expect((await startRun(fixture, source)).status).toBe('cancelled');
+      expect(fallback.prompts).toHaveLength(1);
+      expect(agentMessages(fixture, source.threadId)).toEqual([]);
     });
   });
 

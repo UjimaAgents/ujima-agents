@@ -81,6 +81,8 @@ export const ProviderStatusSchema = z.object({
   hasKey: z.boolean(),
   authMode: z.enum(PROVIDER_AUTH_MODES).optional(),
   baseUrl: z.string().optional(),
+  /** Set on the provider that takes over when another one is down. */
+  fallbackModel: z.string().optional(),
 });
 export type ProviderStatus = z.infer<typeof ProviderStatusSchema>;
 
@@ -89,6 +91,8 @@ export const ProviderSecretsUpsertSchema = z.object({
   providerKeys: z.record(z.string().min(1)).default({}),
   providerAuthModes: z.record(z.enum(PROVIDER_AUTH_MODES)).default({}),
   providerBaseUrls: z.record(z.string()).default({}),
+  /** A model makes the provider the fallback; an empty one stops that. */
+  providerFallbackModels: z.record(z.string()).default({}),
 });
 export type ProviderSecretsUpsertRequest = z.infer<typeof ProviderSecretsUpsertSchema>;
 

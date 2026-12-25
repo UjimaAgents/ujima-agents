@@ -1,12 +1,12 @@
-import { runAgentLoop, type ContextLengthExceededError } from '@ujima/agent-core';
+import type { LoopModel } from '@ujima/agent-core';
 import { configureClaudeCodeTools, isTransientProviderError } from '@ujima/llm';
-import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
+import type { LanguageModel, ToolSet } from 'ai';
 
 /**
  * Agent-loop machinery behind `runAgentWithRetry` (agent-loop.ts): the
  * Claude-code tool-executor adapter, the temperature-support decision, and
- * the context-length retry/compaction policy. Permissions, audit, events and
- * interrupts stay in the caller.
+ * which failures are worth a retry. Permissions, audit, events and interrupts
+ * stay in the caller.
  */
 
 /**
@@ -14,7 +14,7 @@ import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
  * tool executor that falls back to a `Tool not found` error when the model
  * invokes a tool that isn't in `tools`.
  */
-export function wrapToolFallback(
+function wrapToolFallback(
   model: LanguageModel,
   tools: ToolSet,
   abortSignal?: AbortSignal,
@@ -37,33 +37,21 @@ export function wrapToolFallback(
  * transport rejects a `temperature` parameter for gpt-5 models, so it is
  * omitted for those; everything else takes the caller's temperature.
  */
-export function supportsTemperature(model: LanguageModel): boolean {
+function supportsTemperature(model: LanguageModel): boolean {
   const meta = model as { provider?: string; modelId?: string };
   return !(meta.provider === 'openai.responses' && /^gpt-5(?:\.|$|-)/.test(meta.modelId ?? ''));
 }
 
-export interface LoopRetryHooks {
-  /**
-   * Called when the loop exits with a context-length error. Return the
-   * reduced message set to retry with, or null to surface the error.
-   */
-  onContextLengthExceeded?: (error: ContextLengthExceededError) => Promise<ModelMessage[] | null>;
-}
-
-/**
- * Single retry/compaction policy. The loop itself goes on from the last
- * finished step; this decides which failures are worth it.
- */
-export async function runAgentLoopWithRetry(
-  buildArgs: () => Parameters<typeof runAgentLoop>[0],
-  hooks: LoopRetryHooks = {},
-): Promise<Awaited<ReturnType<typeof runAgentLoop>>> {
-  const args = buildArgs();
-  // Claude Code runs its tools inside the stream, so asking again would repeat them.
-  const runsOwnTools = (args.model as { provider?: string }).provider === 'anthropic.claude-code';
-  return runAgentLoop({
-    ...args,
-    ...hooks,
-    isTransientError: runsOwnTools ? undefined : isTransientProviderError,
-  });
+/** A model with the settings the loop needs to run it. */
+export function toLoopModel(
+  model: LanguageModel,
+  config: { tools: ToolSet; temperature?: number; abortSignal?: AbortSignal },
+): LoopModel {
+  return {
+    model: wrapToolFallback(model, config.tools, config.abortSignal),
+    temperature: supportsTemperature(model) ? config.temperature : undefined,
+    // Claude Code runs its tools inside the stream, so asking again would repeat them.
+    isTransientError:
+      (model as { provider?: string }).provider === 'anthropic.claude-code' ? undefined : isTransientProviderError,
+  };
 }

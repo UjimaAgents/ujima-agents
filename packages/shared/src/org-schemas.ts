@@ -531,6 +531,9 @@ export const RunStateSchema = z.object({
   // user-facing copy; this lets clients branch without parsing it.
   // Carried on the realtime run event and persisted on runs.error_code.
   errorCode: z.string().optional(),
+  // `provider/model` of the fallback that took over because the member's own
+  // provider was down. Unset when the member's own provider did all the work.
+  fallbackModel: z.string().optional(),
 });
 export type RunState = z.infer<typeof RunStateSchema>;
 
