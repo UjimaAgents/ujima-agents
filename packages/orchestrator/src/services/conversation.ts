@@ -8,6 +8,7 @@ import {
   threadRoom,
   type Channel,
   type ChannelPassReason,
+  type Member,
   type Message,
   type MessageMention,
   type RunStep,
@@ -1184,14 +1185,6 @@ export class ConversationService {
     return this.mentionResolver.resolveMessageMentions(organizationId, message, channel);
   }
 
-  private resolveMentionNames(
-    organizationId: string,
-    content: string,
-    channel: Channel | null,
-  ): string[] {
-    return this.mentionResolver.resolveMentionNames(organizationId, content, channel);
-  }
-
   private decorateMessages(
     paginated: PaginatedMessages,
     organizationId: string,
@@ -1200,9 +1193,10 @@ export class ConversationService {
     const visible = filterVisibleMessages(paginated.data).filter(
       (message) => !shouldHideCompactedMessage(message, channel),
     );
+    const members = this.repo.listMembers(organizationId);
     return {
       ...paginated,
-      data: visible.map((message) => this.decorateMessage(message, organizationId, channel)),
+      data: visible.map((message) => this.decorateMessage(message, organizationId, channel, members)),
     };
   }
 
@@ -1210,6 +1204,7 @@ export class ConversationService {
     message: Message,
     organizationId: string,
     channel: Channel | null,
+    members: Member[],
   ): Message {
     const resolvedChannel = channel ?? (message.channelId ? this.repo.getChannel(organizationId, message.channelId) : null);
     const content =
@@ -1220,7 +1215,8 @@ export class ConversationService {
       ...message,
       content,
       mentionNames:
-        message.mentionNames ?? this.resolveMentionNames(organizationId, message.content, resolvedChannel),
+        message.mentionNames ??
+        this.mentionResolver.resolveMentionNames(organizationId, message.content, resolvedChannel, members),
     });
   }
 

@@ -158,7 +158,7 @@ export class MentionResolver {
   ): string[] {
     const mentionIds = new Set<string>(explicitMentionIds);
     const registry = buildMentionHandleRegistry(
-      this.memberMentionEntries(organizationId, (member) => member.id),
+      buildMemberMentionEntries(this.repo.listMembers(organizationId), (member) => member.id),
     );
 
     scanMentionsInContent(content, registry, {
@@ -206,9 +206,10 @@ export class MentionResolver {
     organizationId: string,
     content: string,
     channel: Channel | null,
+    members: { id: string; name: string }[] = this.repo.listMembers(organizationId),
   ): string[] {
     const registry = buildMentionHandleRegistry(
-      this.memberMentionEntries(organizationId, (member) => member.name),
+      buildMemberMentionEntries(members, (member) => member.name),
     );
 
     scanMentionsInContent(content, registry, {
@@ -236,15 +237,5 @@ export class MentionResolver {
     return this.repo
       .listMembers(organizationId)
       .map((member) => member.id);
-  }
-
-  private memberMentionEntries(
-    organizationId: string,
-    valueOf: (member: { id: string; name: string }) => string,
-  ): { handle: string; value: string }[] {
-    return buildMemberMentionEntries(
-      this.repo.listMembers(organizationId),
-      valueOf,
-    );
   }
 }
