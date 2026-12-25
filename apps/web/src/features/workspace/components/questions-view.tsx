@@ -21,6 +21,8 @@ export interface Question {
   agentId?: string;
   threadId?: string;
   at: string;
+  /** What the agent asked, when it does not wait for an approval. */
+  text?: string;
   card?: ApprovalCardData;
 }
 
@@ -56,6 +58,7 @@ export function useQuestions(): Question[] {
         agentId: run.agentId,
         threadId: run.threadId,
         at: run.startedAt,
+        text: run.summary,
       }));
     return [...approvals, ...asked].sort((a, b) => a.at.localeCompare(b.at));
   }, [activeRuns, conversationApprovals, members, pendingApprovals]);
@@ -118,7 +121,7 @@ export function QuestionsView({
           <EmptyState icon={HelpCircle} title="No questions" description="When an agent needs your OK or an answer, it shows up here." />
         ) : (
           <ul aria-label="Questions" className="mx-auto flex w-full max-w-215 flex-col gap-4">
-            {questions.map(({ id, card, from, agentId, threadId, at }) => {
+            {questions.map(({ id, card, text, from, agentId, threadId, at }) => {
               const conversation = approvalConversation({ threadId, requestedByMemberId: agentId }, currentMemberId, { channels, members });
               const workflow = card?.workflowScope?.workflowName;
               const where = workflow
@@ -157,7 +160,7 @@ export function QuestionsView({
                     {card ? (
                       <ApprovalCard data={{ ...card, error: errors[card.id] }} resolving={!!resolving[card.id]} onResolve={resolve} />
                     ) : (
-                      <p className="rounded-bubble bg-fill px-5 py-4 font-bold">{from} has a question for you.</p>
+                      <p className="rounded-bubble bg-fill px-5 py-4 font-bold">{text || `${from} has a question for you.`}</p>
                     )}
                   </div>
                 </li>

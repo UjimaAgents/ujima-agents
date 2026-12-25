@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Plus } from "lucide-react";
+import { BookOpen, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -258,7 +258,7 @@ export const CultureTab = memo(function CultureTab({ organizationId, channelId, 
         <Loading />
       ) : sortedItems.length === 0 ? (
         isOrg ? (
-          <EmptyState title="No rules yet" description="Write down what every agent must keep to." />
+          <EmptyState icon={BookOpen} title="No rules yet" description="Write down what every agent must keep to." />
         ) : (
           <p className="text-sub text-mute">No rules for this channel yet.</p>
         )

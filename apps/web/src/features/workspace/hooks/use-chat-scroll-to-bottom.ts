@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 interface ChatScrollFeed {
   messages: { length: number };
@@ -104,6 +104,17 @@ export function useChatScrollToBottom({
       scrollToLatest("auto");
     }
   }, [virtualizerTotalSize, scrollToLatest, feed.messages.length]);
+
+  // An open panel or a long draft makes the list lower. Keep the last message in view.
+  const hasMessages = feed.messages.length > 0;
+  useEffect(() => {
+    if (!listRef.current || !hasMessages) return;
+    const observer = new ResizeObserver(() => {
+      if (isAtBottomRef.current) scrollToLatest("auto");
+    });
+    observer.observe(listRef.current);
+    return () => observer.disconnect();
+  }, [hasMessages, listRef, scrollToLatest]);
 
   return { scrollToLatest, handleScroll, newMessageCount };
 }

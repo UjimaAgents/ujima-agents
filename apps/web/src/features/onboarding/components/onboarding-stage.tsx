@@ -86,7 +86,7 @@ export function OnboardingStage({ step, draft, providerTest }: { step: Onboardin
       {step === "agent" && role ? (
         <>
           <Bubble>
-            <strong>Hi, I’m {role.agentName || "new here"}.</strong> I am your {role.title}. I stay in {folder} and I ask you before I run a command.
+            <strong>Hi, I’m {role.agentName === role.title ? "" : `${role.agentName || "new here"}, `}your {role.title}.</strong> I stay in {folder} and I ask you before I run a command.
           </Bubble>
           <div className="max-md:!order-1">
             <Speaker />

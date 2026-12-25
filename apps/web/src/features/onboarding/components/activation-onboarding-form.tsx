@@ -421,7 +421,7 @@ export function ActivationOnboardingForm(props: Props) {
             />
             <ReviewRow
               label="First agent"
-              primary={`${role?.agentName}, ${role?.title}`}
+              primary={[...new Set([role?.agentName, role?.title])].join(", ")}
               secondary={role?.model || "No model chosen"}
               onEdit={() => props.onEditStep("agent")}
             />

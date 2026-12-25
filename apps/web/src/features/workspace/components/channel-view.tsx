@@ -721,7 +721,7 @@ export function ChannelView({
           leading={<HistoryButtons />}
           title={
             isAgent && agentMember ? (
-              <span className="flex items-center gap-2.5">
+              <span className="flex items-baseline gap-2.5 [&>svg]:self-center">
                 <AgentFace name={agentMember.name} index={agentIndex(members, agentMember.id)} state={faceState(agentMember.id)} size={36} />
                 <span className="truncate">{conversation.name}</span>
               </span>

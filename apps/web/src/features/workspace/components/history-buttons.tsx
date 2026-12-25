@@ -27,7 +27,7 @@ export function HistoryButtons() {
           <ChevronLeft />
         </IconButton>
         {history.waiting > 0 ? (
-          <span className="pointer-events-none absolute -top-1 left-5">
+          <span className="pointer-events-none absolute -top-1.5 left-6.5">
             <Count>{history.waiting}</Count>
           </span>
         ) : null}
