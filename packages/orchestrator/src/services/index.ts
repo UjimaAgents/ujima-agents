@@ -12,7 +12,6 @@ import {
 import { randomUUID } from 'node:crypto';
 import { AsyncMutex } from '../utils/async-mutex.js';
 import { AiService } from '../ai-service.js';
-import { ActiveSpiritRegistry } from './active-spirit-registry.js';
 import { ApprovalService } from './approval.js';
 import { createAuthDomain } from './auth-domain.js';
 import { createNotificationsDomain } from './notifications-domain.js';
@@ -50,7 +49,6 @@ import { type WorkspaceService, type WorkspaceCatalog } from './workspace.js';
 import { SpiritService, type ModelResolver, type SpiritMcpPool } from './spirit.js';
 import type { SchedulerService } from './scheduler.js';
 import type { NotificationService } from './notification.js';
-import type { TaskSessionService } from './task-session.js';
 import { filterVisibleMessages } from '../utils/message-visibility.js';
 import type { TeamStore } from './team-store.js';
 import type { DelegateKind } from '../utils/delegate-turn.js';
@@ -176,17 +174,10 @@ export type {
   TeamSettingsResponse,
   UpdateOrganizationInput,
 } from './settings.js';
-export { TaskSessionService, taskRunChannelId } from './task-session.js';
-export type { CreateTaskSessionInput, TaskSessionDetail } from './task-session.js';
-export { ActiveSpiritRegistry, isAliveStatus } from './active-spirit-registry.js';
-export type { ActiveSpiritEntry } from './active-spirit-registry.js';
 export { SpiritService } from './spirit.js';
 export type {
   ModelResolver,
   ModelResolverInput,
-  RunSpiritInput,
-  RunSpiritOutcome,
-  SpawnSpiritInput,
   SpiritServiceOptions,
 } from './spirit.js';
 export { McpRegistryService } from './mcp-registry.js';
@@ -264,10 +255,7 @@ export interface ApiServices {
   workspaces: WorkspaceService;
   scheduler: SchedulerService;
   notifications: NotificationService;
-  taskSessions: TaskSessionService;
   goals: GoalSystemService;
-  spirits: SpiritService;
-  activeSpirits: ActiveSpiritRegistry;
   mcpRegistry: McpRegistryService;
   tierCuration: TierCurationService;
   governance: GovernanceService;
@@ -297,7 +285,6 @@ class WirePort<Args extends readonly unknown[], Result> {
 }
 
 interface WakeMemberDeps {
-  spirits: Pick<SpiritService, 'handleAlert'>;
   runs: Pick<SpiritService, 'createRun'>;
   realtime: Pick<ApiServiceContext['realtime'], 'emit'>;
   repo: PendingThreadAlertRepository &
@@ -657,37 +644,6 @@ export async function wakeMemberWithFailureEvents(
   deps: WakeMemberDeps,
   input: WakeMemberInput,
 ): Promise<string | undefined> {
-  let dispatch: Awaited<ReturnType<SpiritService['handleAlert']>>;
-  try {
-    dispatch = await deps.spirits.handleAlert({
-      organizationId: input.organizationId,
-      memberId: input.memberId,
-      channelId: input.channelId,
-      messageId: input.messageId,
-      threadId: input.threadId,
-      byMemberId: input.byMemberId,
-      reason: input.reason,
-      wakeReason: input.wakeReason,
-    });
-  } catch (error) {
-    emitMemberAlertFailed(
-      deps.realtime,
-      input,
-      'supervisor_dispatch',
-      errMessage(error),
-    );
-    return errMessage(error);
-  }
-
-  if (dispatch.kind === 'debounced') {
-    enqueuePendingThreadAlert(deps.repo, pendingMemberAlertWithCreatedAt(input, deps.repo));
-    return undefined;
-  }
-
-  if (dispatch.kind !== 'no-active-spirit') {
-    return undefined;
-  }
-
   const createWakeRun = async (): Promise<string | undefined> => {
     const budgetError = agentTurnBudgetError(deps, input);
     if (budgetError) {
@@ -1256,7 +1212,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     const { organizationId } = messages[0];
     return runOnBackgroundModel(
       (background) =>
-        spiritModelResolver({ organizationId, memberId: agent.id, role: 'worker', reasoningEffort: 'none', background }),
+        spiritModelResolver({ organizationId, memberId: agent.id, reasoningEffort: 'none', background }),
       (model) =>
         buildConversationSummaryViaLlm({
           messages,
@@ -1334,10 +1290,6 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     tools,
   );
 
-  // Phase 2.C.1 — single shared in-memory registry. SpiritService writes
-  // (spawn/retire/complete) and reads on every alert.
-  const activeSpirits = new ActiveSpiritRegistry();
-
   // Shared audit writer for agent-attachment events + the existing
   // attachment-request flow. Declared early so the capture closure
   // below can pass it in.
@@ -1374,7 +1326,6 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     {
       conversations,
       modelResolver: spiritModelResolver,
-      registry: activeSpirits,
       mcpPool: context.mcpPool,
       // PR 11 — wire the §17.5.6 attachment-request surface so
       // request_attachment (registered in V2 spawn) can fire an
@@ -1391,10 +1342,6 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     spirits.resumeAfterApproval(orgId, runId, allowRun, approvalScope));
   resumeInputRunPort.bind((orgId, runId, allowRun = true) =>
     spirits.resumeAfterInput(orgId, runId, allowRun));
-  // Hydrate the in-memory registry from persisted spirits BEFORE alert
-  // handling begins. Without this, a daemon restart would see an empty
-  // registry and fall through to regular wake runs for already-active work.
-  spirits.bootstrapAll();
 
   // Workflows (SOP engine). The engine is pure + decoupled; the live adapter
   // binds its effect ports to Spirit runs / goals / conversations / FS. The
@@ -1412,19 +1359,12 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
   innerTools.setWorkflowEngine(workflowEngine);
 
   const wakeMemberDeps = {
-    spirits,
     runs: spirits,
     realtime: context.realtime,
     repo: context.repo,
     conversations,
   };
 
-  // Wake routing — replaces the simple `runs.createRun` fan-out.
-  // The dispatch result is a discriminated union; only
-  // `no-active-spirit` falls through to the regular run loop. A
-  // `debounced` result means the supervisor intentionally suppressed
-  // the alert (second mention in a 2s burst) — falling through there
-  // would spawn a duplicate run that defeats the debounce.
   wakeMemberPort.bind((input) => wakeMemberWithFailureEvents(wakeMemberDeps, input));
 
   const authDomain = createAuthDomain({
@@ -1535,10 +1475,8 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     repo: context.repo,
     teamStore: context.teamStore,
     approvals: approvalsImpl,
-    conversations,
-    spirits,
   });
-  const { settings, taskSessions, mcpRegistry, tierCuration, governance } = adminDomain;
+  const { settings, mcpRegistry, tierCuration, governance } = adminDomain;
 
   // PR 11 — wire the §17.5.6 attachment-request resolution handler.
   // On approve, write the attachment row (channel or per-agent) via
@@ -1835,12 +1773,9 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     onboarding,
     settings,
     workspaces,
-    taskSessions,
     goals,
-    spirits,
     scheduler,
     notifications,
-    activeSpirits,
     mcpRegistry,
     tierCuration,
     governance,

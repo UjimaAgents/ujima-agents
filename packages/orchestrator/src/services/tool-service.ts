@@ -8,8 +8,6 @@ import {
   redactSecrets,
   type ResourceType,
   type ToolAction,
-  type SpiritRole,
-  type WakeReason,
 } from '@ujima/shared';
 import type {
   PermissionMiddleware,
@@ -37,21 +35,6 @@ export interface ToolInvocationInput {
   permissionMcpId?: string;
   permissionToolName?: string;
   bypassPermission?: boolean;
-  // Active task session propagated through worker/supervisor tool calls.
-  taskSessionId?: string;
-  /**
-   * Spirit role that originated this invocation. Set by `SpiritService`
-   * when it builds tool definitions; absent on every other invocation
-   * path (which is treated the same as `'worker'`).
-   */
-  spiritRole?: SpiritRole;
-  /**
-   * Why the run that originated this invocation was woken. Plumbed
-   * down so `checkToolPolicy` can enforce the mandatory-reply
-   * contract on `wakeReason === 'mention'`. Resolved at
-   * ToolServiceImpl from the run row when not supplied.
-   */
-  wakeReason?: WakeReason | null;
 }
 
 export interface ToolInvocationResult {

@@ -2,13 +2,10 @@ import type { LanguageModel } from 'ai';
 import type {
   ApprovalRequest,
   MCPDef,
-  Message,
   ReasoningEffort,
-  Spirit,
   SpiritRole,
   WakeReason,
 } from '@ujima/shared';
-import type { ActiveSpiritRegistry } from './active-spirit-registry.js';
 import type { AttachmentCaptureClosure } from './agent-attachment-closure.js';
 import type { ConversationService } from './conversation.js';
 import type { McpRuntimePool } from './mcp-runtime.js';
@@ -17,7 +14,6 @@ import type { AttachmentApprovalRequest } from '../tools/discovery-tools.js';
 export interface ModelResolverInput {
   organizationId: string;
   memberId: string;
-  role: SpiritRole;
   reasoningEffort?: ReasoningEffort;
   /** Summaries and reviews: prefer a cheap model from the same provider. */
   background?: boolean;
@@ -30,12 +26,9 @@ export interface SpiritServiceOptions {
   maxOutputTokens?: number;
   temperature?: number;
   modelResolver?: ModelResolver;
-  registry?: ActiveSpiritRegistry;
   conversations?: ConversationService;
   mcpPool?: SpiritMcpPool;
   mcpResolver?: SpiritMcpResolver;
-  supervisorDebounceMs?: number;
-  supervisorTurnCapPerSession?: number;
   /**
    * PR 11 — direct approval-request callback used by the V2 spawn's
    * discovery tools (`request_attachment`). Wired from the active
@@ -68,13 +61,6 @@ export interface SpiritMcpResolution {
   serverName: string;
 }
 
-export interface SpawnSpiritInput {
-  organizationId: string;
-  taskSessionId: string;
-  memberId: string;
-  role?: SpiritRole;
-}
-
 export interface CreateRunInput {
   organizationId: string;
   agentId: string;
@@ -90,51 +76,3 @@ export interface CreateRunInput {
    */
   runId?: string;
 }
-
-export interface RunSpiritInput {
-  organizationId: string;
-  taskSessionId: string;
-  memberId: string;
-  extraPrompt?: string;
-  systemPromptSuffix?: string;
-  /** Goal/schedule suffixes use this message instead of the task-session origin. */
-  promptMessageContent?: string | null;
-  promptGoalMode?: boolean;
-  promptScheduleMode?: boolean;
-  maxIterations?: number;
-  toolAllowlist?: readonly string[];
-  role?: SpiritRole;
-}
-
-export interface RunSpiritOutcome {
-  spirit: Spirit;
-  finalText: string;
-  iterations: number;
-  toolCalls: number;
-  tokensUsed: number;
-  /** Publishing/pass terminators; null when the run ended without one. */
-  terminatingTool: string | null;
-}
-
-export interface SpiritAlertInput {
-  organizationId: string;
-  memberId: string;
-  channelId?: string;
-  messageId: string;
-  threadId: string;
-  byMemberId: string;
-  reason: string;
-  wakeReason?: WakeReason;
-}
-
-export interface SpiritSupervisorReplyOutcome {
-  taskSessionId: string;
-  message: Message | null;
-  fallback: boolean;
-  reason: string;
-}
-
-export type SpiritAlertDispatchResult =
-  | { kind: 'replied'; outcome: SpiritSupervisorReplyOutcome }
-  | { kind: 'no-active-spirit' }
-  | { kind: 'debounced' };

@@ -96,7 +96,6 @@ describe('SpiritServiceAgentRun.buildMcpToolDefinitions', () => {
       memberId: 'agent-1',
       runId: 'run-1',
       threadId: 'th-1',
-      taskSessionId: 'task-1',
       role: 'worker',
     });
 
@@ -123,7 +122,6 @@ describe('SpiritServiceAgentRun.buildMcpToolDefinitions', () => {
       memberId: 'agent-1',
       runId: 'run-1',
       threadId: 'th-1',
-      taskSessionId: 'task-1',
       role: 'worker',
     });
 
@@ -171,11 +169,52 @@ describe('SpiritServiceAgentRun.buildMcpToolDefinitions', () => {
       memberId: 'agent-1',
       runId: 'run-1',
       threadId: 'th-1',
-      taskSessionId: 'task-1',
       role: 'worker',
     });
 
     expect(result.servers[0]!.toolNames).toEqual(['cached_tool']);
   });
 
+  function buildFor(servers: [id: string, name: string][], toolName: string, invoke = vi.fn(async () => ({ ok: true }))) {
+    const connection = { listTools: async () => [{ name: toolName }], callTool: async () => ({ content: 'ok' }) };
+    const service = new SpiritService(
+      {} as never,
+      makeMockRepo({}),
+      { emit: () => undefined } as never,
+      { invoke } as never,
+      {
+        mcpPool: { get: async () => connection } as never,
+        mcpResolver: async () => servers.map(([serverId, serverName]) => ({ def: MCP_DEF, serverId, serverName })),
+      },
+    );
+    return service.buildMcpToolDefinitions({
+      organizationId: 'org-1',
+      memberId: 'agent-1',
+      runId: 'run-1',
+      threadId: 'th-1',
+      role: 'worker',
+    });
+  }
+
+  it('keeps tool ids unique for servers whose names sanitize the same way', async () => {
+    const { toolSet } = await buildFor([['server-alpha', 'Git Hub'], ['server-beta', 'Git@Hub']], 'search');
+
+    expect(Object.keys(toolSet)).toHaveLength(2);
+    for (const id of Object.keys(toolSet)) expect(id).toMatch(/^mcp__git_hub_[0-9a-f]{8}__search$/);
+  });
+
+  it('namespaces permission tool names away from built-in tool names', async () => {
+    const invoke = vi.fn(async () => ({ ok: true }));
+    const { toolSet } = await buildFor([['server-policy', 'Collision MCP']], 'self.note', invoke);
+
+    await Object.values(toolSet)[0]!.execute!({}, { toolCallId: 'call-1', messages: [] });
+
+    expect(invoke).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toolId: 'mcp',
+        permissionToolName: 'mcp:server-policy:self.note',
+        input: expect.objectContaining({ toolName: 'self.note' }),
+      }),
+    );
+  });
 });

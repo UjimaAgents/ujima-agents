@@ -163,7 +163,6 @@ describe('buildMcpToolDefinitionsV2 — tier partition + meta-tools', () => {
         memberId: f.memberId,
         runId: 'run_test',
         threadId: 'thread_test',
-        taskSessionId: 'task_test',
         role: 'worker',
       },
     );
@@ -198,7 +197,6 @@ describe('buildMcpToolDefinitionsV2 — tier partition + meta-tools', () => {
         memberId: f.memberId,
         runId: 'run_test',
         threadId: 'thread_test',
-        taskSessionId: 'task_test',
         role: 'worker',
       },
     );
@@ -242,7 +240,6 @@ describe('buildMcpToolDefinitionsV2 — tier partition + meta-tools', () => {
         memberId: f.memberId,
         runId: 'run_test',
         threadId: 'thread_test',
-        taskSessionId: 'task_test',
         role: 'worker',
       },
     );
@@ -279,7 +276,6 @@ describe('buildMcpToolDefinitionsV2 — tier partition + meta-tools', () => {
         memberId: f.memberId,
         runId: 'run_test',
         threadId: 'thread_test',
-        taskSessionId: 'task_test',
         role: 'worker',
       },
     );
@@ -311,7 +307,6 @@ describe('buildMcpToolDefinitionsV2 — tier partition + meta-tools', () => {
         memberId: f.memberId,
         runId: 'run_test',
         threadId: 'thread_test',
-        taskSessionId: 'task_test',
         role: 'worker',
       },
     );
@@ -335,7 +330,6 @@ describe('buildMcpToolDefinitionsV2 — tier partition + meta-tools', () => {
         memberId: f.memberId,
         runId: 'run_test',
         threadId: 'thread_test',
-        taskSessionId: 'task_test',
         role: 'worker',
       },
     );
@@ -375,7 +369,6 @@ describe('buildMcpToolDefinitionsV2 — connecting', () => {
         memberId: f.memberId,
         runId: 'run_test',
         threadId: 'thread_test',
-        taskSessionId: 'task_test',
         role: 'worker',
       },
     );

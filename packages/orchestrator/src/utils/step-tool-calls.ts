@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { MessageCard, MessageToolCall } from '@ujima/shared';
+import type { MessageToolCall } from '@ujima/shared';
 import { isToolCardError } from '../services/spirit-run-detail.js';
 
 export interface RunStepToolCallLike {
@@ -51,30 +51,4 @@ function toolCallArgs(input: unknown): Record<string, unknown> {
   } catch {
     return {};
   }
-}
-
-export function wrapToolCallsAsCards(
-  calls: readonly MessageToolCall[],
-  ctx: { taskSessionId?: string; runId?: string },
-): MessageToolCall[] {
-  return calls.map((call) => {
-    const card: MessageCard = {
-      kind: 'tool.call',
-      cardId: randomUUID(),
-      taskSessionId: ctx.taskSessionId,
-      runId: ctx.runId,
-      toolCallId: call.toolCallId,
-      toolName: call.toolName,
-      args: call.args,
-      result: call.result,
-      isError: call.isError,
-    };
-    return {
-      toolCallId: call.toolCallId,
-      toolName: call.toolName,
-      args: call.args,
-      result: card,
-      isError: call.isError,
-    };
-  });
 }

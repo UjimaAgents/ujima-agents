@@ -105,13 +105,3 @@ export function findTerminatingToolFromRunSteps(steps: unknown): string | null {
 export function runUsedChannelPass(result: unknown): boolean {
   return collectFiredToolNames(result).has('channel.pass');
 }
-
-const SILENT_TERMINATING_TOOLS = new Set(['channel.close', 'channel.pass', 'channel.ack']);
-
-/**
- * Steps containing silent terminators (`channel.pass`, `channel.ack`)
- * must not publish assistant text — the tool is the stand-down signal.
- */
-export function stepContainsSilentTerminator(step: unknown): boolean {
-  return [...collectFiredToolNames(step)].some((name) => SILENT_TERMINATING_TOOLS.has(name));
-}

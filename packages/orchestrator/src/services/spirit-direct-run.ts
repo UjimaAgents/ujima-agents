@@ -3,49 +3,20 @@ import {
   RunStateSchema,
   SocketEventNames,
   type RunState,
-  type Spirit,
   AGENT_KIND,
 } from '@ujima/shared';
-import { isLiveSpiritStatus } from './live-status.js';
 import { findToolApprovalRequiredError, findToolInputRequiredError } from './tool-loop-result.js';
 import { pendingApprovalRunSummary } from './approval-summary.js';
 import type { CreateRunInput } from './spirit-types.js';
-import type { RunSpiritOutcome } from './spirit-types.js';
-import { SpiritServiceSupervisor } from './spirit-supervisor.js';
+import { SpiritServiceAgentRun } from './spirit-agent-run.js';
 
-export class SpiritService extends SpiritServiceSupervisor {
+export class SpiritService extends SpiritServiceAgentRun {
   async resumeAfterApproval(
     organizationId: string,
     runId: string,
     allowRun = true,
     approvalScope?: string,
-  ): Promise<RunSpiritOutcome | Spirit | RunState | null> {
-    const spirit = this.resolveSpiritForRun(organizationId, runId);
-    if (spirit) {
-      if (allowRun) {
-        this.tools.allowRun(organizationId, runId, approvalScope);
-      } else {
-        const failed = this.updateStatus(organizationId, spirit.id, 'failed', {
-          error: 'Approval rejected by user',
-        });
-        const run = this.repo.getRun(organizationId, runId);
-        if (run) {
-          this.failRun(run, 'Approval rejected by user');
-        }
-        return failed;
-      }
-
-      const replayed = await this.replayApprovedToolsForSpirit(spirit);
-      if (!replayed || spirit.status !== 'waiting_for_approval') return spirit;
-
-      return this.run({
-        organizationId,
-        taskSessionId: spirit.taskSessionId,
-        memberId: spirit.memberId,
-        role: spirit.role,
-      });
-    }
-
+  ): Promise<RunState | null> {
     const run = this.repo.getRun(organizationId, runId);
     if (!run) return null;
     if (allowRun) {
@@ -69,50 +40,14 @@ export class SpiritService extends SpiritServiceSupervisor {
       return run;
     }
     if (!(await this.replayApprovedToolsForRun(run))) return run;
-    return this.advanceRun(run);
+    return this.agentTurn.executeTurn(run);
   }
 
   async resumeAfterInput(
     organizationId: string,
     runId: string,
     allowRun = true,
-  ): Promise<RunSpiritOutcome | Spirit | RunState | null> {
-    const spirit = this.resolveSpiritForRun(organizationId, runId);
-    if (spirit) {
-      if (!allowRun) {
-        const failed = this.updateStatus(organizationId, spirit.id, 'failed', {
-          error: 'Implementation rejected by user',
-        });
-        const run = this.repo.getRun(organizationId, runId);
-        if (run) {
-          this.failRun(run, 'Implementation rejected by user');
-        }
-        return failed;
-      }
-      if (spirit.status === 'running') {
-        return spirit;
-      }
-
-      if (spirit.status !== 'waiting_for_input') {
-        return spirit;
-      }
-
-      const running: Spirit = {
-        ...spirit,
-        status: 'running',
-        updatedAt: new Date().toISOString(),
-      };
-      this.repo.saveSpirit(running);
-
-      if (!(await this.replayApprovedToolsForSpirit(running))) return running;
-      return this.run({
-        organizationId,
-        taskSessionId: running.taskSessionId,
-        memberId: running.memberId,
-        role: running.role,
-      });
-    }
-
+  ): Promise<RunState | null> {
     const run = this.repo.getRun(organizationId, runId);
     if (!run) return null;
     if (!allowRun) {
@@ -152,7 +87,7 @@ export class SpiritService extends SpiritServiceSupervisor {
     this.repo.saveRun(run);
 
     try {
-      return await this.advanceRun(run, SocketEventNames.runStarted);
+      return await this.agentTurn.executeTurn(run, SocketEventNames.runStarted);
     } catch (error) {
       const latest = this.repo.getRun(run.organizationId, run.id);
       if (latest?.status === 'cancelled') {
@@ -257,19 +192,6 @@ export class SpiritService extends SpiritServiceSupervisor {
     this.runAbortControllers.get(key)?.abort();
     this.runAbortControllers.delete(key);
     this.cancelDelegatesOf(cancelled);
-    const spirit = this.repo.getSpiritByRunId?.(organizationId, runId) ?? null;
-    if (spirit && isLiveSpiritStatus(spirit.status)) {
-      const cancelledSpirit: Spirit = {
-        ...spirit,
-        status: 'cancelled',
-        lastError: reason,
-        updatedAt: cancelledAt,
-        endedAt: spirit.endedAt ?? cancelledAt,
-      };
-      this.repo.saveSpirit(cancelledSpirit);
-      this.registry.unregister(cancelledSpirit.organizationId, cancelledSpirit.memberId, cancelledSpirit.id);
-      this.maybeFinalizeTaskSession(cancelledSpirit.organizationId, cancelledSpirit.taskSessionId, reason);
-    }
 
     this.realtime.emit(
       SocketEventNames.runCompleted,
@@ -307,12 +229,4 @@ export class SpiritService extends SpiritServiceSupervisor {
       }
     }
   }
-
-  protected async advanceRun(
-    run: RunState,
-    eventName: typeof SocketEventNames.runStarted | typeof SocketEventNames.runUpdated = SocketEventNames.runUpdated,
-  ): Promise<RunState> {
-    return this.executeDirectTurn(run, eventName);
-  }
-
 }

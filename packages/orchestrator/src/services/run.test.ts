@@ -84,7 +84,6 @@ describe('SpiritService run path', () => {
       listRunSteps: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
     } as never;
     const service = createSpiritRunService(
@@ -154,7 +153,6 @@ describe('SpiritService run path', () => {
       listRunSteps: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
     } as never;
     const tools = {
@@ -244,7 +242,6 @@ describe('SpiritService run path', () => {
       listRunSteps: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
       updateMessage: (message: any) => {
         updatedMessages.push(message);
@@ -343,7 +340,6 @@ describe('SpiritService run path', () => {
       listRunSteps: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: threadId }),
       getMessage: (_org: string, id: string) =>
         id === 'delegate-msg-1'
@@ -436,7 +432,6 @@ describe('SpiritService run path', () => {
       listRunSteps: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
     } as never;
 
@@ -549,7 +544,6 @@ describe('SpiritService run path', () => {
       listPendingApprovals: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       listRunSteps: () => [replayedStep],
       saveRunStep: (step: any) => {
         replayedStep = step;
@@ -665,7 +659,6 @@ describe('SpiritService run path', () => {
       listPendingApprovals: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       listRunSteps: () => [replayedStep],
       saveRunStep: (step: any) => {
         replayedStep = step;
@@ -769,7 +762,6 @@ describe('SpiritService run path', () => {
       listRunSteps: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
     } as never;
     const tools = {
@@ -822,7 +814,7 @@ describe('SpiritService run path', () => {
     expect(generateCalls).toBe(1);
   });
 
-  it('emits failed run state when rejecting approval for an active spirit', async () => {
+  it('emits failed run state when rejecting the approval of a waiting run', async () => {
     const organizationId = 'org-1';
     const runId = 'run-1';
     const agentId = 'agent-1';
@@ -837,34 +829,15 @@ describe('SpiritService run path', () => {
       summary: 'Waiting for approval',
       startedAt: now,
     };
-    let spirit: any = {
-      id: 'spirit-1',
-      organizationId,
-      taskSessionId: 'session-1',
-      memberId: agentId,
-      role: 'worker',
-      runId,
-      status: 'waiting_for_approval',
-      createdAt: now,
-      updatedAt: now,
-    };
     const emitted: { event: string; payload: { run?: RunState } }[] = [];
     const service = createSpiritRunService(
       { getTeam: () => null, setTeam: () => undefined } as never,
       {
-        getSpiritByRunId: () => spirit,
-        getSpirit: () => spirit,
-        saveSpirit: (next: any) => {
-          spirit = next;
-          return next;
-        },
         getRun: () => run,
         saveRun: (next: RunState) => {
           run = next;
           return next;
         },
-        getThread: () => ({ channelId: 'channel-1' }),
-        listMembers: () => [],
       } as never,
       { emit: (event: string, payload: { run?: RunState }) => emitted.push({ event, payload }) } as never,
       { publishMessage: () => undefined } as never,
@@ -916,7 +889,6 @@ describe('SpiritService run path', () => {
       listRunSteps: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
     } as never;
     const service = createSpiritRunService(
@@ -1020,7 +992,6 @@ describe('SpiritService run path', () => {
         },
       ],
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
     } as never;
     const service = createSpiritRunService(
@@ -1120,7 +1091,6 @@ describe('SpiritService run path', () => {
       listRunSteps: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
     } as never;
     const service = createSpiritRunService(
@@ -1304,7 +1274,6 @@ describe('SpiritService run path', () => {
       listRunSteps: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
     } as never;
     const service = createSpiritRunService(
@@ -1376,7 +1345,6 @@ describe('SpiritService run path', () => {
       listPendingApprovals: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
       listRunSteps: () => [],
     } as never;

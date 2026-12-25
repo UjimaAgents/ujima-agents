@@ -43,7 +43,6 @@ export const SocketEventNames = Object.freeze({
   channelArchived: 'channel.archived',
   toolCalled: 'tool:called',
   toolResult: 'tool:result',
-  supervisorReplied: 'supervisor:replied',
   agentPassed: 'agent:passed',
   agentPassedWithText: 'agent:passed_with_text',
   agentAck: 'agent:ack',
@@ -174,7 +173,6 @@ export const MemberAlertedEventSchema = z.object({
 export type MemberAlertedEvent = z.infer<typeof MemberAlertedEventSchema>;
 
 export const MemberAlertFailureStageSchema = z.enum([
-  'supervisor_dispatch',
   'run_create',
   'run_failed',
 ]);
@@ -218,15 +216,6 @@ export const ToolResultEventSchema = z.object({
   toolResult: ToolResultSchema,
 });
 export type ToolResultEvent = z.infer<typeof ToolResultEventSchema>;
-
-export const SupervisorRepliedEventSchema = z.object({
-  organizationId: IdSchema,
-  taskSessionId: IdSchema,
-  memberId: IdSchema,
-  message: MessageSchema,
-  reason: z.string().min(1),
-});
-export type SupervisorRepliedEvent = z.infer<typeof SupervisorRepliedEventSchema>;
 
 /**
  * Read-all-speak-when-useful runtime events. See ujima_agents_runtime_plan.md.
@@ -402,7 +391,6 @@ export const SocketEventSchemas = Object.freeze({
   [SocketEventNames.channelArchived]: ChannelUpdatedEventSchema,
   [SocketEventNames.toolCalled]: ToolCalledEventSchema,
   [SocketEventNames.toolResult]: ToolResultEventSchema,
-  [SocketEventNames.supervisorReplied]: SupervisorRepliedEventSchema,
   [SocketEventNames.agentPassed]: AgentPassedEventSchema,
   [SocketEventNames.agentPassedWithText]: AgentPassedWithTextEventSchema,
   [SocketEventNames.agentAck]: AgentAckEventSchema,

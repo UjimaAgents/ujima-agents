@@ -181,7 +181,6 @@ function makeDeps(overrides: {
     organizationId: 'org_test',
     memberId: 'mem_test',
     runId: 'run_test',
-    taskSessionId: 'task_test',
     spiritRole: 'worker' as const,
     tools: overrides.tools ?? stubToolService(),
     repo: overrides.repo,

@@ -20,8 +20,6 @@ export interface ToolEntry {
   alias?: string;
   /** Included in ALWAYS_AVAILABLE_AGENT_TOOLS (baseline palette). */
   alwaysAvailable?: boolean;
-  /** Allowed for supervisor turns. */
-  supervisorAllowed?: boolean;
   /** Available to explorer delegates (read-only sub-agents). */
   explorerDelegate?: boolean;
   /** Blocked for worker delegates (sub-agents can't post/handoff). */
@@ -36,7 +34,6 @@ export const TOOL_REGISTRY: Record<string, ToolEntry> = {
     id: 'procedure',
     status: 'active',
     alwaysAvailable: true,
-    supervisorAllowed: true,
     explorerDelegate: true,
   },
   'self.procedure.add':   { id: 'self.procedure.add',   status: 'deprecated', alias: 'procedure' },
@@ -48,12 +45,12 @@ export const TOOL_REGISTRY: Record<string, ToolEntry> = {
 
   // ── Channel ───────────────────────────────────────────────
   'channel.close': {
-    id: 'channel.close', status: 'active', alwaysAvailable: true, supervisorAllowed: true, workerBlocked: true,
+    id: 'channel.close', status: 'active', alwaysAvailable: true, workerBlocked: true,
   },
   'channel.pass': { id: 'channel.pass', status: 'removed' },
   'channel.ack': { id: 'channel.ack', status: 'removed' },
   'channel.reply': {
-    id: 'channel.reply', status: 'active', alwaysAvailable: true, supervisorAllowed: true, workerBlocked: true,
+    id: 'channel.reply', status: 'active', alwaysAvailable: true, workerBlocked: true,
   },
   'channel.post': { id: 'channel.post', status: 'removed' },
   'channel.dm': { id: 'channel.dm', status: 'removed' },
@@ -61,10 +58,10 @@ export const TOOL_REGISTRY: Record<string, ToolEntry> = {
     id: 'channel.recall', status: 'active', alwaysAvailable: true, explorerDelegate: true,
   },
   'channel.read': {
-    id: 'channel.read', status: 'active', alwaysAvailable: true, supervisorAllowed: true, explorerDelegate: true,
+    id: 'channel.read', status: 'active', alwaysAvailable: true, explorerDelegate: true,
   },
   'channel.list': {
-    id: 'channel.list', status: 'active', alwaysAvailable: true, supervisorAllowed: true, explorerDelegate: true,
+    id: 'channel.list', status: 'active', alwaysAvailable: true, explorerDelegate: true,
   },
   'channel.handoff': { id: 'channel.handoff', status: 'removed' },
   'channel.set_member_mode': {
@@ -72,9 +69,9 @@ export const TOOL_REGISTRY: Record<string, ToolEntry> = {
   },
 
   // ── Workspace — read ──────────────────────────────────────
-  view: { id: 'view', status: 'active', alwaysAvailable: true, supervisorAllowed: true, explorerDelegate: true },
-  ls:   { id: 'ls',   status: 'active', alwaysAvailable: true, supervisorAllowed: true, explorerDelegate: true },
-  glob: { id: 'glob', status: 'active', alwaysAvailable: true, supervisorAllowed: true, explorerDelegate: true },
+  view: { id: 'view', status: 'active', alwaysAvailable: true, explorerDelegate: true },
+  ls:   { id: 'ls',   status: 'active', alwaysAvailable: true, explorerDelegate: true },
+  glob: { id: 'glob', status: 'active', alwaysAvailable: true, explorerDelegate: true },
   grep: { id: 'grep', status: 'active', alwaysAvailable: true, explorerDelegate: true },
 
   // ── Workspace — write ─────────────────────────────────────
@@ -85,18 +82,18 @@ export const TOOL_REGISTRY: Record<string, ToolEntry> = {
   download:  { id: 'download',  status: 'active', alwaysAvailable: true },
 
   // ── Web / fetch ───────────────────────────────────────────
-  fetch:      { id: 'fetch',      status: 'active', alwaysAvailable: true, supervisorAllowed: true, explorerDelegate: true },
-  web_search: { id: 'web_search', status: 'active', alwaysAvailable: true, supervisorAllowed: true, explorerDelegate: true },
+  fetch:      { id: 'fetch',      status: 'active', alwaysAvailable: true, explorerDelegate: true },
+  web_search: { id: 'web_search', status: 'active', alwaysAvailable: true, explorerDelegate: true },
 
   // ── Goals / questions ─────────────────────────────────────
-  'goal.mode':        { id: 'goal.mode',        status: 'active', alwaysAvailable: true, supervisorAllowed: true },
-  'goal.start':       { id: 'goal.start',       status: 'active', alwaysAvailable: true, supervisorAllowed: true },
-  'goal.task.update': { id: 'goal.task.update', status: 'active', alwaysAvailable: true, supervisorAllowed: true },
-  'question.ask':    { id: 'question.ask',    status: 'active', alwaysAvailable: true, supervisorAllowed: true },
+  'goal.mode':        { id: 'goal.mode',        status: 'active', alwaysAvailable: true },
+  'goal.start':       { id: 'goal.start',       status: 'active', alwaysAvailable: true },
+  'goal.task.update': { id: 'goal.task.update', status: 'active', alwaysAvailable: true },
+  'question.ask':    { id: 'question.ask',    status: 'active', alwaysAvailable: true },
 
   // ── Memory ────────────────────────────────────────────────
-  'memory.write':  { id: 'memory.write',  status: 'active', alwaysAvailable: true, supervisorAllowed: true },
-  'memory.recall': { id: 'memory.recall', status: 'active', alwaysAvailable: true, supervisorAllowed: true, explorerDelegate: true },
+  'memory.write':  { id: 'memory.write',  status: 'active', alwaysAvailable: true },
+  'memory.recall': { id: 'memory.recall', status: 'active', alwaysAvailable: true, explorerDelegate: true },
   'memory.forget': { id: 'memory.forget', status: 'active', alwaysAvailable: true },
   'memory.save':   { id: 'memory.save',   status: 'deprecated', alias: 'memory.write' },
 
@@ -150,12 +147,6 @@ export const REMOVED_TOOL_IDS: ReadonlySet<string> = new Set(
 export const ALWAYS_AVAILABLE_AGENT_TOOLS: readonly string[] = Object.freeze(
   Object.values(R)
     .filter((entry) => entry.alwaysAvailable)
-    .map((entry) => entry.id),
-);
-
-export const SUPERVISOR_TOOL_ALLOWLIST: readonly string[] = Object.freeze(
-  Object.values(R)
-    .filter((entry) => entry.supervisorAllowed)
     .map((entry) => entry.id),
 );
 

@@ -36,9 +36,7 @@ export interface RunContextInput {
   baseSystemPrompt: string;
   sourceMessage: Message | null;
   wakeReason?: WakeReason | null;
-  summary?: string;
   systemPromptSuffix?: string;
-  extraPrompt?: string;
   toolDefs: ToolSet;
   mcpServers: McpServerSummary[];
   threadMessages: Message[];
@@ -96,8 +94,8 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
   const {
     organizationId, agentId, threadId, channelId, runId,
     model, team, repo, baseSystemPrompt,
-    sourceMessage, wakeReason, summary,
-    systemPromptSuffix, extraPrompt,
+    sourceMessage, wakeReason,
+    systemPromptSuffix,
     toolDefs, threadMessages,
   } = input;
 
@@ -138,9 +136,7 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
   );
 
   const contextMessages: ModelMessage[] = [
-    ...(summary ? [{ role: 'user' as const, content: summary }] : []),
     ...(systemPromptSuffix ? [{ role: 'user' as const, content: systemPromptSuffix }] : []),
-    ...(extraPrompt ? [{ role: 'user' as const, content: extraPrompt }] : []),
   ];
 
   const chan = channelId ? repo.getChannel(organizationId, channelId) : undefined;
@@ -190,7 +186,7 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
     currentRequestMessage: sourceMessage,
     currentRequest: sourceMessage
       ? undefined
-      : { role: 'user', content: extraPrompt ?? 'Continue the task.' },
+      : { role: 'user', content: 'Continue the task.' },
   });
 
   const debugLogger = new AgentLoopLogger();

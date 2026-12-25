@@ -97,14 +97,6 @@ import {
   listSelfImprovementReviews,
   saveSelfImprovementReview,
 } from './self-improvement-reviews.js';
-import {
-  getSpirit, getSpiritByRunId, getSpiritByTriple, listActiveSpiritsForMember,
-  listSpiritsForSession, saveSpirit,
-} from './spirits.js';
-import {
-  findOpenTaskSessionForChannel, getTaskSession, getTaskSessionByChannel, getTaskSessionBySlug,
-  listTaskSessions, saveTaskSession, updateTaskSessionStatus,
-} from './task-sessions.js';
 import { ensureThread, getThread, saveThread } from './threads.js';
 import {
   listTierCurationSuggestions, saveTierCurationSuggestion, updateTierCurationSuggestionStatus,
@@ -215,12 +207,6 @@ const databaseFunctions = {
   // self-improvement-reviews
   listSelfImprovementReviews,
   saveSelfImprovementReview,
-  // spirits
-  getSpirit, getSpiritByRunId, getSpiritByTriple, listActiveSpiritsForMember,
-  listSpiritsForSession, saveSpirit,
-  // task-sessions
-  findOpenTaskSessionForChannel, getTaskSession, getTaskSessionByChannel, getTaskSessionBySlug,
-  listTaskSessions, saveTaskSession, updateTaskSessionStatus,
   // threads
   ensureThread, getThread, saveThread,
   // tier-curation

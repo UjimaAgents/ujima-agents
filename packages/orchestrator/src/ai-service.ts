@@ -40,7 +40,7 @@ export class AiService {
     const resolveModel = createSpiritModelResolver(this.teamStore, this.repo);
     return runOnBackgroundModel(
       (background) =>
-        resolveModel({ organizationId: input.organizationId, memberId: input.memberId, role: "worker", background }),
+        resolveModel({ organizationId: input.organizationId, memberId: input.memberId, background }),
       (model) => this.runMemoryReview(input, model),
       input.abortSignal
     );
