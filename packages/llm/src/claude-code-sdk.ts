@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import type * as ClaudeAgentSdkModule from '@anthropic-ai/claude-agent-sdk';
@@ -51,13 +51,24 @@ export function findClaudeCodeExecutable(
     '/usr/local/bin',
   ],
 ): string {
-  const program = process.platform === 'win32' ? 'claude.exe' : 'claude';
-  const found = folders.filter(Boolean).map((folder) => join(folder, program)).find((path) => existsSync(path));
+  const programs = process.platform === 'win32' ? ['claude.exe', 'claude.cmd'] : ['claude'];
+  const found = folders
+    .filter(Boolean)
+    .flatMap((folder) => programs.map((program) => join(folder, program)))
+    .filter((path) => existsSync(path))
+    .map((path) => (path.endsWith('.cmd') ? npmLauncherTarget(path) : path))
+    .find((path) => path !== undefined && existsSync(path));
   if (found) return found;
   throw new LLMError(
     'bad_config',
     'Claude Code is not installed on this computer. Install it from https://code.claude.com/docs, run "claude auth login", then retry.',
   );
+}
+
+/** npm on Windows installs a `.cmd` launcher, which cannot be started without a shell. */
+function npmLauncherTarget(launcher: string): string | undefined {
+  const target = /%~?dp0%?\\([^"]*claude-code[^"]*)"/.exec(readFileSync(launcher, 'utf8'))?.[1];
+  return target && join(dirname(launcher), ...target.split('\\'));
 }
 
 interface RawMessage {

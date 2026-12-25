@@ -1,9 +1,9 @@
 import type { LanguageModelV2, LanguageModelV2StreamPart } from '@ai-sdk/provider';
 import { generateText, tool } from 'ai';
 import type { query } from '@anthropic-ai/claude-agent-sdk';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createClaudeCodeModel, findClaudeCodeExecutable } from './claude-code-sdk.js';
@@ -216,6 +216,34 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     } catch (error) {
       // "unknown" keeps this text; every known code replaces it with general copy.
       expect(classifyProviderError(error).code).toBe('unknown');
+    }
+  });
+
+  it('follows the launcher that npm installs on Windows', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'ujima-claude-cmd-'));
+    const program = join(folder, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
+    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    try {
+      mkdirSync(dirname(program), { recursive: true });
+      writeFileSync(program, '');
+      writeFileSync(
+        join(folder, 'claude.cmd'),
+        [
+          '@ECHO off',
+          'GOTO start',
+          ':find_dp0',
+          'SET dp0=%~dp0',
+          'EXIT /b',
+          ':start',
+          'SETLOCAL',
+          'CALL :find_dp0',
+          '"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*',
+        ].join('\r\n'),
+      );
+      expect(findClaudeCodeExecutable([folder])).toBe(program);
+    } finally {
+      platform.mockRestore();
+      rmSync(folder, { recursive: true, force: true });
     }
   });
 });
