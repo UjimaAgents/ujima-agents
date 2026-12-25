@@ -92,11 +92,6 @@ export const DiscoverModelsResponseSchema = z.object({
 });
 export type DiscoverModelsResponse = z.infer<typeof DiscoverModelsResponseSchema>;
 
-export const TeamSettingsQuerySchema = z.object({
-  organizationId: IdSchema.optional(),
-});
-export type TeamSettingsQuery = z.infer<typeof TeamSettingsQuerySchema>;
-
 export const OrganizationSettingsQuerySchema = z.object({
   organizationId: IdSchema,
 });

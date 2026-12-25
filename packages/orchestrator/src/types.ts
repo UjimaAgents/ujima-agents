@@ -75,14 +75,3 @@ export interface SessionHandle {
 }
 
 export const ORCHESTRATOR_EVENT_CHANNEL = 'orchestrator:events';
-
-export type OrchestratorEventType =
-  | 'task_started'
-  | 'task_completed'
-  | 'task_failed'
-  | 'approval_requested';
-
-export type OrchestratorEvent = UjimaEvent<{
-  kind: OrchestratorEventType;
-  [key: string]: unknown;
-}>;

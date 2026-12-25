@@ -1,5 +1,4 @@
 import { execFile } from 'node:child_process';
-import { isSensitiveWorkspacePath } from '@ujima/shared/workspace-file-filters';
 
 // ── Types ─────────────────────────────────────────────────────────
 
@@ -14,14 +13,6 @@ export interface CliRunOptions {
   timeout?: number;
   /** Max stdout bytes allowed before truncation (default: 1MB) */
   maxStdoutBytes?: number;
-  /**
-   * If true, post-process each line of stdout and filter out any
-   * result whose path matches `isSensitiveWorkspacePath`.
-   * Only meaningful for tools that emit file paths per line (rg, fd).
-   */
-  filterSensitivePaths?: boolean;
-  /** Optional map function to process each output line before filtering */
-  mapLine?: (line: string) => string;
 }
 
 export interface CliRunResult {
@@ -44,7 +35,8 @@ const DEFAULT_MAX_STDOUT_BYTES = 1 * 1024 * 1024; // 1 MB
  * - No shell interpolation (execFile, not exec)
  * - Timeout enforcement
  * - Max stdout bytes cap
- * - Post-hoc sensitive path filtering
+ *
+ * Callers drop sensitive paths from the output themselves.
  */
 export function runCli(options: CliRunOptions): Promise<CliRunResult> {
   const {
@@ -95,54 +87,4 @@ export function runCli(options: CliRunOptions): Promise<CliRunResult> {
       reject(err);
     });
   });
-}
-
-// ── Line processing helpers ──────────────────────────────────────
-
-/**
- * Split stdout into lines, optionally map each line, filter out
- * sensitive paths, and return the remaining lines.
- *
- * Sensitive path filtering: if `root` is provided, each line is
- * checked against `isSensitiveWorkspacePath`. Lines whose path
- * resolves within a sensitive directory are dropped. The check is
- * applied after `mapLine` (if specified) so tools like `rg --json`
- * can transform each line before the path check.
- */
-export function filterOutputLines(
-  stdout: string,
-  options: {
-    mapLine?: (line: string) => string;
-    filterSensitivePaths?: boolean;
-    root?: string;
-  } = {},
-): string[] {
-  const { filterSensitivePaths = false, root } = options;
-  const { mapLine } = options;
-
-  const lines = stdout.split(/\r?\n/);
-  const result: string[] = [];
-
-  for (let raw of lines) {
-    if (raw === '') continue;
-
-    if (mapLine) {
-      raw = mapLine(raw);
-    }
-
-    if (filterSensitivePaths && root) {
-      // Try to extract a path from the line — for `rg --json` the
-      // structure is different; callers should pass `mapLine` to
-      // extract the path first. For simple file-per-line output
-      // (fd, rg with --path-separator), the line *is* the path.
-      const candidatePath = raw.trim();
-      if (candidatePath && isSensitiveWorkspacePath(candidatePath)) {
-        continue;
-      }
-    }
-
-    result.push(raw);
-  }
-
-  return result;
 }

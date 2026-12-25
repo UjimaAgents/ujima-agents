@@ -144,9 +144,3 @@ export const SED_BINARY: BinaryDescriptor = {
       ? []
       : ['/usr/bin/sed', '/bin/sed'],
 };
-
-export const EZA_BINARY: BinaryDescriptor = {
-  name: 'eza',
-  dir: 'eza',
-  filename: 'eza',
-};

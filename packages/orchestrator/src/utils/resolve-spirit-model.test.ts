@@ -317,3 +317,12 @@ describe('resolveSpiritModel', () => {
     ).rejects.toThrow();
   });
 });
+
+describe('defaultResolveModelId', () => {
+  it('returns supervisorModel for supervisors when available, falls back to defaultModel', () => {
+    const provider = { defaultModel: 'opus', supervisorModel: 'haiku' };
+    expect(defaultResolveModelId({ model: 'opus' }, provider, 'supervisor')).toBe('haiku');
+    expect(defaultResolveModelId({}, { defaultModel: 'opus' }, 'supervisor')).toBe('opus');
+    expect(defaultResolveModelId({ model: 'opus' }, provider, 'worker')).toBe('opus');
+  });
+});

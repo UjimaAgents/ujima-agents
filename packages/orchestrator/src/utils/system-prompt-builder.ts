@@ -211,16 +211,6 @@ export async function loadProceduresForSystemPrompt(
   }
 }
 
-/**
- * Hash arbitrary text for the CI stability lint. Exported so tests
- * can hash blocks of the prompt individually (system, scaffold,
- * thread-state) and pinpoint exactly which zone broke when a
- * regression fires.
- */
-export function hashPromptZone(text: string): string {
-  return createHash('sha256').update(text).digest('hex');
-}
-
 export async function loadCultureForSystemPrompt(input: {
   workspaceRoot: string;
   organizationId: string;

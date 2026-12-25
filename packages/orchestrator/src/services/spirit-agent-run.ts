@@ -111,7 +111,6 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       },
       saveTerminalSpirit: this.saveTerminalSpirit.bind(this),
       saveWaitingSpirit: this.saveWaitingSpirit.bind(this),
-      emitSpirit: this.emit.bind(this),
       publishAgentMessage: this.publishAgentMessage.bind(this),
       publishStepBubble: this.publishStepBubble.bind(this),
       maybeFinalizeTaskSession: this.maybeFinalizeTaskSession.bind(this),
@@ -691,16 +690,6 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       status: 'error',
       createdAt: new Date().toISOString(),
     });
-  }
-
-  /**
-   * Flag-routed MCP tool palette resolver used by both the spirit-run
-   * loop and wake-run paths. Wraps both legacy `buildMcpToolDefinitions`
-   * and V2 `buildMcpToolDefinitionsV2` so every spawn surface routes
-   * through the same §3.5 rule 3 flag gate.
-   */
-  buildMcpToolDefinitionsRouted(ctx: Parameters<ToolPaletteBuilder['buildMcpToolDefinitionsRouted']>[0]): ReturnType<ToolPaletteBuilder['buildMcpToolDefinitionsRouted']> {
-    return this.paletteBuilder.buildMcpToolDefinitionsRouted(ctx);
   }
 
   async buildMcpToolDefinitions(ctx: {

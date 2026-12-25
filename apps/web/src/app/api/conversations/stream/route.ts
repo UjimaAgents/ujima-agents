@@ -94,7 +94,7 @@ export async function GET(request: Request) {
       runIds: [],
     },
     shouldForward: (eventName, payload) =>
-      shouldForwardEvent(eventName, payload, { threadId, channelIds, memberIds }),
+      shouldForwardEvent(eventName, payload, { threadId, channelIds }),
   });
 }
 
@@ -104,14 +104,9 @@ export function shouldForwardEvent(
   input: {
     threadId: string;
     channelIds: string[];
-    memberIds: string[];
   },
 ): boolean {
   switch (eventName) {
-    case SocketEventNames.channelPresence: {
-      const body = payload as { channelId?: string };
-      return typeof body.channelId === "string" && input.channelIds.includes(body.channelId);
-    }
     case SocketEventNames.channelMessage: {
       const body = payload as { channelId?: string; message?: { threadId?: string } };
       return (
@@ -153,7 +148,6 @@ export function shouldForwardEvent(
     case SocketEventNames.agentPassed:
     case SocketEventNames.agentPassedWithText:
     case SocketEventNames.agentAck:
-    case SocketEventNames.agentHandoff:
     case SocketEventNames.decisionVerification:
     case SocketEventNames.wakeSuppressed:
     case SocketEventNames.runSilentCompletion:
@@ -172,10 +166,6 @@ export function shouldForwardEvent(
         threadId === input.threadId ||
         (typeof channelId === "string" && input.channelIds.includes(channelId))
       );
-    }
-    case SocketEventNames.memberUpdated: {
-      const body = payload as { member?: { id?: string } };
-      return typeof body.member?.id === "string" && input.memberIds.includes(body.member.id);
     }
     default:
       return false;

@@ -1,14 +1,12 @@
 export type { Logger, LogLevel, LogFields } from './logger';
-export { createConsoleLogger, createJsonLogger, createBufferLogger, noopLogger } from './logger';
+export { createJsonLogger, createBufferLogger, noopLogger } from './logger';
 
 export type { WorkspaceFS, DirEntry, FileKind } from './workspace-fs';
-export { createNodeWorkspaceFS } from './workspace-fs-node';
 
 export type { PathResolver, PathResolveOptions } from './path-resolver';
 export {
   createPathResolver,
   createRoleScopedPathResolver,
-  createWorkspaceBoundaryPathResolver,
   PathEscapeError,
   ERR_PATH_ESCAPE,
 } from './path-resolver';
@@ -40,8 +38,6 @@ export type {
 export { createRuntimeHost } from './runtime-host';
 
 export {
-  isAllowedLocalOrigin,
-  loadTeam,
   maybeLoadTeam,
   resolveTeamConfigPath,
 } from './config';

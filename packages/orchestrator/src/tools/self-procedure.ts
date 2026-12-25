@@ -32,7 +32,6 @@ import type { OrchestratorTool } from './types.js';
  */
 
 const PROCEDURE_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{1,63}$/;
-const PROCEDURE_BODY_MAX_BYTES = 4 * 1024;
 const PROCEDURE_LIST_HARD_CAP = 50;
 
 const SelfProcedureAddSchema = z.object({
@@ -219,32 +218,6 @@ export async function loadProceduresForSystemPrompt(
     ...lines,
   ].join('\n');
 }
-
-// Backwards-compatibility shim — system-prompt-builder.ts imports
-// `loadProceduresFile` as a fallback. We keep the export but
-// proxy to the new directory layout so existing callers see the
-// same shape (.entries, .raw).
-export async function loadProceduresFile(
-  workspaceRoot: string,
-  memberId: string,
-): Promise<{ path: string; entries: { when: string; then: string }[]; raw: string } | null> {
-  const all = await listProcedures(workspaceRoot, memberId);
-  if (all.length === 0) return null;
-  const entries = all.map((p) => {
-    // Derive (when, then) from the body if it follows the
-    // canonical shape; otherwise fall back to description.
-    const wmatch = p.body.match(/^When:\s*(.+)$/im);
-    const tmatch = p.body.match(/^Then:\s*(.+)$/im);
-    return {
-      when: (wmatch?.[1] ?? p.description).trim(),
-      then: (tmatch?.[1] ?? p.body).trim(),
-    };
-  });
-  const raw = all.map((p) => `- **When** ${entries[all.indexOf(p)]?.when} — **then** ${entries[all.indexOf(p)]?.then}`).join('\n');
-  return { path: proceduresDirPath(workspaceRoot, memberId), entries, raw };
-}
-
-export const PROCEDURE_FILE_MAX_BYTES = PROCEDURE_BODY_MAX_BYTES;
 
 // ── Shared execute helpers (used by both legacy and unified tools) ──
 

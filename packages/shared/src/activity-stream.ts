@@ -16,11 +16,6 @@ export interface ActivityFilter {
   search?: string;
 }
 
-export const EMPTY_ACTIVITY_FILTER: ActivityFilter = {
-  agents: [],
-  types: [],
-};
-
 export function filterActivity(events: ActivityEvent[], filter: ActivityFilter): ActivityEvent[] {
   const agents = filter.agents?.length ? new Set(filter.agents) : undefined;
   const types = filter.types?.length ? new Set(filter.types) : undefined;

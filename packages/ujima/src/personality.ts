@@ -13,10 +13,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-export function listPersonalityPresets(): PersonalityPreset[] {
-  return Object.values(PERSONALITY_PRESETS).map((preset) => ({ ...preset }));
-}
-
 export function getPersonalityPreset(name: string): PersonalityPreset | undefined {
   return Object.entries(PERSONALITY_PRESETS).find(
     ([key, preset]) => key === name || preset.name === name,

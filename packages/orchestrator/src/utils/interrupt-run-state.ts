@@ -14,7 +14,3 @@ export function getRunInterruptCursor(runId: string): MessageCursor | undefined 
 export function clearRunInterruptCursor(runId: string): void {
   interruptCursorByRunId.delete(runId);
 }
-
-export function clearRunInterruptCursorsForTests(): void {
-  interruptCursorByRunId.clear();
-}

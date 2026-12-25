@@ -35,10 +35,6 @@ export function isCompactedSelfNoteContent(content: string): boolean {
   return hasMessageMarker(content, SELF_NOTE_COMPACTED_MARKER);
 }
 
-export function isConversationSummaryContent(content: string): boolean {
-  return hasAnyMessageMarker(content, [CONVERSATION_SUMMARY_MARKER, CONVERSATION_SUMMARY_MARKER_V1]);
-}
-
 export function isCompactedConversationContent(content: string): boolean {
   return hasMessageMarker(content, CONVERSATION_COMPACTED_MARKER);
 }

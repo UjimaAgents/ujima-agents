@@ -1,7 +1,6 @@
 import type {
   ActivityEvent,
   ApprovalRequest,
-  Member,
   Message,
   RunChunkEvent,
   RunState,
@@ -142,27 +141,6 @@ export function socketEventToActivity(event: SocketEventName, payload: unknown):
     timestamp,
     ...(taskId ? { task_id: taskId } : {}),
     payload,
-  };
-}
-
-export function presenceToActivity(payload: unknown): ActivityEvent {
-  const body = payload as { memberId?: string; state?: string };
-  return {
-    event_id: `presence:${String(body.memberId ?? "unknown")}:${String(body.state ?? "unknown")}:${Date.now()}`,
-    type: "channel_presence",
-    publisher: String(body.memberId ?? "unknown"),
-    timestamp: new Date().toISOString(),
-    payload,
-  };
-}
-
-export function memberToActivity(member: Member): ActivityEvent {
-  return {
-    event_id: `member:${member.id}:${member.presence ?? "unknown"}:${member.createdAt ?? Date.now()}`,
-    type: "member_updated",
-    publisher: member.id,
-    timestamp: member.createdAt ?? new Date().toISOString(),
-    payload: member,
   };
 }
 

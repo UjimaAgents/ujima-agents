@@ -1,6 +1,5 @@
 import {
   ApprovalRequestSchema,
-  MemberSchema,
   MessageSchema,
   RunChunkEventSchema,
   RunStateSchema,
@@ -18,7 +17,6 @@ import {
 import type { ApprovalCardData, ChatMessageData } from "./components/chat";
 import type { ConversationMessageMetadata, ConversationStreamEnvelope } from "./conversation-transport";
 import {
-  presenceToActivityState,
   runStatusToActivityState,
   type ActivityState,
 } from "./activity-state";
@@ -27,9 +25,7 @@ import {
   approvalToActivity,
   memberAlertedToActivity,
   memberAlertFailedToActivity,
-  memberToActivity,
   messageToActivity,
-  presenceToActivity,
   runToActivity,
   socketEventToActivity,
   toolToActivity,
@@ -41,7 +37,6 @@ import { runFailureMessage, type RunFailureDetail } from "./run-failure";
 
 export interface StreamEventActions {
   appendActivity(event: ActivityEvent): void;
-  appendMember(member: Member): void;
   appendRunChunk(chunk: RunChunkEvent, expectedConversationKey: string): void;
   flushRunChunks(expectedConversationKey: string): void;
   receiveMessage(
@@ -161,21 +156,6 @@ export function handleStreamEvent(
       actions.setConversationError("Agent was @mentioned but did not reply.");
       return;
     }
-    case "member:updated": {
-      const member = parseMemberPayload(envelope.payload);
-      if (!member) return;
-      actions.appendMember(member);
-      actions.appendActivity(memberToActivity(member));
-      return;
-    }
-    case "channel:presence": {
-      const presence = parsePresencePayload(envelope.payload);
-      if (presence?.memberId) {
-        actions.setMemberActivity(presence.memberId, presenceToActivityState(presence.state));
-      }
-      actions.appendActivity(presenceToActivity(envelope.payload));
-      return;
-    }
     case "tool:called":
     case "tool:result": {
       actions.appendActivity(toolToActivity(envelope.event, envelope.payload));
@@ -184,7 +164,6 @@ export function handleStreamEvent(
     case "agent:passed":
     case "agent:passed_with_text":
     case "agent:ack":
-    case "agent:handoff":
     case "decision:verification_result":
     case "wake:suppressed":
     case "run:silent_completion":
@@ -223,17 +202,6 @@ function parseRunTokenUsagePayload(payload: unknown): RunTokenUsageEvent | null 
 function parseRunPayload(payload: unknown): RunState | null {
   const parsed = RunStateSchema.safeParse((payload as { run?: unknown })?.run);
   return parsed.success ? parsed.data : null;
-}
-
-function parseMemberPayload(payload: unknown): Member | null {
-  const parsed = MemberSchema.safeParse((payload as { member?: unknown })?.member);
-  return parsed.success ? parsed.data : null;
-}
-
-function parsePresencePayload(payload: unknown): { memberId?: string; state?: string } | null {
-  const body = payload as { memberId?: unknown; state?: unknown };
-  if (typeof body.memberId !== "string" || typeof body.state !== "string") return null;
-  return { memberId: body.memberId, state: body.state };
 }
 
 function parseMemberAlertedPayload(payload: unknown): MemberAlertedPayload | null {

@@ -193,18 +193,3 @@ export function filterToolsForWakeReplyPolicy(
     return true;
   });
 }
-
-/**
- * Assembles the wake-run decision scaffold.
- */
-export function buildWakeRunScaffold(input: {
-  policy: WakeReplyPolicy;
-  wakeReason?: WakeReason | null;
-  mirrorFragile?: boolean;
-}): string {
-  const lines: string[] = [input.policy.scaffoldBlock];
-  if (input.mirrorFragile) {
-    lines.unshift(ANTI_MIRROR_SCAFFOLD_LINE);
-  }
-  return lines.join('\n');
-}

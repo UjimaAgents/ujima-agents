@@ -185,13 +185,7 @@ export class SpiritServiceBase {
     });
     this.repo.saveSpirit(spirit);
     this.registry.register(spirit);
-    this.emit(SocketEventNames.spiritStarted, spirit);
     return { spirit, created: true };
-  }
-
-  /** @deprecated Use `spawn`. Retained for the Phase 2.A test surface. */
-  spawnWorker(input: SpawnSpiritInput): Spirit {
-    return this.spawn(input);
   }
 
   get(organizationId: string, spiritId: string): Spirit | null {
@@ -224,7 +218,6 @@ export class SpiritServiceBase {
     } else {
       this.registry.unregister(updated.organizationId, updated.memberId, updated.id);
     }
-    this.emit(SocketEventNames.spiritUpdated, updated);
     return updated;
   }
 
@@ -253,7 +246,6 @@ export class SpiritServiceBase {
         });
       }
     }
-    this.emit(SocketEventNames.spiritRetired, retired);
     this.maybeFinalizeTaskSession(retired.organizationId, retired.taskSessionId, reason);
     return retired;
   }
@@ -777,18 +769,6 @@ ${pendingTasks.map((task) => `- task_id=${task.id} | goal_id=${task.goalId} | go
       scheduleMode,
       heartbeatMode: input.wakeReason === 'heartbeat',
     });
-  }
-
-  protected emit(event: string, spirit: Spirit): void {
-    this.realtime.emit(
-      event as Parameters<RealtimeService['emit']>[0],
-      { organizationId: spirit.organizationId, spirit },
-      [
-        orgRoom(spirit.organizationId),
-        memberRoom(spirit.memberId),
-        ...(spirit.runId ? [runRoom(spirit.runId)] : []),
-      ],
-    );
   }
 
   protected defaultModelResolver(): ModelResolver {

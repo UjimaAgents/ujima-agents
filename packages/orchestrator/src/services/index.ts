@@ -16,7 +16,7 @@ import {
 } from '@ujima/shared';
 import { randomUUID } from 'node:crypto';
 import { AsyncMutex } from '../utils/async-mutex.js';
-import { AiService, type McpToolResolver } from '../ai-service.js';
+import { AiService } from '../ai-service.js';
 import { ActiveSpiritRegistry } from './active-spirit-registry.js';
 import { ApprovalService } from './approval.js';
 import { createAuthDomain } from './auth-domain.js';
@@ -126,7 +126,6 @@ export {
   buildStructuredConversationSummary,
   buildSelfNoteSummary,
   formatTimestampedContent,
-  isMessageWithMarker,
   isCompactedSelfNote,
   isSelfSummaryNote,
   toReadableEnglishTimestamp,
@@ -158,7 +157,6 @@ export {
   assertGrantableOwnerFromParentOrg,
   copyProviderCredentials,
   grantOrganizationAccessForMember,
-  grantWorkspaceOwnerForMember,
   grantWorkspaceOwnerFromParentOrg,
   WORKSPACE_OWNER_MEMBER_ID,
 } from './workspace-org-provision.js';
@@ -187,7 +185,7 @@ export { TaskSessionService, taskRunChannelId } from './task-session.js';
 export type { CreateTaskSessionInput, TaskSessionDetail } from './task-session.js';
 export { ActiveSpiritRegistry, isAliveStatus } from './active-spirit-registry.js';
 export type { ActiveSpiritEntry } from './active-spirit-registry.js';
-export { SpiritService, pickProviderModel } from './spirit.js';
+export { SpiritService } from './spirit.js';
 export type {
   ModelResolver,
   ModelResolverInput,
@@ -216,7 +214,6 @@ export {
   ERR_NO_WORKSPACE_ROOT,
   WorkspaceRootRequiredError,
   assertWorkspaceRootPathExists,
-  isWorkspaceRootRequiredError,
   requireOrganizationWorkspaceRoot,
 } from './workspace-root.js';
 export type {
@@ -660,19 +657,6 @@ export async function wakeMemberWithFailureEvents(
     );
     return;
   }
-
-  // Emit a spirit-dispatch observability event regardless of kind so
-  // `debounced` and `no-active-spirit` are no longer invisible.
-  deps.realtime.emit(
-    SocketEventNames.spiritDispatch,
-    {
-      organizationId: input.organizationId,
-      memberId: input.memberId,
-      kind: dispatch.kind,
-      occurredAt: new Date().toISOString(),
-    },
-    [orgRoom(input.organizationId), memberRoom(input.memberId)],
-  );
 
   if (dispatch.kind === 'debounced') {
     enqueuePendingThreadAlert(deps.repo, pendingMemberAlertWithCreatedAt(input, deps.repo));
@@ -1579,15 +1563,10 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     },
   );
 
-  const mcpToolResolverPort = new WirePort<
-    [Parameters<McpToolResolver>[0]],
-    ReturnType<McpToolResolver>
-  >('mcpToolResolver');
   const ai = new AiService(
     context.teamStore,
     context.repo,
     tools,
-    (input) => mcpToolResolverPort.call(input),
   );
 
   // Phase 2.C.1 — single shared in-memory registry. SpiritService writes
@@ -1642,18 +1621,6 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
   );
   createDelegateRunPort.bind((run) => spirits.createRun(run));
 
-  // Plug SpiritService's MCP tool resolver into AiService now that
-  // both exist. This is what gives the wake-run path (advanceRun ->
-  // generateRunReply) access to MCP tools — without it, an agent with
-  // a Playwright MCP attached wakes via @mention and answers "I don't
-  // have a Playwright tool" because the AI-SDK palette and the system
-  // prompt only ever saw the baseline channel tools.
-  // Routes through the §3.5 rule 3 flag gate: dispatch-enabled orgs
-  // get the V2 spawn (catalog + meta-tools + §12 audit emitters);
-  // others get byte-for-byte legacy. Without this the wake-run path
-  // bypassed the flag and DM → agent calls produced zero connector_*
-  // events even when V2 was on.
-  mcpToolResolverPort.bind((ctx) => spirits.buildMcpToolDefinitionsRouted(ctx));
   const runs = spirits;
   resumeRunPort.bind((orgId, runId, allowRun = true, approvalScope) =>
     spirits.resumeAfterApproval(orgId, runId, allowRun, approvalScope));
@@ -1707,7 +1674,6 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
   const schedulerDomain = createSchedulerDomain({
     repo: context.repo,
     teamStore: context.teamStore,
-    realtime: context.realtime,
     conversations,
     spirits,
     tools,

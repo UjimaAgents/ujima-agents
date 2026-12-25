@@ -334,10 +334,7 @@ export class TaskSessionService {
     // call CREATED (not the ones it found pre-existing) and unregister
     // only those on failure. Pre-existing spirits' DB rows survive
     // the rollback — touching their registry entries would blind the
-    // supervisor gate to live work that pre-dated this call. The
-    // realtime emits inside spawn() already fired before any rollback
-    // — consumers of `spirit:started` are expected to be best-effort
-    // (same trade-off as TaskSessionService.create's join message).
+    // supervisor gate to live work that pre-dated this call.
     const spawned: Spirit[] = [];
     const created: Spirit[] = [];
     try {

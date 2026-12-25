@@ -2,7 +2,6 @@ import { MemoryReviewService } from './memory-review.js';
 import { SchedulerService } from './scheduler.js';
 import type { ApiRepository } from './repository-reader.js';
 import type { ConversationService } from './conversation.js';
-import type { ApiServiceContext } from './context.js';
 import type { SpiritService } from './spirit.js';
 import type { GoalSystemService } from './goal-system.js';
 import type { WorkflowEngineService } from './workflow-engine.js';
@@ -15,7 +14,6 @@ import { TrajectoryService } from './trajectory.js';
 export interface SchedulerDomainInput {
   repo: ApiRepository;
   teamStore: TeamStore;
-  realtime: ApiServiceContext['realtime'];
   conversations: ConversationService;
   spirits: SpiritService;
   tools: ToolService;
@@ -40,7 +38,7 @@ export function createSchedulerDomain(input: SchedulerDomainInput): SchedulerDom
     input.ai,
   );
 
-  const scheduler = new SchedulerService(input.repo, input.conversations, input.realtime, {
+  const scheduler = new SchedulerService(input.repo, input.conversations, {
     onHeartbeat: async (job) => {
       if (!job.channelId) return;
       await input.spirits.createRun({

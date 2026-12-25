@@ -126,7 +126,6 @@ export function useConversationSync(
   const upsertRun = useWorkspaceStore((state) => state.upsertRun);
   const setRunTokens = useWorkspaceStore((state) => state.setRunTokens);
   const appendActivity = useWorkspaceStore((state) => state.appendActivity);
-  const appendMember = useWorkspaceStore((state) => state.appendMember);
   const setMemberActivity = useWorkspaceStore((state) => state.setMemberActivity);
   const [error, setError] = useState<
     { conversationKey: string; message: string; detail?: RunFailureDetail } | undefined
@@ -297,7 +296,6 @@ export function useConversationSync(
       }
       handleStreamEvent(parsed, {
         appendActivity,
-        appendMember,
         receiveMessage,
         removeMessage,
         setConversationError: (message, detail) =>
@@ -336,7 +334,6 @@ export function useConversationSync(
     };
   }, [
     appendActivity,
-    appendMember,
     conversation,
     conversation.id,
     conversation.type,

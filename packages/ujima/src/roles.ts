@@ -26,10 +26,6 @@ export interface RoleIndustryCatalog {
   presets: RoleIndustryPreset[];
 }
 
-export function listRolePresets(): RolePreset[] {
-  return Object.values(ROLE_PRESETS).map((preset) => ({ ...preset }));
-}
-
 export function listStarterRolePresets(): RolePreset[] {
   return STARTER_ROLE_PRESET_KEYS.map((key) => ({ ...ROLE_PRESETS[key] }));
 }

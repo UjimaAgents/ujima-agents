@@ -40,10 +40,6 @@ export interface PathResolver {
   readonly scopePaths: readonly string[];
 }
 
-export async function createWorkspaceBoundaryPathResolver(root: string): Promise<PathResolver> {
-  return createPathResolver({ root, scopePaths: [], enforceRoleScopes: false });
-}
-
 export async function createRoleScopedPathResolver(
   root: string,
   scopePaths: readonly string[],

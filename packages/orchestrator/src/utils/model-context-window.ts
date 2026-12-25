@@ -25,10 +25,6 @@ export function modelContextWindowTokens(provider: string, modelId: string): num
   return DEFAULT_CONTEXT_WINDOW;
 }
 
-export function promptCharBudget(contextWindowTokens: number): number {
-  return Math.floor(contextWindowTokens * 4 * 0.7);
-}
-
 export function conversationContextWindowTokens(input: {
   team: AgentTeamHandle | null;
   members: Member[];

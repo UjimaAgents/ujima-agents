@@ -1,5 +1,5 @@
 export { runTask } from './run-task';
-export { resolveManualTeam, groupAgentsByMCP } from './manual-mode';
+export { resolveManualTeam } from './manual-mode';
 export type { ManualTeamResolution } from './manual-mode';
 export { wireApprovalsGate } from './approvals-gate';
 export type { ApprovalsGateInputs, ApprovalsGateHandle } from './approvals-gate';
@@ -15,8 +15,6 @@ export {
   type SessionHandle,
   type TaskStatus,
   type TaskSynthesis,
-  type OrchestratorEvent,
-  type OrchestratorEventType,
 } from './types';
 
 export { AiService } from './ai-service.js';
@@ -59,7 +57,6 @@ export {
   isProceduresPath,
   isValidProcedureName,
   listProceduresByScope,
-  PROCEDURE_BUDGETS,
   PROCEDURE_LAW_HARD_CAP,
   proceduresDirFor,
   removeProcedure,
@@ -128,10 +125,8 @@ export {
   createPermissionGatedToolService,
   createTeamStore,
   isAliveStatus,
-  pickProviderModel,
   ERR_NO_WORKSPACE_ROOT,
   WorkspaceRootRequiredError,
-  isWorkspaceRootRequiredError,
   requireOrganizationWorkspaceRoot,
   listProviderStatuses,
   summarizeTeam,
@@ -161,7 +156,6 @@ export {
   assertGrantableOwnerFromParentOrg,
   copyProviderCredentials,
   grantOrganizationAccessForMember,
-  grantWorkspaceOwnerForMember,
   grantWorkspaceOwnerFromParentOrg,
   WORKSPACE_OWNER_MEMBER_ID,
   orgWorkspaceId,

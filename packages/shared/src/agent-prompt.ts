@@ -200,9 +200,6 @@ export function buildCollaborationProtocol(
   return [COLLABORATION_PROTOCOL_HEADER, ...bullets, "", ...DELEGATION_GUIDANCE].join("\n");
 }
 
-/** Default channel collaboration protocol. */
-export const COLLABORATION_PROTOCOL = buildCollaborationProtocol("channel");
-
 // ---------------------------------------------------------------------------
 // Team hierarchy — org chart awareness for the task path
 // ---------------------------------------------------------------------------

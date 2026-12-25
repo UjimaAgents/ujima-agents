@@ -10,7 +10,6 @@ export {
   AgentTeam,
   createEmptyWorkspaceTeamConfig,
   createStarterAgentTeamConfig,
-  validateAgentTeamConfig,
   type AgentTeamHandle,
   type NormalizedAgentTeamConfig,
 } from './team.js';
@@ -46,14 +45,12 @@ export {
 } from './prompts.js';
 
 export {
-  listPersonalityPresets,
   getPersonalityPreset,
   createPersonalityFromPreset,
   definePersonality,
 } from './personality.js';
 
 export {
-  listRolePresets,
   listStarterRolePresets,
   listRoleIndustries,
   getRolePreset,
@@ -76,7 +73,7 @@ export {
   type ProviderModelOption,
 } from './model-catalog.js';
 
-export { defineTool, listDefaultToolNames, normalizeTools } from './tools.js';
+export { defineTool, normalizeTools } from './tools.js';
 
 export { createOrganizationChart } from './organization-chart.js';
 

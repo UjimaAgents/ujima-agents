@@ -20,13 +20,3 @@ export async function resolveManualTeam(
   }
   return { team, agents, missing };
 }
-
-export function groupAgentsByMCP(agents: AgentDef[]): Map<string, AgentDef[]> {
-  const groups = new Map<string, AgentDef[]>();
-  for (const agent of agents) {
-    const bucket = groups.get(agent.mcp) ?? [];
-    bucket.push(agent);
-    groups.set(agent.mcp, bucket);
-  }
-  return groups;
-}

@@ -56,7 +56,3 @@ export const ROLE_INDUSTRY_PRESETS = {
   support: Support_ROLE_PRESETS,
   testing: Testing_ROLE_PRESETS,
 } as const;
-
-export const STARTER_ROLE_PRESETS = STARTER_ROLE_PRESET_KEYS.map(
-  (key) => ROLE_PRESETS[key],
-) as RolePreset[];

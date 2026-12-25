@@ -1,4 +1,4 @@
-import type { AgentDef, Seniority } from './types';
+import type { Seniority } from './types';
 
 export interface PersonaTemplate {
   id: string;
@@ -194,35 +194,4 @@ export function listPersonaTemplates(): PersonaTemplate[] {
 
 export function findPersonaTemplate(id: string): PersonaTemplate | undefined {
   return PERSONA_TEMPLATES.find((t) => t.id === id);
-}
-
-export interface AssembleAgentInput {
-  agentId: string;
-  name?: string;
-  templateId: string;
-  mcpId: string;
-  model: string;
-  permissions: AgentDef['permissions'];
-  reportsTo?: string;
-}
-
-export function assembleAgentFromTemplate(input: AssembleAgentInput): AgentDef {
-  const template = findPersonaTemplate(input.templateId);
-  if (!template) throw new Error(`Unknown persona template: "${input.templateId}"`);
-  return {
-    id: input.agentId,
-    name: input.name ?? template.name,
-    persona: template.persona,
-    model: input.model,
-    mcp: input.mcpId,
-    permissions: input.permissions,
-    communication: {
-      publishes: template.defaultPublishes,
-      subscribes: template.defaultSubscribes,
-    },
-    escalation: template.defaultEscalation,
-    seniority: template.seniority,
-    reports_to: input.reportsTo,
-    reviews: template.reviews,
-  };
 }

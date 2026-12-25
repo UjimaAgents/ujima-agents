@@ -82,7 +82,6 @@ export const grepTool: OrchestratorTool<typeof GrepSchema> = {
       cwd: team.workspace.root,
       timeout: 15_000,
       maxStdoutBytes: 10 * 1024 * 1024,
-      filterSensitivePaths: false,
     });
 
     if (exitCode !== null && exitCode > 1) {

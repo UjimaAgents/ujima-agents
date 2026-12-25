@@ -9,7 +9,6 @@ import {
   enrichApprovalScopeForDisplay,
   enrichEditScopeFields,
   formatPersistedApprovalGrantReason,
-  formatApprovalRelayMarkdown,
   parseApprovalDisplayScopesFromReason,
   parseConnectorScope,
   parseFilesystemScope,
@@ -39,35 +38,6 @@ describe("enrichEditScopeFields", () => {
     const fileContent = "before\nold\nafter";
     expect(enrichApprovalScopeForDisplay(base, fileContent)).toBe(
       'edit:{"resourcePath":"/x/a.md","oldString":"old","newString":"new","replaceAll":false,"startLine":2}'
-    );
-  });
-});
-
-describe("formatApprovalRelayMarkdown", () => {
-  it("renders cwd and shell line for shell scope", () => {
-    const scope = 'shell:{"cwd":"/workspace","command":"git","args":["diff"]}';
-    expect(
-      formatApprovalRelayMarkdown({
-        action: "execute",
-        resourcePath: "/workspace",
-        reason: `Tool action requires approval;scope=${encodeURIComponent(scope)}`,
-      })
-    ).toBe("[Approval needed] Shell\nCwd: /workspace\nCommand: git diff");
-  });
-
-  it("renders workspace write approval as a diff patch", () => {
-    const scope = JSON.stringify({
-      resourcePath: "/x/a.md",
-      content: "hello\nworld",
-    });
-    expect(
-      formatApprovalRelayMarkdown({
-        action: "write",
-        resourcePath: "/x/a.md",
-        reason: `Tool action requires approval;scope=${encodeURIComponent("write:" + scope)}`,
-      })
-    ).toBe(
-      "[Approval needed] Filesystem write\nPath: /x/a.md\nPatch:\n--- /x/a.md\n+++ /x/a.md\n@@ -0,0 +1,2 @@\n+hello\n+world"
     );
   });
 });

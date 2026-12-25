@@ -115,7 +115,6 @@ export class SpiritService extends SpiritServiceSupervisor {
         updatedAt: new Date().toISOString(),
       };
       this.repo.saveSpirit(running);
-      this.emit(SocketEventNames.spiritUpdated, running);
 
       await this.replayApprovedToolsForSpirit(running);
       return this.run({
@@ -294,7 +293,6 @@ export class SpiritService extends SpiritServiceSupervisor {
       };
       this.repo.saveSpirit(cancelledSpirit);
       this.registry.unregister(cancelledSpirit.organizationId, cancelledSpirit.memberId, cancelledSpirit.id);
-      this.emit(SocketEventNames.spiritCompleted, cancelledSpirit);
       this.maybeFinalizeTaskSession(cancelledSpirit.organizationId, cancelledSpirit.taskSessionId, 'Stopped by user');
     }
 
