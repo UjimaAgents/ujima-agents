@@ -211,7 +211,7 @@ describe('createPermissionGatedToolService', () => {
   });
 
   it('bypassPermission skips the middleware check and routes straight to the inner tool', async () => {
-    // The resume-after-approval path (replayApprovedToolSteps) sets
+    // The resume-after-approval path (replayApprovedToolsForRun) sets
     // bypassPermission=true when re-invoking an already-approved
     // dispatch tool. Without this short-circuit firing here, the
     // middleware would re-evaluate the policy and re-create an

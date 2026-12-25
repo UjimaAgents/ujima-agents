@@ -1,24 +1,16 @@
-import { randomUUID } from 'node:crypto';
 import {
   DEFAULT_SPIRIT_TEMPERATURE,
-  RunStateSchema,
   SocketEventNames,
-  SpiritSchema,
   type MCPDef,
   type Message,
   type RunState,
   type RunStep,
-  type Spirit,
   AGENT_KIND,
-  isDirectMessageThread,
 } from '@ujima/shared';
-import { composeSystemPromptSuffix, runWakeReason } from './spirit-run-detail.js';
-import type { ActiveSpiritEntry } from './active-spirit-registry.js';
+import { composeSystemPromptSuffix } from './spirit-run-detail.js';
 import type { ToolInvocationInput, ToolInvocationResult } from './tool-service.js';
 import { createConnectorAuditWriter } from './connector-audit.js';
 import { createSpiritModelResolver } from '../utils/create-spirit-model-resolver.js';
-import { ActiveSpiritRegistry } from './active-spirit-registry.js';
-import { AsyncMutex } from '../utils/async-mutex.js';
 import { filterVisibleMessages } from '../utils/message-visibility.js';
 import { isPendingToolResult } from '../utils/run-transcript.js';
 import type { ConversationService } from './conversation.js';
@@ -28,14 +20,10 @@ import type { TeamStore } from './team-store.js';
 import type { ToolService } from './tool-service.js';
 import { ACTIVE_GOAL_STATUSES, goalModeEnabledFromMessage, pendingGoalTasksPrompt } from './goal-mode-prompt.js';
 import { scheduleModeEnabledFromMessage } from './schedule-prompt.js';
-import { isLiveSpiritStatus } from './live-status.js';
 import type { AgentLoopChunk } from './agent-loop.js';
 import { normalizeStepTokenUsage } from './token-usage.js';
 import { wrapAttachmentCapture } from '../utils/tool-output.js';
 import { materializeMcpDef } from './mcp-runtime.js';
-import { requireOrganization } from '../utils/require-organization.js';
-import type { SpawnSpiritInput } from './spirit-types.js';
-import { maybeFinalizeTaskSession as finalizeTaskSession } from './task-session-finalizer.js';
 import type { HumanPause } from './agent-loop.js';
 import type {
   SpiritMcpPool,
@@ -44,8 +32,6 @@ import type {
   SpiritServiceOptions,
 } from './spirit-types.js';
 
-export const DEFAULT_SUPERVISOR_DEBOUNCE_MS = 2_000;
-export const DEFAULT_SUPERVISOR_TURN_CAP_PER_SESSION = 10;
 /** Bounds the cost of a run that does not end by itself. Coding work often needs dozens of steps. */
 const DEFAULT_MAX_ITERATIONS_PER_RUN = 50;
 
@@ -64,14 +50,9 @@ export class SpiritServiceBase {
   protected readonly maxOutputTokens: number | undefined;
   protected readonly temperature: number;
   protected readonly modelResolver: ModelResolver;
-  protected readonly registry: ActiveSpiritRegistry;
   protected readonly conversations?: ConversationService;
   protected readonly mcpPool?: SpiritMcpPool;
   protected readonly mcpResolver?: SpiritMcpResolver;
-  protected readonly supervisorDebounceMs: number;
-  protected readonly supervisorTurnCapPerSession: number;
-  protected readonly supervisorMutex = new AsyncMutex();
-  protected readonly supervisorLastAlertAt = new Map<string, number>();
   protected readonly deferredApprovalResumes = new Set<string>();
   private readonly approvedReplays = new Set<string>();
   protected readonly runAbortControllers = new Map<string, AbortController>();
@@ -90,233 +71,11 @@ export class SpiritServiceBase {
     this.maxOutputTokens = options.maxOutputTokens ?? 15_000;
     this.temperature = options.temperature ?? DEFAULT_SPIRIT_TEMPERATURE;
     this.modelResolver = options.modelResolver ?? this.defaultModelResolver();
-    this.registry = options.registry ?? new ActiveSpiritRegistry();
     this.conversations = options.conversations;
     this.mcpPool = options.mcpPool;
     this.mcpResolver = options.mcpResolver ?? this.defaultMcpResolver();
-    this.supervisorDebounceMs = options.supervisorDebounceMs ?? DEFAULT_SUPERVISOR_DEBOUNCE_MS;
-    this.supervisorTurnCapPerSession =
-      options.supervisorTurnCapPerSession ?? DEFAULT_SUPERVISOR_TURN_CAP_PER_SESSION;
     this.attachmentApprovalRequester = options.attachmentApprovalRequester;
     this.attachmentCapture = options.attachmentCapture;
-  }
-
-  /** Hydrate registry from DB; register oldest→newest so `registeredAt` matches runtime order. */
-  bootstrap(organizationId: string): void {
-    const members = this.repo.listMembers(organizationId);
-    for (const member of members) {
-      if (member.kind !== AGENT_KIND) continue;
-      const active = this.repo.listActiveSpiritsForMember(organizationId, member.id);
-      for (const spirit of active.slice().reverse()) {
-        this.registry.register(spirit);
-      }
-    }
-  }
-
-  bootstrapAll(): void {
-    for (const org of this.repo.listOrganizations()) {
-      this.bootstrap(org.id);
-    }
-  }
-
-  getActiveRegistry(): ActiveSpiritRegistry {
-    return this.registry;
-  }
-
-  spawn(input: SpawnSpiritInput): Spirit {
-    return this.spawnTracked(input).spirit;
-  }
-
-  spawnTracked(input: SpawnSpiritInput): { spirit: Spirit; created: boolean } {
-    requireOrganization(this.repo, input.organizationId);
-    const role = input.role ?? 'worker';
-    const session = this.repo.getTaskSession(input.organizationId, input.taskSessionId);
-    if (!session) {
-      throw new Error(`Task session not found: ${input.taskSessionId}`);
-    }
-    const member = this.repo.getMember(input.organizationId, input.memberId);
-    if (!member) {
-      throw new Error(`Member not found: ${input.memberId}`);
-    }
-    if (member.kind !== AGENT_KIND) {
-      throw new Error(`Member "${input.memberId}" is not an agent`);
-    }
-    if (member.retiredAt) {
-      throw new Error(`Member "${input.memberId}" is retired`);
-    }
-
-    const existing = this.repo.getSpiritByTriple(
-      input.organizationId,
-      input.taskSessionId,
-      input.memberId,
-      role,
-    );
-    if (existing) {
-      return { spirit: existing, created: false };
-    }
-
-    const now = new Date().toISOString();
-    const run = RunStateSchema.parse({
-      id: randomUUID(),
-      organizationId: input.organizationId,
-      agentId: input.memberId,
-      threadId: session.channelId,
-      status: 'queued',
-      step: 'queued',
-      summary: `Spirit (${role}) for #${session.slug}`,
-      startedAt: now,
-    });
-    this.repo.saveRun(run);
-
-    const spirit = SpiritSchema.parse({
-      id: randomUUID(),
-      organizationId: input.organizationId,
-      taskSessionId: input.taskSessionId,
-      memberId: input.memberId,
-      role,
-      runId: run.id,
-      status: 'queued',
-      iteration: 0,
-      tokensUsed: 0,
-      createdAt: now,
-      updatedAt: now,
-    });
-    this.repo.saveSpirit(spirit);
-    this.registry.register(spirit);
-    return { spirit, created: true };
-  }
-
-  get(organizationId: string, spiritId: string): Spirit | null {
-    return this.repo.getSpirit(organizationId, spiritId);
-  }
-
-  list(organizationId: string, taskSessionId: string): Spirit[] {
-    return this.repo.listSpiritsForSession(organizationId, taskSessionId);
-  }
-
-  updateStatus(
-    organizationId: string,
-    spiritId: string,
-    status: Spirit['status'],
-    options: { error?: string } = {},
-  ): Spirit | null {
-    const existing = this.repo.getSpirit(organizationId, spiritId);
-    if (!existing) return null;
-    const now = new Date().toISOString();
-    const updated: Spirit = SpiritSchema.parse({
-      ...existing,
-      status,
-      lastError: options.error ?? existing.lastError,
-      updatedAt: now,
-      endedAt: isLiveSpiritStatus(status) ? existing.endedAt : (existing.endedAt ?? now),
-    });
-    this.repo.saveSpirit(updated);
-    if (isLiveSpiritStatus(status)) {
-      this.registry.register(updated);
-    } else {
-      this.registry.unregister(updated.organizationId, updated.memberId, updated.id);
-    }
-    return updated;
-  }
-
-  retire(organizationId: string, spiritId: string, reason?: string): Spirit | null {
-    const existing = this.repo.getSpirit(organizationId, spiritId);
-    if (!existing) return null;
-    const now = new Date().toISOString();
-    const retired: Spirit = SpiritSchema.parse({
-      ...existing,
-      status: 'cancelled',
-      lastError: reason ?? existing.lastError,
-      updatedAt: now,
-      endedAt: existing.endedAt ?? now,
-    });
-    this.repo.saveSpirit(retired);
-    this.registry.unregister(retired.organizationId, retired.memberId, retired.id);
-    if (retired.runId) {
-      const run = this.repo.getRun(organizationId, retired.runId);
-      if (run) {
-        this.repo.saveRun({
-          ...run,
-          status: 'cancelled',
-          step: 'cancelled',
-          summary: reason ?? 'Spirit retired',
-          endedAt: run.endedAt ?? now,
-        });
-      }
-    }
-    this.maybeFinalizeTaskSession(retired.organizationId, retired.taskSessionId, reason);
-    return retired;
-  }
-
-  protected maybeFinalizeTaskSession(
-    organizationId: string,
-    taskSessionId: string,
-    preferredSummary?: string,
-  ): void {
-    finalizeTaskSession({
-      repo: this.repo,
-      realtime: this.realtime,
-      conversations: this.conversations,
-      organizationId,
-      taskSessionId,
-      preferredSummary,
-    });
-  }
-
-  protected findActiveSpiritByRunId(organizationId: string, runId: string): Spirit | null {
-    for (const member of this.repo.listMembers(organizationId)) {
-      if (member.kind !== AGENT_KIND) continue;
-      const spirit = this.repo
-        .listActiveSpiritsForMember(organizationId, member.id)
-        .find((item) => item.runId === runId);
-      if (spirit) return spirit;
-    }
-    return null;
-  }
-
-  protected resolveSpiritForRun(organizationId: string, runId: string): Spirit | null {
-    return (
-      this.repo.getSpiritByRunId?.(organizationId, runId) ??
-      this.findActiveSpiritByRunId(organizationId, runId)
-    );
-  }
-
-  protected toolInvocationContextForSpirit(
-    spirit: Spirit,
-    run?: RunState | null,
-  ): Pick<ToolInvocationInput, 'taskSessionId' | 'spiritRole' | 'wakeReason'> {
-    return {
-      taskSessionId: spirit.taskSessionId,
-      spiritRole: spirit.role,
-      wakeReason: run ? runWakeReason(run) : null,
-    };
-  }
-
-  protected toolInvocationContextForRun(
-    run: RunState,
-  ): Pick<ToolInvocationInput, 'taskSessionId' | 'spiritRole' | 'wakeReason'> {
-    const spirit = this.resolveSpiritForRun(run.organizationId, run.id);
-    if (spirit) {
-      return this.toolInvocationContextForSpirit(spirit, run);
-    }
-    return { wakeReason: runWakeReason(run) };
-  }
-
-  protected replayApprovedToolsForRun(run: RunState): Promise<boolean> {
-    return this.replayApprovedToolSteps(
-      run.organizationId,
-      run.id,
-      this.toolInvocationContextForRun(run),
-    );
-  }
-
-  protected replayApprovedToolsForSpirit(spirit: Spirit): Promise<boolean> {
-    const runId = spirit.runId ?? spirit.id;
-    const run = this.repo.getRun(spirit.organizationId, runId);
-    const context = run
-      ? this.toolInvocationContextForRun(run)
-      : this.toolInvocationContextForSpirit(spirit);
-    return this.replayApprovedToolSteps(spirit.organizationId, runId, context);
   }
 
   protected listStepsAwaitingApprovedReplay(organizationId: string, runId: string) {
@@ -347,11 +106,7 @@ export class SpiritServiceBase {
    * not start a second replay: the running one picks it up. Returns false in
    * that case, and the caller must leave resuming the run to the first replay.
    */
-  protected async replayApprovedToolSteps(
-    organizationId: string,
-    runId: string,
-    context: Pick<ToolInvocationInput, 'taskSessionId' | 'spiritRole' | 'wakeReason'>,
-  ): Promise<boolean> {
+  protected async replayApprovedToolsForRun({ organizationId, id: runId }: RunState): Promise<boolean> {
     const key = this.runKey(organizationId, runId);
     if (this.approvedReplays.has(key)) return false;
     this.approvedReplays.add(key);
@@ -363,7 +118,7 @@ export class SpiritServiceBase {
         );
         if (!step) return true;
         replayed.add(step.id);
-        await this.replayApprovedToolStep(step, context);
+        await this.replayApprovedToolStep(step);
       }
     } finally {
       this.approvedReplays.delete(key);
@@ -371,16 +126,12 @@ export class SpiritServiceBase {
     }
   }
 
-  private async replayApprovedToolStep(
-    step: RunStep,
-    context: Pick<ToolInvocationInput, 'taskSessionId' | 'spiritRole' | 'wakeReason'>,
-  ): Promise<void> {
+  private async replayApprovedToolStep(step: RunStep): Promise<void> {
     const invocation: ToolInvocationInput = {
       organizationId: step.organizationId,
       runId: step.runId,
       memberId: step.agentId,
       threadId: step.threadId,
-      ...context,
       toolCallId: step.toolCallId,
       toolId: step.toolId,
       action: step.action,
@@ -489,74 +240,6 @@ export class SpiritServiceBase {
       .find((question) => question.status === 'pending');
     if (pendingQuestion) {
       return { kind: 'input', id: pendingQuestion.id };
-    }
-    return null;
-  }
-
-  protected isBroadOrgChannelSurface(
-    organizationId: string,
-    threadId: string,
-    channelId?: string,
-  ): boolean {
-    const getChannel = this.repo.getChannel;
-    if (typeof getChannel !== 'function') return false;
-    const check = (surfaceId: string): boolean => {
-      const ch = getChannel.call(this.repo, organizationId, surfaceId);
-      if (!ch) return false;
-      return ch.kind === 'general' || ch.kind === 'group';
-    };
-    if (check(threadId)) return true;
-    if (channelId && channelId !== threadId && check(channelId)) return true;
-    return false;
-  }
-
-  protected findActiveSpiritForThread(
-    active: ActiveSpiritEntry[],
-    organizationId: string,
-    threadId: string,
-    channelId?: string,
-  ): ActiveSpiritEntry | null {
-    if (active.length === 0) return null;
-
-    const matchesSurface = (entry: ActiveSpiritEntry): boolean => {
-      const session = this.repo.getTaskSession(entry.organizationId, entry.taskSessionId);
-      if (!session) return false;
-      if (session.channelId === threadId || (channelId !== undefined && session.channelId === channelId)) {
-        return true;
-      }
-      const { origin } = session;
-      if (
-        origin.channelId &&
-        (origin.channelId === threadId || (channelId !== undefined && origin.channelId === channelId))
-      ) {
-        return true;
-      }
-      if (origin.threadId && origin.threadId === threadId) {
-        return true;
-      }
-      return false;
-    };
-
-    const direct = active.find((entry) => matchesSurface(entry));
-    if (direct) return direct;
-
-    if (
-      isDirectMessageThread(threadId) ||
-      (channelId !== undefined && isDirectMessageThread(channelId))
-    ) {
-      return null;
-    }
-
-    // Broad org-channel surface (e.g. #general): no spirit is bound to
-    // the specific thread, but the agent is alive elsewhere. Fall back
-    // to the first active spirit so an @mention in a shared channel
-    // routes to a live runtime instead of returning `no-active-spirit`.
-    // Without this, every test in spirits.int.test.ts that exercises
-    // mention/DM dispatch through a broad channel fails because
-    // handleAlert returns 'no-active-spirit' for an obviously live
-    // agent. Restored after d3d4b38 silently removed it.
-    if (this.isBroadOrgChannelSurface(organizationId, threadId, channelId)) {
-      return active[0] ?? null;
     }
     return null;
   }
@@ -703,38 +386,13 @@ export class SpiritServiceBase {
   protected resolveSystemPromptSuffix(input: {
     organizationId: string;
     agentId: string;
-    taskSessionId?: string;
     threadId?: string;
-    extraSuffix?: string;
-    messageContent?: string | null;
-    goalMode?: boolean;
-    scheduleMode?: boolean;
     wakeReason?: string | null;
   }): string | undefined {
-    let messageContent = input.messageContent;
-    let goalMode = input.goalMode;
-    let scheduleMode = input.scheduleMode;
-
-    if (messageContent === undefined && goalMode === undefined && scheduleMode === undefined && input.taskSessionId) {
-      const session = this.repo.getTaskSession(input.organizationId, input.taskSessionId);
-      const originMessageId = session?.origin?.messageId;
-      const originMessage = originMessageId
-        ? this.repo.getMessage(input.organizationId, originMessageId)
-        : null;
-      messageContent = originMessage?.content;
-      goalMode = goalModeEnabledFromMessage(originMessage);
-      scheduleMode = scheduleModeEnabledFromMessage(originMessage);
-    }
-
-    if ((messageContent === undefined || goalMode === undefined || scheduleMode === undefined) && input.threadId) {
-      const latestHumanMessage = this.repo.getLatestHumanMessageInThread(
-        input.organizationId,
-        input.threadId,
-      );
-      if (messageContent === undefined) messageContent = latestHumanMessage?.content;
-      if (goalMode === undefined) goalMode = goalModeEnabledFromMessage(latestHumanMessage);
-      if (scheduleMode === undefined) scheduleMode = scheduleModeEnabledFromMessage(latestHumanMessage);
-    }
+    const latestHumanMessage = input.threadId
+      ? this.repo.getLatestHumanMessageInThread(input.organizationId, input.threadId)
+      : undefined;
+    let goalMode = goalModeEnabledFromMessage(latestHumanMessage);
 
     // Agent-created goals activate goal mode without a user-toggled
     // message flag: an active goal on the thread's channel implies it.
@@ -754,10 +412,10 @@ export class SpiritServiceBase {
     );
 
     return composeSystemPromptSuffix({
-      extraSuffix: [input.extraSuffix, pendingTaskSuffix].filter(Boolean).join('\n\n') || undefined,
-      messageContent,
+      extraSuffix: pendingTaskSuffix || undefined,
+      messageContent: latestHumanMessage?.content,
       goalMode,
-      scheduleMode,
+      scheduleMode: scheduleModeEnabledFromMessage(latestHumanMessage),
       heartbeatMode: input.wakeReason === 'heartbeat',
     });
   }

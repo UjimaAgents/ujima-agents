@@ -8,7 +8,6 @@ import type { AgentTeamHandle } from '@ujima/framework';
 import { buildToolDefinitions } from '../utils/to-model-messages.js';
 import {
   ALWAYS_AVAILABLE_AGENT_TOOLS,
-  SUPERVISOR_TOOL_ALLOWLIST,
   filterDeprecatedToolIds,
 } from '../tools/index.js';
 import {
@@ -35,7 +34,6 @@ export type McpToolDefinitionsBuilder = (ctx: {
   memberId: string;
   runId: string;
   threadId: string;
-  taskSessionId: string;
   role: SpiritRole;
 }) => Promise<{ toolSet: ToolSet; servers: McpServerSummary[] }>;
 
@@ -56,36 +54,6 @@ export interface ToolPaletteBuilderDeps {
 export class ToolPaletteBuilder {
   constructor(private readonly deps: ToolPaletteBuilderDeps) {}
 
-  resolveToolAllowlist(
-    roleTools: readonly string[],
-    role: SpiritRole,
-    override: readonly string[] | undefined,
-  ): readonly string[] {
-    if (override) return override;
-    if (role === 'supervisor') {
-      return SUPERVISOR_TOOL_ALLOWLIST;
-    }
-    return filterDeprecatedToolIds([
-      ...new Set([...roleTools, ...ALWAYS_AVAILABLE_AGENT_TOOLS]),
-    ]);
-  }
-
-  buildToolDefinitions(
-    toolIds: readonly string[],
-    ctx: {
-      organizationId: string;
-      runId: string;
-      memberId: string;
-      threadId: string;
-      taskSessionId: string;
-      spiritRole: SpiritRole;
-      team: AgentTeamHandle;
-      repo?: ApiRepository;
-    },
-  ): ToolSet {
-    return buildToolDefinitions(toolIds, ctx.team, this.deps.tools, ctx);
-  }
-
   async buildWakeToolPalette(params: {
     organizationId: string;
     memberId: string;
@@ -95,8 +63,6 @@ export class ToolPaletteBuilder {
     wakeReason: WakeReason | null;
     roleToolIds: readonly string[];
     team: AgentTeamHandle;
-    taskSessionId: string;
-    role: SpiritRole;
   }): Promise<{
     toolDefs: ToolSet;
     attachedMcpServers: McpServerSummary[];
@@ -132,8 +98,7 @@ export class ToolPaletteBuilder {
       memberId: params.memberId,
       runId: params.runId,
       threadId: params.threadId,
-      taskSessionId: params.taskSessionId,
-      role: params.role,
+      role: 'worker',
     });
 
     const toolDefs: ToolSet = isDelegate
@@ -148,7 +113,6 @@ export class ToolPaletteBuilder {
     memberId: string;
     runId: string;
     threadId: string;
-    taskSessionId: string;
     role: SpiritRole;
   }): Promise<{ toolSet: ToolSet; servers: McpServerSummary[]; catalogText?: string }> {
     const route = chooseMcpAttachmentRoute({

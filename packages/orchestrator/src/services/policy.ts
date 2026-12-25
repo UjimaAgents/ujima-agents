@@ -1,6 +1,6 @@
 import { join, relative, sep } from 'node:path';
 import type { AgentTeamHandle } from '@ujima/framework';
-import type { ShellApprovalMode, ToolAction, SpiritRole, WakeReason } from '@ujima/shared';
+import type { ShellApprovalMode, ToolAction, WakeReason } from '@ujima/shared';
 import { resolveWorkspaceAccess } from '@ujima/shared';
 import { isSensitiveWorkspacePath } from '@ujima/shared/workspace-file-filters';
 import { canonicalWorkspacePath } from '@ujima/shared/workspace';
@@ -39,7 +39,6 @@ export function resolveShellExecutePolicy(
 }
 
 export interface CheckToolPolicyOptions {
-  spiritRole?: SpiritRole;
   /**
    * Why the run was woken. When `wakeReason === 'mention'` the
    * mandatory-reply contract kicks in: `channel.pass` is rejected so
@@ -136,18 +135,6 @@ export function checkToolPolicy(
     return { allowed: true, requiresApproval: false };
   }
 
-  // Supervisor-only tool families are structurally not a worker surface.
-  if (toolId.startsWith('supervisor.')) {
-    if (options.spiritRole === 'supervisor') {
-      return { allowed: true, requiresApproval: false };
-    }
-    return {
-      allowed: false,
-      requiresApproval: false,
-      reason: `Tool "${toolId}" is supervisor-only — invocation spiritRole is "${options.spiritRole ?? 'worker'}"`,
-    };
-  }
-
   if (toolId === 'mcp') {
     return { allowed: true, requiresApproval: true };
   }
@@ -191,7 +178,7 @@ export function checkToolPolicy(
   // Baseline tools (channel primitives, workspace tools,
   // silent terminators, `schedule`) are available to every role
   // regardless of `role.tools`. This mirrors the palette assembled by
-  // `resolveToolAllowlist` / `ai-service.ts` so the run-time gate
+  // `ToolPaletteBuilder` so the run-time gate
   // doesn't reject a tool the model just received in its schema.
   const baselineToolIds = ALWAYS_AVAILABLE_AGENT_TOOLS as readonly string[];
   if (!baselineToolIds.includes(toolId) && !role.tools.includes(toolId)) {

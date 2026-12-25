@@ -12,7 +12,6 @@ import {
   toAuditValue,
   type AuditStatus,
   type Member,
-  type SpiritRole,
   type WakeReason,
 } from "@ujima/shared";
 import type { RealtimeService } from "./context.js";
@@ -24,10 +23,7 @@ import { checkToolPolicy, policyResult } from "./policy.js";
 import { isToolApprovalSatisfied } from "./tool-approval-gate.js";
 import type { ApiRepository } from "./repository-reader.js";
 import type { TeamStore } from "./team-store.js";
-import {
-  ORCHESTRATOR_TOOLS,
-  SUPERVISOR_TOOL_ALLOWLIST,
-} from "../tools/index.js";
+import { ORCHESTRATOR_TOOLS } from "../tools/index.js";
 import type { DelegateHandlers, WorkflowEngineToolAccess } from "../tools/types.js";
 import {
   approvalWaitResult,
@@ -103,63 +99,6 @@ export class ToolServiceImpl implements ToolService {
       throw new Error(`Member not found: ${invocation.memberId}`);
     }
 
-    // Phase 2.C.2 — runtime supervisor allowlist enforcement.
-    //
-    // SpiritService restricts the model palette when role==='supervisor',
-    // but a forged or out-of-band invocation could still try to drive a
-    // non-allowlisted tool from supervisor mode. Reject anything that
-    // either:
-    //   (a) is tagged spiritRole='supervisor' but is not in the
-    //       allowlist — covers a supervisor turn somehow reaching a
-    //       forbidden tool (filesystem, shell, etc.), and
-    //   (b) is tagged permissionMcpId='supervisor' but is not in the
-    //       allowlist — covers a tool that hardcodes the supervisor
-    //       MCP id without being on the canonical list.
-    //
-    // (a) is the stronger signal. (b) is kept as defence in depth so a
-    // mis-registered tool is still rejected even when no spirit role
-    // tag is present.
-    const supervisorTagged =
-      invocation.spiritRole === "supervisor" ||
-      invocation.permissionMcpId === "supervisor";
-    if (
-      supervisorTagged &&
-      invocation.toolId !== "mcp" &&
-      !SUPERVISOR_TOOL_ALLOWLIST.includes(
-        invocation.toolId as (typeof SUPERVISOR_TOOL_ALLOWLIST)[number],
-      )
-    ) {
-      const reason = `Tool "${invocation.toolId}" is not in SUPERVISOR_TOOL_ALLOWLIST`;
-      const run = this.repo.getRun(invocation.organizationId, invocation.runId);
-      const threadId = invocation.threadId ?? run?.threadId;
-      this.audit(invocation, "blocked", { reason });
-      this.saveRunStep(invocation, "blocked", {
-        status: "blocked",
-        reason,
-        code: "ERR_SUPERVISOR_ALLOWLIST",
-      });
-      this.emitToolCalled(invocation);
-      this.realtime.emit(
-        SocketEventNames.toolResult,
-        {
-          organizationId: invocation.organizationId,
-          runId: invocation.runId,
-          threadId,
-          agentId: invocation.memberId,
-          toolResult: {
-            toolCallId: invocation.toolCallId,
-            result: { error: reason, code: "ERR_SUPERVISOR_ALLOWLIST" },
-            isError: true,
-          },
-        },
-      );
-      return {
-        ok: false,
-        error: reason,
-        output: { status: "blocked", reason, code: "ERR_SUPERVISOR_ALLOWLIST" },
-      };
-    }
-
     const team = requireTeam(this.teamStore, invocation.organizationId);
     let preparedInvocation: ToolInvocationInput;
 
@@ -185,13 +124,7 @@ export class ToolServiceImpl implements ToolService {
       preparedInvocation.input.operation !== "execute" &&
       preparedInvocation.input.operation !== "send_input";
 
-    // Resolve wakeReason: prefer the value the caller passed in on
-    // the invocation (the spirit-supervisor path threads it directly);
-    // otherwise read it from the persisted run row. Either way it
-    // flows into checkToolPolicy so the mandatory-reply gate fires.
-    const wakeReason: WakeReason | null | undefined =
-      preparedInvocation.wakeReason ??
-      (run?.wakeReason as WakeReason | null | undefined);
+    const wakeReason = run?.wakeReason as WakeReason | null | undefined;
     const threadId = preparedInvocation.threadId ?? run?.threadId;
     const goalModeActive = isGoalModeActiveForThread(
       this.repo,
@@ -205,7 +138,7 @@ export class ToolServiceImpl implements ToolService {
     });
 
     // `bypassPermission` is set by the resume path
-    // (replayApprovedToolSteps) when re-invoking a previously-approved
+    // (replayApprovedToolsForRun) when re-invoking a previously-approved
     // tool call. The OUTER tool-service wrapper already short-circuits
     // its permissions.check() on this flag; the INNER policy check
     // here must do the same, or else a dispatch-tier MCP call that hit
@@ -214,7 +147,7 @@ export class ToolServiceImpl implements ToolService {
     //
     // The unconditional short-circuit is safe because bypassPermission
     // is only ever set by trusted server-side code paths
-    // (spirit-service-base.replayApprovedToolSteps), never propagated
+    // (spirit-service-base.replayApprovedToolsForRun), never propagated
     // from a model-controlled input.
     const policy = isSubOperation || preparedInvocation.bypassPermission
       ? policyResult(true, false, { reason: isSubOperation ? "sub-operation" : "approved-replay" })
@@ -227,7 +160,6 @@ export class ToolServiceImpl implements ToolService {
           preparedInvocation.action,
           preparedInvocation.resourcePath,
           {
-            spiritRole: preparedInvocation.spiritRole,
             wakeReason,
             threadId,
             // Resolve DM-peer kind from the authoritative member roster so
@@ -310,7 +242,6 @@ export class ToolServiceImpl implements ToolService {
           member,
           teamRoleName: member.roleName,
           approvalScope,
-          spiritRole: preparedInvocation.spiritRole ?? "worker",
         });
       }
 
@@ -550,7 +481,6 @@ export class ToolServiceImpl implements ToolService {
       throw new Error("MCP invocation is missing toolName");
     }
 
-    const role = invocation.spiritRole ?? "worker";
     // Validate against the §17.5.3 union: per-agent attachments AND the
     // channel attachments the member inherits via channel membership.
     // The V2 spawn builds the native palette from the same union
@@ -566,17 +496,17 @@ export class ToolServiceImpl implements ToolService {
         invocation.organizationId,
         invocation.memberId,
         serverId,
-        role,
+        "worker",
       )
     ) {
       throw new Error(
-        `MCP server "${serverId}" is not attached to member "${invocation.memberId}" for ${role} spirits`,
+        `MCP server "${serverId}" is not attached to member "${invocation.memberId}"`,
       );
     }
     const server = this.repo.getMcpServer(invocation.organizationId, serverId);
     if (!server) {
       throw new Error(
-        `MCP server "${serverId}" is not attached to member "${invocation.memberId}" for ${role} spirits`,
+        `MCP server "${serverId}" is not attached to member "${invocation.memberId}"`,
       );
     }
 
@@ -591,7 +521,6 @@ export class ToolServiceImpl implements ToolService {
     const result = await connection.callTool(
       {
         agentId: invocation.memberId,
-        taskId: invocation.taskSessionId,
         sessionId: invocation.runId,
       },
       toolName,
@@ -831,7 +760,6 @@ export class ToolServiceImpl implements ToolService {
     member: Member;
     teamRoleName: string;
     approvalScope: string;
-    spiritRole: SpiritRole;
   }): Promise<void> {
     if (!this.modelResolver) {
       this.audit(input.invocation, "ok", {
@@ -845,7 +773,7 @@ export class ToolServiceImpl implements ToolService {
         this.modelResolver({
           organizationId: input.invocation.organizationId,
           memberId: input.invocation.memberId,
-          role: input.spiritRole,
+          role: "worker",
         }),
       );
 

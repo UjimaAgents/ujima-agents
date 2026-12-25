@@ -132,10 +132,7 @@ describe('approval resolution route', () => {
             bootstrap: {},
             onboarding: {},
             settings: {},
-            taskSessions: {},
             goals: {},
-            spirits: {},
-            activeSpirits: {},
           } as any),
       },
     });

@@ -1,11 +1,6 @@
-import type { RunState, Spirit, WakeReason } from '@ujima/shared';
 import { goalModeSystemPromptSuffix } from './goal-mode-prompt.js';
 import { scheduleToolSystemPromptSuffix } from './schedule-prompt.js';
 import { heartbeatSystemPromptSuffix } from './heartbeat-prompt.js';
-
-export function runWakeReason(run: Pick<RunState, 'wakeReason'>): WakeReason | null {
-  return run.wakeReason == null ? null : (run.wakeReason as WakeReason);
-}
 
 export function composeSystemPromptSuffix(input: {
   extraSuffix?: string;
@@ -32,20 +27,6 @@ export function composeSystemPromptSuffix(input: {
     }),
   ].filter((segment): segment is string => Boolean(segment));
   return segments.length > 0 ? segments.join('\n\n') : undefined;
-}
-
-export const TERMINAL_TASK_SESSION_STATUSES = new Set(['completed', 'failed', 'cancelled']);
-
-export function deriveTaskSessionOutcome(
-  workers: readonly Spirit[],
-): 'completed' | 'failed' | 'cancelled' {
-  if (workers.some((spirit) => spirit.status === 'failed')) {
-    return 'failed';
-  }
-  if (workers.every((spirit) => spirit.status === 'completed')) {
-    return 'completed';
-  }
-  return 'cancelled';
 }
 
 export function isToolCardError(result: unknown): boolean {

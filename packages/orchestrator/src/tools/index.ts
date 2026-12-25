@@ -92,7 +92,6 @@ export {
   listCustomRoleToolIds,
   listEffectiveAgentToolIds,
   REMOVED_TOOL_IDS,
-  SUPERVISOR_TOOL_ALLOWLIST,
 } from '@ujima/shared';
 
 export { listBackgroundJobs, terminateBackgroundJob, peekBackgroundJob } from './shell.js';

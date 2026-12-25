@@ -111,7 +111,6 @@ export interface ConnectorMetaToolDeps {
   memberId: string;
   runId: string;
   threadId?: string;
-  taskSessionId?: string;
   spiritRole: SpiritRole;
   tools: ToolService;
   repo: ConnectorMetaToolRepo;
@@ -530,8 +529,6 @@ export function buildConnectorMetaTools(
         runId: deps.runId,
         memberId: deps.memberId,
         threadId: deps.threadId,
-        taskSessionId: deps.taskSessionId,
-        spiritRole: deps.spiritRole,
         toolCallId: toolCallId ?? randomUUID(),
         toolId: 'mcp',
         action: 'mcp',

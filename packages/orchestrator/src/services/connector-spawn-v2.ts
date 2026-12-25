@@ -103,7 +103,6 @@ export interface ConnectorSpawnV2Ctx {
   memberId: string;
   runId: string;
   threadId: string;
-  taskSessionId: string;
   role: SpiritRole;
 }
 
@@ -346,8 +345,6 @@ export async function buildMcpToolDefinitionsV2(
             runId: ctx.runId,
             memberId: ctx.memberId,
             threadId: ctx.threadId,
-            taskSessionId: ctx.taskSessionId,
-            spiritRole: ctx.role,
             toolCallId,
             toolId: 'mcp',
             action: 'mcp',
@@ -496,7 +493,6 @@ export async function buildMcpToolDefinitionsV2(
     memberId: ctx.memberId,
     runId: ctx.runId,
     threadId: ctx.threadId,
-    taskSessionId: ctx.taskSessionId,
     spiritRole: ctx.role,
     tools: services.tools,
     repo: services.repo,
@@ -514,7 +510,6 @@ export async function buildMcpToolDefinitionsV2(
     memberId: ctx.memberId,
     runId: ctx.runId,
     threadId: ctx.threadId,
-    taskSessionId: ctx.taskSessionId,
     spiritRole: ctx.role,
     tools: services.tools,
     repo: services.repo,

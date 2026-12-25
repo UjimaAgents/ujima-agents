@@ -15,7 +15,7 @@ export interface MemberAlertFailedPayload {
   messageId: string;
   byMemberId: string;
   reason: string;
-  stage: "supervisor_dispatch" | "run_create" | "run_failed";
+  stage: "run_create" | "run_failed";
   runId?: string;
   error: string;
   occurredAt: string;
@@ -116,12 +116,11 @@ export function socketEventToActivity(event: SocketEventName, payload: unknown):
     stringField(body, "toMemberId") ??
     stringField(message, "senderId") ??
     "system";
-  const taskId = stringField(body, "runId") ?? stringField(body, "taskSessionId");
+  const taskId = stringField(body, "runId");
   const key =
     [
       stringField(body, "runId"),
       stringField(body, "messageId"),
-      stringField(body, "taskSessionId"),
       stringField(body, "threadId"),
       stringField(body, "channelId"),
       stringField(body, "memberId"),

@@ -38,7 +38,7 @@ export interface ApprovalCardData {
    * Connector action request (mcp_connector_dispatch_plan.md §5.2). When
    * set, the card renders the §5.2 box (server + tool + args inline)
    * and relabels the `allow_family` button to "Allow for this run" so
-   * the connector-tier semantics — task-session-wide grant for the same
+   * the connector-tier semantics — run-wide grant for the same
    * (agent, server, tool) — read naturally.
    *
    * Mutually exclusive with shellScope / filesystemScope (a single

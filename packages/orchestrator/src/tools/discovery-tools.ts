@@ -87,7 +87,6 @@ export interface DiscoveryToolDeps {
   memberId: string;
   runId: string;
   threadId?: string;
-  taskSessionId?: string;
   spiritRole: SpiritRole;
   tools: ToolService;
   repo: DiscoveryToolRepo;

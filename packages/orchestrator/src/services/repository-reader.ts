@@ -33,13 +33,6 @@ export type MemberStore = Pick<
   | 'listMembers'
   | 'getWorkspaceMember'
   | 'listWorkspaceMembers'
-  | 'saveSpirit'
-  | 'getSpirit'
-  | 'getSpiritByTriple'
-  | 'getSpiritByRunId'
-  | 'listActiveSpiritsForMember'
-  | 'listSpiritsForSession'
-  | 'getTaskSession'
 >;
 
 export type MessageStore = Pick<

@@ -173,8 +173,7 @@ export function handleStreamEvent(
     case "wake:suppressed":
     case "run:silent_completion":
     case "run:empty_completion":
-    case "agent:mirror_suppressed":
-    case "supervisor:replied": {
+    case "agent:mirror_suppressed": {
       actions.appendActivity(socketEventToActivity(envelope.event, envelope.payload));
       return;
     }
@@ -244,7 +243,7 @@ function parseMemberAlertFailedPayload(payload: unknown): MemberAlertFailedPaylo
   ) {
     return null;
   }
-  if (!["supervisor_dispatch", "run_create", "run_failed"].includes(body.stage)) {
+  if (!["run_create", "run_failed"].includes(body.stage)) {
     return null;
   }
   return {

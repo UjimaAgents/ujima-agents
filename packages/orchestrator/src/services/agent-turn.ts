@@ -1,25 +1,12 @@
-import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
 import {
   SocketEventNames,
-  SpiritSchema,
-  type Message,
   type RunState,
-  type Spirit,
-  type SpiritRole,
   type WakeReason,
 } from '@ujima/shared';
-import { type AgentTeamHandle, buildAgentSystemPrompt } from '@ujima/framework';
+import type { AgentTeamHandle } from '@ujima/framework';
 import type { ConversationService } from './conversation.js';
 import type { RealtimeService } from './context.js';
-import type {
-  ApiRepository,
-  ChannelStore,
-  MemberStore,
-  MessageStore,
-  RunStore,
-} from './repository-reader.js';
-import { resolveVisiblePromptChannels } from '../utils/visible-prompt-channels.js';
-import { buildRunContext } from './agent-run-context.js';
+import type { AgentTurnStore } from './repository-reader.js';
 import { extractReasoningChunk } from '../utils/extract-reasoning.js';
 import { appendArtifactFileToolCall } from './artifact-file-card.js';
 import {
@@ -47,55 +34,41 @@ import {
   runUsedThreadPublishingTool,
 } from './run-reply-guard.js';
 import { stepHasFinalText, type AgentLoopChunk, type AgentLoopStep, type HumanPause } from './agent-loop.js';
-import type { AgentLoopLogger } from '../debug/agent-loop-logger.js';
-import type { McpServerSummary } from './spirit-mcp-helpers.js';
-import type { AgentTurnStore } from './repository-reader.js';
-import type { RunSpiritInput, RunSpiritOutcome, SpawnSpiritInput } from './spirit-types.js';
 import { RunTurnPublisher } from './run-turn-publisher.js';
-import { SpiritRunState } from './spirit-run-state.js';
-import type { ToolPaletteBuilder } from './tool-palette-builder.js';
 import type { runAgentWithRetry } from './agent-loop.js';
 
-export type DirectRunStore = RunStore &
-  MemberStore &
-  MessageStore &
-  ChannelStore &
-  Pick<ApiRepository, 'listPendingApprovals' | 'getInteractiveQuestion'>;
-
-export interface DirectRunReplyInput {
+export interface RunReplyInput {
   organizationId: string;
   agentId: string;
   threadId: string;
   runId: string;
-  summary?: string;
   systemPromptSuffix?: string;
   additionalToolIds?: readonly string[];
-  abortSignal?: AbortSignal;
-  onChunk?: (chunk: AgentLoopChunk) => PromiseLike<void> | void;
-  onStepFinish?: (step: AgentLoopStep, steps: AgentLoopStep[]) => PromiseLike<void> | void;
-  detectExternalPause?: () => HumanPause | null;
+  abortSignal: AbortSignal;
+  onChunk: (chunk: AgentLoopChunk) => void;
+  onStepFinish: (step: AgentLoopStep, steps: AgentLoopStep[]) => Promise<void>;
 }
 
-export type DirectRunReply = Awaited<ReturnType<typeof runAgentWithRetry>>;
+export type RunReply = Awaited<ReturnType<typeof runAgentWithRetry>>;
 
 const VISIBLE_TERMINATING_TOOLS = new Set(['message', 'channel.post', 'channel.reply', 'channel.handoff']);
 
 function isDelegateRun(
   run: RunState,
-  repo: Pick<DirectRunStore, 'getMessage'>,
+  repo: Pick<AgentTurnStore, 'getMessage'>,
 ): boolean {
   if (!run.sourceMessageId || typeof repo.getMessage !== 'function') return false;
   const source = repo.getMessage(run.organizationId, run.sourceMessageId);
   return !!(source?.metadata as { delegate?: unknown } | undefined)?.delegate;
 }
 
-export interface DirectAgentTurnHost {
-  repo: DirectRunStore;
+export interface AgentTurnHost {
+  repo: AgentTurnStore;
   realtime: RealtimeService;
   conversations?: ConversationService;
   resolveDirectRunContext(organizationId: string, agentId: string): {
     team: AgentTeamHandle;
-    member: NonNullable<ReturnType<DirectRunStore['getMember']>> | null;
+    member: NonNullable<ReturnType<AgentTurnStore['getMember']>> | null;
   };
   applyDashboardTeamOverrides(organizationId: string): void;
   resolveSystemPromptSuffix(input: {
@@ -104,8 +77,15 @@ export interface DirectAgentTurnHost {
     threadId?: string;
     wakeReason?: string | null;
   }): string | undefined;
-  generateRunReply(input: DirectRunReplyInput): Promise<DirectRunReply>;
+  generateRunReply(input: RunReplyInput): Promise<RunReply>;
   detectRunPauseForHuman(organizationId: string, runId: string): HumanPause | null;
+  runKey(organizationId: string, runId: string): string;
+  registerAbortController(key: string, controller: AbortController): void;
+  unregisterAbortController(key: string): void;
+  saveRunAndEmit(
+    event: typeof SocketEventNames.runStarted | typeof SocketEventNames.runUpdated,
+    run: RunState,
+  ): RunState;
   emitRunChunk(run: RunState, chunk: AgentLoopChunk): void;
   emitRunTokens(
     organizationId: string,
@@ -116,6 +96,7 @@ export interface DirectAgentTurnHost {
   ): void;
   consumeDeferredApprovalResume(organizationId: string, runId: string): boolean;
   replayApprovedToolsForRun(run: RunState): Promise<boolean>;
+  resolveTerminatingTool(organizationId: string, runId: string, detected: string | null): string | null;
   completeRun(run: RunState, summary: string, terminatingTool: string | null): RunState;
   completeSilentRun(
     run: RunState,
@@ -129,485 +110,11 @@ export interface DirectAgentTurnHost {
   failRun(run: RunState, summary: string, errorCode?: string): RunState;
 }
 
-export interface ResolvedAgentTurnContext {
-  team: AgentTeamHandle;
-  organization: NonNullable<ReturnType<AgentTurnStore['getOrganization']>>;
-  member: NonNullable<ReturnType<AgentTurnStore['getMember']>>;
-  agent: NonNullable<ReturnType<AgentTeamHandle['getAgent']>>;
-  role: NonNullable<ReturnType<AgentTeamHandle['getRole']>>;
-}
-
-export type AgentTurnPaletteInput = Parameters<ToolPaletteBuilder['buildWakeToolPalette']>[0];
-export type AgentTurnPalette = Awaited<ReturnType<ToolPaletteBuilder['buildWakeToolPalette']>>;
-
-export interface AgentTurnLoopInput {
-  model: LanguageModel;
-  systemPrompt: string;
-  messages: ModelMessage[];
-  toolDefs: ToolSet;
-  attachedMcpServers: McpServerSummary[];
-  maxIterations: number;
-  organizationId: string;
-  runId: string;
-  channelId: string;
-  threadId: string;
-  memberId: string;
-  promptMessageIds: ReadonlySet<string>;
-  rebuildMessages: () => Promise<ModelMessage[]>;
-  spirit?: { runId?: string | null; id: string; taskSessionId: string };
-  runState?: SpiritRunState;
-  turn?: RunTurnPublisher;
-  debugLogger: AgentLoopLogger;
-  member: { id: string };
-  teamRoot?: string;
-  abortSignal: AbortSignal;
-  onChunk?: (chunk: AgentLoopChunk) => void;
-  onStepFinish?: (step: AgentLoopStep, currentSteps: AgentLoopStep[]) => Promise<void>;
-  customEmitTokens?: (
-    organizationId: string,
-    runId: string,
-    threadId: string | null,
-    memberId: string,
-    currentSteps: AgentLoopStep[],
-  ) => void;
-}
-
-export interface AgentTurnLoopResult {
-  steps: AgentLoopStep[];
-  usage: Awaited<ReturnType<typeof runAgentWithRetry>>['usage'];
-  text: string;
-  streamedReasoning: string;
-  persistedStepCount: number;
-  sawTerminatingTool: boolean;
-  rawResult: Awaited<ReturnType<typeof runAgentWithRetry>>;
-}
-
-export interface AgentTurnHost {
-  repo: AgentTurnStore;
-  modelResolver: (input: {
-    organizationId: string;
-    memberId: string;
-    role: SpiritRole;
-  }) => LanguageModel | Promise<LanguageModel>;
-  maxIterationsPerRun: number;
-  resolveMemberAgentRole(
-    organizationId: string,
-    memberId: string,
-  ): ResolvedAgentTurnContext;
-  resolveToolAllowlist(
-    roleTools: readonly string[],
-    role: SpiritRole,
-    override: readonly string[] | undefined,
-  ): readonly string[];
-  buildWakeToolPalette(input: AgentTurnPaletteInput): Promise<AgentTurnPalette>;
-  resolveSystemPromptSuffix(input: {
-    organizationId: string;
-    agentId: string;
-    taskSessionId?: string;
-    threadId?: string;
-    extraSuffix?: string;
-    messageContent?: string | null;
-    goalMode?: boolean;
-    scheduleMode?: boolean;
-    wakeReason?: string | null;
-  }): string | undefined;
-  spawn(input: SpawnSpiritInput): Spirit;
-  executeAgentLoop(input: AgentTurnLoopInput): Promise<AgentTurnLoopResult>;
-  saveRunningSpirit(spirit: Spirit): Spirit;
-  saveTerminalSpirit(runState: SpiritRunState, running: Spirit): Spirit;
-  saveWaitingSpirit(runState: SpiritRunState, running: Spirit): Spirit;
-  saveRunAndEmit(
-    event:
-      | typeof SocketEventNames.runStarted
-      | typeof SocketEventNames.runUpdated
-      | typeof SocketEventNames.runCompleted,
-    run: RunState,
-  ): RunState;
-  publishStepBubble(input: {
-    step: AgentLoopStep;
-    spirit: { taskSessionId: string; runId?: string | null };
-    turn: RunTurnPublisher;
-    organizationId: string;
-    channelId: string;
-    senderId: string;
-    teamRoot: string;
-    runId: string;
-    reasoningFallback?: string;
-  }): Promise<{ messageId?: string; toolCallCount: number; stepText: string }>;
-  registerAbortController(key: string, controller: AbortController): void;
-  unregisterAbortController(key: string): void;
-  runKey(organizationId: string, runId: string): string;
-  resolveTerminatingTool(
-    organizationId: string,
-    runId: string | null | undefined,
-    detected: string | null,
-  ): string | null;
-  invokeRunTerminalHook(run: RunState): void;
-  publishAgentMessage(message: Message): Message;
-  maybeFinalizeTaskSession(
-    organizationId: string,
-    taskSessionId: string,
-    preferredSummary?: string,
-  ): void;
-  writeRunErrorStep(input: {
-    organizationId: string;
-    runId: string;
-    threadId: string;
-    agentId: string;
-    error: string;
-    /** Raw provider detail kept alongside the friendly `error` copy. */
-    detail?: string;
-    errorCode?: string;
-  }): void;
-}
-
 /** One complete Agent turn. SpiritService remains the public facade. */
 export class AgentTurn {
-  constructor(private readonly host: AgentTurnHost & DirectAgentTurnHost) {}
+  constructor(private readonly host: AgentTurnHost) {}
 
-  async executeTurn(input: RunSpiritInput): Promise<RunSpiritOutcome> {
-    const role = input.role ?? 'worker';
-    const session = this.host.repo.getTaskSession(input.organizationId, input.taskSessionId);
-    if (!session) throw new Error(`Task session not found: ${input.taskSessionId}`);
-
-    const { team, organization, member, agent, role: teamRole } =
-      this.host.resolveMemberAgentRole(input.organizationId, input.memberId);
-    const model = await Promise.resolve(
-      this.host.modelResolver({
-        organizationId: input.organizationId,
-        memberId: input.memberId,
-        role,
-      }),
-    );
-
-    const spirit = this.host.spawn({
-      organizationId: input.organizationId,
-      taskSessionId: input.taskSessionId,
-      memberId: input.memberId,
-      role,
-    });
-    const running = this.host.saveRunningSpirit(
-      SpiritSchema.parse({
-        ...spirit,
-        status: 'running',
-        updatedAt: new Date().toISOString(),
-      }),
-    );
-
-    if (spirit.runId) {
-      const run = this.host.repo.getRun(input.organizationId, spirit.runId);
-      if (run) {
-        this.host.saveRunAndEmit(SocketEventNames.runUpdated, {
-          ...run,
-          status: 'running',
-          step: 'running',
-          summary: 'Spirit turn',
-        });
-      }
-    }
-
-    const runId = spirit.runId ?? spirit.id;
-    const resolvedAllowlist = this.host.resolveToolAllowlist(
-      teamRole.tools,
-      role,
-      input.toolAllowlist,
-    );
-    const supervisorRunRow = spirit.runId
-      ? this.host.repo.getRun(input.organizationId, spirit.runId)
-      : undefined;
-    const sourceMessage = supervisorRunRow?.sourceMessageId
-      ? this.host.repo.getMessage(input.organizationId, supervisorRunRow.sourceMessageId)
-      : null;
-    const wakePalette = await this.host.buildWakeToolPalette({
-      organizationId: input.organizationId,
-      memberId: input.memberId,
-      runId,
-      threadId: session.channelId,
-      sourceMessage,
-      wakeReason: (supervisorRunRow?.wakeReason ?? null) as WakeReason | null,
-      roleToolIds: resolvedAllowlist,
-      team,
-      taskSessionId: input.taskSessionId,
-      role,
-    });
-    const { toolDefs, attachedMcpServers, availableConnectors } = wakePalette;
-    const availableSkills = this.host.repo.listOrganizationSkillInstalls?.(input.organizationId) ?? [];
-    const visibleChannels = resolveVisiblePromptChannels(
-      team.channels,
-      this.host.repo,
-      input.organizationId,
-    );
-    const baseSystemPrompt = buildAgentSystemPrompt(
-      team.workspace.root,
-      organization.name,
-      member.id,
-      member.name,
-      session.channelId,
-      agent,
-      teamRole,
-      this.host.repo
-        .listMembers(input.organizationId)
-        .filter((current) => current.id !== member.id),
-      team.agents,
-      visibleChannels,
-      organization.organizationChart,
-      availableSkills,
-      Object.keys(toolDefs),
-      attachedMcpServers.map((server) => ({ name: server.serverName, toolNames: server.toolNames })),
-      availableConnectors,
-      model,
-    );
-    const systemPromptSuffix = this.host.resolveSystemPromptSuffix({
-      organizationId: input.organizationId,
-      agentId: input.memberId,
-      taskSessionId: input.taskSessionId,
-      threadId: session.channelId,
-      extraSuffix: input.systemPromptSuffix,
-      messageContent: input.promptMessageContent,
-      goalMode: input.promptGoalMode,
-      scheduleMode: input.promptScheduleMode,
-    });
-    const promptMessageIds = new Set<string>();
-    const buildContext = () => {
-      const threadMessages = this.host.repo.listUncompactedMessages(input.organizationId, {
-        channelId: session.channelId,
-      });
-      for (const message of threadMessages) promptMessageIds.add(message.id);
-      return buildRunContext({
-        organizationId: input.organizationId,
-        agentId: input.memberId,
-        threadId: session.channelId,
-        channelId: session.channelId,
-        runId,
-        model,
-        team,
-        repo: this.host.repo,
-        baseSystemPrompt,
-        sourceMessage,
-        wakeReason: (supervisorRunRow?.wakeReason ?? null) as WakeReason | null,
-        systemPromptSuffix,
-        extraPrompt: input.extraPrompt,
-        toolDefs,
-        mcpServers: attachedMcpServers,
-        threadMessages,
-      });
-    };
-    const runCtx = await buildContext();
-    const debugLogger = runCtx.debugLogger;
-    const runState = new SpiritRunState();
-    const turn = new RunTurnPublisher(
-      (message) => this.host.publishAgentMessage(message),
-      (message) => this.host.repo.updateMessage(message),
-    );
-    const abortKey = this.host.runKey(input.organizationId, runId);
-    const abortController = new AbortController();
-    this.host.registerAbortController(abortKey, abortController);
-
-    try {
-      const loopResult = await this.host.executeAgentLoop({
-        model,
-        systemPrompt: runCtx.system,
-        messages: runCtx.messages,
-        toolDefs,
-        attachedMcpServers,
-        maxIterations: input.maxIterations ?? this.host.maxIterationsPerRun,
-        organizationId: input.organizationId,
-        runId,
-        channelId: session.channelId,
-        threadId: session.channelId,
-        memberId: input.memberId,
-        promptMessageIds,
-        rebuildMessages: async () => (await buildContext()).messages,
-        spirit: { runId: spirit.runId, id: spirit.id, taskSessionId: spirit.taskSessionId },
-        runState,
-        turn,
-        debugLogger,
-        member: { id: member.id },
-        teamRoot: team.workspace.root,
-        abortSignal: abortController.signal,
-      });
-
-      const latestAfterLoop = this.host.repo.getRun(input.organizationId, runId);
-      if (latestAfterLoop?.status === 'cancelled') {
-        return this.completeCancelled(latestAfterLoop, running, runState);
-      }
-
-      const { steps, usage, streamedReasoning, persistedStepCount } = loopResult;
-      const tokenUsage = normalizeTokenUsage(usage);
-      const finalText = loopResult.text;
-      const detectedTerminatingTool = findTerminatingTool({ steps, text: finalText });
-      for (let index = persistedStepCount; index < steps.length; index++) {
-        const step = steps[index];
-        if (!step) continue;
-        const out = await this.host.publishStepBubble({
-          step,
-          spirit,
-          turn,
-          organizationId: input.organizationId,
-          channelId: session.channelId,
-          senderId: member.id,
-          teamRoot: team.workspace.root,
-          runId,
-          reasoningFallback:
-            index === steps.length - 1 ? streamedReasoning.trim() || undefined : undefined,
-        });
-        runState.trackStep(out.toolCallCount, {
-          input: step.usage?.inputTokens,
-          output: step.usage?.outputTokens,
-        });
-        if (out.messageId) runState.lastMessageId = out.messageId;
-        if (out.stepText) runState.lastText = out.stepText;
-      }
-
-      const persistedRunSteps = spirit.runId
-        ? this.host.repo.listRunSteps(input.organizationId, spirit.runId)
-        : [];
-      const terminatingTool =
-        detectedTerminatingTool ?? findTerminatingToolFromRunSteps(persistedRunSteps);
-      turn.backfillTokens({
-        finalText,
-        lastText: runState.lastText,
-        terminatingTool,
-        usage: tokenUsage,
-      });
-      runState.complete(finalText, runState.lastMessageId);
-      const completed = this.host.saveTerminalSpirit(runState, running);
-      const finalTerminatingTool = this.host.resolveTerminatingTool(
-        input.organizationId,
-        spirit.runId,
-        detectedTerminatingTool,
-      );
-      if (spirit.runId) {
-        const run = this.host.repo.getRun(input.organizationId, spirit.runId);
-        if (run) {
-          const completedRun = this.host.saveRunAndEmit(SocketEventNames.runCompleted, {
-            ...run,
-            status: 'completed',
-            step: 'completed',
-            summary: runState.lastText || run.summary,
-            endedAt: new Date().toISOString(),
-            terminatingTool: finalTerminatingTool,
-          });
-          this.host.invokeRunTerminalHook(completedRun);
-        }
-      }
-      this.host.maybeFinalizeTaskSession(
-        completed.organizationId,
-        completed.taskSessionId,
-        runState.lastText || undefined,
-      );
-      return {
-        spirit: completed,
-        finalText: runState.lastText,
-        iterations: runState.iteration,
-        toolCalls: runState.toolCallCount,
-        tokensUsed: runState.totalTokens,
-        terminatingTool: finalTerminatingTool,
-      };
-    } catch (err) {
-      debugLogger.flush().catch(() => undefined);
-      const latestRun = this.host.repo.getRun(input.organizationId, runId);
-      if (latestRun?.status === 'cancelled') {
-        return this.completeCancelled(latestRun, running, runState);
-      }
-      const inputRequiredError = findToolInputRequiredError(err);
-      if (inputRequiredError) {
-        runState.waitForInput();
-        const waiting = this.host.saveWaitingSpirit(runState, running);
-        if (spirit.runId) {
-          const run = this.host.repo.getRun(input.organizationId, spirit.runId);
-          if (run) {
-            const question = this.host.repo.getInteractiveQuestion(
-              input.organizationId,
-              inputRequiredError.questionId,
-            );
-            this.host.saveRunAndEmit(SocketEventNames.runUpdated, {
-              ...run,
-              status: 'waiting_for_input',
-              step: 'waiting_for_input',
-              summary: question?.questionText ?? run.summary ?? 'Waiting for user input',
-            });
-          }
-        }
-        return this.waitingOutcome(waiting, runState);
-      }
-      if (findToolApprovalRequiredError(err)) {
-        runState.waitForApproval();
-        const waiting = this.host.saveWaitingSpirit(runState, running);
-        const pausedRunSteps = spirit.runId
-          ? this.host.repo.listRunSteps(input.organizationId, spirit.runId)
-          : [];
-        const pausedTerminatingTool = findTerminatingToolFromRunSteps(pausedRunSteps);
-        if (spirit.runId) {
-          const run = this.host.repo.getRun(input.organizationId, spirit.runId);
-          if (run) {
-            this.host.saveRunAndEmit(SocketEventNames.runUpdated, {
-              ...run,
-              status: 'waiting_for_approval',
-              step: 'waiting_for_approval',
-              summary: pendingApprovalRunSummary(this.host.repo, input.organizationId, spirit.runId),
-              terminatingTool: pausedTerminatingTool,
-            });
-          }
-        }
-        return this.waitingOutcome(waiting, runState, pausedTerminatingTool);
-      }
-
-      const failure = describeRunFailure(err, runFailureContextForMember(team, member));
-      const message = failure.message;
-      console.error('[agent-turn] turn failed', {
-        organizationId: input.organizationId,
-        memberId: input.memberId,
-        runId: spirit.runId,
-        errorCode: failure.code,
-        error: err instanceof Error ? err.stack ?? err.message : String(err),
-      });
-      if (failure.code) {
-        console.warn('[agent-turn] provider error detail', {
-          runId: spirit.runId,
-          errorCode: failure.code,
-          detail: failure.detail,
-        });
-      }
-      runState.fail(message);
-      const failed = this.host.saveTerminalSpirit(runState, running);
-      const failedRunSteps = spirit.runId
-        ? this.host.repo.listRunSteps(input.organizationId, spirit.runId)
-        : [];
-      const failedTerminatingTool = findTerminatingToolFromRunSteps(failedRunSteps);
-      if (spirit.runId) {
-        this.host.writeRunErrorStep({
-          organizationId: input.organizationId,
-          runId: spirit.runId,
-          threadId: session.channelId,
-          agentId: input.memberId,
-          error: message,
-          detail: failure.code ? failure.detail : undefined,
-          errorCode: failure.code,
-        });
-        const run = this.host.repo.getRun(input.organizationId, spirit.runId);
-        if (run) {
-          this.host.saveRunAndEmit(SocketEventNames.runCompleted, {
-            ...run,
-            status: 'failed',
-            step: 'failed',
-            summary: message,
-            errorCode: failure.code,
-            endedAt: new Date().toISOString(),
-            terminatingTool: failedTerminatingTool,
-          });
-        }
-      }
-      this.host.maybeFinalizeTaskSession(failed.organizationId, failed.taskSessionId, message);
-      debugLogger.setError(message);
-      debugLogger.flush().catch(() => undefined);
-      throw err;
-    } finally {
-      this.host.unregisterAbortController(abortKey);
-    }
-  }
-
-  async executeDirectTurn(
+  async executeTurn(
     run: RunState,
     eventName: typeof SocketEventNames.runStarted | typeof SocketEventNames.runUpdated = SocketEventNames.runUpdated,
   ): Promise<RunState> {
@@ -698,7 +205,6 @@ export class AgentTurn {
         systemPromptSuffix,
         additionalToolIds,
         abortSignal: abortController.signal,
-        detectExternalPause: () => this.host.detectRunPauseForHuman(run.organizationId, run.id),
         onChunk: (chunk) => {
           if (abortController.signal.aborted) return;
           if (chunk.restart) Object.assign(streamedTrace, { text: '', reasoning: '' });
@@ -799,7 +305,7 @@ export class AgentTurn {
 
       if (this.host.consumeDeferredApprovalResume(run.organizationId, run.id)) {
         await this.host.replayApprovedToolsForRun(running);
-        return await this.executeDirectTurn(running);
+        return await this.executeTurn(running);
       }
 
       const statuses = collectToolStatuses(result);
@@ -976,7 +482,7 @@ export class AgentTurn {
       if (approvalError) {
         if (this.host.consumeDeferredApprovalResume(run.organizationId, run.id)) {
           await this.host.replayApprovedToolsForRun(running);
-          return await this.executeDirectTurn(running);
+          return await this.executeTurn(running);
         }
         return this.waitForHuman(running, { kind: 'approval', id: approvalError.approvalId });
       }
@@ -1016,36 +522,4 @@ export class AgentTurn {
     const question = this.host.repo.getInteractiveQuestion(run.organizationId, pause.id);
     return this.host.waitForInput(run, question?.questionText ?? 'Waiting for user input');
   }
-
-  private waitingOutcome(
-    spirit: Spirit,
-    runState: SpiritRunState,
-    terminatingTool: string | null = null,
-  ): RunSpiritOutcome {
-    return {
-      spirit,
-      finalText: runState.lastText,
-      iterations: runState.iteration,
-      toolCalls: runState.toolCallCount,
-      tokensUsed: runState.totalTokens,
-      terminatingTool,
-    };
-  }
-
-  private completeCancelled(
-    run: RunState,
-    running: Spirit,
-    runState: SpiritRunState,
-  ): RunSpiritOutcome {
-    runState.cancel(run.summary || 'Stopped by user');
-    const cancelled = this.host.saveTerminalSpirit(runState, running);
-    this.host.saveRunAndEmit(SocketEventNames.runCompleted, run);
-    this.host.maybeFinalizeTaskSession(
-      cancelled.organizationId,
-      cancelled.taskSessionId,
-      run.summary,
-    );
-    return this.waitingOutcome(cancelled, runState);
-  }
-
 }

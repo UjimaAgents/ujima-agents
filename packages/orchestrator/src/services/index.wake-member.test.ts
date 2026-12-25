@@ -45,7 +45,6 @@ function repo(options: {
 
 function deps(repoValue: ReturnType<typeof repo>, createRun: ReturnType<typeof vi.fn>) {
   return {
-    spirits: { handleAlert: vi.fn(async () => ({ kind: 'no-active-spirit' as const })) },
     runs: { createRun },
     realtime: { emit: vi.fn() },
     repo: repoValue,

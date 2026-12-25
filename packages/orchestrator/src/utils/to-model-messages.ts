@@ -536,8 +536,6 @@ export interface BuildToolDefContext {
   threadId: string;
   toolCallId: string;
   toolId: string;
-  taskSessionId?: string;
-  spiritRole?: SpiritRole;
   /**
    * Optional reader handle so per-invocation `OrchestratorTool.buildSchema`
    * factories (e.g. the `goal.start` assignee check) can resolve
@@ -584,8 +582,6 @@ export function buildToolDefinition(
             runId: ctx.runId,
             memberId: ctx.memberId,
             threadId: ctx.threadId,
-            taskSessionId: ctx.taskSessionId,
-            spiritRole: ctx.spiritRole,
             toolCallId,
             toolId,
             ...invocationData,
@@ -608,8 +604,6 @@ export function buildToolDefinition(
           runId: ctx.runId,
           memberId: ctx.memberId,
           threadId: ctx.threadId,
-          taskSessionId: ctx.taskSessionId,
-          spiritRole: ctx.spiritRole,
           toolCallId,
           toolId,
           action: args.action,

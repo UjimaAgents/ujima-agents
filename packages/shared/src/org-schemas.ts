@@ -85,16 +85,6 @@ export const RunStatusSchema = z.enum([
 ]);
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
-// Task sessions reuse the same status alphabet as runs — a session is the
-// parent aggregate over its workers, but its lifecycle states map 1:1
-// onto the run vocabulary so dashboards / activity streams don't need a
-// second enum.
-export const TaskSessionStatusSchema = RunStatusSchema;
-export type TaskSessionStatus = z.infer<typeof TaskSessionStatusSchema>;
-
-export const TaskExecutionModeSchema = z.enum(["concurrent", "slim"]);
-export type TaskExecutionMode = z.infer<typeof TaskExecutionModeSchema>;
-
 export const MessageKindSchema = z.enum(["human", "agent", "system"]);
 export type MessageKind = z.infer<typeof MessageKindSchema>;
 
@@ -519,7 +509,7 @@ export const RunStateSchema = z.object({
   // terminatingTool x wakeReason to compute pass-rate / reply-rate.
   terminatingTool: z.string().nullable().optional(),
   // The message id that triggered this wake. Optional because programmatic
-  // run creation (task-sessions, debugging) need not carry one.
+  // run creation (workflows, debugging) need not carry one.
   sourceMessageId: z.string().nullable().optional(),
   // Who triggered the wake (the human or agent who tagged this agent).
   // Required for accurate attribution on `member.must_reply_failed` —
@@ -551,47 +541,6 @@ export const RunStepSchema = z.object({
   createdAt: TimestampSchema,
 });
 export type RunStep = z.infer<typeof RunStepSchema>;
-
-// -----------------------------------------------------------------------
-// Task session aggregate (Phase 1 of the unified task shell)
-// -----------------------------------------------------------------------
-//
-// A `TaskSession` is the parent record for a piece of work. Each session
-// owns:
-//   * exactly one `task-run` channel (1:1 with `channel_id`)
-//   * a deterministic `slug` (unique within the org)
-//   * a team of member ids who actually do the work
-//   * an `origin` reference back to the channel/message that prompted
-//     the session, when applicable (slash command, promoter decision)
-// `RunState` rows become per-agent worker children that link back to a
-// session (added in Phase 2 when the worker loop lands).
-
-export const TaskSessionOriginSchema = z.object({
-  threadId: IdSchema.optional(),
-  channelId: IdSchema.optional(),
-  messageId: IdSchema.optional(),
-});
-export type TaskSessionOrigin = z.infer<typeof TaskSessionOriginSchema>;
-
-export const TaskSessionSchema = z.object({
-  id: IdSchema,
-  organizationId: IdSchema,
-  slug: z.string().min(1),
-  channelId: IdSchema,
-  requestedBy: IdSchema,
-  executionMode: TaskExecutionModeSchema.default("concurrent"),
-  status: TaskSessionStatusSchema.default("queued"),
-  prompt: z.string().default(""),
-  summary: z.string().default(""),
-  teamMemberIds: z.array(IdSchema).default([]),
-  origin: TaskSessionOriginSchema.default({}),
-  promotionMetadata: z.record(z.string(), z.unknown()).default({}),
-  supervisorTurnCount: z.number().int().min(0).default(0),
-  createdAt: TimestampSchema,
-  updatedAt: TimestampSchema,
-  completedAt: TimestampSchema.optional(),
-});
-export type TaskSession = z.infer<typeof TaskSessionSchema>;
 
 export const DelegateKindSchema = z.enum(["worker", "explorer"]);
 export type DelegateKind = z.infer<typeof DelegateKindSchema>;
@@ -741,46 +690,8 @@ export const ToolResultSchema = z.object({
 });
 export type ToolResult = z.infer<typeof ToolResultSchema>;
 
-// -----------------------------------------------------------------------
-// Spirit (Phase 2 of the unified task shell)
-// -----------------------------------------------------------------------
-//
-// A `Spirit` is the per-{task_session_id, member_id, role} runtime
-// instance that drives an agent through a task session.
-//
-//   * role='worker'      — the multi-turn AI SDK loop that owns the work.
-//   * role='supervisor'  — the lazy, low-cost DM/@mention answerer. Runs
-//                          a single turn on a cheaper-tier model and exits.
-//
-// Spirit rows are sticky to the (session, member, role) triple: the same
-// row is reused across starts/resumes/restarts. Tokens + iteration count
-// accumulate; status tracks lifecycle. The "spirit" name is deliberate —
-// it's the runtime presence of the agent on a specific task, distinct
-// from the persistent `members` row that owns the agent's identity.
-
 export const SpiritRoleSchema = z.enum(["worker", "supervisor"]);
 export type SpiritRole = z.infer<typeof SpiritRoleSchema>;
-
-export const SpiritStatusSchema = RunStatusSchema;
-export type SpiritStatus = z.infer<typeof SpiritStatusSchema>;
-
-export const SpiritSchema = z.object({
-  id: IdSchema,
-  organizationId: IdSchema,
-  taskSessionId: IdSchema,
-  memberId: IdSchema,
-  role: SpiritRoleSchema.default("worker"),
-  runId: IdSchema.optional(),
-  status: SpiritStatusSchema.default("queued"),
-  iteration: z.number().int().min(0).default(0),
-  tokensUsed: z.number().int().min(0).default(0),
-  lastMessageId: IdSchema.optional(),
-  lastError: z.string().optional(),
-  createdAt: TimestampSchema,
-  updatedAt: TimestampSchema,
-  endedAt: TimestampSchema.optional(),
-});
-export type Spirit = z.infer<typeof SpiritSchema>;
 
 // -----------------------------------------------------------------------
 // Memory KV — Bet 5
@@ -1040,11 +951,8 @@ export type SelfImprovementReview = z.infer<typeof SelfImprovementReviewSchema>;
 // rows, or realtime events.
 //
 // `AgentMcpAttachment` is the access grant: which agent can call which
-// MCP, and at which spirit-role scope. Worker spirits inherit
-// `scope='worker'|'both'` MCPs; supervisor spirits only inherit
-// `scope='supervisor'|'both'` MCPs. The default `'worker'` matches
-// the architecture rule: supervisors never automatically inherit
-// worker MCPs.
+// MCP. Agents use rows with `scope='worker'|'both'`. No agent uses a
+// `'supervisor'` row: the role is gone, and old rows must not widen access.
 
 export const McpTransportSchema = z.enum(["stdio", "sse", "http-streamable"]);
 export type McpTransport = z.infer<typeof McpTransportSchema>;

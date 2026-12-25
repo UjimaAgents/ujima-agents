@@ -15,7 +15,7 @@ describe('direct run loop', () => {
     await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
   });
 
-  async function setup(opts: SpiritFixtureOptions = {}) {
+  async function setup(opts: SpiritFixtureOptions) {
     const fixture = await createSpiritTestFixture(opts);
     tempDirs.push(fixture.archiveRoot);
     return fixture;
@@ -82,6 +82,23 @@ describe('direct run loop', () => {
     };
 
     expect(await readsFor(200)).toEqual(await readsFor(1));
+  });
+
+  it('reports the token use once per step', async () => {
+    const reported: number[] = [];
+    const { model } = makeScriptedModel([toolCallParts('list', 'channel_list', {}), textParts('Two channels.')]);
+    const fixture = await setup({
+      staticModel: model,
+      realtime: {
+        emit: (event, payload) => {
+          if (event === SocketEventNames.runTokens) reported.push((payload as { inputTokens: number }).inputTokens);
+        },
+      },
+    });
+
+    await startRun(fixture, ask(fixture, '@frontend-alice which channels exist?'));
+
+    expect(reported).toEqual([10, 11]);
   });
 
   it('streams nothing more once the run is stopped', async () => {
@@ -206,27 +223,6 @@ describe('direct run loop', () => {
     expect(agentMessages(fixture, source.threadId).map(({ content }) => content).filter(Boolean)).toEqual([
       'I stopped after 8 steps, before I finished. Ask me to continue and I will go on from here.',
     ]);
-  });
-
-  it('fails a task session turn that stops at the step limit', async () => {
-    const { model } = makeScriptedModel(
-      Array.from({ length: 8 }, (_, index) => toolCallParts(`list-${index}`, 'channel_list', {})),
-    );
-    const fixture = await setup({ staticModel: model });
-    const ids = { organizationId: fixture.organizationId };
-    const { session } = fixture.taskSessions.create({
-      ...ids,
-      requestedBy: fixture.ownerId,
-      prompt: 'Check every channel',
-      team: [AGENT],
-    });
-
-    await expect(
-      fixture.spirits.run({ ...ids, taskSessionId: session.id, memberId: AGENT }),
-    ).rejects.toThrow('Stopped at the limit of 8 steps');
-
-    expect(fixture.repo.listRuns(fixture.organizationId, undefined, 10).data.map((run) => run.status)).toEqual(['failed']);
-    expect(agentMessages(fixture, session.channelId).at(-1)?.content).toContain('I stopped after 8 steps');
   });
 
   it('treats only the text after the last tool as the answer when the provider runs the tools', async () => {

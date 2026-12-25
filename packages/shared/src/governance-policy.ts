@@ -200,7 +200,7 @@ export function evaluatePolicy(
   }
 
   // risk_defaults only applies to *MCP* tools whose classification was
-  // looked up. Built-in tools (channel.*, self.*, supervisor.*, view,
+  // looked up. Built-in tools (channel.*, self.*, view,
   // ls, glob, …) never have a classification — they have their own
   // policy enforcement in the orchestrator (`checkToolPolicy`). If we
   // treated `classification === undefined` as the `unknown` bucket,
