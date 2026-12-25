@@ -12,15 +12,15 @@ export function buildPromptMessages(input: {
   currentRequestMessage?: Message | null;
   currentRequest?: ModelMessage;
   includeReasoning?: boolean;
+  speakerNames?: ReadonlyMap<string, string>;
 }): ModelMessage[] {
+  const { currentMemberId, includeReasoning, speakerNames } = input;
   const knownToolCallIds = extractToolCallIdsFromMessages(input.historyMessages);
   const timeline = [
     ...input.historyMessages.map((message) => ({
       createdAt: message.createdAt,
       id: message.id,
-      messages: toModelMessages([message], input.currentMemberId, {
-        includeReasoning: input.includeReasoning,
-      }),
+      messages: toModelMessages([message], currentMemberId, { includeReasoning, speakerNames }),
     })),
     ...sortByCreatedAt(
       completedRunSteps(input.runSteps ?? [])
@@ -42,9 +42,7 @@ export function buildPromptMessages(input: {
   if (input.contextMessages?.length) out.push(...input.contextMessages);
   if (input.currentRequestMessage) {
     out.push(
-      ...toModelMessages([input.currentRequestMessage], input.currentMemberId, {
-        includeReasoning: input.includeReasoning,
-      }),
+      ...toModelMessages([input.currentRequestMessage], currentMemberId, { includeReasoning, speakerNames }),
     );
   } else if (input.currentRequest) {
     out.push(input.currentRequest);

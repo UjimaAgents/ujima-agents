@@ -52,9 +52,68 @@ describe('toModelMessages', () => {
     expect(toModelMessages(messages, 'agent-1')).toEqual([
       {
         role: 'user',
-        content: 'hello',
+        content: 'From human-1 (human):\nhello',
       },
     ]);
+  });
+
+  it('names every other speaker and shows their tool work as text, not as own tool calls', () => {
+    const base = {
+      organizationId: 'org-1',
+      threadId: 'thread-1',
+      mentions: [],
+      toolCalls: [],
+      attachments: [],
+      createdAt: '2026-06-07T00:00:00.000Z',
+    };
+    const messages: Message[] = [
+      { ...base, id: '1', senderId: 'owner', senderKind: 'human', kind: 'human', content: 'Fix the build' },
+      {
+        ...base,
+        id: '2',
+        senderId: 'bob',
+        senderKind: 'agent',
+        kind: 'agent',
+        content: 'Looking at it.',
+        toolCalls: [
+          { toolCallId: 'c1', toolName: 'shell', args: { command: 'ls' }, result: { stdout: '' }, isError: false },
+          { toolCallId: 'c2', toolName: 'shell', args: { command: 'pwd' }, result: { stdout: '' }, isError: false },
+          { toolCallId: 'c3', toolName: 'channel_reply', args: {}, result: {}, isError: false },
+        ],
+      },
+      { ...base, id: '3', senderId: 'bob', senderKind: 'agent', kind: 'agent', content: '' },
+      { ...base, id: '4', senderId: 'ada', senderKind: 'agent', kind: 'agent', content: 'I can help.' },
+    ];
+
+    expect(
+      toModelMessages(messages, 'ada', { speakerNames: new Map([['owner', 'Oluwaseyi'], ['bob', 'Bob']]) }),
+    ).toEqual([
+      { role: 'user', content: 'From Oluwaseyi (human):\nFix the build' },
+      { role: 'user', content: 'From Bob (agent):\nLooking at it.\n(used tools: shell)' },
+      { role: 'assistant', content: 'I can help.' },
+    ]);
+  });
+
+  it('names the sender of a message with attachments', () => {
+    const [out] = toModelMessages(
+      [
+        {
+          id: '1',
+          organizationId: 'org-1',
+          threadId: 'thread-1',
+          senderId: 'owner',
+          senderKind: 'human',
+          kind: 'human',
+          content: 'See this',
+          mentions: [],
+          toolCalls: [],
+          attachments: [{ category: 'other', storagePath: 'x', filename: 'x.bin', mimeType: 'application/octet-stream' }],
+          createdAt: '2026-06-07T00:00:00.000Z',
+        } as unknown as Message,
+      ],
+      'ada',
+    );
+    expect(out?.content).toContainEqual({ type: 'text', text: 'From owner (human):\nSee this' });
   });
 
   it('preserves assistant tool calls and results as structured model messages', () => {

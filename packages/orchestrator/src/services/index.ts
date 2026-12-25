@@ -70,6 +70,7 @@ import {
 } from './tool-service.js';
 import { ToolServiceImpl, type ApprovalRequester } from './tool-service-impl.js';
 import { ApprovedRunScopeTracker } from '../utils/approved-run-scopes.js';
+import { speakerNames } from '../utils/to-model-messages.js';
 import { createSpiritModelResolver, runOnBackgroundModel } from '../utils/create-spirit-model-resolver.js';
 import { conversationContextWindowTokens } from '../utils/model-context-window.js';
 import type { AgentDelegateResult } from '../tools/types.js';
@@ -1511,7 +1512,15 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     return runOnBackgroundModel(
       (background) =>
         spiritModelResolver({ organizationId, memberId: agent.id, role: 'worker', reasoningEffort: 'none', background }),
-      (model) => buildConversationSummaryViaLlm({ messages, runSteps, mode, abortSignal, model }),
+      (model) =>
+        buildConversationSummaryViaLlm({
+          messages,
+          runSteps,
+          speakerNames: speakerNames(context.repo, organizationId),
+          mode,
+          abortSignal,
+          model,
+        }),
       abortSignal,
     );
   });

@@ -11,23 +11,6 @@ import {
 export { resolveToolCallPayload, toToolResultOutput } from './model-tool-round.js';
 export { sanitizeModelMessages } from '@ujima/agent-core';
 
-/**
- * Append structured assistant/tool pairs for in-flight run steps that are
- * not already represented in persisted thread messages (e.g. tool-only
- * steps that never published a channel bubble).
- */
-export function appendMissingRunStepMessages(
-  messages: ModelMessage[],
-  threadMessages: readonly Message[],
-  steps: readonly RunStep[],
-): void {
-  if (!steps.length) return;
-  const knownIds = extractToolCallIdsFromMessages(threadMessages);
-  const missing = completedRunSteps(steps).filter((step) => !knownIds.has(step.toolCallId));
-  if (!missing.length) return;
-  messages.push(...runStepsToModelMessages(missing));
-}
-
 export function extractToolCallIdsFromMessages(messages: readonly Message[]): Set<string> {
   const ids = new Set<string>();
   for (const message of messages) {

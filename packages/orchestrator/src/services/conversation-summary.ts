@@ -214,6 +214,7 @@ export interface LlmSummarizerInput {
   messages: Message[];
   model: LanguageModel;
   runSteps?: RunStep[];
+  speakerNames?: ReadonlyMap<string, string>;
   mode?: "summary" | "archive";
   maxBullets?: number;
   abortSignal?: AbortSignal;
@@ -231,7 +232,7 @@ export async function buildConversationSummaryViaLlm(
   if (filtered.length === 0) {
     throw new Error("Cannot summarize a conversation with no user or agent messages.");
   }
-  const entries = summaryTranscriptEntries(filtered, input.runSteps ?? []);
+  const entries = summaryTranscriptEntries(filtered, input.runSteps ?? [], input.speakerNames);
   console.warn("[conversation-summary] starting LLM compaction", {
     mode,
     sourceCount: input.messages.length,
@@ -411,20 +412,25 @@ function asStringArray(value: unknown): string[] {
   return value.filter((v): v is string => typeof v === "string");
 }
 
-function summaryTranscriptEntries(messages: Message[], runSteps: RunStep[]): string[] {
+function summaryTranscriptEntries(
+  messages: Message[],
+  runSteps: RunStep[],
+  speakerNames?: ReadonlyMap<string, string>,
+): string[] {
+  const nameOf = (memberId: string) => speakerNames?.get(memberId) ?? memberId;
   const knownToolCallIds = extractToolCallIdsFromMessages(messages);
   const entries = [
     ...messages.map((message) => ({
       createdAt: message.createdAt,
       id: message.id,
-      text: `[${message.senderId}] ${transcriptBodyFor(message)}`,
+      text: `[${nameOf(message.senderId)}] ${transcriptBodyFor(message)}`,
     })),
     ...completedRunSteps(runSteps)
       .filter((step) => !knownToolCallIds.has(step.toolCallId))
       .map((step) => ({
         createdAt: step.createdAt,
         id: step.id,
-        text: `[tool:${step.agentId}] ${step.toolId} input=${compactValue(step.input)} output=${compactValue(step.output)}`,
+        text: `[tool:${nameOf(step.agentId)}] ${step.toolId} input=${compactValue(step.input)} output=${compactValue(step.output)}`,
       })),
   ];
   return entries

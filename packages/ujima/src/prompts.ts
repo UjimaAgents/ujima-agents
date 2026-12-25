@@ -374,6 +374,7 @@ export function buildAgentSystemPrompt(
           'Direct message peers:',
           formatDirectMessageTargets(currentMemberId, members),
         ]),
+    'Messages from other people and agents start with a line that names the sender, such as "From Ada (agent):". Do not write that line in your own messages.',
     'channel.read: channel id/name from the list above; DMs use dm_thread_id or peer member_id from channel.list.',
     ...(conversationKind === 'dm'
       ? MESSAGE_TOOL_USAGE_GUIDANCE.filter(

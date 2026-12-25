@@ -66,20 +66,27 @@ const step = (runId: string, toolCallId: string): RunStep => ({
 });
 
 describe('visibleHistoryRunSteps', () => {
-  it('recovers latest prior run when it published no progress message', () => {
+  it('recovers a crashed run of this agent and leaves out the runs of other agents', () => {
     const repo = {
       listThreadRuns: () => ({
-        data: [{ id: 'current' }, { id: 'crashed' }],
+        data: [
+          { id: 'current', agentId: 'agent-1' },
+          { id: 'other-agent', agentId: 'agent-2' },
+          { id: 'crashed', agentId: 'agent-1' },
+        ],
         hasMore: false,
       }),
-      listRunSteps: (_org: string, runId: string) => [step(runId, 'call-1')],
+      listRunSteps: (_org: string, runId: string) => [step(runId, runId === 'crashed' ? 'call-1' : 'call-2')],
     } as unknown as ApiRepository;
 
     expect(visibleHistoryRunSteps({
       repo,
       organizationId: 'org-1',
       threadId: 'thread-1',
-      historyMessages: [],
+      agentId: 'agent-1',
+      historyMessages: [
+        message({ id: 'bubble', senderId: 'agent-2', senderKind: 'agent', kind: 'agent', metadata: { runId: 'other-done' } }),
+      ],
       currentRunId: 'current',
     })).toEqual([step('crashed', 'call-1')]);
   });

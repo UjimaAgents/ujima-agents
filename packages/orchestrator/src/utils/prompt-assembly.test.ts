@@ -87,7 +87,7 @@ describe('buildPromptMessages', () => {
     });
 
     expect(out.at(-2)).toEqual({ role: 'user', content: 'context' });
-    expect(out.at(-1)).toEqual({ role: 'user', content: 'latest' });
+    expect(out.at(-1)).toEqual({ role: 'user', content: 'From human-2 (human):\nlatest' });
     expect(out.findIndex((message) => message.role === 'assistant' && Array.isArray(message.content) && message.content[0]?.type === 'tool-call' && message.content[0]?.toolCallId === 'call-a')).toBeLessThan(
       out.findIndex((message) => message.role === 'assistant' && Array.isArray(message.content) && message.content[0]?.type === 'tool-call' && message.content[0]?.toolCallId === 'call-b'),
     );
@@ -166,7 +166,7 @@ describe('buildPromptMessages', () => {
       role: 'tool',
       content: [{ type: 'tool-result', toolCallId: 'call-1' }],
     });
-    expect(wakeA.at(-1)).toEqual({ role: 'user', content: 'again' });
-    expect(wakeB.at(-1)).toEqual({ role: 'user', content: 'one more' });
+    expect(wakeA.at(-1)).toEqual({ role: 'user', content: 'From human-1 (human):\nagain' });
+    expect(wakeB.at(-1)).toEqual({ role: 'user', content: 'From human-1 (human):\none more' });
   });
 });

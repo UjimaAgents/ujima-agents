@@ -19,6 +19,7 @@ import {
 } from '../utils/system-prompt-builder.js';
 import { buildThreadStateBlock } from '../utils/thread-state.js';
 import { selectPromptContextMessages } from '../utils/prompt-context.js';
+import { speakerNames } from '../utils/to-model-messages.js';
 import { buildPromptMessages } from '../utils/prompt-assembly.js';
 import { isMirrorFragileModel } from './mirror-guard.js';
 
@@ -56,6 +57,7 @@ export function visibleHistoryRunSteps(input: {
   repo: AgentTurnStore;
   organizationId: string;
   threadId: string;
+  agentId: string;
   historyMessages: readonly Message[];
   currentRunId: string;
 }): RunStep[] {
@@ -64,15 +66,16 @@ export function visibleHistoryRunSteps(input: {
   const steps: RunStep[] = [];
   for (const message of input.historyMessages) {
     const runId = message.metadata?.runId;
-    if (!runId || runId === input.currentRunId) continue;
+    // Another agent's steps would replay as this agent's own tool calls.
+    if (!runId || runId === input.currentRunId || message.senderId !== input.agentId) continue;
     runIds.add(runId);
   }
   // Crashed runs can persist tool steps before publishing progress messages.
   // Recover recent interrupted same-thread runs so next wake keeps context.
   const recoverableRuns = input.repo
-    .listThreadRuns(input.organizationId, input.threadId, undefined, 10)
+    .listThreadRuns(input.organizationId, input.threadId, undefined, 50)
     .data
-    .filter((run) => run.id !== input.currentRunId && run.status !== 'completed')
+    .filter((run) => run.agentId === input.agentId && run.id !== input.currentRunId && run.status !== 'completed')
     .slice(0, 3);
   for (const run of recoverableRuns) runIds.add(run.id);
 
@@ -168,6 +171,7 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
       repo,
       organizationId,
       threadId,
+      agentId,
       historyMessages: promptHistoryMessages,
       currentRunId: runId,
     }),
@@ -176,6 +180,7 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
   const messages = buildPromptMessages({
     historyMessages: promptHistoryMessages,
     currentMemberId: agentId,
+    speakerNames: speakerNames(repo, organizationId),
     runSteps,
     contextMessages,
     currentRequestMessage: sourceMessage,

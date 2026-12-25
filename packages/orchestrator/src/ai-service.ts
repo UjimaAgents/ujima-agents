@@ -7,7 +7,7 @@ import {runAgentLoop} from "./services/agent-loop.js";
 import type {ApiRepository} from "./services/repository-reader.js";
 import type {TeamStore} from "./services/team-store.js";
 import type {ToolService} from "./services/tool-service.js";
-import {toModelMessages, buildToolDefinitions} from "./utils/to-model-messages.js";
+import {toModelMessages, speakerNames, buildToolDefinitions} from "./utils/to-model-messages.js";
 import {createSpiritModelResolver, runOnBackgroundModel} from "./utils/create-spirit-model-resolver.js";
 import {requireTeam} from "./utils/require-team.js";
 import {resolveVisiblePromptChannels} from "./utils/visible-prompt-channels.js";
@@ -189,7 +189,9 @@ export class AiService {
       ).data,
       input.contextSize ?? 10
     );
-    const messages = toModelMessages(recentThreadMessages, input.memberId);
+    const messages = toModelMessages(recentThreadMessages, input.memberId, {
+      speakerNames: speakerNames(this.repo, input.organizationId),
+    });
     messages.push({
       role: "user",
       content: input.prompt,
