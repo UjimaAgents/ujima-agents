@@ -134,4 +134,6 @@ The task-mode runtime that this ADR preserved is deleted: `runTask` and its wave
 
 Its only callers were the VS Code extension, which was never released, and a client package that only a test used. Coordinated work now runs through channels, goals and workflows. The rest of the decision stands: org-first, `AgentTeam({...})` config, the AI SDK for the inner loop, and permission checks with an audit log.
 
-Existing databases keep the old task tables. Agent turns still use two of them: `task_audit_events` records permission checks and `agent_state` counts tool calls. The others are no longer read or written.
+Existing databases keep the old task tables. Agent turns still use one of them: `task_audit_events` records permission checks. The others are no longer read or written.
+
+The answers to open questions 3, 4 and 6 to 10 describe task runs and no longer apply. There is one kind of agent turn, without a supervisor and a worker ([ADR 0004](0004-agent-turn-module.md)). A message that arrives while an agent works is shown to that agent at its next step.

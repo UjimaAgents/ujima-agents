@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -129,6 +130,48 @@ describe('run lifecycle on the production service graph', () => {
     await afterSlowCommand();
   });
 
+  it('does not repeat an approved tool that was running when the process ended', async () => {
+    const { stack: before, run, log } = await startSlowCommand(shellCall('second', 'echo second >> ran.log'));
+    const { model, prompts } = makeScriptedModel([textParts('Done.')]);
+
+    const after = before.restart({ [ALICE]: model }, closeOrphanedActiveRuns);
+    await approve(after, after.repo.listPendingApprovals(after.organizationId)[0]!.id);
+    await waitForRun(after, ALICE, 'completed');
+
+    expect((await log()).split('\n').filter((line) => line !== 'ended')).toEqual(['started', 'second', '']);
+    expect(JSON.stringify(prompts[0])).toContain('it may already have done its work');
+    expect(after.repo.getRun(after.organizationId, run.id)?.status).toBe('completed');
+    await afterSlowCommand();
+  });
+
+  it('does not start a command that the reviewer allows after the run was stopped', async () => {
+    const { model } = makeScriptedModel([shellCall('first', 'echo ran >> ran.log')]);
+    const stack = await start({ [ALICE]: model });
+    await stack.services.settings.updatePolicies({
+      organizationId: stack.organizationId,
+      shellApprovalMode: 'auto_review',
+    });
+    const reviewed = new Promise<void>((resolve) => {
+      Object.assign(model, {
+        doGenerate: async () => {
+          stack.services.runs.cancelRun(stack.organizationId, runsOf(stack, ALICE)[0]!.id);
+          setTimeout(resolve, 500);
+          return {
+            content: [{ type: 'text', text: '{"decision":"approve","rationale":"safe"}' }],
+            finishReason: { unified: 'stop', raw: 'stop' },
+            usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } },
+            warnings: [],
+          };
+        },
+      });
+    });
+    stack.dm(ALICE, 'Run it.');
+    await reviewed;
+
+    expect(existsSync(join(stack.root, 'ran.log'))).toBe(false);
+    expect(runsOf(stack, ALICE).map((item) => item.status)).toEqual(['cancelled']);
+  });
+
   it('can still stop a run that continued after an approval', async () => {
     let signal: AbortSignal | undefined;
     const { model } = makeScriptedModel([
@@ -230,6 +273,29 @@ describe('run lifecycle on the production service graph', () => {
     stack.services.runs.cancelRun(stack.organizationId, run.id);
 
     expect(stack.repo.listPendingWakeIntents(stack.organizationId)).toEqual([]);
+  });
+
+  it('goes on when only its delegate waits for an approval, and does not delegate again', async () => {
+    const bob = makeScriptedModel([shellCall('of-bob', 'echo bob >> ran.log')]).model;
+    const alice = makeScriptedModel([
+      delegate('bob'),
+      shellCall('of-alice', 'echo alice >> ran.log'),
+      textParts('Bob waits for you.'),
+    ]);
+    const stack = await start({ [ALICE]: alice.model, bob });
+    stack.dm(ALICE, 'Get it done.');
+    const own = await vi.waitFor(() => {
+      const approvals = stack.repo.listPendingApprovals(stack.organizationId);
+      return approvals.find((approval) => approval.toolCallId === 'of-alice') ?? expect.fail('not asked yet');
+    }, 5_000);
+    await approve(stack, own.id);
+    await waitForRun(stack, ALICE, 'completed');
+
+    const bobsRun = await waitForRun(stack, 'bob', 'waiting_for_approval');
+    const { data: messages } = stack.repo.listMessages(stack.organizationId, bobsRun.threadId!);
+    expect(messages.filter((message) => message.senderId === ALICE)).toHaveLength(1);
+    // The model still sees that it delegated.
+    expect(JSON.stringify(alice.prompts[2])).toContain('agent_delegate');
   });
 
   it('agent.manage kill aborts the model call of the killed agent', async () => {

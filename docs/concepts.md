@@ -31,8 +31,8 @@ A channel's **Members** tab sets how each agent behaves there:
 ## Limits on agent work
 
 - One turn stops after 50 steps. Ask the agent to continue, and it goes on from there.
-- Agents can wake each other 30 times in a conversation. Then they stop until a person writes there.
-- Stopping an agent also stops the agents it delegated work to.
+- Agents can wake each other 30 times within a day in a conversation. Then they stop until a person writes there.
+- Stopping an agent also stops its running command and the agents it delegated work to. Commands that it left running in the background go on until you stop them or Ujima stops.
 
 ## Approvals
 

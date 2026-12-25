@@ -1,6 +1,6 @@
 # 10x Ujima With Less Code
 
-**Status:** proposed (audit done, no fixes started)
+**Status:** built on the local branch `feat/ten-x-less-code`, not pushed. One row is open: S11.
 **Owner:** unassigned
 **Requested by:** Precious Vincent
 **Created:** 2026-12-25
@@ -9,6 +9,29 @@
 ## Goal
 
 Make Ujima agents much more reliable, faster and cheaper to run, and end with less code than we started with. Every change should delete more than it adds. Where a change must add lines, the reason is stated.
+
+## Result (25 December 2026)
+
+All owner decisions follow the recommendation in the table below. The rows are done, each with the tests it needs, except:
+
+| Row | State |
+|---|---|
+| S11: the `tools` list of a role only adds tools, so it cannot withhold one | **Open, owner decision.** Recommended: a new role field `withheldTools` that can never hold the reply, close and question tools. |
+| M7: expired events are never removed | Closed: nothing uses the queue any more. Its empty table stays. |
+
+Rows found during the work, also done: S10 (short forms such as `rm -r -f` and `git push -f` ask too), R23 (the daemon stops when its terminal is gone), M15 (the database is saved on shutdown under Bun), M16 (`ujima init` stops when the config file is missing), M17 (an unused provider field), private conversations reach only their members, browser setup works in Docker, and agents made in the browser get the project folder.
+
+Four independent reviews of the whole change and one of the fixes that followed are done, and what they confirmed is fixed.
+
+@@NUMBERS@@
+
+### Known limits
+
+- A connector that runs on this computer gets its path arguments unchecked, so workspace scopes do not limit it.
+- Connector sign-in was tested with a provider written for the test, not with a real one. It needs a provider with dynamic client registration and PKCE. Tokens are plain-text files that only the owner's user can read, like all other secrets.
+- The fallback model does not cover summaries and automatic reviews.
+- Not reviewed by anyone: the plugin registry, the procedure and skill tools, the inside of the workflow engine, and Windows and Unicode paths. Docker and real model providers were not run.
+- A database upgraded by this branch (migrations 065 to 069) does not open in an earlier version.
 
 ## What "10x" can and cannot mean
 
@@ -197,16 +220,16 @@ One change per pull request. Each bug fix starts with a failing test. Each pull 
 
 | Goal file | How it connects |
 |---|---|
-| `agent-core-strangler-refactor.md` (Implementing) | Wants one agent runtime. O4, O5 and O6 remove the other two. |
+| `agent-core-strangler-refactor.md` (Implementing) | Wants one agent runtime. O4, O5 and O6 removed the other two. |
 | `child-task-orchestration-redesign.md`, `multi-delegate-agent-tool.md` | R4 fixes the "non-blocking" mode they introduced. O10 decides the storage they left open. |
 | `ujima-heartbeat-self-improvement-v1.md` | R7 makes its heartbeats run. |
 | `claude-code-provider.md` | P10 adds the missing streaming. |
 | `distribution-channels-homebrew-docker-winget.md` (5 of 8) | O7. |
-| `policy-record-list.md` (marked Completed) | S4: its screen reads a table nothing writes. Reopen it. |
+| `policy-record-list.md` (marked Completed) | S4: its screen read a table nothing wrote. It now lists the real grants. |
 | `emergence-first-prompt-tool-boundaries.md` | C7 follows the same principle. |
 
 ## Progress notes
 
-- 2026-12-25: Audit complete. No product code changed.
-- An earlier audit of this repository was wrong on 5 of 10 findings. Rows marked Reported need a second look first.
-- An audit suggestion to delete the live token cap was not adopted as a task. The cap never fires today because only task mode records usage. Decide with O5 whether to connect it or remove it.
+- 2026-12-25: Audit complete. The tables below the result describe the code before the work, not today.
+- 2026-12-25: All rows built, reviewed and measured. The token cap is removed: after O5 nothing recorded usage for it, so it could never fire.
+- New repository functions go in the `databaseFunctions` list in `packages/runtime-core/src/repositories/index.ts`. Web routes that only pass JSON on are a line in `apps/web/src/server/daemon-routes.ts`. New migrations go after 069.

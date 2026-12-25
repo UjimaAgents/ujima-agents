@@ -13,6 +13,7 @@ import {
   type AuditStatus,
   type Member,
   type WakeReason,
+  type RunState,
 } from "@ujima/shared";
 import type { RealtimeService } from "./context.js";
 import type { ConversationService } from "./conversation.js";
@@ -84,13 +85,7 @@ export class ToolServiceImpl implements ToolService {
 
   async invoke(invocation: ToolInvocationInput): Promise<ToolInvocationResult> {
     const run = this.repo.getRun(invocation.organizationId, invocation.runId);
-    if (run?.status === "cancelled" || run?.status === "failed") {
-      return {
-        ok: false,
-        error: "Run is no longer active",
-        output: { status: "blocked", reason: "Run is no longer active" },
-      };
-    }
+    if (hasEnded(run)) return RUN_ENDED_RESULT;
 
     const member = this.repo.getMember(
       invocation.organizationId,
@@ -244,6 +239,8 @@ export class ToolServiceImpl implements ToolService {
           teamRoleName: member.roleName,
           approvalScope,
         });
+        // The review can take half a minute, and a person can stop the run meanwhile.
+        if (hasEnded(this.repo.getRun(invocation.organizationId, invocation.runId))) return RUN_ENDED_RESULT;
       }
 
       if (
@@ -835,6 +832,16 @@ export class ToolServiceImpl implements ToolService {
       });
     }
   }
+}
+
+const RUN_ENDED_RESULT: ToolInvocationResult = {
+  ok: false,
+  error: "Run is no longer active",
+  output: { status: "blocked", reason: "Run is no longer active" },
+};
+
+function hasEnded(run: RunState | null): boolean {
+  return run?.status === "cancelled" || run?.status === "failed";
 }
 
 function isWaitingForInputResult(value: unknown): value is { status: "waiting_for_input"; questionId: string } {

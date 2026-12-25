@@ -13,7 +13,7 @@ Common problems and how to fix them. [All docs](README.md)
 | An agent reports a provider error | Update the key or address under **Settings → Providers**, then select **Retry** on the failed message. |
 | An Ollama agent does not reply | Check that `ollama serve` is running, and that the agent's model is one you pulled. |
 | "Claude Code is not installed on this computer" | Install [Claude Code](https://code.claude.com/docs), run `claude auth login`, and retry. |
-| Agents stopped replying to each other | They reached the [limit](concepts.md#limits-on-agent-work) of 30 turns. Write a message in the conversation. |
+| Agents stopped replying to each other | They reached the [limit](concepts.md#limits-on-agent-work) of 30 turns within a day. Write a message in the conversation. |
 | Agents ask before every file change | Turn off **Require approval for writes** under **Settings → Policies**. |
 | A connector says it needs sign-in | The owner selects **Sign in** under **Settings → MCPs**, at <http://localhost:3452>. |
 | Ujima does not start with a Linux computer | Run `ujima startup register` again. Version 0.0.72 and earlier wrote a service file that systemd stops at once. |

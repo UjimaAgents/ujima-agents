@@ -1,4 +1,5 @@
 import type { Repository } from '@ujima/runtime-core';
+import type { ApprovalRequest, RunState } from '@ujima/shared';
 
 /**
  * A run that was executing when the process ended cannot continue, so it fails.
@@ -16,7 +17,10 @@ export function closeOrphanedActiveRuns(repository: Repository): void {
         repository
           .listInteractiveQuestionsByRunId(organization.id, run.id)
           .some((question) => question.status === 'pending');
-      if (run.status !== 'queued' && run.status !== 'running' && waitsForPerson) continue;
+      if (run.status !== 'queued' && run.status !== 'running' && waitsForPerson) {
+        closeInterruptedSteps(repository, run, approvals);
+        continue;
+      }
       repository.saveRun({
         ...run,
         status: 'failed',
@@ -32,6 +36,27 @@ export function closeOrphanedActiveRuns(repository: Repository): void {
         repository.deleteApproval(organization.id, approval.id);
       }
     }
+  }
+}
+
+/**
+ * A tool that a person approved, but that has no result, was running when the
+ * process ended. It would run a second time when the run continues, so the agent
+ * is told to check instead.
+ */
+function closeInterruptedSteps(repository: Repository, run: RunState, pending: ApprovalRequest[]): void {
+  for (const step of repository.listRunSteps(run.organizationId, run.id)) {
+    const { status, approvalId } = (step.output ?? {}) as { status?: unknown; approvalId?: unknown };
+    if (status !== 'waiting_for_approval' || typeof approvalId !== 'string') continue;
+    if (pending.some((approval) => approval.id === approvalId)) continue;
+    repository.saveRunStep({
+      ...step,
+      status: 'error',
+      output: {
+        status: 'blocked',
+        error: 'Ujima stopped while this tool ran, so it may already have done its work. Check before you run it again.',
+      },
+    });
   }
 }
 

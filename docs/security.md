@@ -53,12 +53,14 @@ A connector that runs on your computer is a program with the full access of your
 
 ## Limit what an agent can reach
 
-Set `workspaceScopes` on its role. File tools cannot read or write outside those folders, and symbolic links do not get around the check. The `tools` list on a role does not remove tools.
+Set `workspaceScopes` on its role. File tools cannot read or write outside those folders, also not through a symbolic link. The `tools` list on a role does not remove tools.
 
 ## Where secrets are stored
 
 - Provider keys, connector secrets, and connector sign-ins are plain-text files in `~/.ujima/secrets`, readable only by your user. They are not encrypted.
 - Signing out of a connector deletes its tokens here. It does not cancel them at the provider.
+- Shell commands and connectors do not receive the secrets in Ujima's own environment. A connector gets only the secrets you add to it.
+- Agents on a ChatGPT subscription share the Codex login of your computer. In the web UI, only the owner can replace it.
 - The browser sends a key to the local API once and does not store it.
 - Owner sign-in uses a session cookie that page scripts cannot read. The API token stays on the server.
 

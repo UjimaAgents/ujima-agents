@@ -155,7 +155,10 @@ describe('createMCPPool', () => {
     expect(pool.has('srv', { cwd })).toBe(false);
 
     await pool.get(def({ id: 'srv-2' }), { cwd });
+    const starting = pool.get(def(), { cwd });
     pool.closeOne('srv');
+    await expect((await starting).listTools()).rejects.toThrow(/turned off/);
+    expect(pool.has('srv', { cwd })).toBe(false);
     expect(pool.has('srv', { agentId: 'a', cwd })).toBe(false);
     expect(pool.has('srv', { agentId: 'b', cwd })).toBe(false);
     expect(pool.has('srv-2', { cwd })).toBe(true);

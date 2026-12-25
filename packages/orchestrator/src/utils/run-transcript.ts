@@ -23,12 +23,20 @@ export function extractToolCallIdsFromMessages(messages: readonly Message[]): Se
   return ids;
 }
 
+/**
+ * What this tool call waits for, when a person must answer before it can finish.
+ * The result of a delegate that waits for a person has the same status, but no
+ * id: that call is finished, and must not run again.
+ */
+export function pendingToolStatus(result: unknown): 'waiting_for_approval' | 'waiting_for_input' | undefined {
+  const { status, approvalId, questionId } = (result ?? {}) as Record<string, unknown>;
+  if (status === 'waiting_for_approval' && typeof approvalId === 'string') return status;
+  if (status === 'waiting_for_input' && typeof questionId === 'string') return status;
+  return undefined;
+}
+
 export function isPendingToolResult(result: unknown): boolean {
-  if (result && typeof result === 'object') {
-    const r = result as { status?: string };
-    return r.status === 'waiting_for_approval' || r.status === 'waiting_for_input';
-  }
-  return false;
+  return pendingToolStatus(result) !== undefined;
 }
 
 export function completedRunSteps(steps: readonly RunStep[]): RunStep[] {

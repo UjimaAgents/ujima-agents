@@ -51,6 +51,8 @@ interface Slot {
   calls: number;
   /** Replaced by a server with other settings. Closes after its last call. */
   retired?: boolean;
+  /** The connector was turned off or deleted. Who still holds it must not start it again. */
+  removed?: boolean;
 }
 
 export function createMCPPool(defaults: ConnectOptions = {}): MCPPool {
@@ -102,6 +104,7 @@ export function createMCPPool(defaults: ConnectOptions = {}): MCPPool {
   function createHandle(def: MCPDef, opts: PoolGetOptions | undefined, first: Slot): MCPConnection {
     let slot = first;
     async function use<T>(work: (connection: MCPConnection) => Promise<T>): Promise<T> {
+      if (slot.removed) throw new Error(`Connector "${def.name}" was turned off or changed`);
       if (!slot.connection?.isOpen()) slot = await running(def, opts);
       const used = slot;
       used.calls += 1;
@@ -159,6 +162,7 @@ export function createMCPPool(defaults: ConnectOptions = {}): MCPPool {
         if (key !== mcpId && !key.startsWith(`${mcpId}::`)) continue;
         slots.delete(key);
         slot.retired = true;
+        slot.removed = true;
         closeWhenIdle(slot);
       }
     },

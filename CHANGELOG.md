@@ -26,17 +26,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - A message that mentions agents wakes only those agents.
-- Agents stop after 30 turns in a conversation without a message from a person, and one turn stops after 50 steps.
-- Stopping an agent also stops the agents it delegated work to.
+- Agents stop after 30 turns within a day in a conversation without a message from a person, and one turn stops after 50 steps.
+- Stopping an agent also stops its running command and the agents it delegated work to.
+- Only the owner can start a ChatGPT sign-in from the web UI once the organization exists.
 - Heartbeats that belong to a person pause and ask you to choose an agent.
 - A shell command can keep running after the agent's turn. Typing into it needs approval.
 - Direct messages, with their runs, approvals, goals, schedules, workflows, and files, reach only the people in them.
 
 ### Fixed
 
-- Paused runs, their approvals, and queued wakes survive a restart.
+- Paused runs, their approvals, and queued wakes survive a restart. A run that continues after an approval keeps the work it did before.
 - "Always allow" covers each command in a chain, shows under **Settings → Policies**, and can be revoked there.
 - Agents receive messages sent while they work, keep the output of failed commands, and retry a model stream that breaks.
+- An approved tool that was running when Ujima stopped is not run a second time. The agent is told to check what it did.
+- An approval no longer repeats a delegation whose agent waits for a person.
+- **Allow once** covers one call. With **Full access**, it used to cover later calls of the same command in that run too.
+- A symbolic link to a file that does not exist yet can no longer be used to write outside the project folder.
+- Files such as `.ENV` need approval like `.env`.
+- Connectors stop when you turn them off or delete them, and a connector test no longer undoes changes made while it runs.
 - Failed downloads no longer overwrite a file.
 
 ### Removed

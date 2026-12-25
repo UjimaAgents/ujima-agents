@@ -11,7 +11,7 @@ import type { ToolInvocationInput, ToolInvocationResult } from './tool-service.j
 import { createConnectorAuditWriter } from './connector-audit.js';
 import { createSpiritModelResolver } from '../utils/create-spirit-model-resolver.js';
 import { filterVisibleMessages } from '../utils/message-visibility.js';
-import { isPendingToolResult } from '../utils/run-transcript.js';
+import { isPendingToolResult, pendingToolStatus } from '../utils/run-transcript.js';
 import type { ConversationService } from './conversation.js';
 import type { RealtimeService } from './context.js';
 import type { ApiRepository } from './repository-reader.js';
@@ -81,17 +81,11 @@ export class SpiritServiceBase {
         .map((approval) => approval.toolCallId as string),
     );
     return this.repo.listRunSteps(organizationId, runId).filter((step) => {
-      const output = step.output as { status?: unknown; questionId?: unknown } | undefined;
-      if (output?.status === 'waiting_for_approval' && !pendingApprovalToolCallIds.has(step.toolCallId)) {
-        return true;
-      }
-      if (output?.status === 'waiting_for_input' && typeof output.questionId === 'string') {
-        const question = this.repo.getInteractiveQuestion(organizationId, output.questionId);
-        if (question && question.status === 'answered') {
-          return true;
-        }
-      }
-      return false;
+      const waitsFor = pendingToolStatus(step.output);
+      if (waitsFor === 'waiting_for_approval') return !pendingApprovalToolCallIds.has(step.toolCallId);
+      if (waitsFor !== 'waiting_for_input') return false;
+      const { questionId } = step.output as { questionId: string };
+      return this.repo.getInteractiveQuestion(organizationId, questionId)?.status === 'answered';
     });
   }
 
