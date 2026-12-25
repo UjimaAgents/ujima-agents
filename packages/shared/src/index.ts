@@ -59,6 +59,7 @@ export * from "./conversations.js";
 export * from "./agent-only-thread.js";
 export * from "./mentions.js";
 export * from "./approval-scope.js";
+export * from "./secrets.js";
 export * from "./tool-call-display-args.js";
 export * from "./workspace-file-filters.js";
 export * from "./workspace-access.js";

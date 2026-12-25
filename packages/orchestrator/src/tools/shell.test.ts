@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   listBackgroundJobs,
   peekBackgroundJob,
@@ -142,4 +142,39 @@ unixDescribe('shellTool background termination', () => {
     expect(peekBackgroundJob(runId, execResult.job_id)?.stdout).toContain('visible');
     terminateBackgroundJob(runId, execResult.job_id);
   });
+});
+
+function runShell(input: Record<string, unknown>) {
+  return shellTool.execute({
+    invocation: {
+      organizationId: 'org-1',
+      runId: 'run-1',
+      memberId: 'agent-1',
+      toolCallId: 'tool-1',
+      toolId: 'shell',
+      action: 'execute',
+      resourceType: 'shell',
+      input: { cwd: process.cwd(), ...input },
+    },
+    team: { workspace: { root: process.cwd() } } as never,
+    repo: {} as never,
+    conversations: {} as never,
+  }) as Promise<Record<string, unknown>>;
+}
+
+unixDescribe('shellTool commands', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([{ command: 'env' }, { command: 'env', args: ['-u', 'NOTHING'] }])(
+    'does not hand our secrets to a command: %j',
+    async (input) => {
+      vi.stubEnv('OPENAI_API_KEY', 'hunter2');
+      vi.stubEnv('UJIMA_TOKEN', 'hunter2');
+      vi.stubEnv('GIT_AUTHOR_NAME', 'Ann');
+      const { stdout } = await runShell(input);
+      expect(stdout).not.toContain('hunter2');
+      expect(stdout).toContain('GIT_AUTHOR_NAME=Ann');
+      expect(stdout).toMatch(/^PATH=/m);
+    },
+  );
 });

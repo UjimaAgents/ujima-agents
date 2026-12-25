@@ -169,6 +169,23 @@ describe('tool approvals, end to end', () => {
     expect(await readFile(file('log.txt'), 'utf8')).toBe('ran\n');
   });
 
+  it('keeps secrets and long text out of the audit log, and still runs the real input', async () => {
+    const content = `API_KEY=hunter2-value\n${'x'.repeat(100_000)}`;
+    const run = await runAgent([write('.env', content)]);
+    await approve(pending()[0]!.id, 'allow_once');
+    await vi.waitFor(() => expect(runStatus(run.id)).toBe('completed'));
+
+    expect(await readFile(file('.env'), 'utf8')).toBe(content);
+    const events = fixture.repo.listAuditEvents(fixture.organizationId).filter((event) => event.targetId === 'write');
+    expect(events.length).toBeGreaterThan(0);
+    for (const event of events) {
+      const stored = JSON.stringify(event);
+      expect(stored).toContain('API_KEY=***');
+      expect(stored).not.toContain('hunter2');
+      expect(stored.length).toBeLessThan(12_000);
+    }
+  });
+
   it('remembers "always allow any edit to this file" for that file only', async () => {
     const run = await runAgent([write('a.txt', 'one')]);
     await approve(pending()[0]!.id, 'allow_family');

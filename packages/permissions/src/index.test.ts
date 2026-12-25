@@ -116,6 +116,12 @@ describe('permission middleware', () => {
     expect(d.allowed).toBe(true);
   });
 
+  it('records the call without its secrets', async () => {
+    await mw.check({ agent: agent(), ...ctx, toolName: 'read', args: { command: 'API_KEY=hunter2 run', path: 'a.ts' } });
+    const [event] = await db.audit.query({ agentId: 'agent-1' });
+    expect(event?.tool_input).toEqual({ command: 'API_KEY=*** run', path: 'a.ts' });
+  });
+
   it('MCP policy blocks tool even if agent allows', async () => {
     const mw2 = createPermissionMiddleware({
       audit: db.audit,

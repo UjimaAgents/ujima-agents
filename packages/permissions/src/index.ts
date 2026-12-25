@@ -5,7 +5,7 @@ import type {
   ToolPolicyRule,
   ToolRiskClass,
 } from '@ujima/shared';
-import { evaluatePolicy } from '@ujima/shared';
+import { evaluatePolicy, toAuditValue } from '@ujima/shared';
 import type { AuditLog, AgentStateStore } from '@ujima/context-store';
 
 export type PermissionDecision =
@@ -135,7 +135,7 @@ export function createPermissionMiddleware(
       task_id: input.taskId,
       session_id: input.sessionId,
       tool_name: input.toolName,
-      tool_input: input.args,
+      tool_input: toAuditValue(input.args),
       allowed: decision.allowed,
       block_reason: decision.allowed
         ? undefined

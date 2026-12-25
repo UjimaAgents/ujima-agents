@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
-import { parseShellToolCallArgs, shellInvocationDisplayLine } from '@ujima/shared';
+import { childProcessEnv, parseShellToolCallArgs, shellInvocationDisplayLine } from '@ujima/shared';
 import type { OrchestratorTool } from './types.js';
 
 export const ShellSchema = z.object({
@@ -250,24 +250,25 @@ export const shellTool: OrchestratorTool<typeof ShellSchema> = {
     // operators work (`printf "ok"`). When `args` is non-empty, use an explicit argv and
     // no shell so path/workspace hardening tests can target real binaries (`sh`, `cat`).
     const win32 = process.platform === 'win32';
+    const env = childProcessEnv();
     const child = win32
       ? spawn(command, args, {
           cwd,
           shell: true,
           windowsHide: true,
-          env: process.env,
+          env,
         })
       : args.length > 0
         ? spawn(command, args, {
             cwd,
             shell: false,
-            env: process.env,
+            env,
             ...(background ? { detached: true } : {}),
           })
         : spawn(command, {
             cwd,
             shell: true,
-            env: process.env,
+            env,
             ...(background ? { detached: true } : {}),
           });
 

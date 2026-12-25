@@ -5,12 +5,12 @@ import {
   enrichApprovalScopeForDisplay,
   enrichEditScopeFields,
   readEditRecord,
+  redactSecrets,
   type ResourceType,
   type ToolAction,
   type SpiritRole,
   type WakeReason,
 } from '@ujima/shared';
-import { redactArgs } from './connector-audit.js';
 import type {
   PermissionMiddleware,
   PermissionCheckInput,
@@ -215,7 +215,8 @@ export function buildConnectorActionScope(input: ToolInvocationInput): string {
     // latter routes MCP tools back here, which would recurse.
     return buildGenericToolApprovalScope(input);
   }
-  const redacted = redactArgs(data.args);
+  // Only named fields are hidden. Hiding parts of text would let a call hide what it does.
+  const redacted = redactSecrets(data.args, (text) => text);
   let argsPreview = '';
   try {
     argsPreview = JSON.stringify(redacted, null, 2);

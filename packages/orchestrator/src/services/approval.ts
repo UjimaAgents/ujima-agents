@@ -319,9 +319,6 @@ export class ApprovalService {
       resourceType: existing?.resourceType,
       action: existing?.action,
       resourcePath: existing?.resourcePath,
-      rawScope,
-      persistedScope,
-      resumeApprovalScope,
       matchedApprovalCount: approvals.length,
     });
     const originalReasonById = new Map(approvals.map((approval) => [approval.id, approval.reason]));

@@ -12,6 +12,7 @@ import {
   resolveEffectiveShellApprovalMode,
   runRoom,
   threadRoom,
+  toAuditValue,
   type AuditStatus,
   type Member,
   type SpiritRole,
@@ -302,7 +303,6 @@ export class ToolServiceImpl implements ToolService {
         goalModeActive,
         shellAutoReview: policy.shellAutoReview,
         reason: policy.reason,
-        approvalScope,
       });
     }
 
@@ -637,7 +637,7 @@ export class ToolServiceImpl implements ToolService {
       metadata: {
         runId: invocation.runId,
         toolCallId: invocation.toolCallId,
-        ...invocation.input,
+        ...(toAuditValue(invocation.input ?? {}) as Record<string, unknown>),
         ...metadata,
       },
       createdAt: new Date().toISOString(),
@@ -835,8 +835,6 @@ export class ToolServiceImpl implements ToolService {
       action: preparedInvocation.action,
       resourceType: preparedInvocation.resourceType,
       resourcePath: preparedInvocation.resourcePath,
-      approvalScope,
-      displayScope,
     });
 
     this.audit(preparedInvocation, "ok", {
@@ -886,8 +884,6 @@ export class ToolServiceImpl implements ToolService {
         memberId: input.invocation.memberId,
         toolCallId: input.invocation.toolCallId,
         toolId: input.invocation.toolId,
-        approvalScope: input.approvalScope,
-        command: [scope.command, ...(scope.args ?? [])].filter(Boolean).join(' '),
         cwd: scope.cwd,
         status: 'started',
       });
@@ -905,7 +901,6 @@ export class ToolServiceImpl implements ToolService {
         memberId: input.invocation.memberId,
         toolCallId: input.invocation.toolCallId,
         toolId: input.invocation.toolId,
-        approvalScope: input.approvalScope,
         status: review.decision,
         reason: note,
       });
@@ -933,7 +928,6 @@ export class ToolServiceImpl implements ToolService {
         memberId: input.invocation.memberId,
         toolCallId: input.invocation.toolCallId,
         toolId: input.invocation.toolId,
-        approvalScope: input.approvalScope,
         status: 'error',
         reason: message,
       });

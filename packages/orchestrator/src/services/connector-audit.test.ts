@@ -41,9 +41,6 @@ describe('createConnectorAuditWriter', () => {
   });
 
   it('redacts known secret keys from args_json before persistence', () => {
-    // The un-redacted args still live in the per-task task_audit_events
-    // table for debug; the org-wide row is what an operator pulls from
-    // the index. Leaking a secret here would persist across queries.
     const { writer, events } = makeWriter();
     writer.invocationRequested({
       organizationId: 'org_1',
