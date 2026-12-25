@@ -208,6 +208,8 @@ interface ChannelViewProps {
   conversation: SelectedConversation;
   channels: BootstrapResponse["channels"];
   members: BootstrapResponse["members"];
+  /** False while the live event stream is down. */
+  live: boolean;
   orgShellApprovalMode: ShellApprovalMode;
   onOpenAgentEditor?: () => void;
   goalMode: boolean;
@@ -234,6 +236,7 @@ export function ChannelView({
   conversation,
   channels,
   members,
+  live,
   orgShellApprovalMode,
   onOpenAgentEditor,
   goalMode,
@@ -361,7 +364,7 @@ export function ChannelView({
   }, [currentChannel?.memberIds]);
 
   const globalActiveRuns = useWorkspaceStore((state) => state.globalActiveRuns);
-  const activeTerminals = useActiveTerminalJobs(globalActiveRuns, organizationId);
+  const activeTerminals = useActiveTerminalJobs(globalActiveRuns, organizationId, live);
   const composerReasoningEffort =
     useWorkspaceStore((state) =>
       currentThreadId ? state.composerReasoningEffortByThread[currentThreadId] : undefined,

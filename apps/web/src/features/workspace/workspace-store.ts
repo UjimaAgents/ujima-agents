@@ -83,7 +83,6 @@ export interface WorkspaceState {
   globalActiveRuns: RunState[];
   runTokenUsage: Record<string, { inputTokens: number; outputTokens: number }>;
   composerReasoningEffortByThread: Record<string, ReasoningEffort>;
-  activeTerminals: ActiveJob[];
   activitySequence: number;
   activity: ActivityEvent[];
   loading: boolean;
@@ -137,7 +136,6 @@ export interface WorkspaceState {
   upsertGlobalActiveRun(run: RunState): void;
   setRunTokens(runId: string, inputTokens: number, outputTokens: number): void;
   setComposerReasoningEffort(threadId: string, effort: ReasoningEffort): void;
-  setActiveTerminals(jobs: ActiveJob[]): void;
   appendActivity(event: ActivityEvent): void;
 }
 
@@ -169,7 +167,6 @@ const EMPTY_ACTIVITY = {
   globalActiveRuns: [],
   runTokenUsage: {},
   composerReasoningEffortByThread: {},
-  activeTerminals: [],
   activitySequence: 0,
   activity: [],
   loading: true,
@@ -460,10 +457,6 @@ function sameItems<T extends { id: string }>(current: T[], incoming: T[]): boole
   );
 }
 
-function sameActiveJobs(current: ActiveJob[], incoming: ActiveJob[]): boolean {
-  return current.length === incoming.length && current.every((job, index) => sameRecord(job, incoming[index]));
-}
-
 function findMember(id: string, members: WorkspaceMember[]): WorkspaceMember | undefined {
   return members.find((member) => member.id === id);
 }
@@ -544,10 +537,6 @@ export function selectActiveAgentChats(
       activityText: pendingApprovals > 0 ? "Approval required" : liveActivityTextForRuns(runs, state.activity),
     };
   });
-}
-
-export function selectActiveTerminals(state: WorkspaceState): ActiveJob[] {
-  return state.activeTerminals;
 }
 
 export const useWorkspaceStore = create<WorkspaceState>((set) => ({
@@ -854,8 +843,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       writeComposerReasoningEfforts(next);
       return { composerReasoningEffortByThread: next };
     }),
-  setActiveTerminals: (activeTerminals) =>
-    set((state) => (sameActiveJobs(state.activeTerminals, activeTerminals) ? state : { activeTerminals })),
   appendActivity: (event) => set((state) => appendSequencedEvents(state, [event])),
 }));
 

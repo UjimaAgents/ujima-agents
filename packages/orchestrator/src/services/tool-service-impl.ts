@@ -8,6 +8,7 @@ import {
   evaluatePolicy,
   memberRoom,
   normalizeOrgShellApprovalMode,
+  orgRoom,
   resolveClassification,
   resolveEffectiveShellApprovalMode,
   runRoom,
@@ -400,14 +401,7 @@ export class ToolServiceImpl implements ToolService {
       );
 
       if (isWaitingForInputResult(result)) {
-        const waitingRun = this.repo.getRun(preparedInvocation.organizationId, preparedInvocation.runId);
-        if (waitingRun) {
-          this.realtime.emit(
-            SocketEventNames.runUpdated,
-            { organizationId: preparedInvocation.organizationId, run: waitingRun },
-            rooms,
-          );
-        }
+        this.emitRunUpdated(preparedInvocation);
         return { ok: true, output: result };
       }
 
@@ -478,6 +472,13 @@ export class ToolServiceImpl implements ToolService {
         ...this.delegates,
         workflowEngine: this.workflowEngine,
         reportProgress: (output) => this.emitToolProgress(invocation, output),
+        reportJobsChanged: () => {
+          try {
+            this.emitRunUpdated(invocation);
+          } catch {
+            // A command can outlive the daemon's database during shutdown.
+          }
+        },
         agentAttachmentRoot: this.agentAttachmentRoot,
         attachmentStoreRoot: this.attachmentStoreRoot,
       });
@@ -734,6 +735,15 @@ export class ToolServiceImpl implements ToolService {
       },
       rooms,
     );
+  }
+
+  private emitRunUpdated({ organizationId, runId, memberId }: ToolInvocationInput): void {
+    const run = this.repo.getRun(organizationId, runId);
+    if (!run) return;
+    this.realtime.emit(SocketEventNames.runUpdated, { organizationId, run }, [
+      orgRoom(organizationId),
+      ...this.getRooms(organizationId, runId, memberId),
+    ]);
   }
 
   private getRooms(

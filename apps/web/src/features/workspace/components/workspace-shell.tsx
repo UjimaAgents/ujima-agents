@@ -8,7 +8,6 @@ import {
   SocketEventNames,
   type ApprovalRequest,
   type RunState,
-  type SocketEventName,
 } from "@ujima/shared/browser";
 import { WorkspaceSidebar } from "./workspace-sidebar";
 import { normalizeOrgShellApprovalMode, type ShellApprovalMode } from "@ujima/shared/browser";
@@ -38,6 +37,7 @@ import {
   writeGoalModePreference,
 } from "../goal-mode";
 import {
+  isRunEvent,
   subscribeWorkspaceLiveEvents,
   subscribeWorkspaceReconnect,
   useWorkspaceLiveStream,
@@ -738,6 +738,7 @@ export function WorkspaceShell(props: {
               conversation={activeConversation}
               channels={liveChannels}
               members={members}
+              live={!liveProblem}
               orgShellApprovalMode={orgShellApprovalMode}
               goalMode={goalMode}
               onGoalModeChange={setGoalMode}
@@ -853,14 +854,6 @@ export function DragHandle({
       <div className="absolute inset-y-0 -left-1 -right-1" />
       <GripVertical className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-5 w-5 text-zinc-300 opacity-0 group-hover:opacity-100 transition-opacity dark:text-zinc-600" />
     </div>
-  );
-}
-
-function isRunEvent(event: SocketEventName): boolean {
-  return (
-    event === SocketEventNames.runStarted ||
-    event === SocketEventNames.runUpdated ||
-    event === SocketEventNames.runCompleted
   );
 }
 

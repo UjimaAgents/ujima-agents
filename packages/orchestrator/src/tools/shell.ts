@@ -183,7 +183,7 @@ export const shellTool: OrchestratorTool<typeof ShellSchema> = {
       input: args,
     };
   },
-  execute: async ({ invocation, team }) => {
+  execute: async ({ invocation, team, reportJobsChanged }) => {
     const op = invocation.input?.operation || 'execute';
 
     if (op === 'send_input' || op === 'read_output' || op === 'wait' || op === 'terminate') {
@@ -295,6 +295,7 @@ export const shellTool: OrchestratorTool<typeof ShellSchema> = {
         status: 'running',
       };
       backgroundJobs.set(jobKey, job);
+      reportJobsChanged?.();
 
       const handleData = (isStdout: boolean) => (chunk: Buffer) => {
         const text = chunk.toString();
@@ -318,6 +319,7 @@ export const shellTool: OrchestratorTool<typeof ShellSchema> = {
         }
         job.status = 'exited';
         job.exitCode = code ?? 0;
+        reportJobsChanged?.();
       });
 
       return {

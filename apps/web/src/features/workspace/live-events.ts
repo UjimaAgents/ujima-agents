@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { SocketEventName } from "@ujima/shared/browser";
+import { SocketEventNames, type SocketEventName } from "@ujima/shared/browser";
 import { clientApiUrl } from "@/lib/client-api";
 import { parseStreamEnvelope } from "./conversation-transport";
 
@@ -12,6 +12,14 @@ const RETRY_MS = 3_000;
 export interface WorkspaceLiveEventDetail {
   event: SocketEventName;
   payload: unknown;
+}
+
+export function isRunEvent(event: SocketEventName): boolean {
+  return (
+    event === SocketEventNames.runStarted ||
+    event === SocketEventNames.runUpdated ||
+    event === SocketEventNames.runCompleted
+  );
 }
 
 export function subscribeWorkspaceLiveEvents(
