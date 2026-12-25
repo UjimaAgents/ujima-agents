@@ -86,13 +86,22 @@ export interface PermissionMiddleware {
 const DEFAULT_PLATFORM_DEFAULTS: PlatformDefaults = {
   blocked_tools: [],
   destructive_patterns: [
-    /\brm\s+-rf\s+\//i,
+    // rm with both a recursive and a force flag, in any form, on an absolute path
+    /\brm\s+(?=(?:-\S+\s+)*(?:-[a-z]*r|--recursive))(?=(?:-\S+\s+)*(?:-[a-z]*f|--force))(?:-\S+\s+)+["']?\//i,
     /\bDROP\s+(DATABASE|TABLE|SCHEMA)\b/i,
     /\bTRUNCATE\s+TABLE\b/i,
-    /git\s+push\s+--force/i,
+    // git push with --force, -f alone or combined, or a +refspec
+    /\bgit\b[^;&|\n]*\spush\b[^;&|\n]*\s(?:--force|-[a-z]*f|\+\S)/i,
     /:\(\)\s*\{\s*:\|:&\s*\}/,
   ],
 };
+
+/** Every string in the input joined with spaces, so a command split into an argument list still reads as one. */
+function textOf(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (!value || typeof value !== 'object') return '';
+  return Object.values(value).map(textOf).join(' ');
+}
 
 export function createPermissionMiddleware(
   deps: PermissionMiddlewareDeps = {},
@@ -135,7 +144,7 @@ export function createPermissionMiddleware(
   }
 
   function matchesDestructivePattern(args: unknown): boolean {
-    const serialized = typeof args === 'string' ? args : JSON.stringify(args ?? '');
+    const serialized = textOf(args);
     for (const pattern of platformDefaults.destructive_patterns) {
       if (typeof pattern === 'string') {
         if (serialized.includes(pattern)) return true;
