@@ -1,10 +1,6 @@
 import {
   SocketEventNames,
   SpiritSchema,
-  memberRoom,
-  orgRoom,
-  runRoom,
-  threadRoom,
   type RunState,
   type Spirit,
 } from '@ujima/shared';
@@ -75,7 +71,6 @@ export class RunStatePersister {
     this.deps.realtime.emit(
       SocketEventNames.runUpdated,
       { organizationId: run.organizationId, run },
-      this.getRooms(run),
     );
   }
 
@@ -86,11 +81,4 @@ export class RunStatePersister {
     return this.deps.runs.getRun(organizationId, runId);
   }
 
-  private getRooms(run: RunState): string[] {
-    const rooms = [orgRoom(run.organizationId), memberRoom(run.agentId), runRoom(run.id)];
-    if (run.threadId) {
-      rooms.push(threadRoom(run.threadId));
-    }
-    return rooms;
-  }
 }

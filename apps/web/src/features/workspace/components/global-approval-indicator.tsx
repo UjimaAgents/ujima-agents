@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { isOtherMembersDm } from "@ujima/shared/browser";
 import { ArrowUpRight, ShieldAlert, X } from "lucide-react";
 import { ApprovalCard } from "./chat/approval-card";
 import { useWorkspaceStore } from "../workspace-store";
@@ -60,10 +59,7 @@ export function GlobalApprovalIndicator({
         alert("approval", card.id, card.requestedBy ?? "An agent", card.threadId, card.requestedByMemberId),
       ),
       ...activeRuns
-        .filter(
-          (run) =>
-            run.status === "waiting_for_input" && !isOtherMembersDm(run.threadId, currentMemberId, members),
-        )
+        .filter((run) => run.status === "waiting_for_input")
         .map((run) => {
           const agent = members.find((member) => member.id === run.agentId);
           return alert("question", run.id, agent?.name ?? "An agent", run.threadId, run.agentId);

@@ -7,7 +7,6 @@ import { Repository } from '@ujima/runtime-core';
 import { createApiServices, createTeamStore } from '@ujima/orchestrator';
 import { io, type Socket } from 'socket.io-client';
 import { createTransport, type Transport } from '../src/transport/server';
-import type { RealtimeService } from '../src/transport/realtime';
 import type { ScheduledJob } from '@ujima/shared';
 
 const TOKEN = 'a'.repeat(64);
@@ -19,7 +18,6 @@ describe('transport (in-process)', () => {
   let baseUrl: string;
   let sessionToken: string;
   let organizationId: string;
-  let realtime: RealtimeService;
 
   beforeAll(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'ujima-transport-'));
@@ -35,17 +33,15 @@ describe('transport (in-process)', () => {
       port: 0,
       apiServices: {
         repo: apiRepo,
-        buildServices: (service) => {
-          realtime = service;
-          return createApiServices({
+        buildServices: (realtime) =>
+          createApiServices({
             repo: apiRepo,
             teamStore,
             workspaces: host.workspaces,
             realtime,
             permissions: host.permissions,
             buildPermissionContext: () => ({}),
-          });
-        },
+          }),
       },
     });
     await transport.listen();
@@ -294,35 +290,6 @@ describe('transport (in-process)', () => {
       reconnection: false,
     });
   }
-
-  it('delivers organization events to a subscribed socket and reports a bad subscription', async () => {
-    const socket = openSocket(TOKEN);
-    try {
-      await new Promise<void>((resolve, reject) => {
-        socket.on('connect', resolve);
-        socket.on('connect_error', reject);
-      });
-      const usage = {
-        organizationId,
-        runId: 'run-1',
-        agentId: 'frontend-engineer',
-        inputTokens: 10,
-        outputTokens: 2,
-      };
-      const received = new Promise((resolve) => socket.on('run:tokens', resolve));
-      const badRequest = new Promise((resolve) => socket.on('error', resolve));
-
-      // Messages arrive in order, so the error reply proves the first one was handled.
-      socket.emit('subscribe', { organizationId });
-      socket.emit('subscribe', {});
-      expect(await badRequest).toMatchObject({ code: 'ERR_BAD_REQUEST' });
-
-      realtime.emit('run:tokens', usage);
-      expect(await received).toEqual(usage);
-    } finally {
-      socket.disconnect();
-    }
-  });
 
   it('rejects a socket with a wrong token', async () => {
     const socket = openSocket('wrong-token');

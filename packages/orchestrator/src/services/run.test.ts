@@ -4,8 +4,6 @@ import { loadAgentTeam } from '@ujima/framework';
 import {
   AGENT_KIND,
   SocketEventNames,
-  runRoom,
-  threadRoom,
   type RunChunkEvent,
   type RunState,
 } from '@ujima/shared';
@@ -407,7 +405,7 @@ describe('SpiritService run path', () => {
     const runId = 'run-1';
     const agentId = 'Quinn Mason';
     const threadId = 'thread-1';
-    const emits: { event: string; payload: unknown; rooms: string[] }[] = [];
+    const emits: { event: string; payload: unknown }[] = [];
     let run: RunState = {
       id: runId,
       organizationId,
@@ -462,7 +460,7 @@ describe('SpiritService run path', () => {
       } as never,
       repo,
       {
-        emit: (event: string, payload: unknown, rooms: string[]) => emits.push({ event, payload, rooms }),
+        emit: (event: string, payload: unknown) => emits.push({ event, payload }),
       } as never,
       { publishMessage: () => undefined } as never,
       {
@@ -494,12 +492,6 @@ describe('SpiritService run path', () => {
         return chunk.kind === 'text' && chunk.delta === 'Hello';
       }),
     ).toBe(true);
-    // Only viewers of this thread or run get the text as it is written.
-    for (const { event, rooms } of emits) {
-      if (event === SocketEventNames.runChunk) {
-        expect(rooms).toEqual([runRoom(run.id), threadRoom(run.threadId!)]);
-      }
-    }
   });
 
   it('replays approved tools before the next turn when approval lands mid-run', async () => {

@@ -5,7 +5,8 @@ import type { TeamStore } from './team-store.js';
 import type { TeamSummary } from './team.js';
 import type { AuthService } from './auth.js';
 import { ConfigSyncService } from './config-sync.js';
-import { getDirectMessageThreadId, isOtherMembersDm } from '@ujima/shared';
+import { getDirectMessageThreadId } from '@ujima/shared';
+import { canReadThread } from './thread-readers.js';
 import {
   listProviderStatuses,
   summarizeTeam,
@@ -59,6 +60,9 @@ export class BootstrapService {
     const team = this.teamStore.getTeam(organizationId);
     const member = snapshot.organization ? authState.member : undefined;
 
+    const mayRead = ({ threadId }: { threadId?: string }) =>
+      !!member && canReadThread(this.repo, member.organizationId, threadId, member.id);
+
     const accessibleOrgs = authState.authenticated
       ? this.auth.listAccessibleOrganizations(input.sessionToken)
       : this.repo.listOrganizationsWithSignIn();
@@ -74,13 +78,9 @@ export class BootstrapService {
       providers: team ? listProviderStatuses(team, snapshot.providerCredentials) : [],
       members: snapshot.members,
       channels: snapshot.channels,
-      // The reason text can hold a full command, so leave out other people's DMs.
-      pendingApprovals: member
-        ? snapshot.pendingApprovals.filter(
-            (approval) => !isOtherMembersDm(approval.threadId, member.id, snapshot.members),
-          )
-        : snapshot.pendingApprovals,
-      activeRuns: snapshot.activeRuns,
+      // Both can quote a conversation, so leave out the ones this person may not read.
+      pendingApprovals: snapshot.pendingApprovals.filter(mayRead),
+      activeRuns: snapshot.activeRuns.filter(mayRead),
       skills: organizationId ? (this.repo.listOrganizationSkillInstalls?.(organizationId) ?? []) : [],
       conversationUnreadCounts: member
         ? this.buildConversationUnreadCounts(snapshot, member.id)

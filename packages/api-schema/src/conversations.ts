@@ -66,9 +66,9 @@ export type MessageSearchHit = z.infer<typeof MessageSearchResponseSchema>['mess
 
 export const SocketSubscribeSchema = z.object({
   organizationId: IdSchema,
-  channelIds: z.array(IdSchema).default([]),
-  threadIds: z.array(IdSchema).default([]),
-  memberIds: z.array(IdSchema).default([]),
-  runIds: z.array(IdSchema).default([]),
+  /** The member who watches. Private conversations go only to their members. */
+  memberId: IdSchema,
+  /** The open conversation, which also gets streamed text and tool events. */
+  threadId: IdSchema.optional(),
 });
 export type SocketSubscribe = z.infer<typeof SocketSubscribeSchema>;

@@ -274,7 +274,6 @@ export class SpiritService extends SpiritServiceSupervisor {
     this.realtime.emit(
       SocketEventNames.runCompleted,
       { organizationId: run.organizationId, run: cancelled },
-      this.getRooms(run),
     );
     for (const approval of pendingApprovals) {
       const resolved = this.repo.resolveApproval(
@@ -287,7 +286,6 @@ export class SpiritService extends SpiritServiceSupervisor {
       this.realtime.emit(
         SocketEventNames.approvalResolved,
         { organizationId, threadId: cancelled.threadId, approval: resolved },
-        this.getRooms(cancelled),
       );
     }
     this.invokeRunTerminalHook(cancelled);

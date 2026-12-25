@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadAgentTeam } from '@ujima/framework';
-import { ApprovalRequestSchema, SocketEventNames, orgRoom } from '@ujima/shared';
+import { ApprovalRequestSchema, SocketEventNames } from '@ujima/shared';
 import { agentManageTool } from '../tools/agent-manage.js';
 import { shellTool } from '../tools/shell.js';
 import { ToolServiceImpl } from './tool-service-impl.js';
@@ -701,7 +701,7 @@ describe('ToolServiceImpl goal mode', () => {
       'org-1',
     );
     const run = { id: 'run-jobs', organizationId: 'org-1', status: 'running' };
-    const updates: { payload: unknown; rooms: string[] }[] = [];
+    const updates: unknown[] = [];
     const service = new ToolServiceImpl(
       store,
       {
@@ -719,8 +719,8 @@ describe('ToolServiceImpl goal mode', () => {
       {} as never,
       {} as never,
       {
-        emit: (event: string, payload: unknown, rooms: string[]) => {
-          if (event === SocketEventNames.runUpdated) updates.push({ payload, rooms });
+        emit: (event: string, payload: unknown) => {
+          if (event === SocketEventNames.runUpdated) updates.push(payload);
         },
       } as never,
       {} as never,
@@ -741,9 +741,6 @@ describe('ToolServiceImpl goal mode', () => {
     });
 
     await vi.waitFor(() => expect(updates).toHaveLength(2), 5_000);
-    for (const update of updates) {
-      expect(update.payload).toEqual({ organizationId: 'org-1', run });
-      expect(update.rooms).toContain(orgRoom('org-1'));
-    }
+    expect(updates).toEqual([{ organizationId: 'org-1', run }, { organizationId: 'org-1', run }]);
   });
 });

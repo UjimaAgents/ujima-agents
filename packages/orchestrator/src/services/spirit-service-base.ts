@@ -4,11 +4,6 @@ import {
   RunStateSchema,
   SocketEventNames,
   SpiritSchema,
-  channelRoom,
-  memberRoom,
-  orgRoom,
-  runRoom,
-  threadRoom,
   type MCPDef,
   type Message,
   type RunState,
@@ -584,18 +579,6 @@ export class SpiritServiceBase {
     }
   }
 
-  protected getRooms(run: Pick<RunState, 'organizationId' | 'id' | 'agentId' | 'threadId'>) {
-    const rooms = [orgRoom(run.organizationId), memberRoom(run.agentId), runRoom(run.id)];
-    if (run.threadId) {
-      rooms.push(threadRoom(run.threadId));
-      const channelId = this.repo.getThread(run.organizationId, run.threadId)?.channelId;
-      if (channelId) {
-        rooms.push(channelRoom(channelId));
-      }
-    }
-    return rooms;
-  }
-
   protected saveRunAndEmit(
     event: typeof SocketEventNames.runStarted | typeof SocketEventNames.runUpdated | typeof SocketEventNames.runCompleted,
     run: RunState,
@@ -604,7 +587,6 @@ export class SpiritServiceBase {
     this.realtime.emit(
       event,
       { organizationId: saved.organizationId, run: saved },
-      this.getRooms(saved),
     );
     return saved;
   }
@@ -628,8 +610,6 @@ export class SpiritServiceBase {
         delta: chunk.delta,
         restart: chunk.restart,
       },
-      // Not the wider rooms: chunks are frequent, and only an open thread shows them.
-      [runRoom(run.id), threadRoom(run.threadId)],
     );
   }
 
@@ -653,7 +633,6 @@ export class SpiritServiceBase {
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
       },
-      threadId ? [runRoom(runId), threadRoom(threadId)] : [runRoom(runId)],
     );
   }
 

@@ -1,19 +1,28 @@
 import {
+  SocketEventNames,
   SocketEventSchemas,
-  channelRoom,
-  memberRoom,
-  orgRoom,
-  runRoom,
-  threadRoom,
+  eventThreadId,
   type SocketEventName,
 } from '@ujima/shared';
-import { SocketSubscribeSchema } from '@ujima/api-schema';
+import { SocketSubscribeSchema, type SocketSubscribe } from '@ujima/api-schema';
+import { threadReaders } from '@ujima/orchestrator';
 import type { Repository } from '@ujima/runtime-core';
 import type { Server, Socket } from 'socket.io';
 
-export { channelRoom, memberRoom, orgRoom, runRoom, threadRoom };
-
 type SubscribeReply = { ok: true } | { ok: false; message: string };
+
+/** Frequent, and only an open conversation shows them. */
+const OPEN_THREAD_EVENTS: ReadonlySet<SocketEventName> = new Set([
+  SocketEventNames.runChunk,
+  SocketEventNames.runTokens,
+  SocketEventNames.toolCalled,
+  SocketEventNames.toolResult,
+]);
+
+// Ids are unique inside an organization only.
+const orgRoom = (organizationId: string) => `org:${organizationId}`;
+const memberRoom = (organizationId: string, memberId: string) => `member:${organizationId}:${memberId}`;
+const threadRoom = (organizationId: string, threadId: string) => `thread:${organizationId}:${threadId}`;
 
 export class RealtimeService {
   constructor(
@@ -23,8 +32,7 @@ export class RealtimeService {
     this.io.on('connection', (socket: Socket) => {
       socket.on('subscribe', (raw, confirm?: (reply: SubscribeReply) => void) => {
         try {
-          const payload = SocketSubscribeSchema.parse(raw);
-          this.subscribe(socket, payload.organizationId, payload);
+          this.subscribe(socket, SocketSubscribeSchema.parse(raw));
           confirm?.({ ok: true });
         } catch (err) {
           const { message } = err as Error;
@@ -32,94 +40,34 @@ export class RealtimeService {
           confirm?.({ ok: false, message });
         }
       });
-
-      socket.on('unsubscribe', (raw) => {
-        try {
-          const payload = SocketSubscribeSchema.parse(raw);
-          this.unsubscribe(socket, payload.organizationId, payload);
-        } catch {
-          // Unsubscribe errors are generally safe to ignore
-        }
-      });
     });
   }
 
-  subscribe(
-    socket: Socket,
-    organizationId: string,
-    rooms: {
-      channelIds: string[];
-      threadIds: string[];
-      memberIds: string[];
-      runIds: string[];
-    },
-  ) {
+  private subscribe(socket: Socket, { organizationId, memberId, threadId }: SocketSubscribe) {
     if (!this.repo.getOrganization(organizationId)) {
       throw new Error(`Organization not found: ${organizationId}`);
     }
-
-    socket.join(orgRoom(organizationId));
-
-    for (const channelId of rooms.channelIds) {
-      if (this.repo.getChannel(organizationId, channelId)) {
-        socket.join(channelRoom(channelId));
-      }
-    }
-
-    for (const threadId of rooms.threadIds) {
-      if (this.repo.getThread(organizationId, threadId)) {
-        socket.join(threadRoom(threadId));
-      }
-    }
-
-    for (const memberId of rooms.memberIds) {
-      if (this.repo.getMember(organizationId, memberId)) {
-        socket.join(memberRoom(memberId));
-      }
-    }
-
-    for (const runId of rooms.runIds) {
-      if (this.repo.getRun(organizationId, runId)) {
-        socket.join(runRoom(runId));
-      }
-    }
-  }
-
-  unsubscribe(
-    socket: Socket,
-    organizationId: string,
-    rooms: {
-      channelIds: string[];
-      threadIds: string[];
-      memberIds: string[];
-      runIds: string[];
-    },
-  ) {
-    socket.leave(orgRoom(organizationId));
-
-    for (const channelId of rooms.channelIds) {
-      socket.leave(channelRoom(channelId));
-    }
-
-    for (const threadId of rooms.threadIds) {
-      socket.leave(threadRoom(threadId));
-    }
-
-    for (const memberId of rooms.memberIds) {
-      socket.leave(memberRoom(memberId));
-    }
-
-    for (const runId of rooms.runIds) {
-      socket.leave(runRoom(runId));
-    }
+    void socket.join(orgRoom(organizationId));
+    void socket.join(memberRoom(organizationId, memberId));
+    if (threadId) void socket.join(threadRoom(organizationId, threadId));
   }
 
   emit<T extends SocketEventName>(
     event: T,
     payload: { organizationId: string } & Record<string, unknown>,
-    targetRooms: string[] = [orgRoom(payload.organizationId)],
   ) {
     SocketEventSchemas[event].parse(payload);
-    this.io.to(targetRooms).emit(event, payload);
+    const rooms = this.audience(event, payload);
+    // Socket.IO sends to everybody when the list is empty.
+    if (rooms.length > 0) this.io.to(rooms).emit(event, payload);
+  }
+
+  /** Senders do not choose who gets an event, so none of them can leak a private conversation. */
+  private audience(event: SocketEventName, payload: { organizationId: string }): string[] {
+    const { organizationId } = payload;
+    const threadId = eventThreadId(payload);
+    if (OPEN_THREAD_EVENTS.has(event)) return threadId ? [threadRoom(organizationId, threadId)] : [];
+    const readers = threadId ? threadReaders(this.repo, organizationId, threadId) : null;
+    return readers?.map((id) => memberRoom(organizationId, id)) ?? [orgRoom(organizationId)];
   }
 }

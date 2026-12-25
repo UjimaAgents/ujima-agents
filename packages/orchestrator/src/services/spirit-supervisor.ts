@@ -1,8 +1,5 @@
 import {
   SocketEventNames,
-  channelRoom,
-  memberRoom,
-  orgRoom,
   type Message,
 } from '@ujima/shared';
 import type {
@@ -129,7 +126,6 @@ export class SpiritServiceSupervisor extends SpiritServiceAgentRun {
             messageId: input.messageId,
             occurredAt: new Date().toISOString(),
           },
-          [orgRoom(input.organizationId), memberRoom(input.memberId)],
         );
         const failureMessage = this.publishSupervisorFallback(
           taskSessionId,
@@ -231,7 +227,6 @@ export class SpiritServiceSupervisor extends SpiritServiceAgentRun {
         message: publishedMessage,
         reason: fallback ? 'fallback' : input.reason,
       },
-      [orgRoom(input.organizationId), channelRoom(channelId), memberRoom(input.memberId)],
     );
     return publishedMessage;
   }

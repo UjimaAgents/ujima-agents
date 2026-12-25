@@ -7,12 +7,9 @@ import {
   canonicalizeApprovalFamilyScope,
   canonicalizeApprovalGrantScope,
   formatPersistedApprovalGrantReason,
-  orgRoom,
   parseApprovalReasonValue,
   parseConnectorScope,
-  runRoom,
   stripApprovalScopeDisplayFields,
-  threadRoom,
   type ApprovalRequest,
   type ResourceType,
   type ToolAction,
@@ -205,16 +202,11 @@ export class ApprovalService {
     });
 
     this.repo.saveApproval(approval);
-    const rooms = [orgRoom(input.organizationId), runRoom(input.runId)];
-    const threadForRooms = approval.threadId ?? runForApproval?.threadId;
-    if (threadForRooms) {
-      rooms.push(threadRoom(threadForRooms));
-    }
-    this.realtime.emit(
-      SocketEventNames.approvalRequested,
-      { organizationId: input.organizationId, threadId: threadForRooms, approval },
-      rooms,
-    );
+    this.realtime.emit(SocketEventNames.approvalRequested, {
+      organizationId: input.organizationId,
+      threadId: approval.threadId ?? runForApproval?.threadId,
+      approval,
+    });
 
     this.onApprovalRequested?.({
       organizationId: input.organizationId,
@@ -350,19 +342,12 @@ export class ApprovalService {
 
     for (const resolved of resolvedApprovals) {
       const runId = resolved.runId ?? approval.runId;
-      const rooms = [orgRoom(input.organizationId)];
-      if (runId) {
-        rooms.push(runRoom(runId));
-      }
       const run = runId ? this.repo.getRun(input.organizationId, runId) : null;
-      if (run?.threadId) {
-        rooms.push(threadRoom(run.threadId));
-      }
-      this.realtime.emit(
-        SocketEventNames.approvalResolved,
-        { organizationId: input.organizationId, threadId: run?.threadId, approval: resolved },
-        rooms,
-      );
+      this.realtime.emit(SocketEventNames.approvalResolved, {
+        organizationId: input.organizationId,
+        threadId: run?.threadId,
+        approval: resolved,
+      });
       // §12.2 audit emit — fires only when the approval was a connector
       // action (scope=connector:{json} in the reason). Non-connector
       // approvals (shell, filesystem, generic) keep their existing

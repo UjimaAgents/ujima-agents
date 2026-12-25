@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { loadAgentTeam } from '@ujima/framework';
-import { MemberSchema, OrganizationSchema, getDirectMessageThreadId, type Member } from '@ujima/shared';
+import { MemberSchema, OrganizationSchema, getDirectMessageThreadId, parseDmThreadId, type Member } from '@ujima/shared';
 import { BootstrapService } from './bootstrap.js';
 import { createTeamStore } from './team-store.js';
 
@@ -75,7 +75,12 @@ describe('BootstrapService', () => {
         if (key !== 'team.config') return null;
         return JSON.stringify(team2.toJSON());
       },
-      listMembers: () => [],
+      listMembers: () => [member, ...others],
+      getThread: (_organizationId: string, id: string) => {
+        const dm = parseDmThreadId(id);
+        return dm && { id, memberIds: [dm.participantA, dm.participantB] };
+      },
+      getChannel: (_organizationId: string, id: string) => (id === 'channel-general' ? { id, kind: 'general', memberIds: [] } : null),
       listAllChannels: () => [],
       listProviderCredentials: () => ({}),
       saveWorkspaceSetting: () => undefined,

@@ -12,6 +12,5 @@ export interface RealtimeService {
   emit<T extends SocketEventName>(
     event: T,
     payload: { organizationId: string } & Record<string, unknown>,
-    targetRooms?: string[],
   ): void;
 }

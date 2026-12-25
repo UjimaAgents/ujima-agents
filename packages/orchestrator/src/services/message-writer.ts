@@ -44,7 +44,6 @@ export interface MessageWriterDeps {
     content: string,
     channel: Channel | null,
   ): string[];
-  getPublishRooms(message: Message, channel: Channel | null): string[];
   requireAttachments(organizationId: string, attachmentIds: string[]): void;
   nextMessageCreatedAt(
     organizationId: string,
@@ -147,7 +146,6 @@ export class MessageWriter {
         : finalMessage;
 
     if (!options?.silent) {
-      const rooms = this.deps.getPublishRooms(emittedMessage, channel);
       realtime.emit(
         channel?.kind === 'dm'
           ? SocketEventNames.dmMessage
@@ -170,7 +168,6 @@ export class MessageWriter {
                 threadId: emittedMessage.threadId,
                 message: emittedMessage,
               },
-        rooms,
       );
     }
 

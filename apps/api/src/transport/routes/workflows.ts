@@ -4,7 +4,7 @@ import { join, resolve, sep } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { Repository } from '@ujima/runtime-core';
-import type { AuthService, AuthState, WorkflowEngineService } from '@ujima/orchestrator';
+import { canReadThread, type AuthService, type AuthState, type WorkflowEngineService } from '@ujima/orchestrator';
 import {
   WorkflowEdgeSchema,
   WorkflowNodeSchema,
@@ -13,6 +13,7 @@ import {
   normalizeWorkflowGraph,
   validateWorkflowGraph,
   type WorkflowDefinition,
+  type WorkflowRun,
 } from '@ujima/shared';
 import { z } from 'zod';
 import { buildWorkflowApprovalView, buildWorkflowRunView } from '../workflow-run-view.js';
@@ -107,6 +108,14 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
   const app = api.withTypeProvider<ZodTypeProvider>();
 
   const register = (spec: RouteSpec) => registerRoute(app, spec, deps);
+
+  const mayRead = (auth: AuthedMember, run: WorkflowRun) =>
+    canReadThread(deps.repo, auth.user.organizationId, run.threadId, auth.member.id);
+  const requireRun = (auth: AuthedMember, id: string) => {
+    const run = deps.repo.getWorkflowRun(auth.user.organizationId, id);
+    if (!run || !mayRead(auth, run)) throw httpError(404, 'Workflow run not found');
+    return run;
+  };
 
   // sendRouteError semantics: /forbidden/i → 403, /not found/i → 404, else 400.
   const workflowError = { forbidden: true, notFound: /not found/i, fallback: 400 };
@@ -273,7 +282,9 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
     handler: async (req, { authState }) => {
       const auth = authState as AuthedMember;
       return {
-        runs: deps.repo.listWorkflowRuns(auth.user.organizationId, req.query.status),
+        runs: deps.repo
+          .listWorkflowRuns(auth.user.organizationId, req.query.status)
+          .filter((run) => mayRead(auth, run)),
       };
     },
   });
@@ -284,8 +295,7 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
     auth: { kind: 'member' },
     handler: async (req, { authState }) => {
       const auth = authState as AuthedMember;
-      const run = deps.repo.getWorkflowRun(auth.user.organizationId, req.params.id);
-      if (!run) throw httpError(404, 'Workflow run not found');
+      const run = requireRun(auth, req.params.id);
       return buildWorkflowRunView(deps.repo, run);
     },
   });
@@ -299,7 +309,7 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
     auth: { kind: 'member' },
     handler: async (_req, { authState }) => {
       const auth = authState as AuthedMember;
-      return buildWorkflowApprovalView(deps.repo, auth.user.organizationId);
+      return buildWorkflowApprovalView(deps.repo, auth.user.organizationId, (run) => mayRead(auth, run));
     },
   });
 
@@ -312,8 +322,7 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
     auth: { kind: 'member' },
     handler: async (req, { authState, reply }) => {
       const auth = authState as AuthedMember;
-      const run = deps.repo.getWorkflowRun(auth.user.organizationId, req.params.id);
-      if (!run) throw httpError(404, 'Workflow run not found');
+      const run = requireRun(auth, req.params.id);
       const relPath = (req.query.path ?? '').trim();
       if (!relPath) return reply.status(400).send({ code: 'ERR_BAD_REQUEST', message: 'path is required' });
 
@@ -398,8 +407,7 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
     error: workflowError,
     handler: async (req, { authState, reply }) => {
       const auth = authState as AuthedMember;
-      const run = deps.repo.getWorkflowRun(auth.user.organizationId, req.params.id);
-      if (!run) throw httpError(404, 'Workflow run not found');
+      const run = requireRun(auth, req.params.id);
       const parsed = TransitionBodySchema.safeParse(req.body);
       if (!parsed.success) {
         return reply.status(400).send({ code: 'ERR_BAD_REQUEST', message: 'action and idempotency_key are required' });

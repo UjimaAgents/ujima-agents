@@ -3,9 +3,6 @@ import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import {
   SocketEventNames,
-  channelRoom,
-  orgRoom,
-  threadRoom,
 } from '@ujima/shared';
 import type { ApiRepository } from './repository-reader.js';
 import type { ConversationService } from './conversation.js';
@@ -244,11 +241,6 @@ export class LiveWorkflowEffects implements WorkflowEffects {
         run: input.run,
         nodeRuns: input.nodeRuns,
       },
-      [
-        orgRoom(input.organizationId),
-        channelRoom(input.run.channelId),
-        threadRoom(input.run.threadId),
-      ],
     );
   }
 

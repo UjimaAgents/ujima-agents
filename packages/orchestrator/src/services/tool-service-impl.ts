@@ -6,13 +6,9 @@ import {
   SocketEventNames,
   classifyTool,
   evaluatePolicy,
-  memberRoom,
   normalizeOrgShellApprovalMode,
-  orgRoom,
   resolveClassification,
   resolveEffectiveShellApprovalMode,
-  runRoom,
-  threadRoom,
   toAuditValue,
   type AuditStatus,
   type Member,
@@ -136,18 +132,13 @@ export class ToolServiceImpl implements ToolService {
       const reason = `Tool "${invocation.toolId}" is not in SUPERVISOR_TOOL_ALLOWLIST`;
       const run = this.repo.getRun(invocation.organizationId, invocation.runId);
       const threadId = invocation.threadId ?? run?.threadId;
-      const rooms = [
-        runRoom(invocation.runId),
-        memberRoom(invocation.memberId),
-        ...(threadId ? [threadRoom(threadId)] : []),
-      ];
       this.audit(invocation, "blocked", { reason });
       this.saveRunStep(invocation, "blocked", {
         status: "blocked",
         reason,
         code: "ERR_SUPERVISOR_ALLOWLIST",
       });
-      this.emitToolCalled(invocation, rooms);
+      this.emitToolCalled(invocation);
       this.realtime.emit(
         SocketEventNames.toolResult,
         {
@@ -161,7 +152,6 @@ export class ToolServiceImpl implements ToolService {
             isError: true,
           },
         },
-        rooms,
       );
       return {
         ok: false,
@@ -170,11 +160,6 @@ export class ToolServiceImpl implements ToolService {
       };
     }
 
-    const rooms = this.getRooms(
-      invocation.organizationId,
-      invocation.runId,
-      invocation.memberId,
-    );
     const team = requireTeam(this.teamStore, invocation.organizationId);
     let preparedInvocation: ToolInvocationInput;
 
@@ -186,12 +171,12 @@ export class ToolServiceImpl implements ToolService {
       );
     } catch (error) {
       if (isPathEscapeError(error)) {
-        return this.finishPathEscapeFailure(invocation, rooms, error);
+        return this.finishPathEscapeFailure(invocation, error);
       }
       throw error;
     }
 
-    this.emitToolCalled(preparedInvocation, rooms);
+    this.emitToolCalled(preparedInvocation);
 
     // Reading or stopping a job is free. Typing into one can run a new command.
     const isSubOperation =
@@ -280,7 +265,6 @@ export class ToolServiceImpl implements ToolService {
             isError: true,
           },
         },
-        rooms,
       );
 
       return {
@@ -376,7 +360,6 @@ export class ToolServiceImpl implements ToolService {
             isError: false,
           },
         },
-        rooms,
       );
 
       if (isWaitingForInputResult(result)) {
@@ -387,7 +370,7 @@ export class ToolServiceImpl implements ToolService {
       return { ok: true, output: { status: "completed", result } };
     } catch (error) {
       if (isPathEscapeError(error)) {
-        return this.finishPathEscapeFailure(preparedInvocation, rooms, error);
+        return this.finishPathEscapeFailure(preparedInvocation, error);
       }
       throw error;
     }
@@ -397,7 +380,6 @@ export class ToolServiceImpl implements ToolService {
 
   private finishPathEscapeFailure(
     invocation: ToolInvocationInput,
-    rooms: string[],
     error: PathEscapeError,
   ): ToolInvocationResult {
     const result = pathEscapeToolResult(error.message);
@@ -406,7 +388,7 @@ export class ToolServiceImpl implements ToolService {
       code: ERR_PATH_ESCAPE,
     });
     this.saveRunStep(invocation, "blocked", result.output);
-    this.emitToolCalled(invocation, rooms);
+    this.emitToolCalled(invocation);
     const run = this.repo.getRun(invocation.organizationId, invocation.runId);
     const threadId = invocation.threadId ?? run?.threadId;
     this.realtime.emit(
@@ -422,7 +404,6 @@ export class ToolServiceImpl implements ToolService {
           isError: true,
         },
       },
-      rooms,
     );
     return result;
   }
@@ -675,7 +656,7 @@ export class ToolServiceImpl implements ToolService {
   }
 
   /** Emits tool:called so clients / traces see args before policy, approval, or execute. */
-  private emitToolCalled(invocation: ToolInvocationInput, rooms: string[]): void {
+  private emitToolCalled(invocation: ToolInvocationInput): void {
     const run = this.repo.getRun(invocation.organizationId, invocation.runId);
     const threadId = invocation.threadId ?? run?.threadId;
     this.realtime.emit(
@@ -691,12 +672,10 @@ export class ToolServiceImpl implements ToolService {
           args: toolCallArgsForClient(invocation),
         },
       },
-      rooms,
     );
   }
 
   private emitToolProgress(invocation: ToolInvocationInput, output: unknown): void {
-    const rooms = this.getRooms(invocation.organizationId, invocation.runId, invocation.memberId);
     const run = this.repo.getRun(invocation.organizationId, invocation.runId);
     const threadId = invocation.threadId ?? run?.threadId;
     this.realtime.emit(
@@ -712,31 +691,15 @@ export class ToolServiceImpl implements ToolService {
           isError: false,
         },
       },
-      rooms,
     );
   }
 
-  private emitRunUpdated({ organizationId, runId, memberId }: ToolInvocationInput): void {
+  private emitRunUpdated({ organizationId, runId }: ToolInvocationInput): void {
     const run = this.repo.getRun(organizationId, runId);
     if (!run) return;
-    this.realtime.emit(SocketEventNames.runUpdated, { organizationId, run }, [
-      orgRoom(organizationId),
-      ...this.getRooms(organizationId, runId, memberId),
-    ]);
+    this.realtime.emit(SocketEventNames.runUpdated, { organizationId, run });
   }
 
-  private getRooms(
-    organizationId: string,
-    runId: string,
-    memberId: string,
-  ): string[] {
-    const rooms = [runRoom(runId), memberRoom(memberId)];
-    const run = this.repo.getRun(organizationId, runId);
-    if (run?.threadId) {
-      rooms.push(threadRoom(run.threadId));
-    }
-    return rooms;
-  }
 
   private async prepareInvocation(
     invocation: ToolInvocationInput,

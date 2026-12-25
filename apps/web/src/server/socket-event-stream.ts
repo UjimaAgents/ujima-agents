@@ -4,18 +4,11 @@ import {
   SocketEventSchemas,
   type SocketEventName,
 } from "@ujima/shared";
+import type { SocketSubscribe } from "@ujima/api-schema";
 import { daemonBaseUrl, readDaemonBearerToken } from "./ujima-daemon";
 
-interface SocketSubscription {
-  organizationId: string;
-  channelIds: string[];
-  threadIds: string[];
-  memberIds: string[];
-  runIds: string[];
-}
-
 interface SocketEventStreamOptions {
-  subscription: SocketSubscription;
+  subscription: SocketSubscribe;
   events?: readonly SocketEventName[];
   shouldForward?: (event: SocketEventName, payload: unknown) => boolean;
 }

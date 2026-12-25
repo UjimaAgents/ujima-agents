@@ -12,8 +12,6 @@ import {
 } from './spirit-mcp-helpers.js';
 import {
   SocketEventNames,
-  channelRoom,
-  orgRoom,
   type Message,
   type ReasoningEffort,
   type RunState,
@@ -79,7 +77,6 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       consumeDeferredApprovalResume: this.consumeDeferredApprovalResume.bind(this),
       replayApprovedToolsForRun: this.replayApprovedToolsForRun.bind(this),
       resolveTerminatingTool: this.resolveTerminatingTool.bind(this),
-      getRooms: this.getRooms.bind(this),
       invokeRunTerminalHook: this.invokeRunTerminalHook.bind(this),
       completeRun: this.completeRun.bind(this),
       completeSilentRun: this.completeSilentRun.bind(this),
@@ -203,7 +200,6 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
         wakeReason: wakeReason ?? undefined,
         occurredAt: new Date().toISOString(),
       },
-      this.getRooms(run),
     );
     return this.completeRun(run, summary, terminatingTool);
   }
@@ -663,7 +659,6 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
         channelId: saved.channelId ?? '',
         message: saved,
       },
-      [orgRoom(saved.organizationId), channelRoom(saved.channelId ?? '')],
     );
     return saved;
   }

@@ -223,7 +223,6 @@ export interface AgentTurnHost {
       | typeof SocketEventNames.runCompleted,
     run: RunState,
   ): RunState;
-  getRooms(run: RunState): string[];
   publishStepBubble(input: {
     step: AgentLoopStep;
     spirit: { taskSessionId: string; runId?: string | null };
@@ -880,7 +879,6 @@ export class AgentTurn {
             droppedText: text,
             occurredAt: now,
           },
-          this.host.getRooms(running),
         );
       }
 
@@ -915,7 +913,6 @@ export class AgentTurn {
                 messageId,
                 occurredAt: now,
               },
-              this.host.getRooms(running),
             );
           }
           const latestBeforeFail = this.host.repo.getRun(run.organizationId, run.id);
@@ -931,7 +928,6 @@ export class AgentTurn {
             wakeReason: wakeReason ?? undefined,
             occurredAt: now,
           },
-          this.host.getRooms(running),
         );
         const latestBeforeEmpty = this.host.repo.getRun(run.organizationId, run.id);
         if (latestBeforeEmpty?.status === 'cancelled') return latestBeforeEmpty;

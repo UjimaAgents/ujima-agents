@@ -1,10 +1,6 @@
 import {
   ChannelSchema,
   SocketEventNames,
-  channelRoom,
-  memberRoom,
-  orgRoom,
-  threadRoom,
   type Channel,
   type ChannelPassReason,
   type Member,
@@ -12,7 +8,6 @@ import {
   type MessageMention,
   type RunStep,
   getDirectMessageThreadId,
-  isAgentOnlyThread,
   resolveDmPeerMemberId,
 } from '@ujima/shared';
 import type { RealtimeService } from './context.js';
@@ -49,6 +44,7 @@ const MESSAGE_SEARCH_LIMIT = 20;
 type ConversationMessageMetadata = NonNullable<Message['metadata']>;
 
 import type { PublishMessageOptions, MemberAlertInput } from './conversation-types.js';
+import { threadReaders } from './thread-readers.js';
 export type { WakePolicy, PublishMessageOptions, MemberAlertInput } from './conversation-types.js';
 
 export interface ConversationServiceOptions {
@@ -101,7 +97,6 @@ export class ConversationService {
       requireActiveChannel: (orgId, chId) => this.requireActiveChannel(orgId, chId),
       resolveMessageMentions: (orgId, msg, ch) => this.mentionResolver.resolveMessageMentions(orgId, msg, ch),
       resolveMentionNames: (orgId, content, ch) => this.mentionResolver.resolveMentionNames(orgId, content, ch),
-      getPublishRooms: (msg, ch) => this.getPublishRooms(msg, ch),
       requireAttachments: (orgId, ids) => this.requireAttachments(orgId, ids),
       nextMessageCreatedAt: (orgId, threadId, requestedAt) =>
         this.nextMessageCreatedAt(orgId, threadId, requestedAt),
@@ -466,12 +461,6 @@ export class ConversationService {
         ...(input.note !== undefined ? { note: input.note } : {}),
         occurredAt: new Date().toISOString(),
       },
-      [
-        orgRoom(input.organizationId),
-        memberRoom(input.memberId),
-        ...(input.channelId ? [channelRoom(input.channelId)] : []),
-        ...(input.threadId ? [threadRoom(input.threadId)] : []),
-      ],
     );
   }
 
@@ -499,12 +488,6 @@ export class ConversationService {
         ...(input.note !== undefined ? { note: input.note } : {}),
         occurredAt: new Date().toISOString(),
       },
-      [
-        orgRoom(input.organizationId),
-        memberRoom(input.memberId),
-        ...(input.channelId ? [channelRoom(input.channelId)] : []),
-        ...(input.threadId ? [threadRoom(input.threadId)] : []),
-      ],
     );
   }
 
@@ -529,12 +512,6 @@ export class ConversationService {
         similarityScore: input.similarityScore,
         occurredAt: new Date().toISOString(),
       },
-      [
-        orgRoom(input.organizationId),
-        memberRoom(input.memberId),
-        ...(input.channelId ? [channelRoom(input.channelId)] : []),
-        ...(input.threadId ? [threadRoom(input.threadId)] : []),
-      ],
     );
   }
 
@@ -616,12 +593,6 @@ export class ConversationService {
         failureKinds: [...input.failureKinds],
         occurredAt: new Date().toISOString(),
       },
-      [
-        orgRoom(input.organizationId),
-        memberRoom(input.memberId),
-        ...(input.channelId ? [channelRoom(input.channelId)] : []),
-        ...(input.threadId ? [threadRoom(input.threadId)] : []),
-      ],
     );
   }
 
@@ -960,23 +931,6 @@ export class ConversationService {
     return archiveConversation(this.compactionContext(), input.organizationId, input.threadId, input.memberId, input.mode);
   }
 
-  private getPublishRooms(message: Message, channel: Channel | null): string[] {
-    if (channel?.kind === 'dm' || channel?.kind === 'self') {
-      return [
-        orgRoom(message.organizationId),
-        channelRoom(channel.id),
-        threadRoom(message.threadId),
-        ...channel.memberIds.map(memberRoom),
-      ];
-    }
-
-    return [
-      orgRoom(message.organizationId),
-      ...(message.channelId ? [channelRoom(message.channelId)] : []),
-      threadRoom(message.threadId),
-    ];
-  }
-
   private decorateMessages(
     paginated: PaginatedMessages,
     organizationId: string,
@@ -1091,19 +1045,10 @@ export class ConversationService {
     threadId: string,
     memberId: string,
   ): boolean {
-    const member = this.repo.getMember(organizationId, memberId);
-    if (!member || member.kind !== 'human') return false;
-
-    const thread = this.repo.getThread(organizationId, threadId);
-    if (!thread) return false;
-    const channel = thread.channelId ? this.repo.getChannel(organizationId, thread.channelId) : null;
-    const channels = channel
-      ? [channel]
-      : [{ id: thread.id, memberIds: thread.memberIds }];
-    return isAgentOnlyThread(
-      thread.id,
-      this.repo.listMembers(organizationId).map((member) => ({ id: member.id, kind: member.kind })),
-      channels,
+    return (
+      this.repo.getMember(organizationId, memberId)?.kind === 'human' &&
+      this.repo.getThread(organizationId, threadId) !== null &&
+      threadReaders(this.repo, organizationId, threadId) === null
     );
   }
 }

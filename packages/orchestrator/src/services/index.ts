@@ -2,12 +2,8 @@ import type { PermissionMiddleware } from '@ujima/permissions';
 import {
   AGENT_KIND,
   SocketEventNames,
-  channelRoom,
   getDirectMessageThreadId,
   isOneToOneThread,
-  memberRoom,
-  orgRoom,
-  threadRoom,
   type MemberAlertFailureStage,
   type Member,
   type Message,
@@ -110,6 +106,7 @@ export {
   persistTeamConfig,
 } from './config-sync.js';
 export { ConversationService } from './conversation.js';
+export { canReadThread, threadReaders } from './thread-readers.js';
 export {
   GoalSystemService,
   IMPLEMENT_QUESTION_OPTION,
@@ -646,13 +643,6 @@ function emitMemberAlertFailed(
   error: string,
   runId?: string,
 ): void {
-  const rooms = [
-    orgRoom(input.organizationId),
-    threadRoom(input.threadId),
-    memberRoom(input.memberId),
-    ...(input.channelId ? [channelRoom(input.channelId)] : []),
-  ];
-
   realtime.emit(
     SocketEventNames.memberAlertFailed,
     {
@@ -668,7 +658,6 @@ function emitMemberAlertFailed(
       error,
       occurredAt: new Date().toISOString(),
     },
-    rooms,
   );
 }
 

@@ -14,24 +14,14 @@ import {
   WorkflowRunSchema,
 } from './workflows.js';
 
-export function orgRoom(organizationId: string) {
-  return `org:${organizationId}`;
+interface InThread {
+  threadId?: string;
 }
 
-export function channelRoom(channelId: string) {
-  return `channel:${channelId}`;
-}
-
-export function threadRoom(threadId: string) {
-  return `thread:${threadId}`;
-}
-
-export function memberRoom(memberId: string) {
-  return `member:${memberId}`;
-}
-
-export function runRoom(runId: string) {
-  return `run:${runId}`;
+/** The conversation an event belongs to. Events name it in different places. */
+export function eventThreadId(payload: unknown): string | undefined {
+  const event = payload as InThread & { message?: InThread; run?: InThread; approval?: InThread };
+  return event.threadId ?? event.message?.threadId ?? event.run?.threadId ?? event.approval?.threadId;
 }
 
 export const SocketEventNames = Object.freeze({

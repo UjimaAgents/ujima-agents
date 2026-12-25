@@ -1,8 +1,6 @@
 import {
   AGENT_KIND,
   SocketEventNames,
-  memberRoom,
-  orgRoom,
   isAgentOnlyThread,
   type AgentOnlyMember,
   type Channel,
@@ -255,7 +253,6 @@ export class WakeDispatcher {
         reason,
         occurredAt: new Date().toISOString(),
       },
-      [orgRoom(message.organizationId), memberRoom(memberId)],
     );
   }
 
@@ -291,7 +288,6 @@ export class WakeDispatcher {
         byMemberId: message.senderId,
         reason: String(reason),
       },
-      [memberRoom(member.id)],
     );
 
     await this.deps.onMemberAlerted?.({

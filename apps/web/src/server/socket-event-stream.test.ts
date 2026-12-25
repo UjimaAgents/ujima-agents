@@ -21,7 +21,7 @@ function open() {
   socket.current = new FakeSocket();
   const abort = new AbortController();
   const response = createSocketEventStream(new Request("http://localhost", { signal: abort.signal }), {
-    subscription: { organizationId: "org-1", channelIds: [], threadIds: [], memberIds: [], runIds: [] },
+    subscription: { organizationId: "org-1", memberId: "ana" },
   });
   const read = async () => {
     abort.abort();

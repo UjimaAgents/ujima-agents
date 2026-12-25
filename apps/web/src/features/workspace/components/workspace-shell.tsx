@@ -5,7 +5,6 @@ import { GripVertical, MessageSquare } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   getDirectMessageThreadId,
-  isOtherMembersDm,
   SocketEventNames,
   type ApprovalRequest,
   type RunState,
@@ -607,7 +606,6 @@ export function WorkspaceShell(props: {
 
       const openConversationId = activeConversationRef.current?.id;
       if (approval) {
-        if (isOtherMembersDm(threadId, currentMemberId, membersRef.current)) return;
         loader.receive({ approval: { ...approval, threadId: threadId ?? approval.threadId } });
         if (event !== SocketEventNames.approvalRequested) return;
         const conversation = approvalConversation(
