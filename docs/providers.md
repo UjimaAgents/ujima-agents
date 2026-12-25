@@ -4,7 +4,13 @@ Connect a hosted provider, a subscription, or your own server. [All docs](README
 
 You connect the first provider during setup. To add more, open **Settings → Providers**, select **Add**, enter the details, and save. **Test** checks the connection.
 
-Each agent has its own provider and model, so one team can mix them. Set them when you create an agent, or edit the agent under **Settings → Agents & Roles**.
+Each agent has its own provider and model, so one team can mix them. Set them when you create an agent, or edit the agent under **Settings → Agents & Roles**. In an agent's chat, the **•••** menu changes them too.
+
+## Choose a model
+
+Type in the model field to search the provider's full list. OpenRouter, for example, lists several hundred models. Where the provider reports them, each model shows its context size, its price, and a warning if it cannot use tools. Agents need a model that can use tools.
+
+You can also type a model ID that is not in the list. If the provider cannot be reached, Ujima shows a short built-in list.
 
 ## Hosted providers
 
@@ -45,10 +51,10 @@ vllm serve <model> --served-model-name <short-name> --api-key <token> --host 127
 - **API key:** the token you passed to the server, or empty if it has none
 - **Base URL:** `http://127.0.0.1:8000/v1`
 
-The served model name appears in the model list. If the server does not provide `/v1/models`, Ujima shows its built-in list instead.
+The served model name appears in the model list if the server provides `/v1/models`. If it does not, type the name.
 
 ## Fallback model
 
 Agents can switch to a second provider while their own is down or limits requests. Edit a provider under **Settings → Providers** and fill in **Fallback model**. One provider can be the fallback.
 
-The agent uses it for the rest of that reply, and the conversation shows a notice. Your messages then go to the fallback provider. A wrong API key or a rejected request does not start the fallback.
+The agent uses it for the rest of that reply, and the conversation shows a notice. Summaries and automatic reviews use it too. Your messages then go to the fallback provider. A wrong API key or a rejected request does not start the fallback.

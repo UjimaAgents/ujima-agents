@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A fallback model for when an agent's own provider is down.
 - Sign-in for remote connectors.
 - `withheldTools` on a role takes tools such as `shell` away from its agents.
+- Search in a provider's full model list, with context size and price, wherever you choose a model.
 
 ### Changed
 
@@ -32,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Only the owner can start a ChatGPT sign-in from the web UI once the organization exists.
 - Heartbeats that belong to a person pause and ask you to choose an agent.
 - A shell command can keep running after the agent's turn. Typing into it needs approval.
+- An agent's write to the team config or to `.git/` always needs approval, because those files can run commands.
 - Direct messages, with their runs, approvals, goals, schedules, workflows, and files, reach only the people in them.
 
 ### Fixed
@@ -46,6 +48,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Files such as `.ENV` need approval like `.env`.
 - Connectors stop when you turn them off or delete them, and a connector test no longer undoes changes made while it runs.
 - Failed downloads no longer overwrite a file.
+- **Test connection** reports a wrong OpenRouter key. It used to pass with any key.
+- Long conversations are cut to the real context size of OpenRouter models. The built-in sizes were wrong for most of them.
+- Deleting a workspace also deletes its workflows, notification channels, provider keys, connector secrets, and uploaded files.
+- An agent that you moved to another role in the web UI keeps that role after a restart.
+- Copying a workspace includes the changes made in the web UI.
+- The chat shows the model of an agent that uses the one of its role.
 - You can type a comma in the scopes and skills fields when you edit an agent.
 
 ### Removed

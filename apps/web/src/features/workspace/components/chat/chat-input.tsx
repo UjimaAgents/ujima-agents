@@ -1071,6 +1071,16 @@ function ChatInputComponent({
     setActiveMentionIndex(0);
   };
 
+  const clearDraft = () => {
+    // The composer is gone, and cannot clear its draft, if the person switched
+    // conversation before the daemon answered.
+    if (draftKey) window.sessionStorage.removeItem(`${COMPOSER_DRAFT_PREFIX}${draftKey}`);
+    setContent("");
+    setSelection({ start: 0, end: 0 });
+    setAttachments([]);
+    setUploadProgress(0);
+  };
+
   const send = async () => {
     const next = content.trim();
     if (sendBlockedReason) return;
@@ -1088,13 +1098,7 @@ function ChatInputComponent({
       for (const attachment of attachments) {
         revokePreviewUrl(attachment);
       }
-      // The composer is gone, and cannot clear its draft, if the person switched
-      // conversation before the daemon answered.
-      if (draftKey) window.sessionStorage.removeItem(`${COMPOSER_DRAFT_PREFIX}${draftKey}`);
-      setContent("");
-      setSelection({ start: 0, end: 0 });
-      setAttachments([]);
-      setUploadProgress(0);
+      clearDraft();
       if (scheduleMode) onScheduleModeChange?.(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to send message.");
@@ -1143,10 +1147,7 @@ function ChatInputComponent({
         ...(scheduleMode ? { scheduleMode: true } : {}),
         reasoningEffort: selectedReasoningEffort,
       });
-      setContent("");
-      setSelection({ start: 0, end: 0 });
-      setAttachments([]);
-      setUploadProgress(0);
+      clearDraft();
       setClearConfirmation(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to run command.");
@@ -1161,10 +1162,7 @@ function ChatInputComponent({
     try {
       const currentContent = content;
       await onCommand("clear", currentContent);
-      setContent("");
-      setSelection({ start: 0, end: 0 });
-      setAttachments([]);
-      setUploadProgress(0);
+      clearDraft();
       setClearConfirmation(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to run clear command.");

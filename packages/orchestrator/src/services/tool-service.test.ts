@@ -477,8 +477,9 @@ describe('ToolServiceImpl goal mode', () => {
         return {} as never;
       },
       {
-        review: async () => {
+        review: async ({ onModel }) => {
           reviews++;
+          await onModel(async () => 'reviewed');
           return { decision: 'approve', rationale: 'safe test command' };
         },
       },

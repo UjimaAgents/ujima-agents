@@ -49,7 +49,7 @@ export const ChatTabs = memo(function ChatTabs({
   return (
     <div
       role="tablist"
-      className="flex shrink-0 border-b border-zinc-200/50 bg-white/80 px-4 backdrop-blur-sm dark:border-zinc-800/50 dark:bg-[#09090b]/80"
+      className="flex shrink-0 overflow-x-auto border-b [scrollbar-width:none] border-zinc-200/50 bg-white/80 px-4 backdrop-blur-sm dark:border-zinc-800/50 dark:bg-[#09090b]/80"
       onKeyDown={handleKeyDown}
     >
       {tabs.map((tab) => (
@@ -58,7 +58,7 @@ export const ChatTabs = memo(function ChatTabs({
           role="tab"
           aria-selected={activeTab === tab.id}
           onClick={() => onTabChange(tab.id)}
-          className={`relative px-3 py-2 text-xs font-medium transition ${
+          className={`relative shrink-0 px-3 py-2 text-xs font-medium transition ${
             activeTab === tab.id
               ? "text-violet-600 dark:text-violet-400"
               : "text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-300"

@@ -92,6 +92,7 @@ API keys do not go in this file. Enter them with `ujima init` or in the web UI.
 
 Ujima applies the file at startup and again each time you save it.
 
-- What you save in the web UI for a role or an agent is kept on top of the file. `withheldTools` adds up instead: each time the file is loaded, the tools it withholds are withheld again.
+- The web UI cannot change the organization name, project folder, or organization chart while the file sets them.
+- What you save in the web UI for a role or an agent wins over the file. `withheldTools` is different: each time the file is loaded, the tools it withholds are withheld again.
 - Removing an agent retires it. Removing a channel archives it. Removing a provider deletes its stored key. Messages are kept.
 - The file sets the members of the channels it defines. After a restart, those channels list only agents.
