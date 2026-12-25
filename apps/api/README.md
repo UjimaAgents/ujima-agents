@@ -19,7 +19,8 @@ Agent turns, tools, and approvals are in `packages/orchestrator`. Storage is in 
 - File paths are resolved through symbolic links, then checked against the project folder and the role's workspace scopes.
 - Changes to an organization without a project folder return `409` with `ERR_NO_WORKSPACE_ROOT`.
 - The [team config](../../docs/configuration.md) owns the fields it sets. Removing an agent retires it, and removing a channel archives it.
-- `general`, `group`, and `task-run` channels move messages older than 90 days to `$UJIMA_HOME/archives/channels/`.
+- A member receives and reads only conversations they may see. `src/transport/realtime.ts` decides who gets each event, with the rule in `packages/orchestrator/src/services/thread-readers.ts`.
+- `general`, `group`, and `task-run` channels (old databases only) move messages older than 90 days to `$UJIMA_HOME/archives/channels/`.
 
 ## Develop
 

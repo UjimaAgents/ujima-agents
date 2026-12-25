@@ -120,7 +120,7 @@ Critical detail from prompt-engineering review — the scaffold MUST stay last f
 2. LAW (org procedures with enforced: true) — rendered as "LAW (do not violate): <body>"
 3. MEMORY_GUIDANCE / PROCEDURES_GUIDANCE
 4. Procedures section (workspace culture + channel culture + own procedures)
-5. goalSuffix (task-session goal if any)
+5. goalSuffix (active goal, if any)
 6. BASE_WAKE_SCAFFOLD (decision tree — must be last)
 ```
 

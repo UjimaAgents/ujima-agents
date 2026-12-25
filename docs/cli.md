@@ -58,7 +58,7 @@ Asks for the new password twice, or reads it from standard input. Run it on the 
 
 ## `ujima startup`
 
-`ujima startup register`, `unregister`, or `status`. Uses launchd on macOS, a systemd user unit on Linux, and the Run registry key on Windows.
+`ujima startup register`, `unregister`, or `status`. Uses launchd on macOS, a systemd user unit on Linux, and the Run registry key on Windows. On macOS, `register` also starts Ujima if it is not running.
 
 ## `ujima update`
 

@@ -66,6 +66,7 @@ Choose the provider your roles use when `ujima init` asks. The menu takes one of
 | `workspace.root` | No | Project folder. Default `"."`, the folder you start from. |
 | `providers.<name>.kind` | Yes | `anthropic`, `openai`, `google`, `openrouter`, `ollama`, `deepseek`, `xai`, `mistral`, `kimi`, `zhipu`, `openai-codex`, or `anthropic-claude-code`. |
 | `providers.<name>.baseUrl` | No | Address of your own server. |
+| `fallbackProvider` | No | `{ provider, model }` to use while an agent's own provider is down. See [Fallback model](providers.md#fallback-model). |
 | `roles[].name`, `title`, `instructions` | Yes | At least one role is required. |
 | `roles[].workspaceScopes` | Set it | Folders this role can read and write. Without it, the role cannot use file tools or the shell. Use `["."]` for the whole project. |
 | `roles[].provider`, `model` | No | `provider` must be a name from `providers`. |
@@ -75,6 +76,7 @@ Choose the provider your roles use when `ujima init` asks. The menu takes one of
 | `organizationChart.reportsTo` | No | Maps an agent to its manager. |
 | `channels[].name`, `kind` | Yes | `kind` is `general` for `#general` and `group` for other channels. |
 | `policies.shellApprovalMode` | No | `always_review` (default), `auto_review`, or `allow_all`. See [Shell commands](security.md#shell-commands). |
+| `policies.requireApprovalForWrites` | No | `true` asks before an agent changes a file. Default `false`. |
 
 API keys do not go in this file. Enter them with `ujima init` or in the web UI.
 

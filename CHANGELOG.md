@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Before you upgrade
+
+- The database is upgraded on first start and cannot go back to an earlier version. Copy `~/.ujima` first.
+- **Require approval for writes** now works. Organizations that saved it as on, which was the old default, will ask before every file change. Turn it off under **Settings → Policies** to keep the old behavior.
+- The npm package no longer includes a Claude Code binary. Agents that use a Claude subscription need [Claude Code](https://code.claude.com/docs) installed.
+- On Linux, run `ujima startup register` again. The earlier service file did not keep Ujima running.
+- Shell commands and local connectors no longer receive API keys, tokens, and other secrets from Ujima's own environment. If a connector relied on one, add it to that connector under **Settings → MCPs**.
+
+### Added
+
+- Message search across the conversations you can read.
+- Desktop alerts when an agent needs an approval or an answer.
+- One list of all pending approvals, and token use per agent and model.
+- A fallback model for when an agent's own provider is down.
+- Sign-in for remote connectors.
+
+### Changed
+
+- A message that mentions agents wakes only those agents.
+- Agents stop after 30 turns in a conversation without a message from a person, and one turn stops after 50 steps.
+- Stopping an agent also stops the agents it delegated work to.
+- Heartbeats that belong to a person pause and ask you to choose an agent.
+- A shell command can keep running after the agent's turn. Typing into it needs approval.
+- Direct messages, with their runs, approvals, goals, schedules, workflows, and files, reach only the people in them.
+
+### Fixed
+
+- Paused runs, their approvals, and queued wakes survive a restart.
+- "Always allow" covers each command in a chain, shows under **Settings → Policies**, and can be revoked there.
+- Agents receive messages sent while they work, keep the output of failed commands, and retry a model stream that breaks.
+- Failed downloads no longer overwrite a file.
+
+### Removed
+
+- The VS Code extension, the client SDK, task mode, and the `/api/task-sessions` endpoints.
+- The `UJIMA_MCP_DISPATCH` and `UJIMA_MCP_DISPATCH_ORG_ALLOWLIST` variables.
+
 ## [0.0.72] - 2026-08-23
 
 ## [0.0.71] - 2026-08-21

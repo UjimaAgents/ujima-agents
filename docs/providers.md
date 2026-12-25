@@ -15,7 +15,7 @@ Keys go to the local API and are saved on your computer. Ujima does not read `AN
 ## Subscriptions
 
 - **ChatGPT:** sign in with the Codex CLI on the same computer. Ujima uses that login.
-- **Claude:** run `claude auth login` on the same computer.
+- **Claude:** install [Claude Code](https://code.claude.com/docs) and run `claude auth login` on the same computer. Ujima runs that program and does not include a copy.
 
 Then choose the subscription under **Connection** when you add the provider.
 
@@ -29,7 +29,7 @@ Then choose the subscription under **Connection** when you add the provider.
    ```
 
 2. In **Settings → Providers → Add**, choose **Ollama** and enter:
-   - **API key:** `ollama`. Ollama ignores the value, but Ujima needs one.
+   - **API key:** leave it empty.
    - **Base URL:** `http://127.0.0.1:11434/v1`
 3. Select **Test**. It reports "Connected".
 4. Edit an agent, set **LLM provider** to Ollama, and pick one of the models you pulled.
@@ -42,7 +42,13 @@ Use the **Ollama** provider type for any server with an OpenAI-compatible API, i
 vllm serve <model> --served-model-name <short-name> --api-key <token> --host 127.0.0.1 --port 8000
 ```
 
-- **API key:** the token you passed to the server
+- **API key:** the token you passed to the server, or empty if it has none
 - **Base URL:** `http://127.0.0.1:8000/v1`
 
 The served model name appears in the model list. If the server does not provide `/v1/models`, Ujima shows its built-in list instead.
+
+## Fallback model
+
+Agents can switch to a second provider while their own is down or limits requests. Edit a provider under **Settings → Providers** and fill in **Fallback model**. One provider can be the fallback.
+
+The agent uses it for the rest of that reply, and the conversation shows a notice. Your messages then go to the fallback provider. A wrong API key or a rejected request does not start the fallback.

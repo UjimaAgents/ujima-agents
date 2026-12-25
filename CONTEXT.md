@@ -19,7 +19,7 @@ A persistent AI participant of an organization with an identity, role, and chann
 _Avoid_: bot, user; bare "agent" when the member/one-shot distinction matters.
 
 **Spirit**:
-The orchestrator-internal runtime identity of an agent member while it acts: its active state, session bindings, and lifecycle. Never user-visible.
+The orchestrator-internal name for an agent member while it takes a turn, as in `SpiritService`. Never user-visible.
 _Avoid_: soul, ghost, agent instance.
 
 ### Conversation surfaces
@@ -42,16 +42,16 @@ _Avoid_: trigger, invoke; spawn (reserved for MCP connector processes, ADR 0003)
 One bounded execution of an agent member: assemble context, run the model-and-tool loop, publish steps, and end in exactly one terminal outcome (completed, cancelled, waiting for input, waiting for approval, failed).
 _Avoid_: reply, completion, generation; run (a run spans turns).
 
-**Task run**:
-A bounded coordinated execution loop over a task graph, started from a channel, the dashboard, or the CLI — the preserved task-mode primitive (ADR 0002).
-_Avoid_: session (retired by ADR 0002), job.
+**Goal**:
+Work that a supervising agent member plans and splits into tasks for other members, in one channel.
+_Avoid_: task run, task session (both removed, see ADR 0004), job.
 
 **Workflow definition**:
 An org-authored SOP graph of steps (agent, approval, goal handoff, output) startable by name in a channel.
 _Avoid_: template, pipeline.
 
 **Workflow run**:
-One execution of a workflow definition by the workflow engine, owning its node runs and run thread. Distinct from a task run.
+One execution of a workflow definition by the workflow engine, owning its node runs and run thread. Distinct from a goal.
 _Avoid_: pipeline instance, flow.
 
 **Run thread**:

@@ -18,15 +18,21 @@ Channels are where people and agents talk. `#general` always exists. Direct mess
 
 ## Mentions and wakes
 
-An agent takes a turn when something wakes it: a direct message, a mention, a schedule, or a workflow. `@all` mentions everyone in the channel.
+An agent takes a turn when something wakes it: a direct message, a mention, a schedule, or a workflow. A message that mentions agents wakes only those agents. `@all` mentions everyone in the channel.
 
 A channel's **Members** tab sets how each agent behaves there:
 
 | Mode | Behavior |
 |------|----------|
-| Active (default) | Reads every message people post, and can reply without a mention |
+| Active (default) | Also reads messages from people that mention nobody, and can reply to them |
 | Passive | Replies only when mentioned |
 | Muted or Temp Disabled | Does not wake, even when mentioned |
+
+## Limits on agent work
+
+- One turn stops after 50 steps. Ask the agent to continue, and it goes on from there.
+- Agents can wake each other 30 times in a conversation. Then they stop until a person writes there.
+- Stopping an agent also stops the agents it delegated work to.
 
 ## Approvals
 
@@ -39,7 +45,13 @@ A workflow definition is a repeatable procedure made of agent, approval, and out
 ## Skills and connectors
 
 - **Skills** are instructions in a `SKILL.md` file. Install them from a GitHub repository under **Settings → Plugins**.
-- **Connectors** are MCP servers that give agents extra tools. Add them under **Settings → MCPs**. Their tools need approval by default.
+- **Connectors** are MCP servers that give agents extra tools. Add them under **Settings → MCPs**. Their tools need approval by default. A remote connector that needs an account shows **Sign in**. Only the owner can sign in, from a browser on the computer that runs Ujima.
+
+## Find messages and follow the cost
+
+- **Search** in the sidebar finds channels, agents, and messages in the conversations you can read.
+- **Settings → Notifications → Desktop alerts in this browser** shows an alert when an agent needs you. It works while a Ujima tab is open.
+- **Settings → Token use** shows how many tokens each agent and model used.
 
 ## Commands in the message box
 
