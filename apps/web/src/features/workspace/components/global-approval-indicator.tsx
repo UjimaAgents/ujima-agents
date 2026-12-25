@@ -1,16 +1,18 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { isOtherMembersDm } from "@ujima/shared/browser";
 import { ArrowUpRight, ShieldAlert, X } from "lucide-react";
 import { ApprovalCard } from "./chat/approval-card";
 import { useWorkspaceStore } from "../workspace-store";
 import { useApprovalResolution } from "../hooks/use-approval-resolution";
 import { approvalToCard } from "../approval-card-data";
+import { createDesktopAlerts, type DesktopAlert } from "../desktop-alerts";
 import { approvalConversation } from "../notification-events";
 import type { SelectedConversation } from "../types";
 
 /**
  * Floating list of every approval that waits in the workspace, oldest first,
  * with the same controls as the conversation it belongs to and a link to it.
- * Hidden when nothing is pending.
+ * Hidden when nothing is pending. Also raises the desktop alerts.
  */
 export function GlobalApprovalIndicator({
   organizationId,
@@ -39,6 +41,35 @@ export function GlobalApprovalIndicator({
     );
     return [...cards.values()].sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? ""));
   }, [conversationApprovals, members, pendingApprovals]);
+
+  const activeRuns = useWorkspaceStore((state) => state.globalActiveRuns);
+  const [updateDesktopAlerts] = useState(createDesktopAlerts);
+  useEffect(() => {
+    const alert = (kind: DesktopAlert["kind"], id: string, from: string, threadId?: string, agentId?: string) => ({
+      id,
+      kind,
+      from,
+      open: () => {
+        const asked = { threadId, requestedByMemberId: agentId };
+        const conversation = approvalConversation(asked, currentMemberId, { channels, members });
+        if (conversation) onOpenConversation(conversation);
+      },
+    });
+    updateDesktopAlerts([
+      ...pending.map((card) =>
+        alert("approval", card.id, card.requestedBy ?? "An agent", card.threadId, card.requestedByMemberId),
+      ),
+      ...activeRuns
+        .filter(
+          (run) =>
+            run.status === "waiting_for_input" && !isOtherMembersDm(run.threadId, currentMemberId, members),
+        )
+        .map((run) => {
+          const agent = members.find((member) => member.id === run.agentId);
+          return alert("question", run.id, agent?.name ?? "An agent", run.threadId, run.agentId);
+        }),
+    ]);
+  }, [activeRuns, channels, currentMemberId, members, onOpenConversation, pending, updateDesktopAlerts]);
 
   if (pending.length === 0) return null;
 

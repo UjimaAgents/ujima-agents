@@ -5,6 +5,12 @@ import { Bell, ExternalLink, Plus, Trash2, RefreshCw, AlertCircle, MessageSquare
 import { TextInput } from "@/components/ui/form-fields";
 import { Modal } from "@/components/ui/modal";
 import { clientFetchJson, clientFetchVoid } from "@/lib/client-api";
+import { PolicyToggleRow } from "@/features/providers/policy-approval-fields";
+import {
+  desktopAlertsEnabled,
+  desktopAlertsSupported,
+  setDesktopAlerts,
+} from "@/features/workspace/desktop-alerts";
 
 interface NotificationChannel {
   id: string;
@@ -19,6 +25,35 @@ interface NotificationChannel {
   enabled: boolean;
   notifyMessages: boolean;
   notifyApprovals: boolean;
+}
+
+function DesktopAlertsToggle() {
+  const [enabled, setEnabled] = useState(desktopAlertsEnabled);
+  const [blocked, setBlocked] = useState(false);
+
+  const change = async (on: boolean) => {
+    const next = await setDesktopAlerts(on);
+    setEnabled(next);
+    setBlocked(on && !next);
+  };
+
+  return (
+    <div className="space-y-2">
+      <PolicyToggleRow
+        label="Desktop alerts in this browser"
+        description="Shows an alert when an agent needs an approval or an answer and the open workspace is not in front."
+        checked={enabled}
+        onChange={(on) => void change(on)}
+      />
+      {blocked ? (
+        <p role="alert" className="text-xs text-red-700 dark:text-red-300">
+          {desktopAlertsSupported()
+            ? "Your browser blocks notifications for this site. Allow them in the site settings, then try again."
+            : "This browser cannot show desktop alerts for this address."}
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 export function NotificationsTab() {
@@ -127,6 +162,7 @@ export function NotificationsTab() {
 
   return (
     <div className="space-y-4">
+      <DesktopAlertsToggle />
       <div className="flex items-center justify-between">
         <p className="text-sm text-zinc-600 dark:text-zinc-400">
           Send push notifications for new messages and approval requests via Telegram or a custom webhook.
