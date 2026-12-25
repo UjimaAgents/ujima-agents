@@ -336,7 +336,8 @@ export function ActivationOnboardingForm(props: Props) {
                                 ...role,
                                 name: template.name,
                                 title: template.title,
-                                instructions: template.instructions,
+                                // Blank means "the preset's own"; submitting loads them.
+                                instructions: template.instructions ?? "",
                                 agentName,
                               }],
                               organizationReports: [{

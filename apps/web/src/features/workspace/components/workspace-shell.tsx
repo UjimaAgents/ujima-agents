@@ -24,10 +24,13 @@ import { WorkflowRunDrawer } from "@/features/workflows/workflow-run-drawer";
 import { useWorkflowApprovalsLive } from "../use-workflow-approvals";
 import { CommandPalette, type SearchResult } from "@/components/ui/command-palette";
 import { BootstrapResponseSchema, type BootstrapResponse } from "@ujima/api-schema";
-import { resolveSelectedConversationFromSearchParams } from "../conversation-routing";
+import {
+  resolveSelectedConversationFromSearchParams,
+  workspaceSearch,
+} from "../conversation-routing";
 import { isWorkspaceEmpty, resolveDefaultConversation } from "../workspace-channels";
 import type { SelectedConversation, WorkspaceRoleInput } from "../types";
-import { useWorkspaceStore } from "../workspace-store";
+import { normalizeConversationSelection, useWorkspaceStore } from "../workspace-store";
 import type { RolePresetTemplate } from "../../onboarding/types";
 import { runStatusToActivityState } from "../activity-state";
 import {
@@ -50,7 +53,6 @@ interface WorkspaceTeamRole {
   name: string;
   title: string;
   description: string;
-  instructions: string;
   kind: string;
   provider?: string;
   model?: string;
@@ -144,6 +146,7 @@ export function WorkspaceShell(props: {
   const goalModeSyncing = useRef(false);
   const activeConversationRef = useRef<SelectedConversation | undefined>(undefined);
   const membersRef = useRef(members);
+  const channelsRef = useRef(bootstrap.channels);
 
   useEffect(() => {
     hydrateClientPersisted();
@@ -153,23 +156,42 @@ export function WorkspaceShell(props: {
     membersRef.current = members;
   }, [members]);
 
-  const defaultConversation = useMemo(
-    () => initialConversation ?? resolveDefaultConversation(channels),
-    [channels, initialConversation],
-  );
+  // The page's bootstrap is only as fresh as the last page load; the store
+  // follows live changes, but is empty until the first effect fills it.
+  const liveChannels = channels.length > 0 ? channels : bootstrap.channels;
+  const liveMembers = members.length > 0 ? members : bootstrap.members;
+  useEffect(() => {
+    channelsRef.current = liveChannels;
+  }, [liveChannels]);
 
   const workspaceTasksActive = searchParams.get("view") === "tasks";
   const workspaceWorkflowsActive = searchParams.get("view") === "workflows";
-  const urlConversation = useMemo(
-    () => resolveSelectedConversationFromSearchParams(searchParams, bootstrap),
-    [searchParams, bootstrap],
+  // A URL that names no conversation always shows the one this page opened with,
+  // so Back returns to it.
+  const [openedWith] = useState(selected);
+  const resolved =
+    resolveSelectedConversationFromSearchParams(searchParams, {
+      channels: liveChannels,
+      members: liveMembers,
+    }) ??
+    normalizeConversationSelection(openedWith, liveChannels, liveMembers) ??
+    initialConversation ??
+    resolveDefaultConversation(liveChannels);
+  const { type: resolvedType, id: resolvedId, name: resolvedName = "" } = resolved ?? {};
+  // Keep one identity while channels and members change: a new one reloads the conversation.
+  const resolvedSelected = useMemo<SelectedConversation | undefined>(
+    () =>
+      resolvedType && resolvedId
+        ? { type: resolvedType, id: resolvedId, name: resolvedName }
+        : undefined,
+    [resolvedType, resolvedId, resolvedName],
   );
-
-  const resolvedSelected = urlConversation ?? selected ?? defaultConversation;
   const activeConversation = workspaceTasksActive || workspaceWorkflowsActive ? undefined : resolvedSelected;
   useEffect(() => {
     activeConversationRef.current = activeConversation;
-  }, [activeConversation]);
+    // Back, Forward and deep links change the URL without a click.
+    if (activeConversation) setSelectedConversation(activeConversation);
+  }, [activeConversation, setSelectedConversation]);
 
   // ---------- Notion Top Tab Bar state ----------
   const [openTabs, setOpenTabs] = useState<WorkspaceTabItem[]>(() => {
@@ -202,14 +224,17 @@ export function WorkspaceShell(props: {
     return openTabs[0]?.id ?? "view:tasks";
   }, [workspaceWorkflowsActive, workspaceTasksActive, activeConversation, openTabs]);
 
-  // Native-history navigation counters for < > buttons (router.push/back/forward)
+  // Native-history navigation counters for < > buttons
   const [navPast, setNavPast] = useState(0);
   const [navFuture, setNavFuture] = useState(0);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
-  const recordNav = useCallback(() => {
+  const navigateTo = useCallback((target: SelectedConversation | "tasks" | "workflows") => {
     setNavPast((p) => p + 1);
     setNavFuture(0);
+    // Native history, not router.push: the page's server work must not run again
+    // for a switch the client can already show. Next.js keeps useSearchParams in sync.
+    window.history.pushState(null, "", workspaceSearch(window.location.search, target));
   }, []);
 
   // Persist the open-tab working set across reloads (per organization)
@@ -272,22 +297,9 @@ export function WorkspaceShell(props: {
         ];
       });
 
-      recordNav();
-
-      const params = new URLSearchParams(searchParams.toString());
-      params.delete("view");
-      params.delete("agent");
-      params.delete("agentId");
-      params.delete("channel");
-      params.delete("channelId");
-      if (conversation.type === "channel") {
-        params.set("channelId", conversation.id);
-      } else {
-        params.set("agentId", conversation.id);
-      }
-      router.push(`?${params.toString()}`, { scroll: false });
+      navigateTo(conversation);
     },
-    [recordNav, router, searchParams, setSelectedConversation]
+    [navigateTo, setSelectedConversation]
   );
 
   const handleOpenTasks = useCallback(() => {
@@ -297,14 +309,8 @@ export function WorkspaceShell(props: {
       return [...prev, { id: tabId, type: "tasks", title: "Tasks", targetId: "tasks" }];
     });
 
-    recordNav();
-
-    const params = new URLSearchParams(searchParams.toString());
-    params.set("view", "tasks");
-    params.delete("channelId");
-    params.delete("agentId");
-    router.push(`?${params.toString()}`, { scroll: false });
-  }, [recordNav, router, searchParams]);
+    navigateTo("tasks");
+  }, [navigateTo]);
 
   const handleOpenWorkflows = useCallback(() => {
     const tabId = "view:workflows";
@@ -313,14 +319,8 @@ export function WorkspaceShell(props: {
       return [...prev, { id: tabId, type: "workflows", title: "Workflows", targetId: "workflows" }];
     });
 
-    recordNav();
-
-    const params = new URLSearchParams(searchParams.toString());
-    params.set("view", "workflows");
-    params.delete("channelId");
-    params.delete("agentId");
-    router.push(`?${params.toString()}`, { scroll: false });
-  }, [recordNav, router, searchParams]);
+    navigateTo("workflows");
+  }, [navigateTo]);
 
   const handleNavigateBack = useCallback(() => {
     if (navPast <= 0) return;
@@ -629,7 +629,7 @@ export function WorkspaceShell(props: {
           envelope.event,
           envelope.payload,
           currentMemberId,
-          bootstrap.channels,
+          channelsRef.current,
         );
         if (!conversationId) return;
 
@@ -671,7 +671,6 @@ export function WorkspaceShell(props: {
     };
   }, [
     bootstrap.auth.member?.id,
-    bootstrap.channels,
     bootstrap.organization?.id,
     applyBootstrap,
     clearConversationUnreadCount,
@@ -801,6 +800,7 @@ export function WorkspaceShell(props: {
               key={`${activeConversation.type}:${activeConversation.id}`}
               bootstrap={bootstrap}
               conversation={activeConversation}
+              channels={liveChannels}
               members={members}
               orgShellApprovalMode={orgShellApprovalMode}
               goalMode={goalMode}

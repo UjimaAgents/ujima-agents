@@ -206,6 +206,7 @@ function FloatingStatusRail({
 interface ChannelViewProps {
   bootstrap: BootstrapResponse;
   conversation: SelectedConversation;
+  channels: BootstrapResponse["channels"];
   members: BootstrapResponse["members"];
   orgShellApprovalMode: ShellApprovalMode;
   onOpenAgentEditor?: () => void;
@@ -231,6 +232,7 @@ function readReplyDraft(key: string): ChatMessageData | null {
 export function ChannelView({
   bootstrap,
   conversation,
+  channels,
   members,
   orgShellApprovalMode,
   onOpenAgentEditor,
@@ -305,8 +307,8 @@ export function ChannelView({
     [members],
   );
   const channelById = useMemo(
-    () => new Map(bootstrap.channels.map((channel) => [channel.id, channel])),
-    [bootstrap.channels],
+    () => new Map(channels.map((channel) => [channel.id, channel])),
+    [channels],
   );
   const currentChannel = useMemo(
     () => (conversation.type === "channel" ? channelById.get(conversation.id) : undefined),
@@ -334,7 +336,7 @@ export function ChannelView({
   const isReadOnly = useMemo(() => {
     const currentMemberId = bootstrap.auth.member?.id;
     if (!currentMemberId) return false;
-    if (currentThreadId && isAgentOnlyThread(currentThreadId, { channels: bootstrap.channels, members })) {
+    if (currentThreadId && isAgentOnlyThread(currentThreadId, { channels, members })) {
       return true;
     }
     if (conversation.type === "channel") {
@@ -344,7 +346,7 @@ export function ChannelView({
       }
     }
     return false;
-  }, [bootstrap.auth.member?.id, bootstrap.channels, conversation.id, conversation.type, currentThreadId, channelById, members]);
+  }, [bootstrap.auth.member?.id, channels, conversation.id, conversation.type, currentThreadId, channelById, members]);
   const [channelMemberIds, setChannelMemberIds] = useState<string[]>(
     () => currentChannel?.memberIds ?? [],
   );
@@ -1152,7 +1154,7 @@ export function ChannelView({
           )
         )}
         <FloatingStatusRail
-          channels={bootstrap.channels}
+          channels={channels}
           members={members}
           currentThreadId={currentThreadId}
           activeTerminals={activeTerminals}

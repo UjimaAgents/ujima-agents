@@ -19,10 +19,10 @@ import type {
   BootstrapResponse,
   OrganizationSettingsResponse,
   ProviderStatus,
-  TeamSettingsResponse,
 } from "@ujima/api-schema";
 import type { McpServerPublic } from "@ujima/shared";
 import type { RolePresetTemplate } from "@/features/onboarding/types";
+import type { TeamSettingsSummary } from "@/features/team/role-instructions";
 import { SettingsLayout } from "@/features/settings/shared/settings-layout";
 import { SettingsPageHeader } from "@/features/settings/shared/settings-page-header";
 import {
@@ -126,7 +126,7 @@ export function OrganizationSettingsPage({
 }: {
   bootstrap: BootstrapResponse;
   orgSettings: OrganizationSettingsResponse | null;
-  teamSettings: TeamSettingsResponse | null;
+  teamSettings: TeamSettingsSummary | null;
   providers: ProviderStatus[];
   mcpServers: McpServerPublic[];
   rolePresets: RolePresetTemplate[];

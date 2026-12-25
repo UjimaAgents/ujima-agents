@@ -21,6 +21,7 @@ import {
   PERSONALITY_OPTIONS,
 } from "../workspace-sidebar";
 import type { UpdateAgentHandler } from "@/features/team/agent-mutations";
+import { loadRoleInstructions } from "@/features/team/role-instructions";
 import type { WorkspaceSidebarProps } from "../workspace-sidebar";
 
 export function AgentEditorModal({
@@ -42,13 +43,44 @@ export function AgentEditorModal({
   onSelect: (conv: SelectedConversation) => void;
   onUpdateAgent: UpdateAgentHandler;
 }) {
-  const [initialDraft] = useState<AgentEditorDraft | null>(() =>
+  const [initialDraft, setInitialDraft] = useState<AgentEditorDraft | null>(() =>
     agent ? buildAgentEditorDraft({ agent, teamSettings, rolePresets, channels: visibleChannels }) : null,
   );
   const [draft, setDraft] = useState<AgentEditorDraft | null>(initialDraft);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  const [instructionsError, setInstructionsError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+
+  const roleName = agent?.roleName;
+  useEffect(() => {
+    if (!roleName || !orgId) return;
+    let ignore = false;
+    loadRoleInstructions({
+      organizationId: orgId,
+      roleName,
+      presetNames: rolePresets.map((preset) => preset.name),
+    }).then(
+      (instructions) => {
+        if (ignore) return;
+        setInstructionsError(null);
+        setInitialDraft((current) => (current ? { ...current, instructions } : current));
+        setDraft((current) => (current ? { ...current, instructions } : current));
+      },
+      (cause: unknown) => {
+        if (ignore) return;
+        setInstructionsError(
+          cause instanceof Error ? cause.message : "Unable to load the role instructions.",
+        );
+      },
+    );
+    return () => {
+      ignore = true;
+    };
+    // Load once per opening: a later refresh must not overwrite text being edited.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roleName, orgId, loadAttempt]);
 
   const isDirty = Boolean(
     draft &&
@@ -177,9 +209,26 @@ export function AgentEditorModal({
           <TextArea
             id="agentInstructions"
             className="min-h-28"
-            value={draft.instructions}
+            value={draft.instructions ?? ""}
+            disabled={draft.instructions === null}
+            placeholder={draft.instructions === null && !instructionsError ? "Loading…" : undefined}
             onChange={(event) => patchDraft({ instructions: event.target.value })}
           />
+          {instructionsError ? (
+            <p className="mt-1.5 text-xs text-red-600 dark:text-red-400" role="alert">
+              {instructionsError}{" "}
+              <button
+                type="button"
+                className="font-semibold underline underline-offset-2"
+                onClick={() => {
+                  setInstructionsError(null);
+                  setLoadAttempt((attempt) => attempt + 1);
+                }}
+              >
+                Try again
+              </button>
+            </p>
+          ) : null}
         </FieldShell>
 
         <div className="grid gap-4">
@@ -224,8 +273,9 @@ export function AgentEditorModal({
           </button>
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || draft.instructions === null}
             onClick={async () => {
+              if (draft.instructions === null) return;
               setError(null);
               setSaving(true);
               try {

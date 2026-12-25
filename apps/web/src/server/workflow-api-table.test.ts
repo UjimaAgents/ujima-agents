@@ -19,6 +19,13 @@ interface CallSiteFixture {
 const FE_CALL_SITES: CallSiteFixture[] = [
   {
     method: "GET",
+    segments: ["roles", "presets", "frontend-engineer"],
+    webUrl: "https://ujima.test/api/roles/presets/frontend-engineer",
+    daemonTarget: "/api/roles/presets/frontend-engineer",
+    fallbackMessage: "Unable to load the role.",
+  },
+  {
+    method: "GET",
     segments: ["workflow-catalog"],
     webUrl: "https://ujima.test/api/workflow-catalog",
     daemonTarget: "/api/workflow-catalog",

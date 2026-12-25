@@ -68,7 +68,6 @@ export interface WorkspaceSidebarProps {
       name: string;
       title: string;
       description: string;
-      instructions: string;
       kind: string;
       provider?: string;
       model?: string;
@@ -103,13 +102,16 @@ export function slugifyRoleName(value: string) {
   return slugifyMemberId(value);
 }
 
-export function roleFromTemplate(template: RolePresetTemplate): WorkspaceRoleInput {
+export function roleFromTemplate(
+  template: RolePresetTemplate,
+  instructions: string,
+): WorkspaceRoleInput {
   return {
     id: template.name,
     name: template.name,
     title: template.title,
     description: template.description,
-    instructions: template.instructions,
+    instructions,
     kind: "agent",
     workspaceScopes: template.workspaceScopes ?? [],
     tools: template.tools ?? [],
@@ -145,7 +147,8 @@ export interface AgentEditorDraft {
   model: string;
   title: string;
   description: string;
-  instructions: string;
+  /** Null until loaded: saving before that would erase the role's instructions. */
+  instructions: string | null;
   workspaceScopes: string[];
   tools: string[];
   channels: string[];
@@ -186,7 +189,7 @@ export function buildAgentEditorDraft({
       defaultModelForProvider(agent.llm ?? provider ?? "openai"),
     title: role?.title ?? agent.roleName,
     description: role?.description ?? "",
-    instructions: role?.instructions ?? "",
+    instructions: null,
     workspaceScopes: role?.workspaceScopes ?? [],
     tools: listCustomRoleToolIds(role?.tools ?? []),
     channels: (role?.channels ?? ["general"])

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { BootstrapResponse } from "@ujima/api-schema";
-import { resolveSelectedConversationFromSearchParams } from "./conversation-routing";
+import {
+  resolveSelectedConversationFromSearchParams,
+  workspaceSearch,
+} from "./conversation-routing";
 
 const bootstrap = {
   members: [
@@ -37,5 +40,16 @@ describe("resolveSelectedConversationFromSearchParams", () => {
     expect(
       resolveSelectedConversationFromSearchParams(params({ channelId: "nope-123" }), bootstrap),
     ).toBeUndefined();
+  });
+});
+
+describe("workspaceSearch", () => {
+  it("replaces whatever the URL pointed at and keeps unrelated parameters", () => {
+    const current = "?onboarding=complete&agent=Aiden&view=tasks&channelId=chan-1";
+    expect(workspaceSearch(current, { type: "agent", id: "agent-1", name: "Aiden" }))
+      .toBe("?onboarding=complete&agentId=agent-1");
+    expect(workspaceSearch(current, { type: "channel", id: "a&b", name: "x" }))
+      .toBe("?onboarding=complete&channelId=a%26b");
+    expect(workspaceSearch(current, "workflows")).toBe("?onboarding=complete&view=workflows");
   });
 });

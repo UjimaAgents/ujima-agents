@@ -9,6 +9,7 @@ import type {
   TeamSettingsResponse,
 } from "@ujima/api-schema";
 import type { RolePresetTemplate } from "@/features/onboarding/types";
+import type { TeamSettingsSummary } from "@/features/team/role-instructions";
 import type {
   CreateAgentHandler,
   UpdateAgentHandler,
@@ -44,11 +45,11 @@ export function AgentsTab({
 }: {
   orgId: string;
   members: Member[];
-  teamSettings: TeamSettingsResponse | null;
+  teamSettings: TeamSettingsSummary | null;
   channels: BootstrapResponse["channels"];
   providers: ProviderStatus[];
   rolePresets: RolePresetTemplate[];
-  onTeamSettingsChange: (settings: TeamSettingsResponse) => void;
+  onTeamSettingsChange: (settings: TeamSettingsSummary) => void;
   onMemberUpdated: (member: Member) => void;
   onMemberCreated: (member: Member) => void;
 }) {

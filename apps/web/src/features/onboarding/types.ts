@@ -84,7 +84,8 @@ export interface RolePresetTemplate {
   name: string;
   title: string;
   description: string;
-  instructions: string;
+  /** Left out of page data because of its size; see `loadPresetInstructions`. */
+  instructions?: string;
   channels: string[];
   workspaceScopes?: string[];
   tools?: string[];

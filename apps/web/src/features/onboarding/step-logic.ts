@@ -101,3 +101,16 @@ export function applyTestedModels(draft: OnboardingDraft, signature: string, mod
   if (!role || models.includes(role.model)) return draft;
   return { ...draft, roles: [{ ...role, model: models[0] }, ...rest] };
 }
+
+/** Fill in the instructions of a role picked from the preset list, which carries none. */
+export async function withPresetInstructions(
+  draft: OnboardingDraft,
+  load: (presetName: string) => Promise<string>,
+): Promise<OnboardingDraft> {
+  const roles = await Promise.all(
+    draft.roles.map(async (role) =>
+      role.instructions.trim() ? role : { ...role, instructions: await load(role.name) },
+    ),
+  );
+  return { ...draft, roles };
+}

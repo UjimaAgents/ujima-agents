@@ -128,6 +128,7 @@ export function useConversationSync(
   const appendActivity = useWorkspaceStore((state) => state.appendActivity);
   const appendMember = useWorkspaceStore((state) => state.appendMember);
   const setMemberActivity = useWorkspaceStore((state) => state.setMemberActivity);
+  const syncWorkspace = useWorkspaceStore((state) => state.syncWorkspace);
   const [error, setError] = useState<
     { conversationKey: string; message: string; detail?: RunFailureDetail } | undefined
   >(undefined);
@@ -191,6 +192,14 @@ export function useConversationSync(
       ]);
       if (signal.aborted || currentConversationKey !== conversationKey) return;
       setError(undefined);
+      // Opening a conversation no longer reloads the page, so refresh the sidebar here.
+      if (latestBootstrap) {
+        syncWorkspace({
+          channels: latestBootstrap.channels,
+          members: latestBootstrap.members,
+          globalActiveRuns: latestBootstrap.activeRuns,
+        });
+      }
       hydrateMessages(
         history,
         (message) => messageToChatMessage(message, storeMembersRef.current),
@@ -242,6 +251,7 @@ export function useConversationSync(
       replaceRuns,
       setLoading,
       setMemberActivity,
+      syncWorkspace,
       transport,
       upsertApproval,
       upsertRun,

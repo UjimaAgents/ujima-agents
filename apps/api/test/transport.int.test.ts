@@ -146,6 +146,23 @@ describe('transport (in-process)', () => {
     const presets = (await presetsRes.json()) as { presets: Array<{ key: string; industry: string }> };
     expect(presets.presets.some((preset) => preset.key === 'frontendEngineer')).toBe(true);
 
+    const summariesRes = await fetch(`${baseUrl}/api/roles/presets?summary=true`, { headers });
+    expect(summariesRes.status).toBe(200);
+    const summariesBody = await summariesRes.text();
+    const summaries = JSON.parse(summariesBody) as { presets: Array<Record<string, unknown>> };
+    expect(summaries.presets).toHaveLength(presets.presets.length);
+    expect(summaries.presets.some((preset) => 'instructions' in preset)).toBe(false);
+    expect(Buffer.byteLength(summariesBody)).toBeLessThan(200_000);
+
+    const presetRes = await fetch(`${baseUrl}/api/roles/presets/frontend-engineer`, { headers });
+    expect(presetRes.status).toBe(200);
+    expect(await presetRes.json()).toMatchObject({
+      name: 'frontend-engineer',
+      instructions: expect.stringMatching(/\S/),
+    });
+    const unknownPresetRes = await fetch(`${baseUrl}/api/roles/presets/no-such-role`, { headers });
+    expect(unknownPresetRes.status).toBe(404);
+
     const industriesRes = await fetch(`${baseUrl}/api/roles/industries`, { headers });
     expect(industriesRes.status).toBe(200);
     const industries = (await industriesRes.json()) as {
