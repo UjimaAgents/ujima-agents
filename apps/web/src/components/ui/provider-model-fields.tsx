@@ -161,7 +161,7 @@ export function ModelList({
         >
           <span className="min-w-0 flex-1">
             <span className="block truncate">{label}</span>
-            {detail ? <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">{detail}</span> : null}
+            {detail ? <span className="block text-xs text-zinc-500 dark:text-zinc-400">{detail}</span> : null}
           </span>
           {value === selected ? <Check className="h-3.5 w-3.5 shrink-0" /> : null}
         </button>

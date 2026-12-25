@@ -399,7 +399,7 @@ export function ActivationOnboardingForm(props: Props) {
                 <ReviewRow label="Starter agent" onEdit={() => props.onEditStep("agent")}>{role?.agentName} · {role?.title}</ReviewRow>
                 <ReviewRow label="Model" onEdit={() => props.onEditStep("agent")}>{role?.model || "Not chosen"}</ReviewRow>
               </dl>
-              <p className="mt-6 text-sm text-zinc-500">Ujima also creates #general, keeps agents inside the project folder, and asks you before file writes and shell commands. You can change these after setup.</p>
+              <p className="mt-6 text-sm text-zinc-500">Ujima also creates #general. Agents can change files in the project folder without asking, and shell commands wait for your approval. You can change both after setup.</p>
             </div>
           ) : null}
         </div>

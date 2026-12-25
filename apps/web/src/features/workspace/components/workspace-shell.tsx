@@ -802,6 +802,7 @@ export function WorkspaceShell(props: {
               conversation={activeConversation}
               channels={liveChannels}
               members={members}
+              roles={teamSettings?.roles}
               live={!liveProblem}
               orgShellApprovalMode={orgShellApprovalMode}
               goalMode={goalMode}

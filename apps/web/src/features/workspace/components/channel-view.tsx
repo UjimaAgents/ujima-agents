@@ -209,6 +209,7 @@ interface ChannelViewProps {
   conversation: SelectedConversation;
   channels: BootstrapResponse["channels"];
   members: BootstrapResponse["members"];
+  roles?: { name: string; provider?: string; model?: string }[];
   /** False while the live event stream is down. */
   live: boolean;
   orgShellApprovalMode: ShellApprovalMode;
@@ -236,6 +237,7 @@ export function ChannelView({
   conversation,
   channels,
   members,
+  roles,
   live,
   orgShellApprovalMode,
   onOpenAgentEditor,
@@ -327,7 +329,17 @@ export function ChannelView({
     () => (bootstrap.auth.member ? memberById.get(bootstrap.auth.member.id) ?? bootstrap.auth.member : undefined),
     [bootstrap.auth.member, memberById],
   );
-  const reasoningMember = conversation.type === "agent" ? feed.selectedMember ?? undefined : currentMember;
+  const isAgent = conversation.type === "agent";
+  const agentMember = useMemo(() => {
+    const member = isAgent
+      ? memberById.get(conversation.id) ?? members.find((m) => m.kind === "agent" && m.name === conversation.id)
+      : undefined;
+    if (!member || member.model) return member;
+    // An agent without a model of its own runs on the one of its role.
+    const role = roles?.find((item) => item.name === member.roleName);
+    return { ...member, llm: member.llm ?? role?.provider, model: role?.model };
+  }, [conversation.id, isAgent, memberById, members, roles]);
+  const reasoningMember = isAgent ? agentMember : currentMember;
   const reasoningModelSelection = useMemo(() => {
     if (!reasoningMember) return undefined;
     const selectedModel = resolveMemberModelSelection(reasoningMember);
@@ -450,11 +462,6 @@ export function ChannelView({
     [activeTab, conversation, currentThreadId, feed.runs, visibleApprovals],
   );
 
-  const isAgent = conversation.type === "agent";
-  const agentMember = isAgent
-    ? (memberById.get(conversation.id) ??
-       members.find((m) => m.kind === "agent" && (m.id === conversation.id || m.name === conversation.id)))
-    : undefined;
   const tabs = isAgent ? AGENT_TABS : CHANNEL_TABS;
   const tabIds = useMemo(() => new Set(tabs.map((tab) => tab.id)), [tabs]);
   const messageVirtualizer = useVirtualizer({

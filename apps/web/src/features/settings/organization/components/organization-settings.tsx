@@ -266,7 +266,7 @@ function OrganizationSettingsContent({
             orgId={orgId}
             policies={
               teamSettings?.policies ?? {
-                requireApprovalForWrites: true,
+                requireApprovalForWrites: false,
                 shellApprovalMode: "always_review",
                 workspaceBoundaryMode: "hard",
               }

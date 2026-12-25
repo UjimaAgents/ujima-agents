@@ -65,7 +65,6 @@ export interface ConversationSyncResult {
   approvals: ApprovalCardData[];
   runs: RunState[];
   activity: ActivityEvent[];
-  selectedMember?: Member;
   status: {
     variant: "active" | "idle" | "offline" | "error";
     label: string;
@@ -548,7 +547,6 @@ export function useConversationSync(
     approvals,
     runs,
     activity,
-    selectedMember,
     status,
     loading,
     error: scopedError?.message,
