@@ -14,6 +14,7 @@ import {
 } from "../workspace-sidebar";
 import type { SelectedConversation } from "../../types";
 import type { CreateAgentHandler } from "@/features/team/agent-mutations";
+import { loadPresetInstructions } from "@/features/team/role-instructions";
 
 function defaultChannelIds(channels: ChannelPickerOption[], preferredId?: string) {
   if (preferredId && channels.some((c) => c.id === preferredId)) return [preferredId];
@@ -248,12 +249,15 @@ function CreateAgentModalActive({
             </button>
             <button
               onClick={async () => {
-                const role = selectedTemplate
-                  ? roleFromTemplate(selectedTemplate)
-                  : customRole(customRoleTitle, customRoleInstructions);
                 setAgentError(null);
                 setIsSavingAgent(true);
                 try {
+                  const role = selectedTemplate
+                    ? roleFromTemplate(
+                        selectedTemplate,
+                        await loadPresetInstructions(selectedTemplate.name),
+                      )
+                    : customRole(customRoleTitle, customRoleInstructions);
                   const created = await onCreateAgent({
                     name: customAgentName,
                     roleName: role.name,

@@ -15,20 +15,15 @@ import { emptyRiskDefaults } from "@ujima/shared";
 import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
 import { buildCatalogUrl } from "./build-catalog-url";
 
-export type CatalogRole = "worker" | "supervisor";
-
 export interface UseMcpCatalog {
   catalogByServer: Record<string, McpCatalogServer | undefined>;
   riskDefaults: RiskDefaults;
   // Optional per-agent perspective (filled when callers pass agentId).
   agentView: Record<string, CatalogAgentView> | undefined;
   agentViewId: string | undefined;
-  // Role that backs the current catalog snapshot. Undefined = role-
-  // agnostic union (the planning view used by the Tools tab).
-  agentViewRole: CatalogRole | undefined;
   loading: boolean;
   error: string | null;
-  refresh: (agentId?: string, role?: CatalogRole) => Promise<void>;
+  refresh: (agentId?: string) => Promise<void>;
   saveRiskDefaults: (patch: Partial<RiskDefaults>) => Promise<void>;
   setToolClassification: (
     serverId: string,
@@ -49,7 +44,6 @@ export interface UseMcpCatalog {
     agentId: string,
     serverId: string,
     toolName: string,
-    scope?: "worker" | "supervisor" | "both",
   ) => Promise<void>;
   revokeToolFromAgent: (
     agentId: string,
@@ -78,27 +72,25 @@ export function useMcpCatalog(orgId: string): UseMcpCatalog {
     Record<string, CatalogAgentView> | undefined
   >(undefined);
   const [agentViewId, setAgentViewId] = useState<string | undefined>();
-  const [agentViewRole, setAgentViewRole] = useState<CatalogRole | undefined>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Refs of the current view selectors so post-mutation refreshes
-  // can hit the same (agentId, role) snapshot without invalidating
-  // every callback identity (avoiding cascade re-renders). Updated
-  // synchronously during refresh() so a mutation fired immediately
-  // after a switch sees the latest selectors instead of the
-  // previous-render values that a useEffect would have captured.
+  // Ref of the current agent so post-mutation refreshes can hit the
+  // same snapshot without invalidating every callback identity
+  // (avoiding cascade re-renders). Updated synchronously during
+  // refresh() so a mutation fired immediately after a switch sees the
+  // latest agent instead of the previous-render value that a useEffect
+  // would have captured.
   const viewIdRef = useRef<string | undefined>(undefined);
-  const viewRoleRef = useRef<CatalogRole | undefined>(undefined);
 
   const refresh = useCallback(
-    async (agentId?: string, role?: CatalogRole) => {
+    async (agentId?: string) => {
       if (!orgId) return;
       setLoading(true);
       setError(null);
       try {
         const data = await settingsFetch<McpCatalogResponse>(
-          buildCatalogUrl({ orgId, agentId, role }),
+          buildCatalogUrl({ orgId, agentId }),
           undefined,
           "Failed to load tool catalog.",
         );
@@ -108,11 +100,9 @@ export function useMcpCatalog(orgId: string): UseMcpCatalog {
         setRiskDefaults(data.riskDefaults);
         setAgentView(data.agentView);
         setAgentViewId(data.agentViewId);
-        setAgentViewRole(role);
-        // Mirror into refs synchronously so any mutator fired before
-        // React commits the state update sees the freshest selectors.
+        // Mirror into the ref synchronously so any mutator fired before
+        // React commits the state update sees the freshest agent.
         viewIdRef.current = data.agentViewId;
-        viewRoleRef.current = role;
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -161,7 +151,7 @@ export function useMcpCatalog(orgId: string): UseMcpCatalog {
         errorMessage,
       );
       setRiskDefaults(data.policy.risk_defaults);
-      await refresh(viewIdRef.current, viewRoleRef.current);
+      await refresh(viewIdRef.current);
     },
     [orgId, refresh],
   );
@@ -192,7 +182,7 @@ export function useMcpCatalog(orgId: string): UseMcpCatalog {
       // view/allowlist state must be recomputed. Pre-fix only the
       // single tool row was patched and the agent perspectives stayed
       // stale until the next unrelated refresh.
-      await refresh(viewIdRef.current, viewRoleRef.current);
+      await refresh(viewIdRef.current);
     },
     [orgId, refresh],
   );
@@ -212,22 +202,19 @@ export function useMcpCatalog(orgId: string): UseMcpCatalog {
   );
 
   const grantToolToAgent = useCallback(
-    async (
-      agentId: string,
-      serverId: string,
-      toolName: string,
-      scope?: "worker" | "supervisor" | "both",
-    ) => {
+    async (agentId: string, serverId: string, toolName: string) => {
       await settingsFetch<GrantToolResponse>(
         `/api/settings/agents/${encodeURIComponent(agentId)}/tools/${encodeURIComponent(serverId)}/${encodeURIComponent(toolName)}`,
         {
           method: "PUT",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ organizationId: orgId, scope }),
+          // Explicit, because the daemon otherwise copies the server attachment's
+          // scope, and an old supervisor scope would leave the grant unused.
+          body: JSON.stringify({ organizationId: orgId, scope: "worker" }),
         },
         "Failed to grant tool.",
       );
-      await refresh(viewIdRef.current, viewRoleRef.current);
+      await refresh(viewIdRef.current);
     },
     [orgId, refresh],
   );
@@ -239,7 +226,7 @@ export function useMcpCatalog(orgId: string): UseMcpCatalog {
         { method: "DELETE" },
         "Failed to revoke tool.",
       );
-      await refresh(viewIdRef.current, viewRoleRef.current);
+      await refresh(viewIdRef.current);
     },
     [orgId, refresh],
   );
@@ -255,19 +242,16 @@ export function useMcpCatalog(orgId: string): UseMcpCatalog {
         },
         "Failed to update connector tier.",
       );
-      await refresh(viewIdRef.current, viewRoleRef.current);
+      await refresh(viewIdRef.current);
     },
     [orgId, refresh],
   );
 
-  // Convenience: load per-agent grants list directly. Used by Agents tab
-  // when admins want a flat list without going through the full catalog.
   return {
     catalogByServer,
     riskDefaults,
     agentView,
     agentViewId,
-    agentViewRole,
     loading,
     error,
     refresh,

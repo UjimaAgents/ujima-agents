@@ -167,6 +167,23 @@ describe('transport (in-process)', () => {
     const presets = (await presetsRes.json()) as { presets: Array<{ key: string; industry: string }> };
     expect(presets.presets.some((preset) => preset.key === 'frontendEngineer')).toBe(true);
 
+    const summariesRes = await fetch(`${baseUrl}/api/roles/presets?summary=true`, { headers });
+    expect(summariesRes.status).toBe(200);
+    const summariesBody = await summariesRes.text();
+    const summaries = JSON.parse(summariesBody) as { presets: Array<Record<string, unknown>> };
+    expect(summaries.presets).toHaveLength(presets.presets.length);
+    expect(summaries.presets.some((preset) => 'instructions' in preset)).toBe(false);
+    expect(Buffer.byteLength(summariesBody)).toBeLessThan(200_000);
+
+    const presetRes = await fetch(`${baseUrl}/api/roles/presets/frontend-engineer`, { headers });
+    expect(presetRes.status).toBe(200);
+    expect(await presetRes.json()).toMatchObject({
+      name: 'frontend-engineer',
+      instructions: expect.stringMatching(/\S/),
+    });
+    const unknownPresetRes = await fetch(`${baseUrl}/api/roles/presets/no-such-role`, { headers });
+    expect(unknownPresetRes.status).toBe(404);
+
     const industriesRes = await fetch(`${baseUrl}/api/roles/industries`, { headers });
     expect(industriesRes.status).toBe(200);
     const industries = (await industriesRes.json()) as {
@@ -240,6 +257,33 @@ describe('transport (in-process)', () => {
     repo.saveScheduledJob({ ...old, id: 'schedule', type: 'schedule' });
     await send('PATCH', '/schedules/schedule', { memberId: agent.id });
     expect(repo.getScheduledJob(organizationId, 'schedule')?.memberId).toBe(owner.id);
+  });
+
+  it('searches messages only for a signed-in member of the organization', async () => {
+    const search = (organizationId: string, headers: Record<string, string> = {}) =>
+      fetch(`${baseUrl}/api/messages/search?${new URLSearchParams({ organizationId, query: '"50% (*' })}`, {
+        headers: { authorization: `Bearer ${TOKEN}`, ...headers },
+      });
+    const session = { 'x-ujima-session': sessionToken };
+    const bootstrap = await fetch(`${baseUrl}/api/bootstrap`, {
+      headers: { authorization: `Bearer ${TOKEN}`, ...session },
+    });
+    const { organization } = (await bootstrap.json()) as { organization: { id: string } };
+
+    expect((await search(organization.id)).status).toBe(401);
+    expect((await search('another-org', session)).status).toBe(403);
+    const found = await search(organization.id, session);
+    expect(found.status).toBe(200);
+    expect(await found.json()).toEqual({ messages: [] });
+  });
+
+  it('reports token use only to a signed-in member', async () => {
+    const usage = (headers: Record<string, string>) =>
+      fetch(`${baseUrl}/api/settings/token-usage?organizationId=another-org`, {
+        headers: { authorization: `Bearer ${TOKEN}`, ...headers },
+      });
+    expect((await usage({})).status).toBe(401);
+    expect((await usage({ 'x-ujima-session': sessionToken })).status).toBe(403);
   });
 
   function openSocket(token: string): Socket {

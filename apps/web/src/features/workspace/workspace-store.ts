@@ -81,9 +81,10 @@ export interface WorkspaceState {
   createModal: CreateModalKind | null;
   runs: RunState[];
   globalActiveRuns: RunState[];
+  /** Approvals waiting anywhere in the workspace; `approvals` holds the open conversation's. */
+  pendingApprovals: ApprovalRequest[];
   runTokenUsage: Record<string, { inputTokens: number; outputTokens: number }>;
   composerReasoningEffortByThread: Record<string, ReasoningEffort>;
-  activeTerminals: ActiveJob[];
   activitySequence: number;
   activity: ActivityEvent[];
   loading: boolean;
@@ -122,6 +123,9 @@ export interface WorkspaceState {
   appendRunChunkBatch(items: { message?: ChatMessageData; activity?: ActivityEvent }[], expectedConversationKey?: string): void;
   removeMessage(id: string): void;
   replaceApprovals(approvals: ApprovalCardData[]): void;
+  setPendingApprovals(approvals: ApprovalRequest[]): void;
+  /** Adds a new request to `pendingApprovals`, or drops one that has an answer. */
+  trackApproval(approval: ApprovalRequest): void;
   /** Replace only workflow-gate approvals (sourced from the workflow-approvals poll). */
   setWorkflowApprovals(cards: ApprovalCardData[]): void;
   /** Remove a single approval by id (optimistic drop after resolving a workflow gate). */
@@ -137,7 +141,6 @@ export interface WorkspaceState {
   upsertGlobalActiveRun(run: RunState): void;
   setRunTokens(runId: string, inputTokens: number, outputTokens: number): void;
   setComposerReasoningEffort(threadId: string, effort: ReasoningEffort): void;
-  setActiveTerminals(jobs: ActiveJob[]): void;
   appendActivity(event: ActivityEvent): void;
 }
 
@@ -167,9 +170,9 @@ const EMPTY_ACTIVITY = {
   createModal: null,
   runs: [],
   globalActiveRuns: [],
+  pendingApprovals: [],
   runTokenUsage: {},
   composerReasoningEffortByThread: {},
-  activeTerminals: [],
   activitySequence: 0,
   activity: [],
   loading: true,
@@ -273,6 +276,11 @@ function mergeApprovals(current: ApprovalCardData[], incoming: ApprovalCardData[
   for (const item of current) map.set(item.id, item);
   for (const item of incoming) map.set(item.id, item);
   return [...map.values()];
+}
+
+function trackPendingApproval(current: ApprovalRequest[], approval: ApprovalRequest): ApprovalRequest[] {
+  const others = current.filter((item) => item.id !== approval.id);
+  return approval.status === "pending" ? [...others, approval] : others;
 }
 
 function mergeRuns(current: RunState[], incoming: RunState[]): RunState[] {
@@ -460,10 +468,6 @@ function sameItems<T extends { id: string }>(current: T[], incoming: T[]): boole
   );
 }
 
-function sameActiveJobs(current: ActiveJob[], incoming: ActiveJob[]): boolean {
-  return current.length === incoming.length && current.every((job, index) => sameRecord(job, incoming[index]));
-}
-
 function findMember(id: string, members: WorkspaceMember[]): WorkspaceMember | undefined {
   return members.find((member) => member.id === id);
 }
@@ -511,13 +515,13 @@ export function agentOnlyThreadName(
 }
 
 export function selectActiveAgentChats(
-  state: Pick<WorkspaceState, "channels" | "members" | "globalActiveRuns" | "approvals" | "activity">,
+  state: Pick<WorkspaceState, "channels" | "members" | "globalActiveRuns" | "pendingApprovals" | "activity">,
   currentThreadId?: string,
 ): ActiveAgentChat[] {
   const grouped = new Map<string, RunState[]>();
   const approvalsByThread = new Map<string, number>();
-  for (const approval of state.approvals) {
-    if (approval.status !== "pending" || !approval.threadId) continue;
+  for (const approval of state.pendingApprovals) {
+    if (!approval.threadId) continue;
     approvalsByThread.set(approval.threadId, (approvalsByThread.get(approval.threadId) ?? 0) + 1);
   }
   for (const run of state.globalActiveRuns) {
@@ -785,6 +789,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       const next = workflowRows.length ? [...approvals, ...workflowRows] : approvals;
       return sameItems(state.approvals, next) ? state : { approvals: next };
     }),
+  setPendingApprovals: (pendingApprovals) => set({ pendingApprovals }),
+  trackApproval: (approval) =>
+    set((state) => ({ pendingApprovals: trackPendingApproval(state.pendingApprovals, approval) })),
   setWorkflowApprovals: (cards) =>
     set((state) => {
       const next = [...state.approvals.filter((a) => !a.workflowRunId), ...cards];
@@ -808,6 +815,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   upsertApproval: (approval, toCard, toActivity) =>
     set((state) => ({
       approvals: mergeApprovals(state.approvals, [toCard(approval, state)]),
+      pendingApprovals: trackPendingApproval(state.pendingApprovals, approval),
       ...appendSequencedEvents(state, [toActivity(approval)]),
     })),
   upsertRun: (run, toActivity) =>
@@ -830,6 +838,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       const clearTokens = isFinished && run.id in state.runTokenUsage;
       return {
         globalActiveRuns: nextGlobalRuns,
+        ...(isFinished
+          ? { pendingApprovals: state.pendingApprovals.filter((approval) => approval.runId !== run.id) }
+          : {}),
         ...(clearTokens ? { runTokenUsage: omitKey(state.runTokenUsage, run.id) } : {}),
       };
     }),
@@ -850,8 +861,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       writeComposerReasoningEfforts(next);
       return { composerReasoningEffortByThread: next };
     }),
-  setActiveTerminals: (activeTerminals) =>
-    set((state) => (sameActiveJobs(state.activeTerminals, activeTerminals) ? state : { activeTerminals })),
   appendActivity: (event) => set((state) => appendSequencedEvents(state, [event])),
 }));
 

@@ -9,6 +9,7 @@ import {
   organizationStepError,
   providerSignature,
   resolveResumeStep,
+  withPresetInstructions,
   type ProviderTestState,
 } from "./step-logic";
 import { buildStarterDraft, ONBOARDING_STEPS, type OnboardingDraft } from "./types";
@@ -111,6 +112,28 @@ describe("applyTestedModels", () => {
     const draft = completeDraft();
     const next = applyTestedModels(draft, "stale-signature", ["something-else"]);
     expect(next).toBe(draft);
+  });
+});
+
+describe("preset instructions", () => {
+  const pickedPreset = (): OnboardingDraft => {
+    const draft = completeDraft();
+    return { ...draft, roles: [{ ...draft.roles[0], name: "frontend-engineer", instructions: "" }] };
+  };
+
+  it("submits the chosen preset's own instructions, not a generic line", async () => {
+    const draft = await withPresetInstructions(pickedPreset(), async (name) => `Full text for ${name}`);
+    expect(buildOnboardingRequest(draft).team.roles?.[0]).toMatchObject({
+      instructions: "Full text for frontend-engineer",
+    });
+  });
+
+  it("stops the submit when the instructions cannot be loaded", async () => {
+    await expect(
+      withPresetInstructions(pickedPreset(), async () => {
+        throw new Error("offline");
+      }),
+    ).rejects.toThrow("offline");
   });
 });
 

@@ -28,7 +28,11 @@ const DAEMON_ROUTES: readonly [methods: string, path: string, options?: DaemonRo
   ["GET", "workspaces/suggestions"],
   ["DELETE", "workspaces/{workspaceId}"],
 
+  // Roles that ship with the app. They are the same for everyone, so the daemon asks no session.
+  ["GET", "roles/presets/{name}"],
+
   ["POST", "messages"],
+  ["GET", "messages/search"],
   // Summarizing a long conversation can take minutes.
   ["POST", "conversations/{threadId}/archive", { daemonPath: "threads/{threadId}/archive", timeoutMs: null }],
   ["POST", "conversations/{threadId}/read", { daemonPath: "threads/{threadId}/read" }],
@@ -76,6 +80,7 @@ const DAEMON_ROUTES: readonly [methods: string, path: string, options?: DaemonRo
   ["GET DELETE", "orgs/{orgId}/policies/rules"],
 
   ["GET", "settings/team"],
+  ["GET", "settings/token-usage"],
   ["GET PATCH", "settings/organization"],
   ["GET POST", "settings/providers"],
   ["DELETE", "settings/providers/{providerName}"],

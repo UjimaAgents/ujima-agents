@@ -212,7 +212,7 @@ export const shellTool: OrchestratorTool<typeof ShellSchema> = {
       input: args,
     };
   },
-  execute: async ({ invocation, team }) => {
+  execute: async ({ invocation, team, reportJobsChanged }) => {
     const input = invocation.input ?? {};
     const seconds = typeof input.timeout === 'number' ? input.timeout : DEFAULT_TIMEOUT_SECONDS;
     const timeoutMs = Math.min(seconds, MAX_TIMEOUT_SECONDS) * 1000;
@@ -259,6 +259,8 @@ export const shellTool: OrchestratorTool<typeof ShellSchema> = {
 
     if (background) {
       keepBackgroundJob(job);
+      reportJobsChanged?.();
+      void job.done.then(() => reportJobsChanged?.());
       return {
         job_id: job.id,
         message: `Background job started. Use wait or read_output with job_id ${job.id} to view logs.`,

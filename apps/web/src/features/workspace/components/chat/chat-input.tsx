@@ -1080,6 +1080,9 @@ function ChatInputComponent({
       for (const attachment of attachments) {
         revokePreviewUrl(attachment);
       }
+      // The composer is gone, and cannot clear its draft, if the person switched
+      // conversation before the daemon answered.
+      if (draftKey) window.sessionStorage.removeItem(`${COMPOSER_DRAFT_PREFIX}${draftKey}`);
       setContent("");
       setSelection({ start: 0, end: 0 });
       setAttachments([]);

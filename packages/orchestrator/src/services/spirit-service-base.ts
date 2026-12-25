@@ -609,11 +609,9 @@ export class SpiritServiceBase {
     return saved;
   }
 
-  /** Called for every streamed delta, so the caller resolves `rooms` once per run. */
   protected emitRunChunk(
     run: Pick<RunState, 'organizationId' | 'id' | 'agentId' | 'threadId'>,
     chunk: AgentLoopChunk,
-    rooms: string[],
   ): void {
     if (!run.threadId || (!chunk.delta && !chunk.restart)) {
       return;
@@ -630,7 +628,8 @@ export class SpiritServiceBase {
         delta: chunk.delta,
         restart: chunk.restart,
       },
-      rooms,
+      // Not the wider rooms: chunks are frequent, and only an open thread shows them.
+      [runRoom(run.id), threadRoom(run.threadId)],
     );
   }
 
@@ -654,7 +653,7 @@ export class SpiritServiceBase {
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
       },
-      this.getRooms({ organizationId, id: runId, agentId, threadId }),
+      threadId ? [runRoom(runId), threadRoom(threadId)] : [runRoom(runId)],
     );
   }
 

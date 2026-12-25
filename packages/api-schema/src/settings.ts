@@ -47,6 +47,21 @@ const TeamSettingsPolicySchema = z.object({
   workspaceBoundaryMode: z.string(),
 });
 
+/** Tokens that agents used per UTC day, from GET /api/settings/token-usage. */
+export const TokenUsageResponseSchema = z.object({
+  /** First UTC day of the report, YYYY-MM-DD. */
+  since: z.string(),
+  usage: z.array(
+    z.object({
+      memberId: z.string(),
+      day: z.string(),
+      inputTokens: z.number().int().nonnegative(),
+      outputTokens: z.number().int().nonnegative(),
+    }),
+  ),
+});
+export type TokenUsageResponse = z.infer<typeof TokenUsageResponseSchema>;
+
 /** Team config returned by GET /api/settings/team (providers omitted). */
 export const TeamSettingsResponseSchema = z.object({
   name: z.string().min(1),

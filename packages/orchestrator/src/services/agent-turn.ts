@@ -106,7 +106,7 @@ export interface DirectAgentTurnHost {
   }): string | undefined;
   generateRunReply(input: DirectRunReplyInput): Promise<DirectRunReply>;
   detectRunPauseForHuman(organizationId: string, runId: string): HumanPause | null;
-  emitRunChunk(run: RunState, chunk: AgentLoopChunk, rooms: string[]): void;
+  emitRunChunk(run: RunState, chunk: AgentLoopChunk): void;
   emitRunTokens(
     organizationId: string,
     runId: string,
@@ -691,7 +691,6 @@ export class AgentTurn {
         .filter((part): part is string => Boolean(part))
         .join('\n\n') || undefined;
       const additionalToolIds = workflowContext?.toolIds;
-      const rooms = this.host.getRooms(running);
       const result = await this.host.generateRunReply({
         organizationId: run.organizationId,
         agentId: run.agentId,
@@ -706,7 +705,7 @@ export class AgentTurn {
           if (chunk.restart) Object.assign(streamedTrace, { text: '', reasoning: '' });
           if (chunk.kind === 'text') streamedTrace.text += chunk.delta;
           if (chunk.kind === 'reasoning') streamedTrace.reasoning += chunk.delta;
-          this.host.emitRunChunk(running, chunk, rooms);
+          this.host.emitRunChunk(running, chunk);
         },
         onStepFinish: async (_step, currentSteps) => {
           if (abortController.signal.aborted) return;

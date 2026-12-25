@@ -110,6 +110,8 @@ export interface ToolExecutionContext {
    */
   workflowEngine?: WorkflowEngineToolAccess;
   reportProgress?: (output: unknown) => Promise<void> | void;
+  /** Call when a background command of this run starts or ends. */
+  reportJobsChanged?: () => void;
   /**
    * Root for agent-generated attachments. Absent → channel-tool
    * `attachments` params return a structured error.

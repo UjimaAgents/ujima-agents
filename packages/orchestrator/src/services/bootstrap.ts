@@ -5,7 +5,7 @@ import type { TeamStore } from './team-store.js';
 import type { TeamSummary } from './team.js';
 import type { AuthService } from './auth.js';
 import { ConfigSyncService } from './config-sync.js';
-import { getDirectMessageThreadId } from '@ujima/shared';
+import { getDirectMessageThreadId, isOtherMembersDm } from '@ujima/shared';
 import {
   listProviderStatuses,
   summarizeTeam,
@@ -74,7 +74,12 @@ export class BootstrapService {
       providers: team ? listProviderStatuses(team, snapshot.providerCredentials) : [],
       members: snapshot.members,
       channels: snapshot.channels,
-      pendingApprovals: snapshot.pendingApprovals,
+      // The reason text can hold a full command, so leave out other people's DMs.
+      pendingApprovals: member
+        ? snapshot.pendingApprovals.filter(
+            (approval) => !isOtherMembersDm(approval.threadId, member.id, snapshot.members),
+          )
+        : snapshot.pendingApprovals,
       activeRuns: snapshot.activeRuns,
       skills: organizationId ? (this.repo.listOrganizationSkillInstalls?.(organizationId) ?? []) : [],
       conversationUnreadCounts: member

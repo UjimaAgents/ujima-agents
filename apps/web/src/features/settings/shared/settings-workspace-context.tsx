@@ -11,13 +11,13 @@ import {
 import type {
   OrganizationSettingsResponse,
   ProviderStatus,
-  TeamSettingsResponse,
 } from "@ujima/api-schema";
 import type { McpServerPublic, Member, Channel } from "@ujima/shared";
+import type { TeamSettingsSummary } from "@/features/team/role-instructions";
 
 interface SettingsPageSnapshot {
   orgSettings: OrganizationSettingsResponse | null;
-  teamSettings: TeamSettingsResponse | null;
+  teamSettings: TeamSettingsSummary | null;
   members: Member[];
   channels: Channel[];
   providers: ProviderStatus[];
@@ -26,7 +26,7 @@ interface SettingsPageSnapshot {
 
 type SettingsPageContextValue = SettingsPageSnapshot & {
   setOrgSettings: Dispatch<SetStateAction<OrganizationSettingsResponse | null>>;
-  setTeamSettings: Dispatch<SetStateAction<TeamSettingsResponse | null>>;
+  setTeamSettings: Dispatch<SetStateAction<TeamSettingsSummary | null>>;
   setMembers: Dispatch<SetStateAction<Member[]>>;
   setChannels: Dispatch<SetStateAction<Channel[]>>;
   setProviders: Dispatch<SetStateAction<ProviderStatus[]>>;

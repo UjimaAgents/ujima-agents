@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { loadAgentTeam } from '@ujima/framework';
-import { MemberSchema, OrganizationSchema } from '@ujima/shared';
+import { MemberSchema, OrganizationSchema, getDirectMessageThreadId, type Member } from '@ujima/shared';
 import { BootstrapService } from './bootstrap.js';
 import { createTeamStore } from './team-store.js';
 
@@ -48,14 +48,22 @@ describe('BootstrapService', () => {
       channels: [],
       providers: {},
     });
-    const member = MemberSchema.parse({
-      id: 'member-2',
-      organizationId: org2.id,
-      name: 'Sam',
-      kind: 'human',
-      roleName: 'owner',
-      presence: 'offline',
-    });
+    const [member, ...others] = (
+      [
+        ['member-2', 'human'],
+        ['member-3', 'human'],
+        ['ana', 'agent'],
+        ['ben', 'agent'],
+      ] as const
+    ).map(([id, kind]) =>
+      MemberSchema.parse({ id, kind, organizationId: org2.id, name: id, roleName: 'owner', presence: 'offline' }),
+    ) as [Member, ...Member[]];
+    const pendingApprovals = [
+      'channel-general',
+      getDirectMessageThreadId('member-2', 'ana'),
+      getDirectMessageThreadId('ana', 'ben'),
+      getDirectMessageThreadId('member-3', 'ana'),
+    ].map((threadId) => ({ id: threadId, threadId }));
 
     let snapshotOrgId: string | undefined;
     const repo = {
@@ -75,14 +83,16 @@ describe('BootstrapService', () => {
         snapshotOrgId = organizationId;
         return {
           organization: organizationId === org2.id ? org2 : org1,
-          members: [],
+          members: [member, ...others],
           channels: [],
-          pendingApprovals: [],
+          pendingApprovals,
           activeRuns: [],
           providerCredentials: {},
         };
       },
       listOrganizationSkillInstalls: () => [],
+      getConversationRead: () => null,
+      countMessagesSince: () => 0,
     };
     const auth = {
       getAuthState: (sessionToken?: string | null) => sessionToken === 'token-1'
@@ -110,6 +120,12 @@ describe('BootstrapService', () => {
     expect(response.team?.name).toBe('Session Org');
     expect(teamStore.getTeam()?.config.name).toBe('Session Org');
     expect(service.getBootstrap().organizations.map((org) => org.id)).toEqual([org1.id, org2.id]);
+    // Not the one from another person's direct message.
+    expect(response.pendingApprovals.map((approval) => approval.id)).toEqual([
+      'channel-general',
+      getDirectMessageThreadId('member-2', 'ana'),
+      getDirectMessageThreadId('ana', 'ben'),
+    ]);
   });
 
   it('returns bootstrap when stored team config fails validation', () => {

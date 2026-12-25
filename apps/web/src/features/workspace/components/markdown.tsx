@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ASSET_REF_PATTERN, decodeAssetReference } from "@ujima/shared";
 import { marked } from "marked";
 import { markdownTerminalCodeBlockHtml } from "./chat/terminal-chrome";
@@ -162,14 +162,6 @@ export function renderMarkdown(content: string, mentionNames: string[]): string 
   }) as string;
 }
 
-interface StreamingMarkdownCache {
-  content: string;
-  prefix: string;
-  prefixHtml: string;
-}
-
-const streamingMarkdownCaches = new Map<string, StreamingMarkdownCache>();
-
 function joinRenderedFragments(prefix: string, trail: string): string {
   const left = prefix.trimEnd();
   const right = trail.trimStart();
@@ -217,52 +209,27 @@ export function findSafeMarkdownBoundary(content: string): number {
   return boundary;
 }
 
-export function renderStreamingMarkdown(
-  content: string,
-  mentionNames: string[],
-): string {
-  const mentionKey = mentionNames.join("\u0000");
-  let cache = getFromCache(streamingMarkdownCaches, mentionKey);
-  if (!cache) {
-    cache = {
-      content: "",
-      prefix: "",
-      prefixHtml: "",
-    };
-    setToCache(streamingMarkdownCaches, mentionKey, cache);
-  }
+/**
+ * Renders one message while it is written. Each message needs its own renderer:
+ * it keeps the finished blocks, so only the text after them is parsed again.
+ */
+export function createStreamingMarkdownRenderer() {
+  let prefix = "";
+  let prefixHtml = "";
+  let prefixMentions = "";
 
-  if (!content.startsWith(cache.content)) {
-    cache.content = "";
-    cache.prefix = "";
-    cache.prefixHtml = "";
-  }
-
-  const boundary = findSafeMarkdownBoundary(content);
-  if (boundary < 0) {
-    cache.content = content;
-    cache.prefix = "";
-    cache.prefixHtml = "";
-    return renderMarkdown(content, mentionNames);
-  }
-
-  const prefix = content.slice(0, boundary);
-  const trail = content.slice(boundary);
-  if (prefix === cache.prefix && content.startsWith(cache.content)) {
-    const prefixHtml = cache.prefixHtml;
-    const trailHtml = trail ? renderMarkdown(trail, mentionNames) : "";
-    cache.content = content;
-    return trailHtml ? joinRenderedFragments(prefixHtml, trailHtml) : prefixHtml;
-  }
-
-  const prefixHtml = renderMarkdown(prefix, mentionNames);
-  const trailHtml = trail ? renderMarkdown(trail, mentionNames) : "";
-  setToCache(streamingMarkdownCaches, mentionKey, {
-    content,
-    prefix,
-    prefixHtml,
-  });
-  return trailHtml ? joinRenderedFragments(prefixHtml, trailHtml) : prefixHtml;
+  return (content: string, mentionNames: string[]): string => {
+    const boundary = Math.max(findSafeMarkdownBoundary(content), 0);
+    const nextPrefix = content.slice(0, boundary);
+    const nextMentions = mentionNames.join("\u0000");
+    if (nextPrefix !== prefix || nextMentions !== prefixMentions) {
+      prefix = nextPrefix;
+      prefixMentions = nextMentions;
+      prefixHtml = prefix ? renderMarkdown(prefix, mentionNames) : "";
+    }
+    const trail = content.slice(boundary);
+    return joinRenderedFragments(prefixHtml, trail ? renderMarkdown(trail, mentionNames) : "");
+  };
 }
 
 function highlightMentionsInHtmlMix(text: string, mentionNames: string[]): string {
@@ -291,10 +258,8 @@ export function Markdown({
   className?: string;
   onFileRefClick?: (kind: string, path: string) => void;
 }) {
-  const html = useMemo(
-    () => renderStreamingMarkdown(content, mentionNames),
-    [content, mentionNames],
-  );
+  const [render] = useState(createStreamingMarkdownRenderer);
+  const html = useMemo(() => render(content, mentionNames), [content, mentionNames, render]);
 
   const handleClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;

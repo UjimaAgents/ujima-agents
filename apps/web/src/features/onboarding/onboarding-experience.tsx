@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { Home, Sparkles } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { loadPresetInstructions } from "@/features/team/role-instructions";
 import { ClientApiError, clientFetchJson } from "@/lib/client-api";
 import { buildOnboardingRequest, normalizeProviderName } from "./api-contract";
 import { ActivationOnboardingForm, type OnboardingSubmitError } from "./components/activation-onboarding-form";
@@ -19,6 +20,7 @@ import {
   providerSignature,
   providerUsesServerUrl,
   resolveResumeStep,
+  withPresetInstructions,
   type ProviderTestState,
 } from "./step-logic";
 import {
@@ -359,12 +361,16 @@ export function OnboardingExperience({
     setIsSubmitting(true);
 
     try {
+      const request = buildOnboardingRequest(
+        await withPresetInstructions(currentDraft, loadPresetInstructions),
+        attemptId,
+      );
       const body = await clientFetchJson<{
         auth?: { authenticated?: boolean };
       }>("/api/onboarding", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(buildOnboardingRequest(currentDraft, attemptId)),
+        body: JSON.stringify(request),
       }, "Unable to complete onboarding right now.");
 
       if (

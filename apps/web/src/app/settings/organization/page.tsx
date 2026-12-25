@@ -10,7 +10,6 @@ import type {
   McpServerListResponse,
   OrganizationSettingsResponse,
   ProviderStatus,
-  TeamSettingsResponse,
 } from "@ujima/api-schema";
 import { OrganizationSettingsPage } from "@/features/settings/organization/components/organization-settings";
 import { DaemonUnavailablePanel } from "@/features/system/daemon-unavailable-panel";
@@ -32,45 +31,28 @@ export default async function OrganizationSettingsRoute() {
 
   const sessionToken = await getSessionTokenFromCookie();
   const orgId = bootstrap.organization?.id;
-  const orgSettings = orgId
-    ? await daemonJson<OrganizationSettingsResponse>(
-        `/api/settings/organization?organizationId=${encodeURIComponent(orgId)}`,
-        {},
-        sessionToken,
-      ).catch(() => null)
-    : null;
+  const loadForOrganization = <T,>(path: string): Promise<T | null> =>
+    orgId
+      ? daemonJson<T>(`${path}?organizationId=${encodeURIComponent(orgId)}`, {}, sessionToken).catch(
+          () => null,
+        )
+      : Promise.resolve(null);
 
-  const teamSettings: TeamSettingsResponse | null = await getServerTeamSettings(orgId).catch(
-    () => null,
-  );
-
-  const providers = orgId
-    ? await daemonJson<ProviderStatus[]>(
-        `/api/settings/providers?organizationId=${encodeURIComponent(orgId)}`,
-        {},
-        sessionToken,
-      ).catch(() => [])
-    : [];
-
-  const mcpServers = orgId
-    ? await daemonJson<McpServerListResponse>(
-        `/api/settings/mcps?organizationId=${encodeURIComponent(orgId)}`,
-        {},
-        sessionToken,
-      )
-        .then((response) => response.servers)
-        .catch(() => [])
-    : [];
-
-  const rolePresets = await getServerRolePresets().catch(() => []);
+  const [orgSettings, teamSettings, providers, mcps, rolePresets] = await Promise.all([
+    loadForOrganization<OrganizationSettingsResponse>("/api/settings/organization"),
+    orgId ? getServerTeamSettings(orgId).catch(() => null) : null,
+    loadForOrganization<ProviderStatus[]>("/api/settings/providers"),
+    loadForOrganization<McpServerListResponse>("/api/settings/mcps"),
+    getServerRolePresets().catch(() => []),
+  ]);
 
   return (
     <OrganizationSettingsPage
       bootstrap={bootstrap}
       orgSettings={orgSettings}
       teamSettings={teamSettings}
-      providers={providers}
-      mcpServers={mcpServers}
+      providers={providers ?? []}
+      mcpServers={mcps?.servers ?? []}
       rolePresets={rolePresets}
     />
   );

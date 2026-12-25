@@ -1,9 +1,9 @@
 import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadAgentTeam } from '@ujima/framework';
-import { ApprovalRequestSchema } from '@ujima/shared';
+import { ApprovalRequestSchema, SocketEventNames, orgRoom } from '@ujima/shared';
 import { agentManageTool } from '../tools/agent-manage.js';
 import { shellTool } from '../tools/shell.js';
 import { ToolServiceImpl } from './tool-service-impl.js';
@@ -681,5 +681,69 @@ describe('ToolServiceImpl goal mode', () => {
     expect(result.ok).toBe(true);
     expect(JSON.stringify(savedStep?.output)).toContain(body);
     expect(JSON.stringify(savedStep?.output)).not.toContain('[truncated]');
+  });
+
+  it('tells the whole workspace when a background command starts and ends', async () => {
+    const store = createTeamStore();
+    store.setTeam(
+      loadAgentTeam({
+        name: 'Background Org',
+        workspace: { root: process.cwd() },
+        roles: [{
+          name: 'engineer',
+          title: 'Engineer',
+          instructions: 'Build.',
+          workspaceScopes: ['.'],
+          tools: ['shell'],
+        }],
+        agents: [{ name: 'Agent', roleName: 'engineer' }],
+      } as Record<string, unknown>),
+      'org-1',
+    );
+    const run = { id: 'run-jobs', organizationId: 'org-1', status: 'running' };
+    const updates: { payload: unknown; rooms: string[] }[] = [];
+    const service = new ToolServiceImpl(
+      store,
+      {
+        getRun: () => run,
+        getOrganization: () => ({ id: 'org-1', workspace: { root: process.cwd() } }),
+        getWorkspaceMember: () => null,
+        saveWorkspaceMember: (workspaceMember: unknown) => workspaceMember,
+        getMember: () => ({ id: 'agent-1', organizationId: 'org-1', kind: 'agent', roleName: 'engineer', name: 'Agent' }),
+        getLatestHumanMessageInThread: () => null,
+        saveAuditEvent: () => undefined,
+        listRunSteps: () => [],
+        saveRunStep: () => undefined,
+      } as never,
+      { requestApproval: () => ({ id: 'approval-1' }) },
+      {} as never,
+      {} as never,
+      {
+        emit: (event: string, payload: unknown, rooms: string[]) => {
+          if (event === SocketEventNames.runUpdated) updates.push({ payload, rooms });
+        },
+      } as never,
+      {} as never,
+      new ApprovedRunScopeTracker(),
+    );
+
+    await service.invoke({
+      organizationId: 'org-1',
+      runId: run.id,
+      memberId: 'agent-1',
+      toolCallId: 'tool-1',
+      toolId: 'shell',
+      action: 'execute',
+      resourceType: 'shell',
+      resourcePath: process.cwd(),
+      input: { command: process.execPath, args: ['-e', ''], cwd: process.cwd(), background: true },
+      bypassPermission: true,
+    });
+
+    await vi.waitFor(() => expect(updates).toHaveLength(2), 5_000);
+    for (const update of updates) {
+      expect(update.payload).toEqual({ organizationId: 'org-1', run });
+      expect(update.rooms).toContain(orgRoom('org-1'));
+    }
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { ApprovalRequestSchema } from "@ujima/shared/browser";
+import { ApprovalRequestSchema, type ApprovalRequest } from "@ujima/shared/browser";
 import { useWorkspaceStore } from "../workspace-store";
 import { resolveWorkspaceApproval } from "../approval-resolution";
 import { resolveWorkflowGate } from "../use-workflow-approvals";
@@ -9,6 +9,21 @@ import { approvalToActivity } from "../activity-events";
 import { approvalToCard } from "../approval-card-data";
 
 export type ApprovalResolution = "allow_once" | "allow_always" | "allow_family" | "reject";
+
+export function applyResolvedApproval(approval: ApprovalRequest): void {
+  const { approvals, trackApproval, upsertApproval } = useWorkspaceStore.getState();
+  // The workspace-wide list can answer a request from another conversation. The
+  // open one must not list or log it.
+  if (!approvals.some((item) => item.id === approval.id)) {
+    trackApproval(approval);
+    return;
+  }
+  upsertApproval(
+    approval,
+    (value, state) => approvalToCard(value, { members: state.members }),
+    approvalToActivity,
+  );
+}
 
 /**
  * Single implementation of approval resolution for every surface (channel
@@ -60,11 +75,7 @@ export function useApprovalResolution(organizationId: string | undefined) {
         const body = await resolveWorkspaceApproval({ organizationId, approvalId, resolution });
         const parsed = ApprovalRequestSchema.safeParse(body);
         if (parsed.success) {
-          useWorkspaceStore.getState().upsertApproval(
-            parsed.data,
-            (value, state) => approvalToCard(value, { members: state.members }),
-            approvalToActivity,
-          );
+          applyResolvedApproval(parsed.data);
         }
       } catch (err) {
         setErrors((state) => ({

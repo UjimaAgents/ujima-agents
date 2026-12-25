@@ -8,7 +8,13 @@ import {
   PaginationQuerySchema,
   getDirectMessageThreadId,
 } from '@ujima/shared';
-import { ApiErrorSchema, MessageCreateSchema, OrganizationQuerySchema } from '@ujima/api-schema';
+import {
+  ApiErrorSchema,
+  MessageCreateSchema,
+  MessageSearchQuerySchema,
+  MessageSearchResponseSchema,
+  OrganizationQuerySchema,
+} from '@ujima/api-schema';
 import type { Repository } from '@ujima/runtime-core';
 import type { AuthService, AuthState, ConversationService } from '@ujima/orchestrator';
 import { z } from 'zod';
@@ -17,6 +23,7 @@ import {
 } from './workspace-root.js';
 import { readSessionToken } from '../session-token.js';
 import { apiError, errorMessage, routeError } from './route-errors.js';
+import { registerRoute } from './route-registry.js';
 
 const ThreadIdParamsSchema = z.object({ threadId: IdSchema });
 const ConversationArchiveBodySchema = z.object({
@@ -191,6 +198,30 @@ export function registerConversationRoutes(
       return apiError(reply, 404, message);
     }
   });
+
+  registerRoute(app, {
+    method: 'get',
+    path: '/messages/search',
+    auth: {
+      kind: 'org-session',
+      organizationId: (req) => (req.query as z.infer<typeof MessageSearchQuerySchema>).organizationId,
+    },
+    schema: {
+      description: 'Search the messages the signed-in member can read',
+      tags: ['Conversations'],
+      querystring: MessageSearchQuerySchema,
+      response: {
+        200: MessageSearchResponseSchema,
+        400: ApiErrorSchema,
+        401: ApiErrorSchema,
+        403: ApiErrorSchema,
+      },
+    },
+    error: { fallback: 400 },
+    handler: (req, { organizationId, memberId }) => ({
+      messages: conversations.searchMessages({ organizationId, memberId, query: req.query.query }),
+    }),
+  }, { auth, repo });
 
   app.post('/messages', {
     schema: {

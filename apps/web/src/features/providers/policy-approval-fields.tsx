@@ -66,7 +66,7 @@ export function PolicyApprovalFields({
   );
 }
 
-function PolicyToggleRow({
+export function PolicyToggleRow({
   label,
   description,
   checked,

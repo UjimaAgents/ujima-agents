@@ -68,7 +68,6 @@ export interface WorkspaceSidebarProps {
       name: string;
       title: string;
       description: string;
-      instructions: string;
       kind: string;
       provider?: string;
       model?: string;
@@ -93,6 +92,7 @@ export interface WorkspaceSidebarProps {
   onOpenTasks?: () => void;
   workflowsActive?: boolean;
   onOpenWorkflows?: () => void;
+  onSearchMessages: (query: string) => void;
   onSelect: (conv: SelectedConversation) => void;
   onCreateChannel: (name: string) => Promise<SelectedConversation | null>;
   onCreateAgent: CreateAgentHandler;
@@ -103,13 +103,16 @@ export function slugifyRoleName(value: string) {
   return slugifyMemberId(value);
 }
 
-export function roleFromTemplate(template: RolePresetTemplate): WorkspaceRoleInput {
+export function roleFromTemplate(
+  template: RolePresetTemplate,
+  instructions: string,
+): WorkspaceRoleInput {
   return {
     id: template.name,
     name: template.name,
     title: template.title,
     description: template.description,
-    instructions: template.instructions,
+    instructions,
     kind: "agent",
     workspaceScopes: template.workspaceScopes ?? [],
     tools: template.tools ?? [],
@@ -145,7 +148,8 @@ export interface AgentEditorDraft {
   model: string;
   title: string;
   description: string;
-  instructions: string;
+  /** Null until loaded: saving before that would erase the role's instructions. */
+  instructions: string | null;
   workspaceScopes: string[];
   tools: string[];
   channels: string[];
@@ -186,7 +190,7 @@ export function buildAgentEditorDraft({
       defaultModelForProvider(agent.llm ?? provider ?? "openai"),
     title: role?.title ?? agent.roleName,
     description: role?.description ?? "",
-    instructions: role?.instructions ?? "",
+    instructions: null,
     workspaceScopes: role?.workspaceScopes ?? [],
     tools: listCustomRoleToolIds(role?.tools ?? []),
     channels: (role?.channels ?? ["general"])
@@ -240,6 +244,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   onOpenTasks,
   workflowsActive = false,
   onOpenWorkflows,
+  onSearchMessages,
   onSelect,
   onCreateChannel,
   onCreateAgent,
@@ -531,10 +536,21 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             placeholder="Search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && searchQuery.trim()) onSearchMessages(searchQuery);
+            }}
             className="h-8 pl-9 pr-8 text-xs bg-zinc-50/50 focus:ring-1 focus:ring-violet-500 dark:bg-zinc-900/50"
           />
-
         </div>
+        {searchQuery.trim() ? (
+          <button
+            type="button"
+            onClick={() => onSearchMessages(searchQuery)}
+            className="mt-1.5 w-full truncate rounded-lg px-2 py-1.5 text-left text-xs font-medium text-violet-600 hover:bg-zinc-100 dark:text-violet-400 dark:hover:bg-zinc-900"
+          >
+            Search messages for &quot;{searchQuery.trim()}&quot;
+          </button>
+        ) : null}
       </div>
 
       <div className="relative z-10 flex-1 overflow-y-auto px-2 py-3">

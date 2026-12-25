@@ -39,12 +39,10 @@ const RISK_LABEL: Record<ToolRiskClass, string> = {
 export function ToolsSubtab({ agents, catalog }: Props) {
   const { catalogByServer } = catalog;
 
-  // Tools tab is the role-agnostic planning surface. If the Agents
-  // tab left a role-scoped snapshot behind, reset to the union view
-  // so attachedAgents/grantedAgents reflect every agent regardless
-  // of role.
+  // The Tools tab covers every agent, so drop the one-agent snapshot
+  // that the Agents tab may have left behind.
   useEffect(() => {
-    if (catalog.agentViewId !== undefined || catalog.agentViewRole !== undefined) {
+    if (catalog.agentViewId !== undefined) {
       void catalog.refresh();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

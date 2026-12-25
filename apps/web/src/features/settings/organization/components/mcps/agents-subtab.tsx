@@ -8,7 +8,8 @@ import type {
   McpCatalogTool,
 } from "@ujima/api-schema";
 import type { McpAttachmentTier, Member, ToolRiskClass } from "@ujima/shared";
-import type { CatalogRole, UseMcpCatalog } from "./use-mcp-catalog";
+import { INACTIVE_ATTACHMENT_NOTE, attachServerToAgent } from "./agent-attachments";
+import type { UseMcpCatalog } from "./use-mcp-catalog";
 import { CurationSuggestionsPanel } from "./curation-suggestions-panel";
 import { McpEffectiveChip } from "./mcp-effective-chip";
 import { SegmentedRadio } from "./segmented-radio";
@@ -32,23 +33,17 @@ const TIER_OPTIONS = [
 
 export function AgentsSubtab({ orgId, agents, catalog }: Props) {
   const [activeAgentId, setActiveAgentId] = useState<string>(agents[0]?.id ?? "");
-  // Role drives the catalog's exposure decisions: worker-only grants
-  // and supervisor-only attachments are scoped at the runtime
-  // resolver, so the UI mirrors that here. Defaults to 'worker' since
-  // worker is the predominant spirit role.
-  const [role, setRole] = useState<CatalogRole>("worker");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
-  // Re-fetch catalog with the (agent, role) perspective whenever
-  // either selector changes so `exposed` + per-agent decisions
-  // match exactly what listAttachedServersForSpirit would return.
+  // Re-fetch the catalog for the selected agent so `exposed` and the
+  // per-agent decisions match what listAttachedServersForSpirit returns.
   useEffect(() => {
     if (!activeAgentId) return;
-    void catalog.refresh(activeAgentId, role);
+    void catalog.refresh(activeAgentId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeAgentId, role]);
+  }, [activeAgentId]);
 
   const servers = useMemo(
     () =>
@@ -86,12 +81,7 @@ export function AgentsSubtab({ orgId, agents, catalog }: Props) {
     setError(null);
     setBusy(`${serverId}:${toolName}`);
     try {
-      // Pass the active role as the grant scope so the persisted row
-      // matches the view the operator was looking at. Without this,
-      // granting from the supervisor view on an agent with a worker-
-      // only MCP attachment would mirror the attachment's scope and
-      // the supervisor would never actually see the tool.
-      await catalog.grantToolToAgent(activeAgentId, serverId, toolName, role);
+      await catalog.grantToolToAgent(activeAgentId, serverId, toolName);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -119,6 +109,19 @@ export function AgentsSubtab({ orgId, agents, catalog }: Props) {
     setBusy(`tier:${serverId}`);
     try {
       await catalog.updateAttachmentTier(activeAgentId, serverId, nextTier);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleReattach = async (serverId: string) => {
+    setError(null);
+    setBusy(`attach:${serverId}`);
+    try {
+      await attachServerToAgent(orgId, activeAgentId, serverId);
+      await catalog.refresh(activeAgentId);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -163,35 +166,6 @@ export function AgentsSubtab({ orgId, agents, catalog }: Props) {
       </aside>
 
       <section className="space-y-3">
-        <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
-          <span>Spirit role drives what the agent&rsquo;s model actually sees.</span>
-          <div
-            role="radiogroup"
-            aria-label="Spirit role"
-            className="inline-flex overflow-hidden rounded-md border border-zinc-200 dark:border-zinc-800"
-          >
-            {(["worker", "supervisor"] as const).map((opt) => {
-              const selected = opt === role;
-              return (
-                <button
-                  key={opt}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  onClick={() => setRole(opt)}
-                  className={`px-2 py-1 capitalize transition ${
-                    selected
-                      ? "bg-zinc-800 text-white dark:bg-zinc-200 dark:text-zinc-900"
-                      : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-900"
-                  }`}
-                >
-                  {opt}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
         {error ? (
           <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
             {error}
@@ -274,6 +248,24 @@ export function AgentsSubtab({ orgId, agents, catalog }: Props) {
                       <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-zinc-600 dark:bg-zinc-900 dark:text-zinc-300">
                         all tools exposed
                       </span>
+                    ) : server.agentTier && server.tools.length > 0 ? (
+                      // Attached, yet a worker sees none of its tools.
+                      <>
+                        <span
+                          title={INACTIVE_ATTACHMENT_NOTE}
+                          className="rounded-full bg-amber-100 px-1.5 py-0.5 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+                        >
+                          inactive
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busy === `attach:${server.id}`}
+                          onClick={() => void handleReattach(server.id)}
+                          className="rounded-md border border-zinc-200 px-2 py-1 font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-900"
+                        >
+                          Re-attach
+                        </button>
+                      </>
                     ) : (
                       <span className="rounded-full bg-zinc-50 px-1.5 py-0.5 text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
                         no access

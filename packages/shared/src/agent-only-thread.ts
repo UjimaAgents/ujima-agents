@@ -12,6 +12,21 @@ export interface AgentOnlyChannel {
   memberIds: string[];
 }
 
+/** True for a direct message between an agent and a person other than `memberId`. */
+export function isOtherMembersDm(
+  threadId: string | undefined,
+  memberId: string,
+  members: readonly AgentOnlyMember[],
+): boolean {
+  const dm = threadId ? parseDmThreadId(threadId) : null;
+  if (!dm) return false;
+  const participants = [dm.participantA, dm.participantB];
+  return (
+    !participants.includes(memberId) &&
+    members.some((member) => member.kind === 'human' && participants.includes(member.id))
+  );
+}
+
 export function isAgentOnlyThread(
   threadId: string,
   members: readonly AgentOnlyMember[],

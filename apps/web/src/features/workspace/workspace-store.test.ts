@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { applyResolvedApproval } from "./hooks/use-approval-resolution";
 import {
   isAgentOnlyThread,
   mergeConversationUnreadCounts,
@@ -150,6 +151,46 @@ describe("workspace-store helpers", () => {
     expect(isAgentOnlyThread("dm:ava:human", state)).toBe(false);
   });
 
+});
+
+describe("pending approvals", () => {
+  const approval = (id: string, runId: string, status = "pending") =>
+    ({ id, runId, status, organizationId: "org" }) as never;
+  const ids = () => useWorkspaceStore.getState().pendingApprovals.map((item) => item.id);
+
+  it("follows requests, answers and finished runs in every conversation", () => {
+    const store = useWorkspaceStore.getState();
+    store.setPendingApprovals([approval("a", "run-1"), approval("b", "run-2")]);
+    store.trackApproval(approval("c", "run-2"));
+    store.trackApproval(approval("c", "run-2"));
+    expect(ids()).toEqual(["a", "b", "c"]);
+
+    store.trackApproval(approval("a", "run-1", "approved"));
+    expect(ids()).toEqual(["b", "c"]);
+
+    store.upsertGlobalActiveRun({ id: "run-2", status: "cancelled" } as never);
+    expect(ids()).toEqual([]);
+  });
+
+  it("keeps an answer for another conversation out of the open one", () => {
+    const store = useWorkspaceStore.getState();
+    const request = (id: string, status: string) =>
+      ({ ...(approval(id, `run-${id}`, status) as object), reason: "", requestedBy: "ava" }) as never;
+    const card = { id: "here", title: "", description: "", status: "pending" } as const;
+    store.replaceApprovals([card as never]);
+    store.setPendingApprovals([request("here", "pending"), request("elsewhere", "pending")]);
+    const logged = useWorkspaceStore.getState().activity.length;
+
+    applyResolvedApproval(request("elsewhere", "approved"));
+    expect(ids()).toEqual(["here"]);
+    expect(useWorkspaceStore.getState().approvals.map((item) => item.id)).toEqual(["here"]);
+    expect(useWorkspaceStore.getState().activity).toHaveLength(logged);
+
+    applyResolvedApproval(request("here", "approved"));
+    expect(ids()).toEqual([]);
+    expect(useWorkspaceStore.getState().approvals).toMatchObject([{ id: "here", status: "approved" }]);
+    expect(useWorkspaceStore.getState().activity).toHaveLength(logged + 1);
+  });
 });
 
 describe("create modal state", () => {

@@ -66,7 +66,7 @@ import { listMessageMentions, replaceMessageMentions } from './message-mentions.
 import {
   countMessagesSince, countUncompactedMessageChars, findMessageByClientId,
   getLatestHumanMessageInThread, getMessage, listChannelMessages, listMessages,
-  listUncompactedMessages, saveMessage, searchChannelMessages, updateMessage,
+  listTokenUsage, listUncompactedMessages, saveMessage, searchChannelMessages, updateMessage,
 } from './messages.js';
 import {
   deleteNotificationChannel, getNotificationChannel, listNotificationChannels,
@@ -193,7 +193,7 @@ const databaseFunctions = {
   // messages
   countMessagesSince, countUncompactedMessageChars, findMessageByClientId,
   getLatestHumanMessageInThread, getMessage, listChannelMessages, listMessages,
-  listUncompactedMessages, saveMessage, searchChannelMessages, updateMessage,
+  listTokenUsage, listUncompactedMessages, saveMessage, searchChannelMessages, updateMessage,
   // notification-channels
   deleteNotificationChannel, getNotificationChannel, listNotificationChannels,
   saveNotificationChannel,

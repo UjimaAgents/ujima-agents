@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '@ujima/context-store';
-import { ConversationService, SettingsService } from '@ujima/orchestrator';
 import { Repository } from '@ujima/runtime-core';
-import { MessageSchema, OrganizationSchema } from '@ujima/shared';
+import { ConversationService, SettingsService, ensureDirectMessageConversation } from '@ujima/orchestrator';
+import { MessageSchema, OrganizationSchema, getDirectMessageThreadId, type Member } from '@ujima/shared';
 import { createOnboardedFixture } from './helpers/create-onboarded-fixture.js';
 
 function createRealtimeCollector() {
@@ -49,6 +49,57 @@ describe('E3 channels and mentions', () => {
 
   afterEach(async () => {
     await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+
+  it('searches only the conversations a person may read, whatever characters they type', async () => {
+    const fixture = await createFixture({ agentNames: ['ana', 'ben'] });
+    tempDirs.push(fixture.archiveRoot);
+    const { repo, organizationId, ownerId } = fixture;
+    const conversations = new ConversationService(repo, createRealtimeCollector());
+    const [ana, ben] = ['ana', 'ben'].map(
+      (name) => repo.listMembers(organizationId).find((member) => member.name === name)!.id,
+    ) as [string, string];
+    const guest = repo.saveMember({ ...repo.getMember(organizationId, ownerId)!, id: 'guest', name: 'Guest' }).id;
+
+    const say = (senderId: string, threadId: string, content: string, channelId = threadId) => {
+      repo.ensureThread({
+        id: threadId, organizationId, channelId, title: threadId, memberIds: [], createdAt: new Date().toISOString(),
+      });
+      const createdAt = new Date(Date.UTC(2026, 0, 1, 0, repo.listMessages(organizationId, threadId).data.length));
+      repo.saveMessage(MessageSchema.parse({
+        id: randomUUID(), organizationId, threadId, channelId, senderId, content,
+        senderKind: 'agent', kind: 'agent', createdAt: createdAt.toISOString(),
+      }));
+    };
+    const direct = (first: string, second: string, content: string) => {
+      const [left, right] = [first, second].map((id) => repo.getMember(organizationId, id)!) as [Member, Member];
+      ensureDirectMessageConversation(repo, organizationId, left, right);
+      say(first, getDirectMessageThreadId(first, second), content);
+    };
+    say(ana, 'general', 'deployment in general');
+    say(ana, 'general', `long ${'filler '.repeat(80)} deployment 100% "done" (C++) end`);
+    say(ana, 'delegate:1', 'deployment in a hidden thread', 'general');
+    direct(ana, ownerId, 'deployment told to the owner');
+    direct(ana, guest, 'deployment told to the guest');
+    direct(ana, ben, 'deployment between agents');
+
+    const search = (memberId: string, query: string) =>
+      conversations.searchMessages({ organizationId, memberId, query });
+    const threads = (hits: ReturnType<typeof search>) => [...new Set(hits.map((hit) => hit.threadId))].sort();
+
+    expect(threads(search(ownerId, 'deploy'))).toEqual(
+      ['general', getDirectMessageThreadId(ana, ownerId), getDirectMessageThreadId(ana, ben)].sort(),
+    );
+    expect(threads(search(guest, 'deploy'))).toEqual(
+      ['general', getDirectMessageThreadId(ana, guest), getDirectMessageThreadId(ana, ben)].sort(),
+    );
+
+    const [long] = search(ownerId, '"done" (c++)');
+    expect(long?.snippet).toContain('100% "done" (C++) end');
+    expect(long?.snippet.length).toBeLessThan(260);
+    for (const query of ['"', '*', 'AND', 'NEAR(', "it's", 'body:x', '-', '^', '%', '👋', '   ']) {
+      expect(search(ownerId, query)).toEqual([]);
+    }
   });
 
   it('creates self-channels on member spawn, auto-joins default channels, and hides other self channels from channel.list(all)', async () => {

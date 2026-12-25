@@ -5,6 +5,7 @@ import type { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import type { BootstrapResponse, SessionAuthState, TeamSettingsResponse } from "@ujima/api-schema";
 import type { RolePresetTemplate } from "@/features/onboarding/types";
+import type { TeamSettingsSummary } from "@/features/team/role-instructions";
 
 export const WEB_SESSION_COOKIE = "ujima_web_session";
 const DEFAULT_DAEMON_PORT = process.env.UJIMA_PORT ?? "7511";
@@ -180,18 +181,23 @@ export async function getServerAuthState(): Promise<SessionAuthState> {
   return daemonJson<SessionAuthState>("/api/auth/session", {}, await getSessionTokenFromCookie());
 }
 
+/** Role presets without their instructions, which are 2 MB in all. */
 export async function getServerRolePresets(): Promise<RolePresetTemplate[]> {
-  const response = await daemonJson<{ presets: RolePresetTemplate[] }>("/api/roles/presets");
+  const response = await daemonJson<{ presets: RolePresetTemplate[] }>(
+    "/api/roles/presets?summary=true",
+  );
   return response.presets;
 }
 
-
-
-export async function getServerTeamSettings(
-  organizationId?: string,
-): Promise<TeamSettingsResponse> {
-  const path = organizationId
-    ? `/api/settings/team?organizationId=${encodeURIComponent(organizationId)}`
-    : "/api/settings/team";
-  return daemonJson(path, {}, await getSessionTokenFromCookie());
+/** Team settings as page data. The agent editor loads a role's instructions when it opens. */
+export async function getServerTeamSettings(organizationId: string): Promise<TeamSettingsSummary> {
+  const settings = await daemonJson<TeamSettingsResponse>(
+    `/api/settings/team?organizationId=${encodeURIComponent(organizationId)}`,
+    {},
+    await getSessionTokenFromCookie(),
+  );
+  return {
+    ...settings,
+    roles: settings.roles.map((role) => ({ ...role, instructions: undefined })),
+  };
 }

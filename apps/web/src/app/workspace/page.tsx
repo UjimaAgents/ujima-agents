@@ -14,12 +14,18 @@ export default async function WorkspacePage({
 }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const bootstrap = await getServerBootstrap().catch(() => null);
+  const bootstrapRequest = getServerBootstrap().catch(() => null);
+  const [bootstrap, rolePresets, teamSettings] = await Promise.all([
+    bootstrapRequest,
+    getServerRolePresets().catch(() => []),
+    // Only the bootstrap knows the signed-in organization.
+    bootstrapRequest.then((snapshot) =>
+      snapshot?.organization ? getServerTeamSettings(snapshot.organization.id).catch(() => null) : null,
+    ),
+  ]);
   if (!bootstrap) {
     return <DaemonUnavailablePanel />;
   }
-  const rolePresets = await getServerRolePresets().catch(() => []);
-  const teamSettings = await getServerTeamSettings(bootstrap.organization?.id).catch(() => null);
 
   if (bootstrap.onboardingStatus === "pending" && !bootstrap.auth.authenticated) {
     redirect("/onboarding");

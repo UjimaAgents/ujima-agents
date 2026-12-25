@@ -5,11 +5,10 @@ import { GripVertical, MessageSquare } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   getDirectMessageThreadId,
-  isDirectMessageThread,
-  resolveDmPeerMemberId,
+  isOtherMembersDm,
   SocketEventNames,
+  type ApprovalRequest,
   type RunState,
-  type SocketEventName,
 } from "@ujima/shared/browser";
 import { WorkspaceSidebar } from "./workspace-sidebar";
 import { normalizeOrgShellApprovalMode, type ShellApprovalMode } from "@ujima/shared/browser";
@@ -23,11 +22,18 @@ import { WorkflowRunsIndicator } from "@/features/workflows/workflow-runs-indica
 import { WorkflowRunDrawer } from "@/features/workflows/workflow-run-drawer";
 import { useWorkflowApprovalsLive } from "../use-workflow-approvals";
 import { CommandPalette, type SearchResult } from "@/components/ui/command-palette";
-import { BootstrapResponseSchema, type BootstrapResponse } from "@ujima/api-schema";
-import { resolveSelectedConversationFromSearchParams } from "../conversation-routing";
+import {
+  BootstrapResponseSchema,
+  MessageSearchResponseSchema,
+  type BootstrapResponse,
+} from "@ujima/api-schema";
+import {
+  resolveSelectedConversationFromSearchParams,
+  workspaceSearch,
+} from "../conversation-routing";
 import { isWorkspaceEmpty, resolveDefaultConversation } from "../workspace-channels";
 import type { SelectedConversation, WorkspaceRoleInput } from "../types";
-import { useWorkspaceStore } from "../workspace-store";
+import { normalizeConversationSelection, useWorkspaceStore } from "../workspace-store";
 import type { RolePresetTemplate } from "../../onboarding/types";
 import { runStatusToActivityState } from "../activity-state";
 import {
@@ -35,8 +41,15 @@ import {
   readGoalModePreference,
   writeGoalModePreference,
 } from "../goal-mode";
-import { publishWorkspaceLiveEvent } from "../live-events";
-import { clientApiUrl, clientFetchJson, clientFetchVoid } from "@/lib/client-api";
+import {
+  isRunEvent,
+  subscribeWorkspaceLiveEvents,
+  subscribeWorkspaceReady,
+  useWorkspaceLiveStream,
+} from "../live-events";
+import { createLiveLoader } from "../live-loader";
+import { approvalConversation, threadConversation, unreadConversationId } from "../notification-events";
+import { clientFetchJson, clientFetchVoid } from "@/lib/client-api";
 
 import { useShallow } from "zustand/react/shallow";
 
@@ -50,7 +63,6 @@ interface WorkspaceTeamRole {
   name: string;
   title: string;
   description: string;
-  instructions: string;
   kind: string;
   provider?: string;
   model?: string;
@@ -96,8 +108,8 @@ export function WorkspaceShell(props: {
     setTeamSettings(props.teamSettings);
     setOrgShellApprovalMode(normalizeOrgShellApprovalMode(props.teamSettings?.policies ?? {}));
   }
-  const [searchPaletteOpen, setSearchPaletteOpen] = useState(false);
-  const [notificationError, setNotificationError] = useState<string | null>(null);
+  /** The text the search palette opens with, or null while it is closed. */
+  const [paletteQuery, setPaletteQuery] = useState<string | null>(null);
   const sidebarWidth = useWorkspaceStore((state) => state.sidebarWidth);
   const showDetails = useWorkspaceStore((state) => state.showDetails);
   const selected = useWorkspaceStore((state) => state.selectedConversation);
@@ -123,6 +135,8 @@ export function WorkspaceShell(props: {
     incrementConversationUnreadCount,
     setMemberActivity,
     upsertGlobalActiveRun,
+    setPendingApprovals,
+    trackApproval,
     hydrateClientPersisted,
   } = useWorkspaceStore(
     useShallow((state) => ({
@@ -137,6 +151,8 @@ export function WorkspaceShell(props: {
       incrementConversationUnreadCount: state.incrementConversationUnreadCount,
       setMemberActivity: state.setMemberActivity,
       upsertGlobalActiveRun: state.upsertGlobalActiveRun,
+      setPendingApprovals: state.setPendingApprovals,
+      trackApproval: state.trackApproval,
       hydrateClientPersisted: state.hydrateClientPersisted,
     }))
   );
@@ -144,6 +160,7 @@ export function WorkspaceShell(props: {
   const goalModeSyncing = useRef(false);
   const activeConversationRef = useRef<SelectedConversation | undefined>(undefined);
   const membersRef = useRef(members);
+  const channelsRef = useRef(bootstrap.channels);
 
   useEffect(() => {
     hydrateClientPersisted();
@@ -153,23 +170,42 @@ export function WorkspaceShell(props: {
     membersRef.current = members;
   }, [members]);
 
-  const defaultConversation = useMemo(
-    () => initialConversation ?? resolveDefaultConversation(channels),
-    [channels, initialConversation],
-  );
+  // The page's bootstrap is only as fresh as the last page load; the store
+  // follows live changes, but is empty until the first effect fills it.
+  const liveChannels = channels.length > 0 ? channels : bootstrap.channels;
+  const liveMembers = members.length > 0 ? members : bootstrap.members;
+  useEffect(() => {
+    channelsRef.current = liveChannels;
+  }, [liveChannels]);
 
   const workspaceTasksActive = searchParams.get("view") === "tasks";
   const workspaceWorkflowsActive = searchParams.get("view") === "workflows";
-  const urlConversation = useMemo(
-    () => resolveSelectedConversationFromSearchParams(searchParams, bootstrap),
-    [searchParams, bootstrap],
+  // A URL that names no conversation always shows the one this page opened with,
+  // so Back returns to it.
+  const [openedWith] = useState(selected);
+  const resolved =
+    resolveSelectedConversationFromSearchParams(searchParams, {
+      channels: liveChannels,
+      members: liveMembers,
+    }) ??
+    normalizeConversationSelection(openedWith, liveChannels, liveMembers) ??
+    initialConversation ??
+    resolveDefaultConversation(liveChannels);
+  const { type: resolvedType, id: resolvedId, name: resolvedName = "" } = resolved ?? {};
+  // Keep one identity while channels and members change: a new one reloads the conversation.
+  const resolvedSelected = useMemo<SelectedConversation | undefined>(
+    () =>
+      resolvedType && resolvedId
+        ? { type: resolvedType, id: resolvedId, name: resolvedName }
+        : undefined,
+    [resolvedType, resolvedId, resolvedName],
   );
-
-  const resolvedSelected = urlConversation ?? selected ?? defaultConversation;
   const activeConversation = workspaceTasksActive || workspaceWorkflowsActive ? undefined : resolvedSelected;
   useEffect(() => {
     activeConversationRef.current = activeConversation;
-  }, [activeConversation]);
+    // Back, Forward and deep links change the URL without a click.
+    if (activeConversation) setSelectedConversation(activeConversation);
+  }, [activeConversation, setSelectedConversation]);
 
   // ---------- Notion Top Tab Bar state ----------
   const [openTabs, setOpenTabs] = useState<WorkspaceTabItem[]>(() => {
@@ -202,14 +238,17 @@ export function WorkspaceShell(props: {
     return openTabs[0]?.id ?? "view:tasks";
   }, [workspaceWorkflowsActive, workspaceTasksActive, activeConversation, openTabs]);
 
-  // Native-history navigation counters for < > buttons (router.push/back/forward)
+  // Native-history navigation counters for < > buttons
   const [navPast, setNavPast] = useState(0);
   const [navFuture, setNavFuture] = useState(0);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
-  const recordNav = useCallback(() => {
+  const navigateTo = useCallback((target: SelectedConversation | "tasks" | "workflows") => {
     setNavPast((p) => p + 1);
     setNavFuture(0);
+    // Native history, not router.push: the page's server work must not run again
+    // for a switch the client can already show. Next.js keeps useSearchParams in sync.
+    window.history.pushState(null, "", workspaceSearch(window.location.search, target));
   }, []);
 
   // Persist the open-tab working set across reloads (per organization)
@@ -272,22 +311,9 @@ export function WorkspaceShell(props: {
         ];
       });
 
-      recordNav();
-
-      const params = new URLSearchParams(searchParams.toString());
-      params.delete("view");
-      params.delete("agent");
-      params.delete("agentId");
-      params.delete("channel");
-      params.delete("channelId");
-      if (conversation.type === "channel") {
-        params.set("channelId", conversation.id);
-      } else {
-        params.set("agentId", conversation.id);
-      }
-      router.push(`?${params.toString()}`, { scroll: false });
+      navigateTo(conversation);
     },
-    [recordNav, router, searchParams, setSelectedConversation]
+    [navigateTo, setSelectedConversation]
   );
 
   const handleOpenTasks = useCallback(() => {
@@ -297,14 +323,8 @@ export function WorkspaceShell(props: {
       return [...prev, { id: tabId, type: "tasks", title: "Tasks", targetId: "tasks" }];
     });
 
-    recordNav();
-
-    const params = new URLSearchParams(searchParams.toString());
-    params.set("view", "tasks");
-    params.delete("channelId");
-    params.delete("agentId");
-    router.push(`?${params.toString()}`, { scroll: false });
-  }, [recordNav, router, searchParams]);
+    navigateTo("tasks");
+  }, [navigateTo]);
 
   const handleOpenWorkflows = useCallback(() => {
     const tabId = "view:workflows";
@@ -313,14 +333,8 @@ export function WorkspaceShell(props: {
       return [...prev, { id: tabId, type: "workflows", title: "Workflows", targetId: "workflows" }];
     });
 
-    recordNav();
-
-    const params = new URLSearchParams(searchParams.toString());
-    params.set("view", "workflows");
-    params.delete("channelId");
-    params.delete("agentId");
-    router.push(`?${params.toString()}`, { scroll: false });
-  }, [recordNav, router, searchParams]);
+    navigateTo("workflows");
+  }, [navigateTo]);
 
   const handleNavigateBack = useCallback(() => {
     if (navPast <= 0) return;
@@ -530,21 +544,26 @@ export function WorkspaceShell(props: {
         selectedConversation: activeConversationRef.current,
         globalActiveRuns: snapshot.activeRuns,
       });
-      replaceConversationUnreadCounts(snapshot.conversationUnreadCounts ?? {});
+      setPendingApprovals(snapshot.pendingApprovals);
+      const openId = activeConversationRef.current?.id;
+      replaceConversationUnreadCounts({
+        ...snapshot.conversationUnreadCounts,
+        ...(openId ? { [openId]: 0 } : {}),
+      });
       for (const run of snapshot.activeRuns) {
         const member = snapshot.members.find((entry) => entry.id === run.agentId);
         const activity = runStatusToActivityState(run.status, member?.presence);
         if (activity) setMemberActivity(run.agentId, activity);
       }
     },
-    [replaceConversationUnreadCounts, setMemberActivity, syncWorkspace],
+    [replaceConversationUnreadCounts, setMemberActivity, setPendingApprovals, syncWorkspace],
   );
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
-        setSearchPaletteOpen((open) => !open);
+        setPaletteQuery((query) => (query === null ? "" : null));
       }
     };
     document.addEventListener("keydown", handler);
@@ -555,129 +574,79 @@ export function WorkspaceShell(props: {
     applyBootstrap(bootstrap);
   }, [applyBootstrap, bootstrap]);
 
+  const currentMemberId = bootstrap.auth.member?.id;
+  const liveProblem = useWorkspaceLiveStream(currentMemberId ? organizationId : undefined);
+
   useEffect(() => {
-    const currentMemberId = bootstrap.auth.member?.id;
     if (!organizationId || !currentMemberId) return;
-
-    let source: EventSource | undefined;
-    let reconnectTimer: number | undefined;
-    let disposed = false;
-    let seenReady = false;
-
-    const connect = () => {
-      if (disposed) return;
-      source = new EventSource(
-        clientApiUrl(`/api/notifications/stream?organizationId=${encodeURIComponent(organizationId)}`),
-      );
-      source.onopen = () => {
-        console.info("[notifications] stream connected");
-        setNotificationError(null);
+    const loader = createLiveLoader<{ run?: RunState; approval?: ApprovalRequest }>({
+      load: async (signal) => {
+        const body = await clientFetchJson<unknown>("/api/bootstrap", { signal });
+        applyBootstrap(BootstrapResponseSchema.parse(body));
+      },
+      apply: ({ run, approval }) => {
+        if (approval) trackApproval(approval);
+        if (!run) return;
+        updateRunActivity(run, membersRef.current, setMemberActivity);
+        upsertGlobalActiveRun(run);
+      },
+      // The page keeps its last known state; the next connection loads again.
+      onError: () => undefined,
+    });
+    const stopReady = subscribeWorkspaceReady(loader.load);
+    const stopEvents = subscribeWorkspaceLiveEvents(({ event, payload }) => {
+      const { run, approval, threadId } = payload as {
+        run?: RunState;
+        approval?: ApprovalRequest;
+        threadId?: string;
       };
-      source.onerror = () => {
-        if (source?.readyState !== EventSource.CLOSED) return;
-        const message = "Live notifications disconnected. Retrying…";
-        console.warn("[notifications]", message);
-        setNotificationError(message);
-        source?.close();
-        if (reconnectTimer === undefined) {
-          reconnectTimer = window.setTimeout(() => {
-            reconnectTimer = undefined;
-            connect();
-          }, 3_000);
-        }
-      };
-      source.onmessage = (event) => {
-        const envelope = parseNotificationEnvelope(event.data);
-        if (!envelope) return;
-        if (envelope.type === "ready") {
-          if (seenReady) {
-            void (async () => {
-              const body = await clientFetchJson<unknown>("/api/bootstrap").catch(() => null);
-              const parsed = BootstrapResponseSchema.safeParse(body);
-              if (parsed?.success) {
-                applyBootstrap(parsed.data);
-              }
-            })();
-          } else {
-            seenReady = true;
-          }
-          return;
-        }
-        if (envelope.type === "error") {
-          console.warn("[notifications] server stream error", envelope.message);
-          setNotificationError(envelope.message || "Live notifications are unavailable.");
-          return;
-        }
-        publishWorkspaceLiveEvent(envelope.event, envelope.payload);
-        if (
-          envelope.event !== SocketEventNames.approvalRequested &&
-          !isNotificationMessageEvent(envelope.event) &&
-          !isNotificationRunEvent(envelope.event)
-        ) {
-          return;
-        }
+      if (isRunEvent(event) && run) {
+        loader.receive({ run });
+        return;
+      }
 
-        if (isNotificationRunEvent(envelope.event)) {
-          updateRunActivity(envelope.payload, membersRef.current, setMemberActivity);
-          const run = (envelope.payload as { run?: RunState })?.run;
-          if (run) {
-            upsertGlobalActiveRun(run);
-          }
-        }
-
-        const conversationId = resolveNotificationConversationId(
-          envelope.event,
-          envelope.payload,
+      const openConversationId = activeConversationRef.current?.id;
+      if (approval) {
+        if (isOtherMembersDm(threadId, currentMemberId, membersRef.current)) return;
+        loader.receive({ approval: { ...approval, threadId: threadId ?? approval.threadId } });
+        if (event !== SocketEventNames.approvalRequested) return;
+        const conversation = approvalConversation(
+          { threadId, requestedByMemberId: approval.requestedBy },
           currentMemberId,
-          bootstrap.channels,
+          { channels: channelsRef.current, members: membersRef.current },
         );
-        if (!conversationId) return;
+        if (conversation?.id === openConversationId) return;
+        if (seenApprovalNotifications.current.has(approval.id)) return;
+        seenApprovalNotifications.current.add(approval.id);
+        playApprovalSound();
+        return;
+      }
 
-        const currentConversation = activeConversationRef.current;
-        if (
-          currentConversation &&
-          ((currentConversation.type === "channel" &&
-            envelope.event !== SocketEventNames.dmMessage &&
-            currentConversation.id === conversationId) ||
-            (currentConversation.type === "agent" && currentConversation.id === conversationId))
-        ) {
-          if (isNotificationMessageEvent(envelope.event)) {
-            clearConversationUnreadCount(currentConversation.id);
-            void markConversationRead(
-              organizationId,
-              getConversationThreadId(currentConversation, currentMemberId),
-            );
-          }
-          return;
-        }
-
+      const conversationId = unreadConversationId(event, payload, currentMemberId, channelsRef.current);
+      if (!conversationId) return;
+      if (activeConversationRef.current && conversationId === openConversationId) {
+        clearConversationUnreadCount(conversationId);
+        void markConversationRead(
+          organizationId,
+          getConversationThreadId(activeConversationRef.current, currentMemberId),
+        );
+      } else {
         incrementConversationUnreadCount(conversationId);
-
-        if (envelope.event === SocketEventNames.approvalRequested) {
-          const approvalId = parseApprovalId(envelope.payload);
-          if (approvalId && !seenApprovalNotifications.current.has(approvalId)) {
-            seenApprovalNotifications.current.add(approvalId);
-            playApprovalSound();
-          }
-        }
-      };
-    };
-    connect();
-
+      }
+    });
     return () => {
-      disposed = true;
-      if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
-      source?.close();
+      stopReady();
+      stopEvents();
+      loader.stop();
     };
   }, [
-    bootstrap.auth.member?.id,
-    bootstrap.channels,
-    bootstrap.organization?.id,
     applyBootstrap,
     clearConversationUnreadCount,
+    currentMemberId,
     incrementConversationUnreadCount,
     organizationId,
     setMemberActivity,
+    trackApproval,
     upsertGlobalActiveRun,
   ]);
 
@@ -715,6 +684,27 @@ export function WorkspaceShell(props: {
     return results;
   }, [channels, members, handleSelect]);
 
+  const searchMessages = useCallback(
+    async (query: string, signal: AbortSignal) => {
+      if (!organizationId || !currentMemberId) return [];
+      const params = new URLSearchParams({ organizationId, query });
+      const body = await clientFetchJson<unknown>(`/api/messages/search?${params}`, { signal }, "Unable to search messages.");
+      return MessageSearchResponseSchema.parse(body).messages.flatMap((message): SearchResult[] => {
+        const conversation = threadConversation(message.threadId, currentMemberId, { channels, members });
+        if (!conversation) return [];
+        const sender = members.find((member) => member.id === message.senderId)?.name ?? message.senderId;
+        return [{
+          id: `message:${message.id}`,
+          type: "message",
+          label: message.snippet,
+          subtitle: `${sender} in ${conversation.name}, ${new Date(message.createdAt).toLocaleDateString()}`,
+          onSelect: () => handleSelect(conversation),
+        }];
+      });
+    },
+    [channels, currentMemberId, handleSelect, members, organizationId],
+  );
+
   return (
     <div className="relative flex h-full min-h-0">
       <div
@@ -742,6 +732,7 @@ export function WorkspaceShell(props: {
           onSelect={handleSelect}
           onOpenTasks={handleOpenTasks}
           onOpenWorkflows={handleOpenWorkflows}
+          onSearchMessages={setPaletteQuery}
           onCreateChannel={handleCreateChannel}
           onCreateAgent={handleCreateAgent}
           onUpdateAgent={handleUpdateAgent}
@@ -763,7 +754,7 @@ export function WorkspaceShell(props: {
           activeTabId={activeTabId}
           onSelectTab={handleSelectTabItem}
           onCloseTab={handleCloseTabItem}
-          onNewTab={() => setSearchPaletteOpen(true)}
+          onNewTab={() => setPaletteQuery("")}
           onNavigateBack={handleNavigateBack}
           onNavigateForward={handleNavigateForward}
           canNavigateBack={navPast > 0}
@@ -778,12 +769,12 @@ export function WorkspaceShell(props: {
           agentColorIndexById={agentColorIndexById}
         />
 
-        {notificationError ? (
+        {liveProblem ? (
           <div
             className="absolute left-1/2 top-14 z-30 -translate-x-1/2 rounded-md bg-amber-100 px-3 py-2 text-xs text-amber-900 shadow dark:bg-amber-950 dark:text-amber-100"
             role="status"
           >
-            {notificationError}
+            {liveProblem}
           </div>
         ) : null}
 
@@ -801,7 +792,9 @@ export function WorkspaceShell(props: {
               key={`${activeConversation.type}:${activeConversation.id}`}
               bootstrap={bootstrap}
               conversation={activeConversation}
+              channels={liveChannels}
               members={members}
+              live={!liveProblem}
               orgShellApprovalMode={orgShellApprovalMode}
               goalMode={goalMode}
               onGoalModeChange={setGoalMode}
@@ -823,12 +816,21 @@ export function WorkspaceShell(props: {
           )}
         </div>
       </main>
-      <CommandPalette
-        results={searchResults}
-        open={searchPaletteOpen}
-        onOpenChange={setSearchPaletteOpen}
-      />
-      {organizationId ? <GlobalApprovalIndicator organizationId={organizationId} /> : null}
+      {paletteQuery === null ? null : (
+        <CommandPalette
+          results={searchResults}
+          searchMessages={searchMessages}
+          initialQuery={paletteQuery}
+          onClose={() => setPaletteQuery(null)}
+        />
+      )}
+      {organizationId && currentMemberId ? (
+        <GlobalApprovalIndicator
+          organizationId={organizationId}
+          currentMemberId={currentMemberId}
+          onOpenConversation={handleSelect}
+        />
+      ) : null}
       {organizationId ? <WorkflowRunsIndicator /> : null}
       <WorkflowRunDrawer
         runId={workflowRunDrawerId}
@@ -920,37 +922,6 @@ export function DragHandle({
   );
 }
 
-function parseNotificationEnvelope(value: string): ConversationStreamEnvelope | null {
-  try {
-    const parsed = JSON.parse(value) as ConversationStreamEnvelope;
-    if (!parsed || typeof parsed !== "object" || !("type" in parsed)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-type ConversationStreamEnvelope =
-  | { type: "ready" }
-  | { type: "error"; message: string }
-  | { type: "socket"; event: SocketEventName; payload: unknown };
-
-function isNotificationMessageEvent(event: SocketEventName): boolean {
-  return (
-    event === SocketEventNames.channelMessage ||
-    event === SocketEventNames.threadMessage ||
-    event === SocketEventNames.dmMessage
-  );
-}
-
-function isNotificationRunEvent(event: SocketEventName): boolean {
-  return (
-    event === SocketEventNames.runStarted ||
-    event === SocketEventNames.runUpdated ||
-    event === SocketEventNames.runCompleted
-  );
-}
-
 function getConversationThreadId(conversation: SelectedConversation, currentMemberId: string): string {
   return conversation.type === "agent"
     ? getDirectMessageThreadId(currentMemberId, conversation.id)
@@ -965,74 +936,15 @@ async function markConversationRead(organizationId: string, threadId: string): P
 }
 
 function updateRunActivity(
-  payload: unknown,
+  run: Pick<RunState, "agentId" | "status">,
   members: WorkspaceMember[],
   setMemberActivity: (memberId: string, activity: "working" | "error" | "idle" | "online" | "offline" | "loading") => void,
 ): void {
-  const run = (payload as { run?: Pick<RunState, "agentId" | "status"> })?.run;
-  if (!run?.agentId) return;
   const member = members.find((entry) => entry.id === run.agentId);
   const activity = runStatusToActivityState(run.status, member?.presence);
   if (activity) {
     setMemberActivity(run.agentId, activity);
   }
-}
-
-function resolveNotificationConversationId(
-  event: SocketEventName,
-  payload: unknown,
-  currentMemberId: string,
-  channels: BootstrapResponse["channels"],
-): string | undefined {
-  if (event === SocketEventNames.channelMessage) {
-    const body = payload as { channelId?: string };
-    return typeof body.channelId === "string" && channels.some((channel) => channel.id === body.channelId)
-      ? body.channelId
-      : undefined;
-  }
-
-  if (event === SocketEventNames.threadMessage) {
-    const body = payload as {
-      threadId?: string;
-      message?: { threadId?: string; channelId?: string };
-    };
-    const threadId = body.threadId ?? body.message?.threadId;
-    if (typeof threadId !== "string") return undefined;
-    if (isDirectMessageThread(threadId)) {
-      return resolveDmConversationId(threadId, currentMemberId);
-    }
-    const messageChannelId = body.message?.channelId;
-    if (
-      typeof messageChannelId === "string" &&
-      channels.some((channel) => channel.id === messageChannelId)
-    ) {
-      return messageChannelId;
-    }
-    return channels.some((channel) => channel.id === threadId) ? threadId : undefined;
-  }
-
-  if (event === SocketEventNames.dmMessage) {
-    const body = payload as { message?: { threadId?: string } };
-    const threadId = body.message?.threadId;
-    return typeof threadId === "string" ? resolveDmConversationId(threadId, currentMemberId) : undefined;
-  }
-
-  const body = payload as { threadId?: string; run?: { threadId?: string } };
-  const threadId = body.threadId ?? body.run?.threadId;
-  if (typeof threadId !== "string") return undefined;
-  if (isDirectMessageThread(threadId)) {
-    return resolveDmConversationId(threadId, currentMemberId);
-  }
-  return channels.some((channel) => channel.id === threadId) ? threadId : undefined;
-}
-
-function parseApprovalId(payload: unknown): string | undefined {
-  const body = payload as { approval?: { id?: string } };
-  return typeof body.approval?.id === "string" ? body.approval.id : undefined;
-}
-
-function resolveDmConversationId(threadId: string, currentMemberId: string): string | undefined {
-  return resolveDmPeerMemberId(threadId, currentMemberId);
 }
 
 function playApprovalSound(): void {

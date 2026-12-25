@@ -21,6 +21,7 @@ import {
   ProviderSecretsUpsertSchema,
   ProviderStatusSchema,
   RevokePolicyRuleSchema,
+  TokenUsageResponseSchema,
 } from '@ujima/api-schema';
 import type { AuthService, SettingsService } from '@ujima/orchestrator';
 import { z } from 'zod';
@@ -100,6 +101,28 @@ export function registerSettingsRoutes(
     error: { notFound: 'Organization not found', fallback: 503 },
     handler: async (_req, { organizationId }) =>
       settings.getTeamSettings(organizationId) as z.infer<typeof TeamSettingsResponseSchema>,
+  });
+
+  register({
+    method: 'get',
+    path: '/settings/token-usage',
+    auth: { kind: 'org-session', organizationId: orgQuery },
+    schema: {
+      description: 'Tokens used per agent and day in the last 30 days',
+      tags: ['Settings'],
+      querystring: OrganizationQuerySchema,
+      response: {
+        200: TokenUsageResponseSchema,
+        401: ApiErrorSchema,
+        403: ApiErrorSchema,
+        503: ApiErrorSchema,
+      },
+    },
+    error: { fallback: 503 },
+    handler: (_req, { organizationId }) => {
+      const since = new Date(Date.now() - 29 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      return { since, usage: repo.listTokenUsage(organizationId, since) };
+    },
   });
 
   register({

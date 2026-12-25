@@ -883,3 +883,70 @@ test('a dispatched wake that found the agent busy is queued again, but not once 
   });
   expect(repo.enqueueWakeIntent(wake)).toMatchObject({ id, status: 'dispatched' });
 });
+
+test('countMessagesSince counts only messages a reader can see', () => {
+  const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+  repo.saveOrganization(
+    OrganizationSchema.parse({ id: 'org', name: 'Org', workspace: { root: '/tmp/org', roleScopes: {} } }),
+  );
+  const save = (id: string, metadata?: Record<string, unknown>) =>
+    repo.saveMessage(
+      MessageSchema.parse({
+        id,
+        organizationId: 'org',
+        threadId: 'channel-general',
+        channelId: 'channel-general',
+        senderId: 'agent',
+        senderKind: 'agent',
+        kind: 'agent',
+        content: id,
+        createdAt: '2026-05-03T10:00:00.000Z',
+        ...(metadata ? { metadata } : {}),
+      }),
+    );
+  save('plain');
+  save('from-run', { runId: 'run-1' });
+  save('trace', { runId: 'run-1', traceOnly: true });
+  save('compacted', { compactedInto: 'summary-1' });
+
+  expect(repo.countMessagesSince('org', 'channel-general', { excludeSenderId: 'owner' })).toBe(2);
+});
+
+test('listTokenUsage adds up tokens per member and UTC day', () => {
+  const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+  for (const id of ['org-a', 'org-b']) {
+    repo.saveOrganization(
+      OrganizationSchema.parse({ id, name: id, workspace: { root: `/tmp/${id}`, roleScopes: {} } }),
+    );
+  }
+  const say = (organizationId: string, senderId: string, createdAt: string, tokens?: [number, number]) => {
+    const threadId = `${organizationId}:general`;
+    repo.ensureThread({ id: threadId, organizationId, title: 'general', memberIds: [], createdAt });
+    repo.saveMessage(
+      MessageSchema.parse({
+        id: randomUUID(),
+        organizationId,
+        threadId,
+        senderId,
+        senderKind: 'agent',
+        kind: 'agent',
+        content: 'done',
+        createdAt,
+        ...(tokens ? { inputTokens: tokens[0], outputTokens: tokens[1] } : {}),
+      }),
+    );
+  };
+  say('org-a', 'ana', '2026-02-28T23:59:59.000Z', [900, 90]);
+  say('org-a', 'ana', '2026-03-01T00:00:00.000Z', [100, 10]);
+  say('org-a', 'ana', '2026-03-01T23:59:59.000Z', [200, 20]);
+  say('org-a', 'ana', '2026-03-02T08:00:00.000Z', [5, 1]);
+  say('org-a', 'ben', '2026-03-02T09:00:00.000Z', [7, 2]);
+  say('org-a', 'ben', '2026-03-02T10:00:00.000Z');
+  say('org-b', 'ana', '2026-03-02T10:00:00.000Z', [50, 5]);
+
+  expect(repo.listTokenUsage('org-a', '2026-03-01T00:00:00.000Z')).toEqual([
+    { memberId: 'ana', day: '2026-03-02', inputTokens: 5, outputTokens: 1 },
+    { memberId: 'ben', day: '2026-03-02', inputTokens: 7, outputTokens: 2 },
+    { memberId: 'ana', day: '2026-03-01', inputTokens: 300, outputTokens: 30 },
+  ]);
+});

@@ -29,6 +29,22 @@ export type ConversationStreamEnvelope =
   | { type: "error"; message: string }
   | { type: "socket"; event: SocketEventName; payload: unknown };
 
+/** What the stream carries once it is open. */
+export type ConversationLiveEnvelope = Exclude<
+  ConversationStreamEnvelope,
+  { type: "ready" } | { type: "error" }
+>;
+
+export function parseStreamEnvelope(value: string): ConversationStreamEnvelope | null {
+  try {
+    const parsed = JSON.parse(value) as ConversationStreamEnvelope;
+    if (!parsed || typeof parsed !== "object" || !("type" in parsed)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export function buildConversationStreamParams(transport: ConversationTransport): URLSearchParams {
   const params = new URLSearchParams({
     organizationId: transport.organizationId,

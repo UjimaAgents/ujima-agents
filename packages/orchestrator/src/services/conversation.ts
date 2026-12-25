@@ -13,9 +13,10 @@ import {
   type RunStep,
   getDirectMessageThreadId,
   isAgentOnlyThread,
+  resolveDmPeerMemberId,
 } from '@ujima/shared';
 import type { RealtimeService } from './context.js';
-import { selfChannelId } from './member-channels.js';
+import { ensureDirectMessageConversation, selfChannelId } from './member-channels.js';
 import { buildMessage } from './message-factory.js';
 import { formatTimestampedContent, isCompactionSummarySystemMessage } from './conversation-summary.js';
 import type {
@@ -42,6 +43,8 @@ export { stripMentionSuffix, buildMemberMentionEntries } from './mention-resolve
 
 const ATTACHMENT_FILE_LIMIT_BYTES = 25 * 1024 * 1024;
 const ATTACHMENT_MESSAGE_LIMIT_BYTES = 100 * 1024 * 1024;
+
+const MESSAGE_SEARCH_LIMIT = 20;
 
 type ConversationMessageMetadata = NonNullable<Message['metadata']>;
 
@@ -194,6 +197,7 @@ export class ConversationService {
     if (!thread) {
       const channel = this.repo.getChannel(organizationId, threadId);
       if (!channel) {
+        if (this.openDirectMessage(organizationId, threadId, memberId)) return;
         throw new Error(`Thread not found: ${threadId}`);
       }
       if (channel.archivedAt) {
@@ -236,6 +240,21 @@ export class ConversationService {
     throw new Error('Forbidden: you do not have access to this thread');
   }
 
+  /**
+   * Only some setup paths create an agent's DM up front. Without this, the live
+   * stream of any other DM is refused until its first message is sent.
+   */
+  private openDirectMessage(organizationId: string, threadId: string, memberId: string): boolean {
+    const peerId = resolveDmPeerMemberId(threadId, memberId);
+    if (!peerId || peerId === memberId) return false;
+    if (getDirectMessageThreadId(memberId, peerId) !== threadId) return false;
+    const member = this.repo.getMember(organizationId, memberId);
+    const peer = this.repo.getMember(organizationId, peerId);
+    if (!member || member.retiredAt || !peer || peer.retiredAt) return false;
+    ensureDirectMessageConversation(this.repo, organizationId, member, peer);
+    return true;
+  }
+
   async readChannel(input: {
     organizationId: string;
     memberId: string;
@@ -262,6 +281,39 @@ export class ConversationService {
         })
       : this.repo.listChannelMessages(input.organizationId, channel.id, options);
     return this.decorateMessages(page, input.organizationId, channel);
+  }
+
+  /** Newest messages with the given words, from every conversation the member can open. */
+  searchMessages(input: { organizationId: string; memberId: string; query: string }) {
+    requireOrganization(this.repo, input.organizationId);
+    const terms = input.query.toLowerCase().split(/\s+/).filter(Boolean);
+    if (terms.length === 0) return [];
+    const { organizationId, memberId } = input;
+    // The main thread of a channel or direct message has the id of its channel.
+    const threadIds = this.repo
+      .listAllChannels(organizationId)
+      .filter(
+        (channel) =>
+          !channel.archivedAt &&
+          (this.canMemberAccessChannel(channel, memberId) ||
+            (channel.kind === 'dm' && this.canObserverReadThread(organizationId, channel.id, memberId))),
+      )
+      .map((channel) => channel.id);
+    // Hidden messages are removed after the query, so ask for more than is shown.
+    const found = this.repo.searchChannelMessages(organizationId, { threadIds }, terms.join(' '), {
+      prefix: true,
+      limit: MESSAGE_SEARCH_LIMIT * 3,
+    });
+    return this.decorateMessages(found, organizationId, null)
+      .data.slice(-MESSAGE_SEARCH_LIMIT)
+      .reverse()
+      .map(({ id, threadId, senderId, createdAt, content }) => ({
+        id,
+        threadId,
+        senderId,
+        createdAt,
+        snippet: searchSnippet(content, terms),
+      }));
   }
 
   publishMessage(
@@ -1054,4 +1106,14 @@ export class ConversationService {
       channels,
     );
   }
+}
+
+/** The text around the first match, short enough for a result list. */
+function searchSnippet(content: string, terms: string[]): string {
+  const text = content.replace(/\s+/g, ' ').trim();
+  const lower = text.toLowerCase();
+  const matches = terms.map((term) => lower.indexOf(term)).filter((index) => index >= 0);
+  const from = matches.length > 0 ? Math.max(0, Math.min(...matches) - 30) : 0;
+  const end = from + 200;
+  return `${from > 0 ? '…' : ''}${text.slice(from, end)}${end < text.length ? '…' : ''}`;
 }

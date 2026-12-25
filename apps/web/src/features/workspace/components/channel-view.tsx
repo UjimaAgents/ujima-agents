@@ -137,10 +137,10 @@ function FloatingStatusRail({
   onOpenChat,
   onOpenTerminal,
 }: FloatingStatusRailProps) {
-  const { globalActiveRuns, approvals, activity } = useWorkspaceStore(
+  const { globalActiveRuns, pendingApprovals, activity } = useWorkspaceStore(
     useShallow((state) => ({
       globalActiveRuns: state.globalActiveRuns,
-      approvals: state.approvals,
+      pendingApprovals: state.pendingApprovals,
       activity: state.activity,
     })),
   );
@@ -149,10 +149,10 @@ function FloatingStatusRail({
       channels,
       members,
       globalActiveRuns,
-      approvals,
+      pendingApprovals,
       activity,
     }, currentThreadId),
-    [activity, approvals, channels, currentThreadId, globalActiveRuns, members],
+    [activity, channels, currentThreadId, globalActiveRuns, members, pendingApprovals],
   );
 
   if (activeAgentChats.length === 0 && activeTerminals.length === 0) return null;
@@ -206,7 +206,10 @@ function FloatingStatusRail({
 interface ChannelViewProps {
   bootstrap: BootstrapResponse;
   conversation: SelectedConversation;
+  channels: BootstrapResponse["channels"];
   members: BootstrapResponse["members"];
+  /** False while the live event stream is down. */
+  live: boolean;
   orgShellApprovalMode: ShellApprovalMode;
   onOpenAgentEditor?: () => void;
   goalMode: boolean;
@@ -231,7 +234,9 @@ function readReplyDraft(key: string): ChatMessageData | null {
 export function ChannelView({
   bootstrap,
   conversation,
+  channels,
   members,
+  live,
   orgShellApprovalMode,
   onOpenAgentEditor,
   goalMode,
@@ -305,8 +310,8 @@ export function ChannelView({
     [members],
   );
   const channelById = useMemo(
-    () => new Map(bootstrap.channels.map((channel) => [channel.id, channel])),
-    [bootstrap.channels],
+    () => new Map(channels.map((channel) => [channel.id, channel])),
+    [channels],
   );
   const currentChannel = useMemo(
     () => (conversation.type === "channel" ? channelById.get(conversation.id) : undefined),
@@ -334,7 +339,7 @@ export function ChannelView({
   const isReadOnly = useMemo(() => {
     const currentMemberId = bootstrap.auth.member?.id;
     if (!currentMemberId) return false;
-    if (currentThreadId && isAgentOnlyThread(currentThreadId, { channels: bootstrap.channels, members })) {
+    if (currentThreadId && isAgentOnlyThread(currentThreadId, { channels, members })) {
       return true;
     }
     if (conversation.type === "channel") {
@@ -344,7 +349,7 @@ export function ChannelView({
       }
     }
     return false;
-  }, [bootstrap.auth.member?.id, bootstrap.channels, conversation.id, conversation.type, currentThreadId, channelById, members]);
+  }, [bootstrap.auth.member?.id, channels, conversation.id, conversation.type, currentThreadId, channelById, members]);
   const [channelMemberIds, setChannelMemberIds] = useState<string[]>(
     () => currentChannel?.memberIds ?? [],
   );
@@ -359,7 +364,7 @@ export function ChannelView({
   }, [currentChannel?.memberIds]);
 
   const globalActiveRuns = useWorkspaceStore((state) => state.globalActiveRuns);
-  const activeTerminals = useActiveTerminalJobs(globalActiveRuns, organizationId);
+  const activeTerminals = useActiveTerminalJobs(globalActiveRuns, organizationId, live);
   const composerReasoningEffort =
     useWorkspaceStore((state) =>
       currentThreadId ? state.composerReasoningEffortByThread[currentThreadId] : undefined,
@@ -379,39 +384,47 @@ export function ChannelView({
     [members],
   );
   const reasoningTraceVisible = showDetails;
-  const liveTraceActivity = useMemo(
-    () => (reasoningTraceVisible ? feed.activity : []),
-    [feed.activity, reasoningTraceVisible],
-  );
-  const liveTraceRuns = useMemo(
-    () => (reasoningTraceVisible ? feed.runs : []),
-    [feed.runs, reasoningTraceVisible],
-  );
-  const deferredTraceActivity = useDeferredValue(liveTraceActivity);
-  const deferredTraceRuns = useDeferredValue(liveTraceRuns);
-  const reasoningTraceSteps = useMemo(() => {
-    if (!currentThreadId || !reasoningTraceVisible) return [];
+  const liveThreadRuns = useMemo(() => {
+    if (!currentThreadId) return EMPTY_RUNS;
+    const byId = new Map<string, RunState>();
+    for (const run of [...feed.runs, ...globalActiveRuns]) {
+      if (!run.threadId || run.threadId !== currentThreadId || !isLiveRun(run)) continue;
+      byId.set(run.id, run);
+    }
+    return [...byId.values()];
+  }, [currentThreadId, feed.runs, globalActiveRuns]);
+  // The panel and the "responding" line both read this trace.
+  const traceNeeded = reasoningTraceVisible || liveThreadRuns.length > 0;
+  const traceActivity = useDeferredValue(traceNeeded ? feed.activity : EMPTY_ACTIVITY_EVENTS);
+  const traceRuns = useDeferredValue(traceNeeded ? feed.runs : EMPTY_RUNS);
+  const traceSteps = useMemo(() => {
+    if (!currentThreadId || !traceNeeded) return [];
     return buildReasoningTraceSteps({
       threadId: currentThreadId,
       agentIdFilter: conversation.type === "agent" ? conversation.id : undefined,
       conversationName: conversation.name,
       conversationType: conversation.type,
       members: traceMembers,
-      activity: deferredTraceActivity,
-      runs: deferredTraceRuns,
+      activity: traceActivity,
+      runs: traceRuns,
       organizationId,
     });
   }, [
     currentThreadId,
-    reasoningTraceVisible,
+    traceNeeded,
     conversation.id,
     conversation.name,
     conversation.type,
     traceMembers,
-    deferredTraceActivity,
-    deferredTraceRuns,
+    traceActivity,
+    traceRuns,
     organizationId,
   ]);
+  const hasLiveRuns = liveThreadRuns.length > 0;
+  const liveChangeSummary = useMemo(
+    () => (hasLiveRuns ? summarizeFileChanges(traceSteps) : undefined),
+    [hasLiveRuns, traceSteps],
+  );
 
   const approvalsSource = activeTab === "conversation" || activeTab === "approvals" ? feed.approvals : null;
   const visibleApprovals = useMemo(
@@ -490,38 +503,6 @@ export function ChannelView({
     virtualizerTotalSize: messageVirtualizer.getTotalSize(),
   });
 
-  const liveThreadRuns = useMemo(() => {
-    if (!currentThreadId) return EMPTY_RUNS;
-    const byId = new Map<string, RunState>();
-    for (const run of [...feed.runs, ...globalActiveRuns]) {
-      if (!run.threadId || run.threadId !== currentThreadId || !isLiveRun(run)) continue;
-      byId.set(run.id, run);
-    }
-    return [...byId.values()];
-  }, [currentThreadId, feed.runs, globalActiveRuns]);
-  const liveTraceSteps = useMemo(() => {
-    if (!currentThreadId || liveThreadRuns.length === 0) return [];
-    return buildReasoningTraceSteps({
-      threadId: currentThreadId,
-      agentIdFilter: conversation.type === "agent" ? conversation.id : undefined,
-      conversationName: conversation.name,
-      conversationType: conversation.type,
-      members: traceMembers,
-      activity: feed.activity,
-      runs: liveThreadRuns,
-      organizationId: bootstrap.organization?.id,
-    });
-  }, [
-    bootstrap.organization?.id,
-    conversation.id,
-    conversation.name,
-    conversation.type,
-    currentThreadId,
-    feed.activity,
-    liveThreadRuns,
-    traceMembers,
-  ]);
-  const liveChangeSummary = useMemo(() => summarizeFileChanges(liveTraceSteps), [liveTraceSteps]);
   const waitingInputRunIds = useMemo(
     () => liveThreadRuns.filter((run) => run.status === "waiting_for_input").map((run) => run.id),
     [liveThreadRuns],
@@ -1152,7 +1133,7 @@ export function ChannelView({
           )
         )}
         <FloatingStatusRail
-          channels={bootstrap.channels}
+          channels={channels}
           members={members}
           currentThreadId={currentThreadId}
           activeTerminals={activeTerminals}
@@ -1338,12 +1319,12 @@ export function ChannelView({
                 conversationName={conversation.name}
                 conversationType={conversation.type}
                 members={traceMembers}
-                liveSteps={reasoningTraceSteps}
+                liveSteps={traceSteps}
                 autoScroll={traceAutoScroll}
                 startedAt={traceStartedAt}
               />
             ) : (
-              <ChangesTab steps={reasoningTraceSteps} />
+              <ChangesTab steps={traceSteps} />
             )}
           </DetailsSidebar>
         </div>

@@ -5,7 +5,7 @@ import { Loader2, Workflow, X } from "lucide-react";
 import { SocketEventNames, WorkflowRunUpdatedEventSchema, type WorkflowRun } from "@ujima/shared/browser";
 import { useWorkspaceStore } from "@/features/workspace/workspace-store";
 import { listWorkflowRuns } from "./use-workflows";
-import { subscribeWorkspaceLiveEvents } from "@/features/workspace/live-events";
+import { subscribeWorkspaceLiveEvents, subscribeWorkspaceReady } from "@/features/workspace/live-events";
 
 const ACTIVE_STATUSES = new Set<WorkflowRun["status"]>([
   "running",
@@ -48,6 +48,8 @@ export function WorkflowRunsIndicator(): React.ReactElement | null {
       });
     });
   }, [refresh]);
+
+  useEffect(() => subscribeWorkspaceReady(() => void refresh()), [refresh]);
 
   if (runs.length === 0) return null;
   const label =

@@ -316,7 +316,6 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       agentId: params.memberId,
       threadId: params.channelId,
     };
-    const chunkRooms = this.getRooms(chunkRun);
     let streamedReasoning = '';
     let persistedStepCount = 0;
 
@@ -344,7 +343,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
         if (params.onChunk) {
           params.onChunk(chunk as AgentLoopChunk);
         } else {
-          this.emitRunChunk(chunkRun, chunk as AgentLoopChunk, chunkRooms);
+          this.emitRunChunk(chunkRun, chunk as AgentLoopChunk);
         }
       },
       onStepFinish: async (_step, currentSteps) => {
