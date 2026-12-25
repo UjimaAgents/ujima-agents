@@ -520,11 +520,11 @@ describe('agent delegation', () => {
         action: 'execute',
         resourceType: 'mcp',
         input: {
-          action: 'spawn',
-          delegates: [
-            { to: target.id, message: 'one' },
-            { to: target.id, message: 'two' },
-            { to: target.id, message: 'three' },
+          action: 'start_many',
+          tasks: [
+            { target: target.id, task: 'one' },
+            { target: target.id, task: 'two' },
+            { target: target.id, task: 'three' },
           ],
         },
       } as never,

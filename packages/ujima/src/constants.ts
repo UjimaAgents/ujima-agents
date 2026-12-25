@@ -227,6 +227,46 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
     pathScopes: [],
     requiresApproval: false,
   },
+  'workflow.run': {
+    id: 'workflow.run',
+    name: 'Workflow Run',
+    description: 'Start a saved workflow by name in this thread, with an optional input text for its first steps.',
+    actions: ['create'],
+    pathScopes: [],
+    requiresApproval: false,
+  },
+  'workflow.list': {
+    id: 'workflow.list',
+    name: 'Workflow List',
+    description: 'List the saved workflows you can start, with their descriptions.',
+    actions: ['read'],
+    pathScopes: [],
+    requiresApproval: false,
+  },
+  'workflow.view': {
+    id: 'workflow.view',
+    name: 'Workflow View',
+    description: 'Show the steps of a saved workflow and how they connect.',
+    actions: ['read'],
+    pathScopes: [],
+    requiresApproval: false,
+  },
+  'workflow.advance': {
+    id: 'workflow.advance',
+    name: 'Workflow Advance',
+    description: 'Finish your current workflow step and hand its result to the next one. Call it once, when the work is done.',
+    actions: ['update'],
+    pathScopes: [],
+    requiresApproval: false,
+  },
+  'workflow.transition': {
+    id: 'workflow.transition',
+    name: 'Workflow Transition',
+    description: 'Retry or skip a failed step, abort a run, or approve or reject a gate that names you as its approver.',
+    actions: ['update'],
+    pathScopes: [],
+    requiresApproval: false,
+  },
 };
 
 export const PERSONALITY_PRESETS: Record<string, PersonalityPreset> = {
