@@ -75,6 +75,23 @@ export function isNetworkError(error: unknown): boolean {
   });
 }
 
+// How providers and HTTP clients describe a stream that ended early.
+const BROKEN_STREAM_PATTERN =
+  /\bterminated\b|other side closed|premature close|socket connection was closed|network error|overloaded|server_error|internal server error|service unavailable/i;
+
+/** True when the same request can succeed a moment later. Takes a bare message too. */
+export function isTransientProviderError(error: unknown): boolean {
+  const failure = typeof error === 'string' ? { message: error } : error;
+  const { code } = classifyProviderError(failure);
+  if (code === 'unreachable' || code === 'rate_limited') return true;
+  if (code !== 'unknown') return false;
+  return walkErrorChain(failure).some((link) => {
+    const status = readNumber(link, 'statusCode') ?? readNumber(link, 'status') ?? 0;
+    if (status >= 500) return true;
+    return ['type', 'code', 'message'].some((key) => BROKEN_STREAM_PATTERN.test(readString(link, key) ?? ''));
+  });
+}
+
 const LLM_ERROR_CODE_MAP: Record<string, ProviderErrorCode> = {
   auth: 'auth',
   unreachable: 'unreachable',

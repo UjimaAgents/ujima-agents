@@ -928,6 +928,9 @@ describe('workspace path hardening', () => {
         stopDelegate: async () => ({ stopped: false }),
         readDelegateThread: async () => [],
         sendToDelegate: async () => ({ sent: false, messageId: '' }),
+        cancelRun: () => {
+          throw new Error('not wired in this fixture');
+        },
       },
       new ApprovedRunScopeTracker(),
     );

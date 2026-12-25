@@ -1202,6 +1202,8 @@ describe('SpiritService run path', () => {
       createdAt: '2026-05-04T19:07:08.071Z',
     };
     const repo = {
+      listActiveRuns: () => [],
+      listPendingWakeIntents: () => [],
       getRun: () => run,
       saveRun: (next: any) => {
         run = next;
@@ -1274,6 +1276,8 @@ describe('SpiritService run path', () => {
       startedAt: '2026-05-04T19:07:08.071Z',
     };
     const repo = {
+      listActiveRuns: () => [],
+      listPendingWakeIntents: () => [],
       getMember: () => ({
         id: agentId,
         organizationId,
@@ -1345,6 +1349,8 @@ describe('SpiritService run path', () => {
       startedAt: '2026-05-04T19:07:08.071Z',
     };
     const repo = {
+      listActiveRuns: () => [],
+      listPendingWakeIntents: () => [],
       getMember: () => ({
         id: agentId,
         organizationId,

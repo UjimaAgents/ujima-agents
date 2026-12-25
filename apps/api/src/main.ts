@@ -24,6 +24,7 @@ import { ensureBearerToken } from './transport/token.js';
 import { DEFAULT_BIND_HOST, DEFAULT_BIND_PORT } from '@ujima/api-schema';
 import { startTeamConfigWatcher } from './config-sync.js';
 import { describeListenError } from './listen-error.js';
+import { closeOrphanedActiveRuns } from './orphaned-runs.js';
 import {
   buildPolicyResolver,
   buildClassificationLookup,
@@ -303,33 +304,6 @@ async function main(): Promise<void> {
 
   const code = await exited;
   process.exit(code);
-}
-
-function closeOrphanedActiveRuns(repository: Repository): void {
-  const endedAt = new Date().toISOString();
-  for (const organization of repository.listOrganizations()) {
-    const snapshot = repository.getBootstrapSnapshot(organization.id);
-    for (const run of snapshot.activeRuns) {
-      repository.saveRun({
-        ...run,
-        status: 'failed',
-        step: 'failed',
-        summary: 'Runtime restarted before this run completed.',
-        endedAt,
-      });
-    }
-
-    for (const approval of repository.listPendingApprovals(organization.id)) {
-      const run = approval.runId ? repository.getRun(organization.id, approval.runId) : null;
-      if (!run || isTerminalRunStatus(run.status)) {
-        repository.deleteApproval(organization.id, approval.id);
-      }
-    }
-  }
-}
-
-function isTerminalRunStatus(status: string): boolean {
-  return status === 'completed' || status === 'failed' || status === 'cancelled';
 }
 
 function safeReadPid(path: string): number | undefined {

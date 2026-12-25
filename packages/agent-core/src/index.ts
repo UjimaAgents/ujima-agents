@@ -24,6 +24,9 @@ export {
   stepHasFinalText,
   stepPausesRun,
   stepTerminatesRun,
+  succeededToolNames,
+  toolNameOf,
+  toolOutputFailed,
 } from './loop.js';
 export type {
   AgentLoopChunk,

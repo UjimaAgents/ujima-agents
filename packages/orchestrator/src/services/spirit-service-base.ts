@@ -51,6 +51,8 @@ import type {
 
 export const DEFAULT_SUPERVISOR_DEBOUNCE_MS = 2_000;
 export const DEFAULT_SUPERVISOR_TURN_CAP_PER_SESSION = 10;
+/** Bounds the cost of a run that does not end by itself. Coding work often needs dozens of steps. */
+const DEFAULT_MAX_ITERATIONS_PER_RUN = 50;
 
 function mcpReplayTarget(invocation: ToolInvocationInput): { serverId: string; toolName: string } | null {
   if (invocation.toolId !== 'mcp') return null;
@@ -76,6 +78,7 @@ export class SpiritServiceBase {
   protected readonly supervisorMutex = new AsyncMutex();
   protected readonly supervisorLastAlertAt = new Map<string, number>();
   protected readonly deferredApprovalResumes = new Set<string>();
+  private readonly approvedReplays = new Set<string>();
   protected readonly runAbortControllers = new Map<string, AbortController>();
   protected runCompletedHook?: (run: RunState) => Promise<void> | void;
   protected readonly attachmentApprovalRequester?: SpiritServiceOptions['attachmentApprovalRequester'];
@@ -88,7 +91,7 @@ export class SpiritServiceBase {
     protected readonly tools: ToolService,
     options: SpiritServiceOptions = {},
   ) {
-    this.maxIterationsPerRun = options.maxIterationsPerRun ?? 12;
+    this.maxIterationsPerRun = options.maxIterationsPerRun ?? DEFAULT_MAX_ITERATIONS_PER_RUN;
     this.maxOutputTokens = options.maxOutputTokens ?? 15_000;
     this.temperature = options.temperature ?? DEFAULT_SPIRIT_TEMPERATURE;
     this.modelResolver = options.modelResolver ?? this.defaultModelResolver();
@@ -304,21 +307,21 @@ export class SpiritServiceBase {
     return { wakeReason: runWakeReason(run) };
   }
 
-  protected async replayApprovedToolsForRun(run: RunState): Promise<void> {
-    await this.replayApprovedToolSteps(
+  protected replayApprovedToolsForRun(run: RunState): Promise<boolean> {
+    return this.replayApprovedToolSteps(
       run.organizationId,
       run.id,
       this.toolInvocationContextForRun(run),
     );
   }
 
-  protected async replayApprovedToolsForSpirit(spirit: Spirit): Promise<void> {
+  protected replayApprovedToolsForSpirit(spirit: Spirit): Promise<boolean> {
     const runId = spirit.runId ?? spirit.id;
     const run = this.repo.getRun(spirit.organizationId, runId);
     const context = run
       ? this.toolInvocationContextForRun(run)
       : this.toolInvocationContextForSpirit(spirit);
-    await this.replayApprovedToolSteps(spirit.organizationId, runId, context);
+    return this.replayApprovedToolSteps(spirit.organizationId, runId, context);
   }
 
   protected listStepsAwaitingApprovedReplay(organizationId: string, runId: string) {
@@ -343,39 +346,65 @@ export class SpiritServiceBase {
     });
   }
 
+  /**
+   * Runs the approved tools of a run, each one once. A step stays marked as
+   * awaiting until its tool returns, so an approval that lands meanwhile must
+   * not start a second replay: the running one picks it up. Returns false in
+   * that case, and the caller must leave resuming the run to the first replay.
+   */
   protected async replayApprovedToolSteps(
     organizationId: string,
     runId: string,
     context: Pick<ToolInvocationInput, 'taskSessionId' | 'spiritRole' | 'wakeReason'>,
-  ): Promise<void> {
-    const audit = createConnectorAuditWriter({ repo: this.repo });
-    for (const step of this.listStepsAwaitingApprovedReplay(organizationId, runId)) {
-      const invocation: ToolInvocationInput = {
-        organizationId: step.organizationId,
-        runId: step.runId,
-        memberId: step.agentId,
-        threadId: step.threadId,
-        ...context,
-        toolCallId: step.toolCallId,
-        toolId: step.toolId,
-        action: step.action,
-        resourceType: step.resourceType,
-        resourcePath: step.resourcePath || undefined,
-        input: step.input,
-        bypassPermission: true,
-      };
-      let result: ToolInvocationResult | undefined;
-      let replayError: unknown;
-      try {
-        result = await this.tools.invoke(invocation);
-      } catch (err) {
-        replayError = err;
-        // ToolService persists failures; continue replay so a single
-        // bad step doesn't strand sibling approvals on the same run.
+  ): Promise<boolean> {
+    const key = this.runKey(organizationId, runId);
+    if (this.approvedReplays.has(key)) return false;
+    this.approvedReplays.add(key);
+    try {
+      const replayed = new Set<string>();
+      for (;;) {
+        const step = this.listStepsAwaitingApprovedReplay(organizationId, runId).find(
+          (item) => !replayed.has(item.id),
+        );
+        if (!step) return true;
+        replayed.add(step.id);
+        await this.replayApprovedToolStep(step, context);
       }
-      this.completeMcpReplay(invocation, result, replayError, audit);
-      this.persistReplayResultIfMissing(step, invocation, result, replayError);
+    } finally {
+      this.approvedReplays.delete(key);
+      this.deferredApprovalResumes.delete(key);
     }
+  }
+
+  private async replayApprovedToolStep(
+    step: RunStep,
+    context: Pick<ToolInvocationInput, 'taskSessionId' | 'spiritRole' | 'wakeReason'>,
+  ): Promise<void> {
+    const invocation: ToolInvocationInput = {
+      organizationId: step.organizationId,
+      runId: step.runId,
+      memberId: step.agentId,
+      threadId: step.threadId,
+      ...context,
+      toolCallId: step.toolCallId,
+      toolId: step.toolId,
+      action: step.action,
+      resourceType: step.resourceType,
+      resourcePath: step.resourcePath || undefined,
+      input: step.input,
+      bypassPermission: true,
+    };
+    let result: ToolInvocationResult | undefined;
+    let replayError: unknown;
+    try {
+      result = await this.tools.invoke(invocation);
+    } catch (err) {
+      replayError = err;
+      // ToolService persists failures; continue replay so a single
+      // bad step doesn't strand sibling approvals on the same run.
+    }
+    this.completeMcpReplay(invocation, result, replayError, createConnectorAuditWriter({ repo: this.repo }));
+    this.persistReplayResultIfMissing(step, invocation, result, replayError);
   }
 
   private completeMcpReplay(
@@ -555,7 +584,7 @@ export class SpiritServiceBase {
     }
   }
 
-  protected getRooms(run: RunState) {
+  protected getRooms(run: Pick<RunState, 'organizationId' | 'id' | 'agentId' | 'threadId'>) {
     const rooms = [orgRoom(run.organizationId), memberRoom(run.agentId), runRoom(run.id)];
     if (run.threadId) {
       rooms.push(threadRoom(run.threadId));
@@ -580,29 +609,26 @@ export class SpiritServiceBase {
     return saved;
   }
 
+  /** Called for every streamed delta, so the caller resolves `rooms` once per run. */
   protected emitRunChunk(
-    run: { organizationId: string; runId: string; threadId?: string; agentId: string },
+    run: Pick<RunState, 'organizationId' | 'id' | 'agentId' | 'threadId'>,
     chunk: AgentLoopChunk,
+    rooms: string[],
   ): void {
-    if (!run.threadId || !chunk.delta) {
+    if (!run.threadId || (!chunk.delta && !chunk.restart)) {
       return;
-    }
-
-    const rooms = [orgRoom(run.organizationId), memberRoom(run.agentId), runRoom(run.runId), threadRoom(run.threadId)];
-    const channelId = this.repo.getThread(run.organizationId, run.threadId)?.channelId;
-    if (channelId) {
-      rooms.push(channelRoom(channelId));
     }
 
     this.realtime.emit(
       SocketEventNames.runChunk,
       {
         organizationId: run.organizationId,
-        runId: run.runId,
+        runId: run.id,
         threadId: run.threadId,
         agentId: run.agentId,
         kind: chunk.kind,
         delta: chunk.delta,
+        restart: chunk.restart,
       },
       rooms,
     );
@@ -618,13 +644,6 @@ export class SpiritServiceBase {
     const usage = normalizeStepTokenUsage(steps);
     if (usage.inputTokens === 0 && usage.outputTokens === 0) return;
 
-    const rooms = [orgRoom(organizationId), memberRoom(agentId), runRoom(runId)];
-    if (threadId) {
-      rooms.push(threadRoom(threadId));
-      const channelId = this.repo.getThread(organizationId, threadId)?.channelId;
-      if (channelId) rooms.push(channelRoom(channelId));
-    }
-
     this.realtime.emit(
       SocketEventNames.runTokens,
       {
@@ -635,7 +654,7 @@ export class SpiritServiceBase {
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
       },
-      rooms,
+      this.getRooms({ organizationId, id: runId, agentId, threadId }),
     );
   }
 

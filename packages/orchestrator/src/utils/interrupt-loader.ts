@@ -1,41 +1,33 @@
 import type { Message } from '@ujima/shared';
-import { encodeCursor } from '@ujima/shared';
 import type { ModelMessage } from 'ai';
-import type { RepositoryReader } from '../services/repository-reader.js';
-import { filterVisibleMessages } from './message-visibility.js';
-import {
-  collectInterruptMessages,
-  createMessageCursor,
-  type MessageCursor,
-} from './message-interrupts.js';
-import { recordRunInterruptCursor } from './interrupt-run-state.js';
+import type { ApiRepository } from '../services/repository-reader.js';
+import { isDelegateMessage } from '../services/run-reply-guard.js';
 import { speakerNames, toModelMessages } from './to-model-messages.js';
 
-export function loadChannelInterruptModelMessages(input: {
-  repo: RepositoryReader & {
-    listChannelMessages(
-      organizationId: string,
-      channelId: string,
-      options?: { cursor?: string; limit?: number },
-    ): { data: Message[] };
-  };
-  organizationId: string;
-  channelId: string;
-  agentId: string;
-  cursor: MessageCursor;
-  runId?: string;
-  limit?: number;
-}): ModelMessage[] {
-  const page = filterVisibleMessages(
-    input.repo.listChannelMessages(input.organizationId, input.channelId, {
-      cursor: input.cursor.createdAt ? encodeCursor(input.cursor.createdAt, input.cursor.id) : undefined,
-      limit: input.limit ?? 100,
-    }).data,
-  );
-  const interrupts = collectInterruptMessages(page, input.cursor, input.agentId);
-  if (input.runId) recordRunInterruptCursor(input.runId, input.cursor);
-  if (!interrupts.length) return [];
-  return toModelMessages(interrupts, input.agentId, { speakerNames: speakerNames(input.repo, input.organizationId) });
+/** The prompt of these depends on the message that started the run. */
+function needsOwnRun(message: Message): boolean {
+  return isDelegateMessage(message) || !!message.metadata?.goalMode || !!message.metadata?.scheduleMode;
 }
 
-export { createMessageCursor };
+/**
+ * Takes the messages that arrived for a running agent out of its wake queue.
+ * A message that stays in the queue starts a run of its own after this one.
+ */
+export function takeInterruptMessages(input: {
+  repo: Pick<ApiRepository, 'getMessage' | 'listMembers' | 'listPendingWakeIntents' | 'markWakeIntentDropped'>;
+  organizationId: string;
+  threadId: string;
+  agentId: string;
+  promptMessageIds: ReadonlySet<string>;
+}): ModelMessage[] {
+  const { repo, organizationId, agentId } = input;
+  return repo.listPendingWakeIntents(organizationId, input.threadId).flatMap((intent) => {
+    if (intent.memberId !== agentId) return [];
+    const message = repo.getMessage(organizationId, intent.messageId);
+    if (!message || needsOwnRun(message)) return [];
+    const modelMessages = toModelMessages([message], agentId, { speakerNames: speakerNames(repo, organizationId) });
+    if (!modelMessages.length) return [];
+    repo.markWakeIntentDropped(organizationId, intent.id);
+    return input.promptMessageIds.has(message.id) ? [] : modelMessages;
+  });
+}

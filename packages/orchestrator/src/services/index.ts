@@ -40,6 +40,7 @@ import type { TierCurationService } from './tier-curation.js';
 import type { GovernanceService } from './governance-service.js';
 import {
   drainPendingThreadAlertAfterRun,
+  drainPendingThreadAlertsAtStartup,
   enqueuePendingThreadAlert,
   hasPendingThreadAlert,
   type PendingThreadAlert,
@@ -72,7 +73,7 @@ import { ApprovedRunScopeTracker } from '../utils/approved-run-scopes.js';
 import { speakerNames } from '../utils/to-model-messages.js';
 import { createSpiritModelResolver, runOnBackgroundModel } from '../utils/create-spirit-model-resolver.js';
 import { conversationContextWindowTokens } from '../utils/model-context-window.js';
-import type { AgentDelegateResult } from '../tools/types.js';
+import type { AgentDelegateResult, DelegateHandlers } from '../tools/types.js';
 import { buildSystemMessage } from './message-factory.js';
 
 export type { ApiServiceContext, RealtimeService } from './context.js';
@@ -286,6 +287,8 @@ export interface ApiServices {
   governance: GovernanceService;
   pluginRegistry: PluginRegistryService;
   workflowEngine: WorkflowEngineService;
+  /** Starts the wakes that were still queued when the previous process ended. */
+  startQueuedWakes(): void;
 }
 
 type WakeMemberInput = PendingThreadAlert;
@@ -1318,6 +1321,8 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
       }),
     );
 
+  const cancelRunPort = new WirePort<Parameters<DelegateHandlers['cancelRun']>, RunState>('cancelRun');
+
   const stopDelegateImpl = async (
     orgId: string,
     delegateId: string,
@@ -1338,12 +1343,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
       ctx.threadId,
     );
     if (!activeRun) return { stopped: false };
-    const cancelledRun = context.repo.saveRun({
-      ...activeRun,
-      status: 'cancelled',
-      summary: (activeRun.summary ?? '') + ' [cancelled by delegator]',
-    });
-    return { stopped: true, runId: cancelledRun.id };
+    return { stopped: true, runId: cancelRunPort.call(orgId, activeRun.id, 'Stopped by delegator').id };
   };
 
   const readDelegateThreadImpl = async (
@@ -1447,6 +1447,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     stopDelegate: stopDelegateImpl,
     readDelegateThread: readDelegateThreadImpl,
     sendToDelegate: sendToDelegateImpl,
+    cancelRun: (...args: Parameters<DelegateHandlers['cancelRun']>) => cancelRunPort.call(...args),
   };
 
   const resumeRunPort = new WirePort<
@@ -1615,6 +1616,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     },
   );
   createDelegateRunPort.bind((run) => spirits.createRun(run));
+  cancelRunPort.bind((...args) => spirits.cancelRun(...args));
 
   const runs = spirits;
   resumeRunPort.bind((orgId, runId, allowRun = true, approvalScope) =>
@@ -1633,7 +1635,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     repo: context.repo,
     conversations,
     goals,
-    spirits: { createRun: (runInput) => spirits.createRun(runInput) },
+    spirits,
     getWorkspaceRoot: (orgId) => context.teamStore.getTeam(orgId)?.workspace.root,
     realtime: context.realtime,
   });
@@ -2064,5 +2066,12 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     governance,
     pluginRegistry,
     workflowEngine,
+    startQueuedWakes: () => {
+      for (const { id } of context.repo.listOrganizations()) {
+        drainPendingThreadAlertsAtStartup(context.repo, id, (pending) =>
+          wakeMemberWithFailureEvents(wakeMemberDeps, pending),
+        );
+      }
+    },
   };
 }

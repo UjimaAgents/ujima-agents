@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { MockLanguageModelV3, simulateReadableStream } from 'ai/test';
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider';
-import type { ModelMessage, ToolSet } from 'ai';
+import { tool, type ModelMessage, type ToolSet } from 'ai';
+import { z } from 'zod';
 import { ContextLengthExceededError } from '@ujima/agent-core';
 import { runAgentLoopWithRetry } from './loop-host';
 
@@ -161,5 +162,38 @@ describe('runAgentLoopWithRetry', () => {
 
     expect(hookRuns).toBe(1);
     expect(hookError).toBeInstanceOf(ContextLengthExceededError);
+  });
+
+  const partialText = successParts('partial').slice(0, 2);
+  const listCall: LanguageModelV3StreamPart = { type: 'tool-call', toolCallId: 'c1', toolName: 'list', input: '{}' };
+
+  test.each([
+    ['is still broken after two retries', { parts: partialText, error: new TypeError('terminated') }, 3],
+    ['already called a tool', { parts: [listCall], error: new TypeError('terminated') }, 1],
+    ['failed for a lasting reason', { parts: partialText, error: new Error('invalid schema') }, 1],
+    ['ran its tools in the provider', { parts: partialText, error: new TypeError('terminated'), provider: 'anthropic.claude-code' }, 1],
+  ])('fails a step that %s', async (_name, { parts, error, provider }: { parts: LanguageModelV3StreamPart[]; error: Error; provider?: string }, calls) => {
+    const model = new MockLanguageModelV3({
+      provider,
+      doStream: async () => {
+        const rest = [...parts];
+        return {
+          stream: new ReadableStream<LanguageModelV3StreamPart>({
+            pull(controller) {
+              const part = rest.shift();
+              if (part) controller.enqueue(part);
+              else controller.error(error);
+            },
+          }),
+        };
+      },
+    });
+    const tools = { list: tool({ inputSchema: z.object({}), execute: async () => 'ok' }) };
+
+    await expect(
+      runAgentLoopWithRetry(() => ({ ...baseArgs(model, [{ role: 'user', content: 'hi' }])(), tools })),
+    ).rejects.toBe(error);
+
+    expect(model.doStreamCalls).toHaveLength(calls);
   });
 });

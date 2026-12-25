@@ -40,7 +40,6 @@ function repo(options: {
     listPendingWakeIntents: vi.fn(() => []),
     markWakeIntentDispatched: vi.fn(),
     markWakeIntentDropped: vi.fn(),
-    clearPendingWakeIntents: vi.fn(),
   };
 }
 

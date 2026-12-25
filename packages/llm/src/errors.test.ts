@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyProviderError, providerDisplayName, providerErrorCodeFromStatus } from './errors.js';
+import { classifyProviderError, isTransientProviderError, providerDisplayName, providerErrorCodeFromStatus } from './errors.js';
 import { LLMError } from './types.js';
 import { claudeCodeAssistantError } from './claude-code-sdk.js';
 
@@ -87,6 +87,20 @@ describe('classifyProviderError', () => {
     expect(classifyProviderError(new Error('wrapped', { cause: claudeCodeAssistantError('rate_limit') })).code).toBe(
       'rate_limited',
     );
+  });
+});
+
+describe('isTransientProviderError', () => {
+  it.each([
+    ['a dropped connection', new TypeError('terminated'), true],
+    ['an overloaded provider', { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }, true],
+    ['a server error as bare text', 'The server had an error: server_error', true],
+    ['a 503 response', Object.assign(new Error('unavailable'), { statusCode: 503 }), true],
+    ['a rejected key', Object.assign(new Error('nope'), { statusCode: 401 }), false],
+    ['a bad request', Object.assign(new Error('invalid schema'), { statusCode: 400 }), false],
+    ['a stopped run', new DOMException('This operation was aborted', 'AbortError'), false],
+  ])('%s', (_name, error, expected) => {
+    expect(isTransientProviderError(error)).toBe(expected);
   });
 });
 

@@ -50,7 +50,7 @@ export interface RunAgentExecutionConfig {
   abortSignal?: AbortSignal;
   onChunk?: (chunk: AgentLoopChunk) => PromiseLike<void> | void;
   onStepFinish?: (step: AgentLoopStep, steps: AgentLoopStep[]) => PromiseLike<void> | void;
-  loadInterruptMessages?: (step: AgentLoopStep) => Promise<ModelMessage[]> | ModelMessage[];
+  loadInterruptMessages?: () => Promise<ModelMessage[]> | ModelMessage[];
   detectExternalPause?: () => HumanPause | null;
   logLabel: string;
   memberLabel: string;
@@ -72,7 +72,6 @@ export async function runAgentWithRetry(
 ): Promise<Awaited<ReturnType<typeof runAgentLoop>>> {
   const model = wrapToolFallback(config.model, config.tools, config.abortSignal);
   const temperature = supportsTemperature(model) ? config.temperature : undefined;
-  let compacted = false;
 
   return runAgentLoopWithRetry(
     () => ({
@@ -91,20 +90,6 @@ export async function runAgentWithRetry(
       loadInterruptMessages: config.loadInterruptMessages,
       detectExternalPause: config.detectExternalPause,
     }),
-    {
-      onContextLengthExceeded: hooks?.onContextLengthExceeded
-        ? async (error) => {
-            if (compacted) return null;
-            const handler = hooks.onContextLengthExceeded;
-            if (!handler) return null;
-            const reduced = await handler(error);
-            if (reduced) {
-              compacted = true;
-              config.messages = reduced;
-            }
-            return reduced;
-          }
-        : undefined,
-    },
+    hooks,
   );
 }

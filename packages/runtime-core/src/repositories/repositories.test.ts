@@ -770,3 +770,36 @@ test('countUncompactedMessageChars counts tool work as well as text', () => {
   expect(chars).toBeGreaterThan(6_000);
   expect(chars).toBeLessThan(7_000);
 });
+
+test('a dispatched wake that found the agent busy is queued again, but not once a run took it', () => {
+  const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+  const wake = {
+    organizationId: 'org-1',
+    threadId: 'thread-1',
+    memberId: 'bob',
+    messageId: 'message-1',
+    messageCreatedAt: '2026-01-01T00:00:00.000Z',
+    byMemberId: 'owner',
+    reason: 'dm',
+    wakeReason: 'dm' as const,
+  };
+  const { id } = repo.enqueueWakeIntent(wake);
+  repo.markWakeIntentDispatched('org-1', id);
+  expect(repo.listPendingWakeIntents('org-1')).toEqual([]);
+
+  expect(repo.enqueueWakeIntent(wake)).toMatchObject({ id, status: 'pending' });
+
+  repo.markWakeIntentDispatched('org-1', id);
+  repo.saveRun({
+    id: 'run-1',
+    organizationId: 'org-1',
+    agentId: 'bob',
+    threadId: 'thread-1',
+    status: 'completed',
+    step: 'completed',
+    summary: 'Done',
+    startedAt: '2026-01-01T00:00:01.000Z',
+    sourceMessageId: 'message-1',
+  });
+  expect(repo.enqueueWakeIntent(wake)).toMatchObject({ id, status: 'dispatched' });
+});

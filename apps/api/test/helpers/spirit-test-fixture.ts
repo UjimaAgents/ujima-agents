@@ -2,6 +2,7 @@ import type { LanguageModel } from 'ai';
 import {
   ActiveSpiritRegistry,
   ConversationService,
+  type ConversationServiceOptions,
   GoalSystemService,
   SpiritService,
   TaskSessionService,
@@ -9,6 +10,7 @@ import {
   type ApiRepository,
   type ApprovalRequester,
   type ModelResolver,
+  type RealtimeService,
   type SpiritServiceOptions,
   type ToolInvocationInput,
   type ToolInvocationResult,
@@ -26,6 +28,8 @@ export interface SpiritFixtureOptions {
   realToolPipeline?: boolean;
   mcpPool?: SpiritServiceOptions['mcpPool'];
   mcpResolver?: SpiritServiceOptions['mcpResolver'];
+  realtime?: RealtimeService;
+  summarizeConversation?: ConversationServiceOptions['summarizeConversation'];
   toolInvoke?: (input: ToolInvocationInput) => ToolInvocationResult | Promise<ToolInvocationResult>;
 }
 
@@ -57,7 +61,9 @@ export async function createSpiritTestFixture(opts: SpiritFixtureOptions = {}): 
     team: spiritsOnboardTeam(agentNames),
   });
 
-  const conversations = new ConversationService(base.repo, noopRealtime());
+  const conversations = new ConversationService(base.repo, noopRealtime(), {
+    summarizeConversation: opts.summarizeConversation,
+  });
   const goals = new GoalSystemService(base.repo);
 
   const modelCalls: { input: ModelCall; resolved: LanguageModel }[] = [];
@@ -95,6 +101,9 @@ export async function createSpiritTestFixture(opts: SpiritFixtureOptions = {}): 
         stopDelegate: async () => ({ stopped: false }),
         readDelegateThread: async () => [],
         sendToDelegate: async () => ({ sent: false, messageId: '' }),
+        cancelRun: () => {
+          throw new Error('not wired in this fixture');
+        },
       },
     );
   } else {
@@ -108,7 +117,7 @@ export async function createSpiritTestFixture(opts: SpiritFixtureOptions = {}): 
   }
 
   const registry = new ActiveSpiritRegistry();
-  const spirits = new SpiritService(base.teamStore, base.repo, noopRealtime(), tools, {
+  const spirits = new SpiritService(base.teamStore, base.repo, opts.realtime ?? noopRealtime(), tools, {
     modelResolver,
     maxIterationsPerRun: 8,
     registry,

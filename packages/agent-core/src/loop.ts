@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { streamText, type AssistantContent, type LanguageModel, type ModelMessage, type ToolContent, type ToolSet } from 'ai';
 import {
   classifyModelError,
@@ -39,17 +40,17 @@ export function normalizeToDottedToolName(name: string): string {
 export interface AgentLoopStep {
   text?: string;
   toolCalls?: { toolCallId?: string; toolName?: string; input?: unknown; providerExecuted?: boolean }[];
-  toolResults?: { toolCallId?: string; output?: unknown; result?: unknown }[];
+  toolResults?: { toolCallId?: string; toolName?: string; output?: unknown; result?: unknown }[];
   /** @internal SDK-provided static tool calls — use `normalizedToolCalls()` instead. */
-  staticToolCalls?: { toolName?: string; providerExecuted?: boolean }[];
+  staticToolCalls?: { toolCallId?: string; toolName?: string; providerExecuted?: boolean }[];
   /** @internal SDK-provided dynamic tool calls — use `normalizedToolCalls()` instead. */
-  dynamicToolCalls?: { toolName?: string; providerExecuted?: boolean }[];
+  dynamicToolCalls?: { toolCallId?: string; toolName?: string; providerExecuted?: boolean }[];
   /** @internal SDK-provided static tool results — use `normalizedToolResults()` instead. */
   staticToolResults?: { toolName?: string; output?: unknown; result?: unknown }[];
   /** @internal SDK-provided dynamic tool results — use `normalizedToolResults()` instead. */
   dynamicToolResults?: { toolName?: string; output?: unknown; result?: unknown }[];
   /** @internal SDK-provided step content — use `normalizedToolCalls()` / `normalizedToolResults()` instead. */
-  content?: { type?: string; text?: string; toolName?: string; output?: unknown; result?: unknown; providerExecuted?: boolean }[];
+  content?: { type?: string; text?: string; toolCallId?: string; toolName?: string; output?: unknown; result?: unknown; providerExecuted?: boolean }[];
   usage?: { inputTokens?: number; outputTokens?: number; totalTokens?: number };
   [key: string]: unknown;
 }
@@ -59,8 +60,8 @@ export function normalizedToolCalls(
 ): { toolCallId?: string; toolName?: string; input?: unknown; providerExecuted?: boolean }[] {
   return [
     ...(step.toolCalls ?? []),
-    ...(step.staticToolCalls ?? []).map((c) => ({ toolName: c.toolName, providerExecuted: c.providerExecuted })),
-    ...(step.dynamicToolCalls ?? []).map((c) => ({ toolName: c.toolName, providerExecuted: c.providerExecuted })),
+    ...(step.staticToolCalls ?? []),
+    ...(step.dynamicToolCalls ?? []),
   ];
 }
 
@@ -71,13 +72,15 @@ export function normalizedToolResults(
     ...(step.toolResults ?? []),
     ...(step.staticToolResults ?? []),
     ...(step.dynamicToolResults ?? []),
-    ...(step.content ?? []).filter((c) => c.type === 'tool-result').map((c) => ({ output: c.output, result: c.result, toolCallId: undefined, toolName: c.toolName })),
+    ...(step.content ?? []).filter((c) => c.type === 'tool-result'),
   ];
 }
 
 export interface AgentLoopChunk {
   kind: 'text' | 'reasoning';
   delta: string;
+  /** The step starts again. Discard what it streamed so far. */
+  restart?: boolean;
 }
 
 export interface AgentLoopResult {
@@ -170,22 +173,84 @@ function withInterrupts(
   ]);
 }
 
+const TERMINATOR_BY_STATUS: Record<string, string> = {
+  passed: 'channel.pass',
+  acked: 'channel.ack',
+  acknowledged: 'channel.ack',
+  closed: 'channel.close',
+  handoff_sent: 'channel.handoff',
+};
+
+const FAILED_TOOL_STATUSES = new Set(['rejected', 'blocked', 'error']);
+
+/** True when a tool returned a report that it did not do what was asked. */
+export function toolOutputFailed(output: unknown): boolean {
+  if (Array.isArray(output)) return output.some((part) => toolOutputFailed(mcpTextPayload(part)));
+  if (!output || typeof output !== 'object') return false;
+  const record = output as Record<string, unknown>;
+  return (
+    record.ok === false ||
+    record.message_sent === false ||
+    typeof record.error === 'string' ||
+    FAILED_TOOL_STATUSES.has(String(record.status)) ||
+    toolOutputFailed(record.result)
+  );
+}
+
+/** Claude Code returns our tool outputs as JSON inside MCP text parts. */
+function mcpTextPayload(part: unknown): unknown {
+  const text = (part as { text?: unknown } | null)?.text;
+  if (typeof text !== 'string') return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Dotted name of the tool behind a call, result or saved run step. A result
+ * without a name is recognised by the status only a terminating tool returns.
+ */
+export function toolNameOf(item: {
+  toolName?: unknown;
+  toolId?: unknown;
+  output?: unknown;
+  result?: unknown;
+}): string | undefined {
+  const name = item.toolName ?? item.toolId;
+  if (typeof name === 'string' && name) return normalizeToDottedToolName(name);
+  return TERMINATOR_BY_STATUS[String((toolResultPayload(item) as { status?: unknown } | undefined)?.status)];
+}
+
+/**
+ * Names of the tools a step ran, without the calls that failed. A failed
+ * `channel.reply` sent nothing, so it must not count as the agent's answer.
+ */
+export function succeededToolNames(step: AgentLoopStep): Set<string> {
+  const content = step.content ?? [];
+  const results = normalizedToolResults(step);
+  const failedIds = new Set(
+    [
+      ...results.filter((item) => toolOutputFailed(toolResultPayload(item))),
+      ...content.filter((part) => part.type === 'tool-error'),
+    ].map((item) => item.toolCallId),
+  );
+  const names = new Set<string>();
+  for (const item of [
+    ...normalizedToolCalls(step),
+    ...content.filter((part) => part.type === 'tool-call'),
+    ...results.filter((result) => !toolOutputFailed(toolResultPayload(result))),
+  ]) {
+    if (item.toolCallId && failedIds.has(item.toolCallId)) continue;
+    const name = toolNameOf(item);
+    if (name) names.add(name);
+  }
+  return names;
+}
+
 export function stepTerminatesRun(step: AgentLoopStep): boolean {
-  for (const item of normalizedToolCalls(step)) {
-    if (RUN_TERMINATING_TOOL_NAMES.has(normalizeToDottedToolName(item.toolName ?? ''))) return true;
-  }
-  for (const item of normalizedToolResults(step)) {
-    const output = toolResultPayload(item) as { status?: unknown } | undefined;
-    if (
-      output?.status === 'passed' ||
-      output?.status === 'acked' ||
-      output?.status === 'acknowledged' ||
-      output?.status === 'handoff_sent'
-    ) {
-      return true;
-    }
-  }
-  return false;
+  return [...succeededToolNames(step)].some((name) => RUN_TERMINATING_TOOL_NAMES.has(name));
 }
 
 export function stepHasFinalText(step: AgentLoopStep): boolean {
@@ -202,6 +267,9 @@ function stepHasPendingToolCall(step: AgentLoopStep): boolean {
   return normalizedToolCalls(step).some((item) => item.providerExecuted !== true);
 }
 
+const MAX_STEP_RETRIES = 2;
+const STEP_RETRY_DELAY_MS = 500;
+
 export async function runAgentLoop(input: {
   model: LanguageModel;
   system: string;
@@ -213,54 +281,36 @@ export async function runAgentLoop(input: {
   providerOptions?: Parameters<typeof streamText>[0]['providerOptions'];
   toolChoice?: Parameters<typeof streamText>[0]['toolChoice'];
   abortSignal?: AbortSignal;
-  loadInterruptMessages?: (step: AgentLoopStep) => Promise<ModelMessage[]> | ModelMessage[];
+  /** Returns the messages that arrived since the last call. The next step sees them. */
+  loadInterruptMessages?: () => Promise<ModelMessage[]> | ModelMessage[];
   onChunk?: (chunk: AgentLoopChunk) => PromiseLike<void> | void;
   onStepFinish?: (step: AgentLoopStep, steps: AgentLoopStep[]) => PromiseLike<void> | void;
   detectExternalPause?: () => HumanPause | null;
+  /** True for a failure that can go away by itself, such as a lost connection. */
+  isTransientError?: (error: unknown) => boolean;
+  /** Returns shorter messages that include the finished steps, or null to give up. Called once. */
+  onContextLengthExceeded?: (error: ContextLengthExceededError) => Promise<ModelMessage[] | null>;
 }): Promise<AgentLoopResult> {
   const steps: AgentLoopStep[] = [];
-  const messages = sanitizeModelMessages(input.messages);
+  let messages = sanitizeModelMessages(input.messages);
+  let responseMessages: ModelMessage[] = [];
+  let stepIsOpen = false;
+  let stepCalledTool = false;
+  let stepRetries = 0;
+  let contextReduced = false;
   const userStopWhen = input.stopWhen;
   const onChunk = input.onChunk;
-  let pendingInterrupts: ModelMessage[] = [];
   // The SDK builds the messages again at each step and leaves out what an earlier step added.
-  const interrupts: { after: number; messages: ModelMessage[] }[] = [];
-
-  const readInterrupts = async (step: AgentLoopStep): Promise<ModelMessage[]> =>
-    sanitizeModelMessages(await input.loadInterruptMessages?.(step) ?? []);
-
-  const loadInterruptsForStep = async (step: AgentLoopStep): Promise<ModelMessage[]> => {
-    if (pendingInterrupts.length) {
-      const out = pendingInterrupts;
-      pendingInterrupts = [];
-      return out;
-    }
-    return readInterrupts(step);
-  };
-
-  const hasInterruptsForStep = async (step: AgentLoopStep): Promise<boolean> => {
-    if (pendingInterrupts.length) return true;
-    const loaded = await readInterrupts(step);
-    if (!loaded.length) return false;
-    pendingInterrupts = loaded;
-    return true;
-  };
+  let interrupts: { after: number; messages: ModelMessage[] }[] = [];
 
   const stopWhen: NonNullable<Parameters<typeof streamText>[0]['stopWhen']> = async (info) => {
-    const completedSteps = [...steps, ...(info.steps as AgentLoopStep[])];
-    if (humanPauseFromSteps(completedSteps)) return true;
+    if (humanPauseFromSteps(steps)) return true;
     if (input.detectExternalPause?.()) return true;
-    for (const step of completedSteps) {
-      if (stepTerminatesRun(step)) return true;
-    }
-    for (const step of completedSteps) {
-      if (!stepHasFinalText(step)) continue;
-      if (input.loadInterruptMessages && await hasInterruptsForStep(step)) return false;
-      return true;
-    }
+    if (steps.some(stepTerminatesRun)) return true;
     if (typeof userStopWhen === 'function') {
       try {
-        return await (userStopWhen as unknown as (i: typeof info) => boolean | Promise<boolean>)(info);
+        // `info` leaves out the steps from before a retry.
+        return await (userStopWhen as unknown as (i: unknown) => boolean | Promise<boolean>)({ ...info, steps });
       } catch {
         return false;
       }
@@ -269,6 +319,7 @@ export async function runAgentLoop(input: {
   };
 
   const execute = async (): Promise<AgentLoopResult> => {
+    let stepBroke = false;
     const result = streamText({
       model: input.model,
       system: input.system,
@@ -298,38 +349,37 @@ export async function runAgentLoop(input: {
         if (stepNumber === 0) return undefined;
         const pause = input.detectExternalPause?.();
         if (pause) throwHumanPause(pause);
-        const previousStep = steps.at(-1);
-        if (!previousStep) return undefined;
-        const arrived = await loadInterruptsForStep(previousStep);
+        const arrived = sanitizeModelMessages(await input.loadInterruptMessages?.() ?? []);
         if (arrived.length) interrupts.push({ after: nextMessages.length, messages: arrived });
         if (!interrupts.length) return undefined;
         return { messages: sanitizeModelMessages(withInterrupts(nextMessages, interrupts)) };
       },
+      onError: () => {
+        stepBroke = true;
+      },
       onStepFinish: async (step) => {
+        // The SDK also finishes a step that an error cut short.
+        if (stepBroke) return;
         const loopStep = step as unknown as AgentLoopStep;
         steps.push(loopStep);
+        responseMessages = step.response?.messages ?? [];
+        stepRetries = 0;
         const pause = humanPauseFromSteps([loopStep]) ?? input.detectExternalPause?.();
         if (pause) throwHumanPause(pause);
         await input.onStepFinish?.(loopStep, steps);
       },
     });
 
-    try {
-      for await (const part of result.fullStream) {
-        if (part.type === 'error') rethrowClassified(part.error);
+    for await (const part of result.fullStream) {
+      if (part.type === 'start-step') {
+        stepIsOpen = true;
+        stepCalledTool = false;
       }
-    } catch (streamError) {
-      rethrowClassified(streamError);
+      if (part.type === 'tool-call') stepCalledTool = true;
+      if (part.type === 'finish-step') stepIsOpen = false;
+      if (part.type === 'error') throw part.error;
     }
-
-    let text: string;
-    let usage: AgentLoopResult['usage'];
-    let finishReason: unknown;
-    try {
-      [text, usage, finishReason] = await Promise.all([result.text, result.totalUsage, result.finishReason]);
-    } catch (resolveError) {
-      rethrowClassified(resolveError);
-    }
+    const [text, usage, finishReason] = await Promise.all([result.text, result.totalUsage, result.finishReason]);
 
     const toolResults = steps.flatMap((step) => step.toolResults ?? []);
     const pause = humanPauseFromSteps(steps) ?? input.detectExternalPause?.();
@@ -344,10 +394,37 @@ export async function runAgentLoop(input: {
     } as unknown as AgentLoopResult;
   };
 
-  try {
-    return await execute();
-  } catch (error) {
-    rethrowClassified(error);
+  /** The messages to go on with after a failure, or null when the run must fail. */
+  const recover = async (error: unknown): Promise<ModelMessage[] | null> => {
+    if (input.abortSignal?.aborted) return null;
+    const classified = classifyModelError(error);
+    if (classified instanceof ContextLengthExceededError) {
+      if (contextReduced) return null;
+      contextReduced = true;
+      return (await input.onContextLengthExceeded?.(classified)) ?? null;
+    }
+    // A call that failed before the stream opened was already retried by the SDK,
+    // and a tool that this step called would run a second time.
+    if (!stepIsOpen || stepCalledTool || stepRetries === MAX_STEP_RETRIES) return null;
+    if (!input.isTransientError?.(error)) return null;
+    stepRetries += 1;
+    console.warn('[agent-loop] model stream broke, asking the step again', { retry: stepRetries, error });
+    await sleep(STEP_RETRY_DELAY_MS * stepRetries, undefined, { signal: input.abortSignal });
+    return withInterrupts([...messages, ...responseMessages], interrupts);
+  };
+
+  for (;;) {
+    try {
+      return await execute();
+    } catch (error) {
+      const next = await recover(error);
+      if (!next) rethrowClassified(error);
+      if (stepIsOpen) await onChunk?.({ kind: 'text', delta: '', restart: true });
+      messages = sanitizeModelMessages(next);
+      responseMessages = [];
+      interrupts = [];
+      stepIsOpen = false;
+    }
   }
 }
 

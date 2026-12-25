@@ -1,4 +1,4 @@
-import { normalizeToDottedToolName } from '@ujima/agent-core';
+import { succeededToolNames, toolNameOf, toolOutputFailed, type AgentLoopStep } from '@ujima/agent-core';
 
 export { RUN_TERMINATING_TOOL_NAMES, normalizeToDottedToolName } from '@ujima/agent-core';
 
@@ -6,64 +6,12 @@ export function isDelegateMessage(message: { metadata?: unknown } | null | undef
   return !!(message?.metadata as { delegate?: unknown } | undefined)?.delegate;
 }
 
-function collectToolNamesFromList(list: unknown, out: Set<string>): void {
-  if (!Array.isArray(list)) return;
-  for (const item of list) {
-    if (!item || typeof item !== 'object') continue;
-    const name = readTerminatingToolName(item);
-    if (typeof name === 'string' && name.length > 0) {
-      out.add(name);
-    }
-  }
-}
-
-function readTerminatingToolName(value: unknown): string | undefined {
-  const name = readToolName(value);
-  if (name) return name;
-  if (!value || typeof value !== 'object') return undefined;
-  const output = (value as { output?: unknown }).output;
-  const status = output && typeof output === 'object' ? (output as { status?: unknown }).status : undefined;
-  if (status === 'passed') return 'channel.pass';
-  if (status === 'acked') return 'channel.ack';
-  if (status === 'closed') return 'channel.close';
-  if (status === 'acknowledged') return 'channel.ack';
-  if (status === 'handoff_sent') return 'channel.handoff';
-  return undefined;
-}
-
-function readToolName(value: unknown): string | undefined {
-  if (!value || typeof value !== 'object') return undefined;
-  const record = value as Record<string, unknown>;
-  for (const key of ['toolName', 'toolId', 'tool_id']) {
-    const name = record[key];
-    if (typeof name === 'string' && name.length > 0) return normalizeToDottedToolName(name);
-  }
-  return undefined;
-}
-
-/** Collect the set of tool names that fired in this run result. */
+/** Collect the names of the tools that ran in this result, without the calls that failed. */
 export function collectFiredToolNames(result: unknown): Set<string> {
-  const names = new Set<string>();
-  if (!result || typeof result !== 'object') {
-    return names;
-  }
-  const root = result as Record<string, unknown>;
-  collectToolNamesFromList(root.toolResults, names);
-  const steps = root.steps;
-  if (Array.isArray(steps)) {
-    for (const step of steps) {
-      if (!step || typeof step !== 'object') continue;
-      const s = step as Record<string, unknown>;
-      collectToolNamesFromList(s.toolResults, names);
-      collectToolNamesFromList(s.toolCalls, names);
-      collectToolNamesFromList(s.staticToolResults, names);
-      collectToolNamesFromList(s.staticToolCalls, names);
-      collectToolNamesFromList(s.dynamicToolResults, names);
-      collectToolNamesFromList(s.dynamicToolCalls, names);
-      collectToolNamesFromList(s.content, names);
-    }
-  }
-  return names;
+  if (!result || typeof result !== 'object') return new Set();
+  const root = result as AgentLoopStep & { steps?: unknown };
+  const steps = Array.isArray(root.steps) ? (root.steps as AgentLoopStep[]) : [];
+  return new Set([root, ...steps].flatMap((step) => [...succeededToolNames(step)]));
 }
 
 /**
@@ -139,11 +87,9 @@ export function findTerminatingTool(result: unknown): string | null {
 export function findTerminatingToolFromRunSteps(steps: unknown): string | null {
   if (!Array.isArray(steps)) return null;
   const names = new Set<string>();
-  for (const step of steps) {
-    if (!step || typeof step !== 'object') continue;
-    const record = step as Record<string, unknown>;
-    if (record.status !== undefined && record.status !== 'ok') continue;
-    const name = readTerminatingToolName(record);
+  for (const step of steps as { status?: unknown; toolId?: unknown; output?: unknown }[]) {
+    if ((step.status !== undefined && step.status !== 'ok') || toolOutputFailed(step.output)) continue;
+    const name = toolNameOf(step);
     if (name) names.add(name);
   }
   return pickTerminatingTool(names);
@@ -167,20 +113,5 @@ const SILENT_TERMINATING_TOOLS = new Set(['channel.close', 'channel.pass', 'chan
  * must not publish assistant text — the tool is the stand-down signal.
  */
 export function stepContainsSilentTerminator(step: unknown): boolean {
-  if (!step || typeof step !== 'object') return false;
-  const record = step as Record<string, unknown>;
-  const items = [
-    ...(Array.isArray(record.toolCalls) ? record.toolCalls : []),
-    ...(Array.isArray(record.toolResults) ? record.toolResults : []),
-    ...(Array.isArray(record.staticToolCalls) ? record.staticToolCalls : []),
-    ...(Array.isArray(record.dynamicToolCalls) ? record.dynamicToolCalls : []),
-    ...(Array.isArray(record.staticToolResults) ? record.staticToolResults : []),
-    ...(Array.isArray(record.dynamicToolResults) ? record.dynamicToolResults : []),
-    ...(Array.isArray(record.content) ? record.content : []),
-  ];
-  return items.some((item) => {
-    if (!item || typeof item !== 'object') return false;
-    const name = (item as { toolName?: string }).toolName;
-    return typeof name === 'string' && SILENT_TERMINATING_TOOLS.has(normalizeToDottedToolName(name));
-  });
+  return [...collectFiredToolNames(step)].some((name) => SILENT_TERMINATING_TOOLS.has(name));
 }

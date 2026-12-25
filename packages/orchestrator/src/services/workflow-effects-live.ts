@@ -6,12 +6,11 @@ import {
   channelRoom,
   orgRoom,
   threadRoom,
-  type RunState,
 } from '@ujima/shared';
 import type { ApiRepository } from './repository-reader.js';
 import type { ConversationService } from './conversation.js';
 import type { GoalSystemService, ParsedPlanTask } from './goal-system.js';
-import type { CreateRunInput } from './spirit-types.js';
+import type { SpiritService } from './spirit.js';
 import type { RealtimeService } from './context.js';
 import { buildSystemMessage } from './message-factory.js';
 import type {
@@ -45,7 +44,7 @@ export interface LiveWorkflowEffectsDeps {
   repo: ApiRepository;
   conversations: Pick<ConversationService, 'publishMessage'>;
   goals: Pick<GoalSystemService, 'start'>;
-  spirits: { createRun(input: CreateRunInput): Promise<RunState> };
+  spirits: Pick<SpiritService, 'createRun' | 'cancelRun'>;
   /** Resolve the workspace filesystem root for an org (for output verification). */
   getWorkspaceRoot(organizationId: string): string | undefined;
   realtime?: Pick<RealtimeService, 'emit'>;
@@ -228,6 +227,12 @@ export class LiveWorkflowEffects implements WorkflowEffects {
     runId: string;
   }): Promise<string | null> {
     return this.deps.repo.getRun(input.organizationId, input.runId)?.status ?? null;
+  }
+
+  cancelRun(input: { organizationId: string; runId: string }): void {
+    // A child run that failed to start has no row to cancel.
+    if (!this.deps.repo.getRun(input.organizationId, input.runId)) return;
+    this.deps.spirits.cancelRun(input.organizationId, input.runId, 'Workflow aborted');
   }
 
   publishRunUpdated(input: WorkflowRunLiveUpdate): void {

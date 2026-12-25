@@ -110,6 +110,9 @@ function makeEffects(opts?: {
     async getRunStatus(input) {
       return opts?.runStatus ? opts.runStatus(input.runId) : null;
     },
+    cancelRun() {
+      // The abort path runs against the real services in run-lifecycle.int.test.ts.
+    },
     async prepareRunThread(input) {
       return {threadId: `wf-run-${input.workflowRunId}`};
     },

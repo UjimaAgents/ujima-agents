@@ -472,7 +472,7 @@ export function defaultResolveProviderName(
   if (!provider) {
     throw new LLMError('not_configured', `Role is missing a provider`);
   }
-  return provider;
+  return normalizeProviderKey(provider);
 }
 
 /**

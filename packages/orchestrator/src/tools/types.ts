@@ -1,4 +1,5 @@
 import type { AgentTeamHandle } from '@ujima/framework';
+import type { RunState } from '@ujima/shared';
 import type { z } from 'zod';
 import type { ConversationService } from '../services/conversation.js';
 import type { GoalSystemService } from '../services/goal-system.js';
@@ -85,6 +86,7 @@ export interface DelegateHandlers {
     message: string,
     fromMemberId: string,
   ) => Promise<{ sent: boolean; messageId: string }>;
+  cancelRun: (organizationId: string, runId: string, reason: string) => RunState;
 }
 
 export interface ToolExecutionContext {
@@ -99,6 +101,7 @@ export interface ToolExecutionContext {
   stopDelegate: DelegateHandlers['stopDelegate'];
   readDelegateThread: DelegateHandlers['readDelegateThread'];
   sendToDelegate: DelegateHandlers['sendToDelegate'];
+  cancelRun: DelegateHandlers['cancelRun'];
   /**
    * Present when workflows are wired at the composition root. `workflow.run`,
    * `workflow.transition`, and `workflow.advance` require it (the engine is

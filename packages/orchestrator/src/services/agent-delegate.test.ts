@@ -1,14 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MemberSchema, MessageSchema, type Message, type RunState } from '@ujima/shared';
 import { runAgentDelegateTurn } from './index.js';
 import { agentDelegateTool } from '../tools/agent-delegate.js';
 import type { ApiRepository } from './repository-reader.js';
 import type { ConversationService } from './conversation.js';
-import { clearPendingThreadAlertsForTests } from './pending-member-alerts.js';
-
-beforeEach(() => {
-  clearPendingThreadAlertsForTests();
-});
 
 const orgId = 'org-1';
 const caller = MemberSchema.parse({
@@ -154,9 +149,6 @@ function repoFixture(
     ),
     markWakeIntentDispatched: vi.fn(),
     markWakeIntentDropped: vi.fn(),
-    clearPendingWakeIntents: vi.fn((_org: string, _threadId: string) => {
-      wakeIntents.length = 0;
-    }),
     listActiveRuns: vi.fn(() => []),
   };
   const conversations = {

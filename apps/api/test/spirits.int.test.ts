@@ -590,8 +590,8 @@ describe('SpiritService alert dispatch — Phase 2.C', () => {
             {
               type: 'tool-call',
               toolCallId: 'call-reply-1',
-              toolName: 'channel.reply',
-              input: JSON.stringify({ body: 'On it — rolling out auth.' }),
+              toolName: 'channel_reply',
+              input: JSON.stringify({ message_id: 'ask-1', body: 'On it — rolling out auth.' }),
             },
             {
               type: 'finish',

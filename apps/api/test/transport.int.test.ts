@@ -280,6 +280,7 @@ describe('transport (in-process)', () => {
             activeSpirits: {},
             mcpRegistry: {},
             scheduler,
+            startQueuedWakes: () => undefined,
           }) as never,
       },
     });

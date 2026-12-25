@@ -108,6 +108,7 @@ export interface TransportOptions {
       governance: GovernanceService;
       pluginRegistry: PluginRegistryService;
       workflowEngine: WorkflowEngineService;
+      startQueuedWakes(): void;
     };
   };
 }
@@ -115,7 +116,7 @@ export interface TransportOptions {
 export interface Transport {
   readonly url: string;
   listen(): Promise<void>;
-  /** Start scheduler + notification polling. Call only in long-running daemons. */
+  /** Start queued wakes, scheduler and notification polling. Call only in long-running daemons. */
   startBackgroundServices(): void;
   close(): Promise<void>;
 }
@@ -421,6 +422,7 @@ export function createTransport(opts: TransportOptions): Transport {
       logger.info("transport: listening", {url: readyUrl});
     },
     startBackgroundServices() {
+      services?.startQueuedWakes();
       scheduler?.start();
       if (isTelegramPollingEnabled()) {
         notifications?.startPolling();

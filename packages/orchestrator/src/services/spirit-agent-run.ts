@@ -21,24 +21,16 @@ import {
   type SpiritRole,
   type WakeReason,
 } from '@ujima/shared';
-import { type AgentTeamHandle, buildAgentSystemPrompt, normalizeProviderKey } from '@ujima/framework';
+import { type AgentTeamHandle, buildAgentSystemPrompt } from '@ujima/framework';
 import { resolveVisiblePromptChannels } from '../utils/visible-prompt-channels.js';
-import { runAgentWithRetry, type AgentLoopChunk, type AgentLoopStep, type HumanPause } from './agent-loop.js';
+import { runAgentWithRetry, stepTerminatesRun, type AgentLoopChunk, type AgentLoopStep, type HumanPause } from './agent-loop.js';
 import { requireTeam } from '../utils/require-team.js';
 import { applyDashboardTeamOverrides } from './dashboard-team-overrides.js';
-import {
-  resolveSpiritModel,
-  makeProviderModelsInUseLookup,
-  defaultResolveModelId,
-} from '../utils/to-model-messages.js';
 import {
   listEffectiveAgentToolIds,
 } from '../tools/index.js';
 import type { ApiRepository } from './repository-reader.js';
-import {
-  createMessageCursor,
-  loadChannelInterruptModelMessages,
-} from '../utils/interrupt-loader.js';
+import { takeInterruptMessages } from '../utils/interrupt-loader.js';
 import { wrapToolCallsAsCards } from '../utils/step-tool-calls.js';
 import { buildAgentStepMessages, prepareAgentStepPublication } from './agent-step-publish.js';
 import { buildAgentMessage } from './message-factory.js';
@@ -85,7 +77,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       unregisterAbortController: (key) => this.runAbortControllers.delete(key),
       saveRunAndEmit: this.saveRunAndEmit.bind(this),
       consumeDeferredApprovalResume: this.consumeDeferredApprovalResume.bind(this),
-      executePendingApprovedRunTools: this.executePendingApprovedRunTools.bind(this),
+      replayApprovedToolsForRun: this.replayApprovedToolsForRun.bind(this),
       resolveTerminatingTool: this.resolveTerminatingTool.bind(this),
       getRooms: this.getRooms.bind(this),
       invokeRunTerminalHook: this.invokeRunTerminalHook.bind(this),
@@ -217,16 +209,22 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
   }
 
   protected persistSilentTrace(run: RunState, reasoningContent?: string): void {
-    if (!run.threadId || !reasoningContent) return;
+    if (!reasoningContent) return;
+    this.publishWithoutWake(run, { content: '', reasoningContent, metadata: { runId: run.id, traceOnly: true } });
+  }
+
+  private publishWithoutWake(
+    run: Pick<RunState, 'organizationId' | 'threadId' | 'agentId'>,
+    draft: Pick<Message, 'content' | 'reasoningContent' | 'metadata'>,
+  ): void {
+    if (!run.threadId) return;
     const channelId = this.repo.getThread(run.organizationId, run.threadId)?.channelId;
     const message = buildAgentMessage({
       organizationId: run.organizationId,
       threadId: run.threadId,
       channelId,
       senderId: run.agentId,
-      content: '',
-      reasoningContent,
-      metadata: { runId: run.id, traceOnly: true },
+      ...draft,
     });
     if (this.conversations) {
       this.conversations.publishMessage(message, [], undefined, {
@@ -273,11 +271,6 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     return failed;
   }
 
-  protected async executePendingApprovedRunTools(run: RunState): Promise<RunState> {
-    await this.replayApprovedToolsForRun(run);
-    return run;
-  }
-
   protected async executeAgentLoop(params: {
     model: LanguageModel;
     systemPrompt: string;
@@ -290,11 +283,9 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     channelId: string;
     threadId: string;
     memberId: string;
-    interruptCursor: ReturnType<typeof createMessageCursor>;
-    contextMessages: ModelMessage[];
-    sourceMessage: Message | null;
-    extraPrompt?: string;
-    sessionPrompt?: string;
+    promptMessageIds: ReadonlySet<string>;
+    /** Builds the messages again from the stored conversation and run steps. */
+    rebuildMessages: () => Promise<ModelMessage[]>;
     spirit?: { runId?: string | null; id: string; taskSessionId: string };
     runState?: SpiritRunState;
     turn?: RunTurnPublisher;
@@ -319,6 +310,13 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     const turn = params.onStepFinish ? undefined : params.turn;
     const member = params.member;
     const messages = params.messages;
+    const chunkRun = {
+      organizationId: params.organizationId,
+      id: params.runId,
+      agentId: params.memberId,
+      threadId: params.channelId,
+    };
+    const chunkRooms = this.getRooms(chunkRun);
     let streamedReasoning = '';
     let persistedStepCount = 0;
 
@@ -340,16 +338,13 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       abortSignal: params.abortSignal,
       detectExternalPause: () => this.detectRunPauseForHuman(params.organizationId, params.runId),
       onChunk: (chunk) => {
-        const c = chunk as { kind: string; delta: string };
-        if (c.kind === 'reasoning') streamedReasoning += c.delta;
+        if (chunk.restart) streamedReasoning = '';
+        if (chunk.kind === 'reasoning') streamedReasoning += chunk.delta;
         debugLogger.handleChunk(chunk as AgentLoopChunk);
         if (params.onChunk) {
           params.onChunk(chunk as AgentLoopChunk);
         } else {
-          this.emitRunChunk(
-            { organizationId: params.organizationId, runId: params.runId, threadId: params.channelId, agentId: params.memberId },
-            chunk as AgentLoopChunk,
-          );
+          this.emitRunChunk(chunkRun, chunk as AgentLoopChunk, chunkRooms);
         }
       },
       onStepFinish: async (_step, currentSteps) => {
@@ -382,26 +377,49 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
         emitTokens(params.organizationId, params.runId, params.channelId, member.id, currentSteps);
       },
       loadInterruptMessages: () =>
-        loadChannelInterruptModelMessages({
+        takeInterruptMessages({
           repo: this.repo,
           organizationId: params.organizationId,
-          channelId: params.channelId,
+          threadId: params.threadId,
           agentId: member.id,
-          cursor: params.interruptCursor,
-          runId: params.runId,
+          promptMessageIds: params.promptMessageIds,
         }),
       logLabel: 'spirit-agent-run',
       memberLabel: params.memberId,
     }, {
-      onContextLengthExceeded: async (error) => {
-        throw new Error(
-          `compaction required: context length exceeded for thread ${params.threadId}. ` +
-            `Run explicit conversation compaction and retry. ${error.message}`,
-        );
+      onContextLengthExceeded: async () => {
+        const compacted = await this.conversations
+          ?.archiveConversation({
+            organizationId: params.organizationId,
+            threadId: params.threadId,
+            memberId: params.memberId,
+            mode: 'summarize',
+          })
+          .catch((error: unknown) => {
+            console.error('[agent-loop] could not summarize the conversation', error);
+            return null;
+          });
+        return compacted?.summaryMessage ? params.rebuildMessages() : null;
       },
     });
 
     const { steps, usage } = result;
+    // The SDK reports "tool-calls" when it stopped between a tool result and the next step.
+    if (
+      steps.length >= this.maxIterationsPerRun &&
+      result.finishReason === 'tool-calls' &&
+      !steps.some(stepTerminatesRun) &&
+      !params.abortSignal.aborted
+    ) {
+      this.publishWithoutWake(
+        { ...chunkRun, threadId: params.threadId },
+        {
+          content: `I stopped after ${steps.length} steps, before I finished. Ask me to continue and I will go on from here.`,
+          metadata: { runId: params.runId },
+        },
+      );
+      throw new Error(`Stopped at the limit of ${steps.length} steps before the work was finished.`);
+    }
 
     debugLogger.setTokenUsage({
       inputTokens: usage?.inputTokens,
@@ -443,18 +461,11 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     const sourceMessage = sourceMessageId ? this.repo.getMessage(input.organizationId, sourceMessageId) : null;
     const reasoningEffort = sourceMessage?.metadata?.reasoningEffort as ReasoningEffort | undefined;
 
-    const model = await resolveSpiritModel({
+    const model = await this.modelResolver({
       organizationId: input.organizationId,
       memberId: input.agentId,
-      role: 'worker' as SpiritRole,
-      member,
-      team,
-      getProviderCredential: (orgId, key) => this.repo.getProviderCredential(orgId, key),
-      resolveProviderName: (m, r) => normalizeProviderKey(m.llm ?? r.provider ?? ''),
+      role: 'worker',
       reasoningEffort,
-      resolveModelId: defaultResolveModelId,
-      listConfiguredProviders: () => this.repo.listProviderCredentials(input.organizationId),
-      listProviderModelsInUse: makeProviderModelsInUseLookup(this.repo, input.organizationId),
     });
 
     const wakeReason = (runRow?.wakeReason ?? null) as WakeReason | null;
@@ -498,30 +509,30 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     const cultureChannelId = input.threadId
       ? this.repo.getThread(input.organizationId, input.threadId)?.channelId
       : undefined;
-    const threadMessages = this.repo.listUncompactedMessages(input.organizationId, {
-      threadId: input.threadId,
-    });
-
-    const runCtx = await buildRunContext({
-      organizationId: input.organizationId,
-      agentId: input.agentId,
-      threadId: input.threadId,
-      channelId: cultureChannelId,
-      runId: input.runId,
-      model,
-      team,
-      repo: this.repo,
-      baseSystemPrompt,
-      sourceMessage,
-      wakeReason,
-      summary: input.summary,
-      systemPromptSuffix: input.systemPromptSuffix,
-      toolDefs,
-      mcpServers: attachedMcpServers,
-      threadMessages,
-    });
-
-    const interruptCursor = createMessageCursor(threadMessages);
+    const promptMessageIds = new Set<string>();
+    const buildContext = () => {
+      const threadMessages = this.repo.listUncompactedMessages(input.organizationId, { threadId: input.threadId });
+      for (const message of threadMessages) promptMessageIds.add(message.id);
+      return buildRunContext({
+        organizationId: input.organizationId,
+        agentId: input.agentId,
+        threadId: input.threadId,
+        channelId: cultureChannelId,
+        runId: input.runId,
+        model,
+        team,
+        repo: this.repo,
+        baseSystemPrompt,
+        sourceMessage,
+        wakeReason,
+        summary: input.summary,
+        systemPromptSuffix: input.systemPromptSuffix,
+        toolDefs,
+        mcpServers: attachedMcpServers,
+        threadMessages,
+      });
+    };
+    const runCtx = await buildContext();
     const debugLogger = runCtx.debugLogger;
 
     const onStepFinish: ((step: AgentLoopStep, steps: AgentLoopStep[]) => Promise<void>) | undefined =
@@ -541,9 +552,8 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       channelId: cultureChannelId ?? input.threadId,
       threadId: input.threadId,
       memberId: input.agentId,
-      interruptCursor,
-      contextMessages: runCtx.contextMessages,
-      sourceMessage,
+      promptMessageIds,
+      rebuildMessages: async () => (await buildContext()).messages,
       debugLogger,
       member: { id: member.id },
       abortSignal: input.abortSignal ?? new AbortController().signal,

@@ -19,8 +19,6 @@ import type {
   RunStore,
 } from './repository-reader.js';
 import { resolveVisiblePromptChannels } from '../utils/visible-prompt-channels.js';
-import { selectPromptContextMessages } from '../utils/prompt-context.js';
-import { createMessageCursor } from '../utils/interrupt-loader.js';
 import { buildRunContext } from './agent-run-context.js';
 import { extractReasoningChunk } from '../utils/extract-reasoning.js';
 import { appendArtifactFileToolCall } from './artifact-file-card.js';
@@ -45,12 +43,10 @@ import { findToolApprovalRequiredError, findToolInputRequiredError } from './too
 import {
   findTerminatingTool,
   findTerminatingToolFromRunSteps,
-  normalizeToDottedToolName,
   runUsedChannelPass,
   runUsedThreadPublishingTool,
 } from './run-reply-guard.js';
-import type { PublishMessageOptions } from './conversation.js';
-import type { AgentLoopChunk, AgentLoopStep, HumanPause } from './agent-loop.js';
+import { stepHasFinalText, type AgentLoopChunk, type AgentLoopStep, type HumanPause } from './agent-loop.js';
 import type { AgentLoopLogger } from '../debug/agent-loop-logger.js';
 import type { McpServerSummary } from './spirit-mcp-helpers.js';
 import type { AgentTurnStore } from './repository-reader.js';
@@ -110,10 +106,7 @@ export interface DirectAgentTurnHost {
   }): string | undefined;
   generateRunReply(input: DirectRunReplyInput): Promise<DirectRunReply>;
   detectRunPauseForHuman(organizationId: string, runId: string): HumanPause | null;
-  emitRunChunk(
-    input: { organizationId: string; runId: string; threadId?: string | null; agentId: string },
-    chunk: AgentLoopChunk,
-  ): void;
+  emitRunChunk(run: RunState, chunk: AgentLoopChunk, rooms: string[]): void;
   emitRunTokens(
     organizationId: string,
     runId: string,
@@ -122,7 +115,7 @@ export interface DirectAgentTurnHost {
     currentSteps: readonly { usage?: unknown }[],
   ): void;
   consumeDeferredApprovalResume(organizationId: string, runId: string): boolean;
-  executePendingApprovedRunTools(run: RunState): Promise<RunState>;
+  replayApprovedToolsForRun(run: RunState): Promise<boolean>;
   completeRun(run: RunState, summary: string, terminatingTool: string | null): RunState;
   completeSilentRun(
     run: RunState,
@@ -159,11 +152,8 @@ export interface AgentTurnLoopInput {
   channelId: string;
   threadId: string;
   memberId: string;
-  interruptCursor: ReturnType<typeof createMessageCursor>;
-  contextMessages: ModelMessage[];
-  sourceMessage: Message | null;
-  extraPrompt?: string;
-  sessionPrompt?: string;
+  promptMessageIds: ReadonlySet<string>;
+  rebuildMessages: () => Promise<ModelMessage[]>;
   spirit?: { runId?: string | null; id: string; taskSessionId: string };
   runState?: SpiritRunState;
   turn?: RunTurnPublisher;
@@ -291,11 +281,6 @@ export class AgentTurn {
       }),
     );
 
-    const threadMessages = this.host.repo.listUncompactedMessages(input.organizationId, {
-      channelId: session.channelId,
-    });
-    const recent = selectPromptContextMessages(threadMessages);
-    const interruptCursor = createMessageCursor(recent);
     const spirit = this.host.spawn({
       organizationId: input.organizationId,
       taskSessionId: input.taskSessionId,
@@ -383,24 +368,32 @@ export class AgentTurn {
       goalMode: input.promptGoalMode,
       scheduleMode: input.promptScheduleMode,
     });
-    const runCtx = await buildRunContext({
-      organizationId: input.organizationId,
-      agentId: input.memberId,
-      threadId: session.channelId,
-      channelId: session.channelId,
-      runId,
-      model,
-      team,
-      repo: this.host.repo,
-      baseSystemPrompt,
-      sourceMessage,
-      wakeReason: (supervisorRunRow?.wakeReason ?? null) as WakeReason | null,
-      systemPromptSuffix,
-      extraPrompt: input.extraPrompt,
-      toolDefs,
-      mcpServers: attachedMcpServers,
-      threadMessages,
-    });
+    const promptMessageIds = new Set<string>();
+    const buildContext = () => {
+      const threadMessages = this.host.repo.listUncompactedMessages(input.organizationId, {
+        channelId: session.channelId,
+      });
+      for (const message of threadMessages) promptMessageIds.add(message.id);
+      return buildRunContext({
+        organizationId: input.organizationId,
+        agentId: input.memberId,
+        threadId: session.channelId,
+        channelId: session.channelId,
+        runId,
+        model,
+        team,
+        repo: this.host.repo,
+        baseSystemPrompt,
+        sourceMessage,
+        wakeReason: (supervisorRunRow?.wakeReason ?? null) as WakeReason | null,
+        systemPromptSuffix,
+        extraPrompt: input.extraPrompt,
+        toolDefs,
+        mcpServers: attachedMcpServers,
+        threadMessages,
+      });
+    };
+    const runCtx = await buildContext();
     const debugLogger = runCtx.debugLogger;
     const runState = new SpiritRunState();
     const turn = new RunTurnPublisher(
@@ -424,11 +417,8 @@ export class AgentTurn {
         channelId: session.channelId,
         threadId: session.channelId,
         memberId: input.memberId,
-        interruptCursor,
-        contextMessages: runCtx.contextMessages,
-        sourceMessage,
-        extraPrompt: input.extraPrompt,
-        sessionPrompt: session.prompt,
+        promptMessageIds,
+        rebuildMessages: async () => (await buildContext()).messages,
         spirit: { runId: spirit.runId, id: spirit.id, taskSessionId: spirit.taskSessionId },
         runState,
         turn,
@@ -626,6 +616,8 @@ export class AgentTurn {
     if (currentRun && ['completed', 'failed', 'cancelled'].includes(currentRun.status)) {
       return currentRun;
     }
+    const pause = this.host.detectRunPauseForHuman(run.organizationId, run.id);
+    if (pause) return this.waitForHuman(run, pause);
 
     this.host.applyDashboardTeamOverrides(run.organizationId);
     const { team, member } = this.host.resolveDirectRunContext(run.organizationId, run.agentId);
@@ -699,6 +691,7 @@ export class AgentTurn {
         .filter((part): part is string => Boolean(part))
         .join('\n\n') || undefined;
       const additionalToolIds = workflowContext?.toolIds;
+      const rooms = this.host.getRooms(running);
       const result = await this.host.generateRunReply({
         organizationId: run.organizationId,
         agentId: run.agentId,
@@ -710,18 +703,10 @@ export class AgentTurn {
         detectExternalPause: () => this.host.detectRunPauseForHuman(run.organizationId, run.id),
         onChunk: (chunk) => {
           if (abortController.signal.aborted) return;
-          if (this.host.repo.getRun(run.organizationId, run.id)?.status === 'cancelled') return;
+          if (chunk.restart) Object.assign(streamedTrace, { text: '', reasoning: '' });
           if (chunk.kind === 'text') streamedTrace.text += chunk.delta;
           if (chunk.kind === 'reasoning') streamedTrace.reasoning += chunk.delta;
-          this.host.emitRunChunk(
-            {
-              organizationId: running.organizationId,
-              runId: running.id,
-              threadId: running.threadId,
-              agentId: running.agentId,
-            },
-            chunk,
-          );
+          this.host.emitRunChunk(running, chunk, rooms);
         },
         onStepFinish: async (_step, currentSteps) => {
           if (abortController.signal.aborted) return;
@@ -754,15 +739,8 @@ export class AgentTurn {
             const channelId = this.host.repo.getThread(running.organizationId, finalThreadId)?.channelId;
 
             const toolCalls = composedStepToolCalls(prepared);
-            const hasVisibleTerminator = toolCalls.some((call) =>
-              VISIBLE_TERMINATING_TOOLS.has(normalizeToDottedToolName(call.toolName)),
-            );
-            const metadata = hasVisibleTerminator
-              ? { runId: running.id }
-              : { runId: running.id, runProgress: true };
-            const publishOptions: PublishMessageOptions | undefined = hasVisibleTerminator
-              ? undefined
-              : { wakePolicy: 'never' };
+            const hasVisibleTerminator = VISIBLE_TERMINATING_TOOLS.has(findTerminatingTool(s) ?? '');
+            const hasAnswerText = stepHasFinalText(s);
             const stepMessages = buildAgentStepMessages({
               organizationId: running.organizationId,
               threadId: finalThreadId,
@@ -771,9 +749,14 @@ export class AgentTurn {
               runId: running.id,
               prepared,
               toolCalls,
-              metadata,
+              metadata: { runId: running.id },
             });
-            for (const stepMessage of stepMessages) {
+            for (const [index, stepMessage] of stepMessages.entries()) {
+              // Claude Code runs its tools inside one step. Only the text after them is the answer.
+              const isAnswer =
+                hasVisibleTerminator ||
+                (hasAnswerText && (toolCalls.length === 0 || index === stepMessages.length - 1));
+              if (!isAnswer) stepMessage.metadata = { ...stepMessage.metadata, runProgress: true };
               if (isDelegateRun(running, this.host.repo)) {
                 turn.publishMessage(stepMessage, {
                   suppressDmAlerts: true,
@@ -781,7 +764,7 @@ export class AgentTurn {
                   wakePolicy: 'never',
                 });
               } else {
-                turn.publishMessage(stepMessage, publishOptions);
+                turn.publishMessage(stepMessage, isAnswer ? undefined : { wakePolicy: 'never' });
               }
             }
           }
@@ -817,8 +800,8 @@ export class AgentTurn {
       }
 
       if (this.host.consumeDeferredApprovalResume(run.organizationId, run.id)) {
-        const afterApprovedTools = await this.host.executePendingApprovedRunTools(running);
-        return this.executeDirectTurn(afterApprovedTools);
+        await this.host.replayApprovedToolsForRun(running);
+        return await this.executeDirectTurn(running);
       }
 
       const statuses = collectToolStatuses(result);
@@ -983,29 +966,27 @@ export class AgentTurn {
 
       return this.host.completeRun(running, terminatingTool ?? reply, terminatingTool);
     } catch (error) {
-      if (findToolApprovalRequiredError(error)) {
-        if (this.host.consumeDeferredApprovalResume(run.organizationId, run.id)) {
-          const afterApprovedTools = await this.host.executePendingApprovedRunTools(running);
-          return this.executeDirectTurn(afterApprovedTools);
-        }
-        return this.host.waitForApproval(running, pendingApprovalRunSummary(this.host.repo, running.organizationId, running.id));
-      }
-      const inputError = findToolInputRequiredError(error);
-      if (inputError) {
-        const question = this.host.repo.getInteractiveQuestion(run.organizationId, inputError.questionId);
-        return this.host.waitForInput(running, question?.questionText ?? 'Waiting for user input');
-      }
       const latestAfterError = this.host.repo.getRun(run.organizationId, run.id);
-      if (latestAfterError?.status === 'cancelled') {
+      if (latestAfterError && ['failed', 'cancelled'].includes(latestAfterError.status)) {
         publishStreamedTrace({
           repo: this.host.repo,
           conversations: this.host.conversations,
           run: latestAfterError,
           trace: streamedTrace,
-          outcome: 'stopped',
+          outcome: latestAfterError.status === 'cancelled' ? 'stopped' : 'failed',
         });
         return latestAfterError;
       }
+      const approvalError = findToolApprovalRequiredError(error);
+      if (approvalError) {
+        if (this.host.consumeDeferredApprovalResume(run.organizationId, run.id)) {
+          await this.host.replayApprovedToolsForRun(running);
+          return await this.executeDirectTurn(running);
+        }
+        return this.waitForHuman(running, { kind: 'approval', id: approvalError.approvalId });
+      }
+      const inputError = findToolInputRequiredError(error);
+      if (inputError) return this.waitForHuman(running, { kind: 'input', id: inputError.questionId });
       publishStreamedTrace({
         repo: this.host.repo,
         conversations: this.host.conversations,
@@ -1026,12 +1007,19 @@ export class AgentTurn {
           errorCode: failure.code,
           detail: failure.detail,
         });
-        return this.host.failRun(running, failure.message, failure.code);
       }
-      return this.host.failRun(running, (error as Error).message);
+      return this.host.failRun(running, failure.message, failure.code);
     } finally {
       this.host.unregisterAbortController(abortKey);
     }
+  }
+
+  private waitForHuman(run: RunState, pause: HumanPause): RunState {
+    if (pause.kind === 'approval') {
+      return this.host.waitForApproval(run, pendingApprovalRunSummary(this.host.repo, run.organizationId, run.id));
+    }
+    const question = this.host.repo.getInteractiveQuestion(run.organizationId, pause.id);
+    return this.host.waitForInput(run, question?.questionText ?? 'Waiting for user input');
   }
 
   private waitingOutcome(
