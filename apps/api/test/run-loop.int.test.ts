@@ -104,4 +104,30 @@ describe('direct run loop', () => {
     expect(streamed).toEqual(['one ', 'two ']);
     expect(agentMessages(fixture, source.threadId).map((message) => message.content)).toEqual(['one two']);
   });
+
+  it('treats only the text after the last tool as the answer when the provider runs the tools', async () => {
+    const providerTool = { toolCallId: 'p1', toolName: 'channel_list', providerExecuted: true };
+    const { model } = makeScriptedModel([
+      [
+        ...textParts('Looking for the channel.').slice(0, 3),
+        { type: 'tool-call', ...providerTool, input: '{}' },
+        { type: 'tool-result', ...providerTool, result: { channels: [] } },
+        { type: 'text-start', id: '2' },
+        { type: 'text-delta', id: '2', delta: 'There is no such channel.' },
+        { type: 'text-end', id: '2' },
+        ...textParts().slice(-1),
+      ],
+    ]);
+    const fixture = await setup({ staticModel: model });
+    const source = ask(fixture, '@frontend-alice find the channel');
+
+    await startRun(fixture, source);
+
+    expect(
+      agentMessages(fixture, source.threadId).map(({ content, metadata }) => [content, metadata?.runProgress === true]),
+    ).toEqual([
+      ['Looking for the channel.', true],
+      ['There is no such channel.', false],
+    ]);
+  });
 });

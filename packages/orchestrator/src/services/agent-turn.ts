@@ -49,8 +49,7 @@ import {
   runUsedChannelPass,
   runUsedThreadPublishingTool,
 } from './run-reply-guard.js';
-import type { PublishMessageOptions } from './conversation.js';
-import type { AgentLoopChunk, AgentLoopStep, HumanPause } from './agent-loop.js';
+import { stepHasFinalText, type AgentLoopChunk, type AgentLoopStep, type HumanPause } from './agent-loop.js';
 import type { AgentLoopLogger } from '../debug/agent-loop-logger.js';
 import type { McpServerSummary } from './spirit-mcp-helpers.js';
 import type { AgentTurnStore } from './repository-reader.js';
@@ -752,12 +751,7 @@ export class AgentTurn {
 
             const toolCalls = composedStepToolCalls(prepared);
             const hasVisibleTerminator = VISIBLE_TERMINATING_TOOLS.has(findTerminatingTool(s) ?? '');
-            const metadata = hasVisibleTerminator
-              ? { runId: running.id }
-              : { runId: running.id, runProgress: true };
-            const publishOptions: PublishMessageOptions | undefined = hasVisibleTerminator
-              ? undefined
-              : { wakePolicy: 'never' };
+            const hasAnswerText = stepHasFinalText(s);
             const stepMessages = buildAgentStepMessages({
               organizationId: running.organizationId,
               threadId: finalThreadId,
@@ -766,9 +760,14 @@ export class AgentTurn {
               runId: running.id,
               prepared,
               toolCalls,
-              metadata,
+              metadata: { runId: running.id },
             });
-            for (const stepMessage of stepMessages) {
+            for (const [index, stepMessage] of stepMessages.entries()) {
+              // Claude Code runs its tools inside one step. Only the text after them is the answer.
+              const isAnswer =
+                hasVisibleTerminator ||
+                (hasAnswerText && (toolCalls.length === 0 || index === stepMessages.length - 1));
+              if (!isAnswer) stepMessage.metadata = { ...stepMessage.metadata, runProgress: true };
               if (isDelegateRun(running, this.host.repo)) {
                 turn.publishMessage(stepMessage, {
                   suppressDmAlerts: true,
@@ -776,7 +775,7 @@ export class AgentTurn {
                   wakePolicy: 'never',
                 });
               } else {
-                turn.publishMessage(stepMessage, publishOptions);
+                turn.publishMessage(stepMessage, isAnswer ? undefined : { wakePolicy: 'never' });
               }
             }
           }

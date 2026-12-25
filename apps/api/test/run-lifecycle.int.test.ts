@@ -252,4 +252,28 @@ describe('run lifecycle on the production service graph', () => {
     expect(runsOf(stack, 'bob').map((run) => run.status)).toEqual(['cancelled']);
     expect(stack.repo.getWorkflowRun(stack.organizationId, workflowRunId)?.status).toBe('failed');
   });
+
+  it('wakes the agent that a plain text answer mentions, once, and not for progress text', async () => {
+    const bob = makeScriptedModel([textParts('The build is green.')]);
+    const stack = await start({
+      [ALICE]: makeScriptedModel([
+        [...textParts('I will ask @bob in a moment.').slice(0, 3), ...toolCallParts('list', 'channel_list', {})],
+        textParts('@bob please check the build.'),
+      ]).model,
+      bob: bob.model,
+    });
+    const general = stack.repo.getChannel(stack.organizationId, 'general')!.id;
+    stack.repo.setChannelMemberMode(stack.organizationId, general, 'bob', 'passive');
+    stack.say('@alice get the build checked');
+    await waitForRun(stack, ALICE, 'completed');
+    await waitForRun(stack, 'bob', 'completed');
+
+    const { data } = stack.repo.listMessages(stack.organizationId, general, undefined, 100);
+    const answers = data.filter((message) => message.content === '@bob please check the build.');
+    expect(answers).toHaveLength(1);
+    expect(answers[0]!.metadata?.runProgress).toBeUndefined();
+    expect(runsOf(stack, 'bob').map((run) => [run.wakeReason, run.sourceMessageId])).toEqual([
+      ['mention', answers[0]!.id],
+    ]);
+  });
 });
