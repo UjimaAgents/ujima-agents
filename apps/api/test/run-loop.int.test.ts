@@ -189,6 +189,25 @@ describe('direct run loop', () => {
     });
   });
 
+  it('says that it stopped when the step limit ends unfinished work', async () => {
+    const { model, prompts } = makeScriptedModel(
+      Array.from({ length: 8 }, (_, index) => toolCallParts(`list-${index}`, 'channel_list', {})),
+    );
+    const fixture = await setup({ staticModel: model });
+    const source = ask(fixture, '@frontend-alice check every channel');
+
+    const run = await startRun(fixture, source);
+
+    expect(prompts).toHaveLength(8);
+    expect(run).toMatchObject({
+      status: 'failed',
+      summary: 'Stopped at the limit of 8 steps before the work was finished.',
+    });
+    expect(agentMessages(fixture, source.threadId).map(({ content }) => content).filter(Boolean)).toEqual([
+      'I stopped after 8 steps, before I finished. Reply "continue" and I will go on from here.',
+    ]);
+  });
+
   it('treats only the text after the last tool as the answer when the provider runs the tools', async () => {
     const providerTool = { toolCallId: 'p1', toolName: 'channel_list', providerExecuted: true };
     const { model } = makeScriptedModel([

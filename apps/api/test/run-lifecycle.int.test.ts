@@ -267,6 +267,18 @@ describe('run lifecycle on the production service graph', () => {
     expect(stack.repo.getWorkflowRun(stack.organizationId, workflowRunId)?.status).toBe('failed');
   });
 
+  it('finishes work that needs more than a dozen steps', async () => {
+    const stack = await start({
+      [ALICE]: makeScriptedModel([
+        ...Array.from({ length: 20 }, (_, index) => toolCallParts(`list-${index}`, 'channel_list', {})),
+        textParts('All channels are checked.'),
+      ]).model,
+    });
+    stack.dm(ALICE, 'Check every channel.');
+
+    expect((await waitForRun(stack, ALICE, 'completed')).summary).toBe('All channels are checked.');
+  });
+
   it('wakes the agent that a plain text answer mentions, once, and not for progress text', async () => {
     const bob = makeScriptedModel([textParts('The build is green.')]);
     const stack = await start({

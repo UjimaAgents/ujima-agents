@@ -23,7 +23,7 @@ import {
 } from '@ujima/shared';
 import { type AgentTeamHandle, buildAgentSystemPrompt } from '@ujima/framework';
 import { resolveVisiblePromptChannels } from '../utils/visible-prompt-channels.js';
-import { runAgentWithRetry, type AgentLoopChunk, type AgentLoopStep, type HumanPause } from './agent-loop.js';
+import { runAgentWithRetry, stepTerminatesRun, type AgentLoopChunk, type AgentLoopStep, type HumanPause } from './agent-loop.js';
 import { requireTeam } from '../utils/require-team.js';
 import { applyDashboardTeamOverrides } from './dashboard-team-overrides.js';
 import {
@@ -211,16 +211,22 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
   }
 
   protected persistSilentTrace(run: RunState, reasoningContent?: string): void {
-    if (!run.threadId || !reasoningContent) return;
+    if (!reasoningContent) return;
+    this.publishWithoutWake(run, { content: '', reasoningContent, metadata: { runId: run.id, traceOnly: true } });
+  }
+
+  private publishWithoutWake(
+    run: Pick<RunState, 'organizationId' | 'threadId' | 'agentId'>,
+    draft: Pick<Message, 'content' | 'reasoningContent' | 'metadata'>,
+  ): void {
+    if (!run.threadId) return;
     const channelId = this.repo.getThread(run.organizationId, run.threadId)?.channelId;
     const message = buildAgentMessage({
       organizationId: run.organizationId,
       threadId: run.threadId,
       channelId,
       senderId: run.agentId,
-      content: '',
-      reasoningContent,
-      metadata: { runId: run.id, traceOnly: true },
+      ...draft,
     });
     if (this.conversations) {
       this.conversations.publishMessage(message, [], undefined, {
@@ -400,6 +406,22 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     });
 
     const { steps, usage } = result;
+    // The SDK reports "tool-calls" when it stopped between a tool result and the next step.
+    if (
+      steps.length >= this.maxIterationsPerRun &&
+      result.finishReason === 'tool-calls' &&
+      !steps.some(stepTerminatesRun) &&
+      !params.abortSignal.aborted
+    ) {
+      this.publishWithoutWake(
+        { ...chunkRun, threadId: params.threadId },
+        {
+          content: `I stopped after ${steps.length} steps, before I finished. Reply "continue" and I will go on from here.`,
+          metadata: { runId: params.runId },
+        },
+      );
+      throw new Error(`Stopped at the limit of ${steps.length} steps before the work was finished.`);
+    }
 
     debugLogger.setTokenUsage({
       inputTokens: usage?.inputTokens,

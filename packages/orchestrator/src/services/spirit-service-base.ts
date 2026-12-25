@@ -52,6 +52,8 @@ import type {
 
 export const DEFAULT_SUPERVISOR_DEBOUNCE_MS = 2_000;
 export const DEFAULT_SUPERVISOR_TURN_CAP_PER_SESSION = 10;
+/** Bounds the cost of a run that does not end by itself. Coding work often needs dozens of steps. */
+const DEFAULT_MAX_ITERATIONS_PER_RUN = 50;
 
 function mcpReplayTarget(invocation: ToolInvocationInput): { serverId: string; toolName: string } | null {
   if (invocation.toolId !== 'mcp') return null;
@@ -90,7 +92,7 @@ export class SpiritServiceBase {
     protected readonly tools: ToolService,
     options: SpiritServiceOptions = {},
   ) {
-    this.maxIterationsPerRun = options.maxIterationsPerRun ?? 12;
+    this.maxIterationsPerRun = options.maxIterationsPerRun ?? DEFAULT_MAX_ITERATIONS_PER_RUN;
     this.maxOutputTokens = options.maxOutputTokens ?? 15_000;
     this.temperature = options.temperature ?? DEFAULT_SPIRIT_TEMPERATURE;
     this.modelResolver = options.modelResolver ?? this.defaultModelResolver();
