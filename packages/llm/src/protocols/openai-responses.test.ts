@@ -1,24 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  isOpenAIResponsesDoneEvent,
-  openAIResponsesTerminalError,
-  prepareOpenAIResponsesRequest,
+  isOpenAIResponsesTerminalEvent,
+  openAIResponsesErrorMessage,
   shouldUseOpenAIResponsesSocket,
   stripOpenAIResponsesTransportFields,
 } from './openai-responses.js';
-
-describe('prepareOpenAIResponsesRequest', () => {
-  it('preserves JSON request bodies exactly', async () => {
-    const request = new Request('https://codex.test/backend-api/codex/responses', {
-      method: 'POST',
-      body: JSON.stringify({ model: 'gpt-5.4-mini', max_output_tokens: 123 }),
-      headers: { 'content-type': 'application/json' },
-    });
-
-    const prepared = await prepareOpenAIResponsesRequest(request, undefined);
-    expect(await (prepared.request as Request).text()).toBe(JSON.stringify({ model: 'gpt-5.4-mini', max_output_tokens: 123 }));
-  });
-});
 
 describe('shouldUseOpenAIResponsesSocket', () => {
   it('recognizes streaming responses requests and preserves request body fields', () => {
@@ -64,19 +50,22 @@ describe('stripOpenAIResponsesTransportFields', () => {
 });
 
 describe('responses events', () => {
-  it('maps terminal errors', () => {
-    const error = openAIResponsesTerminalError({
-      type: 'response.failed',
-      error: { code: 'context_length_exceeded', message: 'too long' },
-    });
-
-    expect(error?.name).toBe('AI_APICallError');
-    expect(error?.message).toBe('context_length_exceeded: too long');
+  it.each([
+    [{ type: 'response.failed', error: { code: 'context_length_exceeded', message: 'too long' } }, 'context_length_exceeded: too long'],
+    [{ type: 'response.failed', response: { error: { code: 'server_error', message: 'try later' } } }, 'server_error: try later'],
+    [{ type: 'error', message: 'plain' }, 'plain'],
+    [{ detail: 'Unauthorized' }, 'Unauthorized'],
+    [{ error: 'bad token' }, 'bad token'],
+    [{ detail: [{ loc: ['body'] }] }, undefined],
+    [null, undefined],
+  ])('reads the message out of %j', (value, message) => {
+    expect(openAIResponsesErrorMessage(value)).toBe(message);
   });
 
-  it('recognizes done events', () => {
-    expect(isOpenAIResponsesDoneEvent({ type: 'response.completed' })).toBe(true);
-    expect(isOpenAIResponsesDoneEvent({ type: 'response.done' })).toBe(true);
-    expect(isOpenAIResponsesDoneEvent({ type: 'response.created' })).toBe(false);
+  it('recognizes the last event of a response', () => {
+    expect(isOpenAIResponsesTerminalEvent({ type: 'response.completed' })).toBe(true);
+    expect(isOpenAIResponsesTerminalEvent({ type: 'response.done' })).toBe(true);
+    expect(isOpenAIResponsesTerminalEvent({ type: 'response.failed' })).toBe(true);
+    expect(isOpenAIResponsesTerminalEvent({ type: 'response.created' })).toBe(false);
   });
 });
