@@ -397,7 +397,7 @@ export async function createRuntimeHost(deps: RuntimeHostDeps, config: RuntimeHo
     }
 
     try {
-      db.raw.pragma('wal_checkpoint(TRUNCATE)');
+      db.raw.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     } catch (err) {
       logger.warn('runtime-host: wal_checkpoint failed', { error: errMessage(err) });
     }

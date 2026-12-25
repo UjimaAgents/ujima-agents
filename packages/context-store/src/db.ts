@@ -11,7 +11,6 @@ interface StatementHandle {
 export interface DbHandle {
   prepare(sql: string): StatementHandle;
   exec(sql: string): void;
-  pragma(sql: string): unknown;
   close(): void;
 }
 
@@ -73,10 +72,6 @@ function resolveDatabaseConstructor(): SqliteDatabaseCtor {
 
       exec(sql: string): void {
         this.db.exec(sql);
-      }
-
-      pragma(sql: string): unknown {
-        return this.db.exec(`PRAGMA ${sql}`);
       }
 
       close(): void {
