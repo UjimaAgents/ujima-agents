@@ -290,32 +290,119 @@ describe('database migrations', () => {
     db.close();
   });
 
-  it('064 gives a channel back the members that a delegate thread removed', async () => {
+  it('064 and 065 repair channels and threads shared by several workspaces', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ujima-db-migration-'));
     tempDirs.push(dir);
     const dbPath = join(dir, 'before-064.sqlite');
     const old = openDatabase({ dbPath });
+    // The state that the old code left behind: org-1 owns the only "general"
+    // thread row, org-2 wrote its members into it, and a delegate thread
+    // replaced the members of org-1's channel. The workspace that owned
+    // "triage" was deleted together with the thread row org-2 needed.
     old.exec(`
       DELETE FROM schema_migrations WHERE id >= '064';
+      DROP TABLE threads;
+      DROP TABLE thread_members;
+      CREATE TABLE threads (
+        id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, channel_id TEXT,
+        title TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_threads_org ON threads(organization_id);
+      CREATE INDEX idx_threads_channel ON threads(channel_id);
+      CREATE TABLE thread_members (
+        thread_id TEXT NOT NULL, member_id TEXT NOT NULL, PRIMARY KEY (thread_id, member_id)
+      );
       INSERT INTO members (id, organization_id, name, kind, role_name, created_at, updated_at) VALUES
         ('owner', 'org-1', 'Owner', 'human', 'owner', 't', 't'),
         ('ava', 'org-1', 'Ava', 'agent', 'pm', 't', 't'),
-        ('bo', 'org-1', 'Bo', 'agent', 'pm', 't', 't');
-      INSERT INTO threads (id, organization_id, channel_id, created_at, updated_at) VALUES
-        ('general', 'org-1', 'general', 't', 't'),
-        ('delegate:1', 'org-1', 'general', 't', 't');
-      INSERT INTO thread_members (thread_id, member_id) VALUES
-        ('general', 'owner'), ('general', 'ava'), ('general', 'bo'), ('general', 'owner-of-org-2'),
-        ('delegate:1', 'ava'), ('delegate:1', 'temp-agent');
+        ('bo', 'org-1', 'Bo', 'agent', 'pm', 't', 't'),
+        ('owner', 'org-2', 'Owner', 'human', 'owner', 't', 't'),
+        ('ava', 'org-2', 'Ava', 'agent', 'pm', 't', 't'),
+        ('bo', 'org-2', 'Bo', 'agent', 'pm', 't', 't');
+      INSERT INTO channels (id, organization_id, name, kind, created_at, updated_at) VALUES
+        ('general', 'org-1', 'general', 'general', 't', 't'),
+        ('general', 'org-2', 'general', 'general', 't', 't'),
+        ('triage', 'org-2', 'triage', 'group', 't', 't');
       INSERT INTO channel_members (organization_id, channel_id, member_id) VALUES
-        ('org-1', 'general', 'ava');
+        ('org-1', 'general', 'ava'), ('org-2', 'general', 'ava'), ('org-2', 'triage', 'owner');
+      INSERT INTO threads (id, organization_id, channel_id, title, created_at, updated_at) VALUES
+        ('general', 'org-1', 'general', 'general', 't0', 't0'),
+        ('delegate:1', 'org-1', 'general', 'delegate', 't0', 't0');
+      INSERT INTO thread_members (thread_id, member_id) VALUES
+        ('general', 'owner'), ('general', 'ava'), ('general', 'bo'), ('general', 'not-in-org-1'),
+        ('delegate:1', 'ava'), ('delegate:1', 'temp-agent');
+      INSERT INTO messages
+        (id, organization_id, thread_id, channel_id, sender_id, sender_kind, kind, content, created_at) VALUES
+        ('m1', 'org-1', 'general', 'general', 'owner', 'human', 'text', 'apple', 't1'),
+        ('m2', 'org-2', 'general', 'general', 'owner', 'human', 'text', 'banana', 't2'),
+        ('m3', 'org-2', 'general', 'general', 'owner', 'human', 'text', 'cherry', 't3'),
+        ('m4', 'org-2', 'triage', 'triage', 'owner', 'human', 'text', 'damson', 't4');
+      INSERT INTO attachments
+        (id, organization_id, filename, mime_type, category, size_bytes, storage_path, uploaded_by, created_at)
+        VALUES ('a1', 'org-2', 'a.txt', 'text/plain', 'document', 1, '/a', 'owner', 't');
+      INSERT INTO message_attachments (message_id, attachment_id) VALUES ('m2', 'a1');
     `);
     old.close();
 
-    const upgraded = openDatabase({ dbPath });
-    expect(
-      upgraded.prepare('SELECT member_id FROM channel_members ORDER BY member_id').all(),
-    ).toEqual([{ member_id: 'ava' }, { member_id: 'bo' }, { member_id: 'owner' }]);
-    upgraded.close();
+    const read = () => {
+      const db = openDatabase({ dbPath });
+      const list = (sql: string) =>
+        (db.prepare(sql).all() as { line: string }[]).map((row) => row.line);
+      const state = {
+        threads: list(
+          `SELECT organization_id || ' ' || id || ' ' || channel_id || ' ' || title || ' ' || created_at AS line
+             FROM threads ORDER BY line`,
+        ),
+        threadMembers: list(
+          "SELECT organization_id || ' ' || thread_id || ' ' || member_id AS line FROM thread_members ORDER BY line",
+        ),
+        channelMembers: list(
+          "SELECT organization_id || ' ' || channel_id || ' ' || member_id AS line FROM channel_members ORDER BY line",
+        ),
+        messages: list("SELECT organization_id || ' ' || id AS line FROM messages ORDER BY line"),
+        attachments: list("SELECT message_id || ' ' || attachment_id AS line FROM message_attachments"),
+        search: list(
+          `SELECT m.id AS line FROM messages_fts JOIN messages m ON m.rowid = messages_fts.rowid
+            WHERE messages_fts MATCH 'banana'`,
+        ),
+        brokenForeignKeys: db.prepare('PRAGMA foreign_key_check').all(),
+      };
+      db.close();
+      return state;
+    };
+
+    const upgraded = read();
+    expect(upgraded).toEqual({
+      threads: [
+        'org-1 delegate:1 general delegate t0',
+        'org-1 general general general t0',
+        'org-2 general general general t2',
+        'org-2 triage triage triage t4',
+      ],
+      threadMembers: [
+        'org-1 delegate:1 ava',
+        'org-1 delegate:1 temp-agent',
+        'org-1 general ava',
+        'org-1 general bo',
+        'org-1 general not-in-org-1',
+        'org-1 general owner',
+        'org-2 general ava',
+        'org-2 general owner',
+        'org-2 triage owner',
+      ],
+      channelMembers: [
+        'org-1 general ava',
+        'org-1 general bo',
+        'org-1 general owner',
+        'org-2 general ava',
+        'org-2 general owner',
+        'org-2 triage owner',
+      ],
+      messages: ['org-1 m1', 'org-2 m2', 'org-2 m3', 'org-2 m4'],
+      attachments: ['m2 a1'],
+      search: ['m2'],
+      brokenForeignKeys: [],
+    });
+    expect(read()).toEqual(upgraded);
   });
 });

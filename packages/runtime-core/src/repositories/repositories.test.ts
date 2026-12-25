@@ -439,6 +439,37 @@ test('a channel saved without members takes the members of its own thread', () =
   expect(repo.getChannel(orgId, 'ideas')?.memberIds).toEqual(['ava', 'owner']);
 });
 
+test('workspaces that share channel and member ids keep their own connectors and members', () => {
+  const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+  const createdAt = '2026-04-27T08:00:00.000Z';
+  const open = (organizationId: string, memberIds: string[]) => {
+    repo.saveOrganization(
+      OrganizationSchema.parse({ id: organizationId, name: organizationId, workspace: { root: '/tmp/org', roleScopes: {} } }),
+    );
+    repo.saveChannel({ id: 'general', organizationId, name: 'general', kind: 'general', topic: '', memberIds: [] });
+    repo.setChannelMembers(organizationId, 'general', memberIds);
+    repo.ensureThread({ id: 'general', organizationId, channelId: 'general', title: 'general', memberIds, createdAt });
+  };
+  open('org-1', ['owner', 'ava']);
+  open('org-2', ['owner']);
+  repo.saveChannelMcpAttachment({
+    id: 'attachment-1',
+    organizationId: 'org-2',
+    channelId: 'general',
+    mcpServerId: 'server-1',
+    scope: 'worker',
+    tier: 'dispatch',
+    createdAt,
+    updatedAt: createdAt,
+  });
+
+  expect(repo.listChannelMcpAttachmentsForMember('org-2', 'owner')).toHaveLength(1);
+  expect(repo.listChannelMcpAttachmentsForMember('org-2', 'ava')).toEqual([]);
+
+  repo.deleteOrganizationData('org-2');
+  expect(repo.getThread('org-1', 'general')?.memberIds).toEqual(['ava', 'owner']);
+});
+
 // Regression: paginators used to cursor only on `created_at`, so two rows
 // sharing the same millisecond timestamp could be split across the page
 // boundary and the second one would be skipped forever (the cursor pointed

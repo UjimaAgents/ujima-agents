@@ -137,10 +137,7 @@ export function deleteOrganizationData(db: DbHandle, organizationId: string): vo
     run('DELETE FROM channel_members WHERE organization_id = ?', organizationId);
     run('DELETE FROM channel_member_modes WHERE organization_id = ?', organizationId);
     run('DELETE FROM channels WHERE organization_id = ?', organizationId);
-    run(
-      'DELETE FROM thread_members WHERE thread_id IN (SELECT id FROM threads WHERE organization_id = ?)',
-      organizationId,
-    );
+    run('DELETE FROM thread_members WHERE organization_id = ?', organizationId);
     run('DELETE FROM threads WHERE organization_id = ?', organizationId);
     run(
       'DELETE FROM message_attachments WHERE message_id IN (SELECT id FROM messages WHERE organization_id = ?)',

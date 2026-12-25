@@ -4,9 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, describe, expect, it } from 'vitest';
+import { openDatabase } from '@ujima/context-store';
 import { ConversationService, SettingsService } from '@ujima/orchestrator';
+import { Repository } from '@ujima/runtime-core';
 import { ChannelRetentionService } from '../../../packages/orchestrator/src/services/channel-retention.js';
-import { MessageSchema } from '@ujima/shared';
+import { MessageSchema, OrganizationSchema } from '@ujima/shared';
 import { createOnboardedFixture } from './helpers/create-onboarded-fixture.js';
 
 function createRealtimeCollector() {
@@ -390,6 +392,41 @@ describe('E3 channels and mentions', () => {
       limit: 10,
     });
     expect(search.data.some((message) => message.content.includes('archived needle'))).toBe(true);
+  });
+
+  it('keeps the history of two workspaces apart when both use the channel id general', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ujima-two-workspaces-'));
+    tempDirs.push(dir);
+    const dbPath = join(dir, 'ujima.db');
+    const createdAt = '2026-04-27T08:00:00.000Z';
+    const workspaces = [
+      { organizationId: 'org-1', ownerId: 'owner-1', text: 'hello from one' },
+      { organizationId: 'org-2', ownerId: 'owner-2', text: 'hello from two' },
+    ];
+
+    const db = openDatabase({ dbPath });
+    const repo = new Repository(db);
+    const conversations = new ConversationService(repo, createRealtimeCollector());
+    for (const { organizationId, ownerId, text } of workspaces) {
+      repo.saveOrganization(
+        OrganizationSchema.parse({ id: organizationId, name: organizationId, workspace: { root: dir, roleScopes: {} } }),
+      );
+      repo.saveMember({ id: ownerId, organizationId, name: ownerId, kind: 'human', roleName: 'owner', presence: 'online', createdAt });
+      repo.saveChannel({ id: 'general', organizationId, name: 'general', kind: 'general', topic: '', memberIds: [] });
+      repo.setChannelMembers(organizationId, 'general', [ownerId]);
+      conversations.postToChannel({ organizationId, senderId: ownerId, channelId: 'general', body: text });
+    }
+    db.close();
+
+    const reopened = openDatabase({ dbPath });
+    const reloadedRepo = new Repository(reopened);
+    const reloaded = new ConversationService(reloadedRepo, createRealtimeCollector());
+    for (const { organizationId, ownerId, text } of workspaces) {
+      const page = reloaded.listMessages(organizationId, 'general', undefined, 50, ownerId);
+      expect(page.data.map((message) => message.content)).toEqual([text]);
+      expect(reloadedRepo.getThread(organizationId, 'general')?.memberIds).toEqual([ownerId]);
+    }
+    reopened.close();
   });
 
   it('searches live channel messages through FTS', async () => {

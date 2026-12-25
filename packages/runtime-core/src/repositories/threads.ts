@@ -19,7 +19,7 @@ export function saveThread(db: DbHandle, thread: ConversationThread): Conversati
   db.prepare(
     `INSERT INTO threads (id, organization_id, channel_id, title, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET
+     ON CONFLICT(organization_id, id) DO UPDATE SET
        channel_id = excluded.channel_id,
        title = excluded.title,
        updated_at = excluded.updated_at`,
@@ -32,7 +32,7 @@ export function saveThread(db: DbHandle, thread: ConversationThread): Conversati
     now(),
   );
 
-  replaceThreadMemberLinks(db, payload.id, payload.memberIds);
+  replaceThreadMemberLinks(db, payload.organizationId, payload.id, payload.memberIds);
   // A new channel gets its first members from its own thread. Delegate and
   // workflow threads have their own members, which must not reach the channel.
   if (payload.id === payload.channelId) {
@@ -66,18 +66,18 @@ export function getThread(
     id: rowString(row, 'id'),
     organizationId: rowString(row, 'organization_id'),
     channelId: optionalRowString(row, 'channel_id'),
-    memberIds: listThreadMemberIds(db, rowString(row, 'id')),
+    memberIds: listThreadMemberIds(db, organizationId, threadId),
     title: rowString(row, 'title'),
     createdAt: rowString(row, 'created_at'),
   });
 }
 
-export function listThreadMemberIds(db: DbHandle, threadId: string): string[] {
+function listThreadMemberIds(db: DbHandle, organizationId: string, threadId: string): string[] {
   const rows = db
     .prepare(
-      'SELECT member_id FROM thread_members WHERE thread_id = ? ORDER BY member_id ASC',
+      'SELECT member_id FROM thread_members WHERE organization_id = ? AND thread_id = ? ORDER BY member_id ASC',
     )
-    .all(threadId) as { member_id: string }[];
+    .all(organizationId, threadId) as { member_id: string }[];
 
   return rows.map((row) => row.member_id);
 }

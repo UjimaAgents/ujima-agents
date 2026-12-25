@@ -161,7 +161,7 @@ export function setChannelMembers(
   replaceChannelMemberLinks(db, organizationId, channelId, memberIds);
   // Only the channel's own thread shares its members; see saveThread.
   if (getThread(db, organizationId, channelId)) {
-    replaceThreadMemberLinks(db, channelId, memberIds);
+    replaceThreadMemberLinks(db, organizationId, channelId, memberIds);
   }
 }
 
