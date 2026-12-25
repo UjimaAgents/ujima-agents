@@ -41,7 +41,6 @@ export { createRuntimeHost } from './runtime-host';
 
 export {
   isAllowedLocalOrigin,
-  loadTeam,
   maybeLoadTeam,
   resolveTeamConfigPath,
 } from './config';

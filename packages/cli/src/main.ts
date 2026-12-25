@@ -231,6 +231,8 @@ async function cmdInit(argv: string[]): Promise<void> {
   const args = parseInitArgs(argv);
   const homeDir = resolveHomeDir();
   const token = loadToken(homeDir);
+  // Before the prompts, so a mistyped --config path doesn't cost the user their answers.
+  const team = await maybeLoadTeam(args.configPath);
 
   if (Object.keys(args.providerKeys).length > 0) {
     process.stderr.write(
@@ -246,7 +248,6 @@ async function cmdInit(argv: string[]): Promise<void> {
 
   const opts = await resolveInitOptions(args);
 
-  const team = await maybeLoadTeam(opts.configPath);
   const teamPayload = team
     ? {
         name: team.config.name,
