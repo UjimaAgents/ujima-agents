@@ -349,10 +349,12 @@ describe('database migrations', () => {
         ('org-2', 'synced', 'ava'), ('org-2', 'agents-only', 'ava'), ('org-3', 'general', 'ava');
       INSERT INTO threads (id, organization_id, channel_id, title, created_at, updated_at) VALUES
         ('general', 'org-1', 'general', 'general', 't0', 't0'),
-        ('delegate:1', 'org-1', 'general', 'delegate', 't0', 't0');
+        ('delegate:1', 'org-1', 'general', 'delegate', 't0', 't0'),
+        ('delegate:2', 'org-2', 'general', 'delegate', 't0', 't0');
       INSERT INTO thread_members (thread_id, member_id) VALUES
         ('general', 'owner'), ('general', 'ava'), ('general', 'bo'), ('general', 'not-in-org-1'),
-        ('delegate:1', 'ava'), ('delegate:1', 'temp-agent');
+        ('delegate:1', 'ava'), ('delegate:1', 'temp-agent'),
+        ('delegate:2', 'owner'), ('delegate:2', 'bo');
       INSERT INTO messages
         (id, organization_id, thread_id, channel_id, sender_id, sender_kind, kind, content, created_at) VALUES
         ('m1', 'org-1', 'general', 'general', 'owner', 'human', 'text', 'apple', 't1'),
@@ -398,6 +400,7 @@ describe('database migrations', () => {
       threads: [
         'org-1 delegate:1 general delegate t0',
         'org-1 general general general t0',
+        'org-2 delegate:2 general delegate t0',
         'org-2 general general general t2',
         'org-2 triage triage triage t4',
       ],
@@ -408,7 +411,10 @@ describe('database migrations', () => {
         'org-1 general bo',
         'org-1 general not-in-org-1',
         'org-1 general owner',
+        'org-2 delegate:2 bo',
+        'org-2 delegate:2 owner',
         'org-2 general ava',
+        'org-2 general bo',
         'org-2 general owner',
         'org-2 triage owner',
       ],
@@ -418,6 +424,7 @@ describe('database migrations', () => {
         'org-1 general owner',
         'org-2 agents-only ava',
         'org-2 general ava',
+        'org-2 general bo',
         'org-2 general owner',
         'org-2 synced ava',
         'org-2 synced owner',

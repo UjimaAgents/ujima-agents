@@ -589,6 +589,9 @@ function normalizeSearchTerms(queryText: string): string[] {
     .split(/\s+/)
     .map((term) => term.trim())
     .filter(Boolean);
+  // The index holds words only: a lone "&" or emoji would match nothing.
+  const words = terms.filter((term) => /[\p{L}\p{N}]/u.test(term));
+  if (words.length > 0) return words;
   return terms.length > 0 ? terms : [queryText.trim()];
 }
 

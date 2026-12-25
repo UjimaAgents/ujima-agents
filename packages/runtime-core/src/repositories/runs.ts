@@ -144,7 +144,8 @@ export function agentTurnsSinceHumanMessage(
   const { turns } = db
     .prepare(
       `SELECT COUNT(*) AS turns FROM runs
-       JOIN members ON members.id = runs.by_member_id AND members.kind = 'agent'
+       JOIN members ON members.organization_id = runs.organization_id
+         AND members.id = runs.by_member_id AND members.kind = 'agent'
        WHERE runs.organization_id = ? AND runs.thread_id = ? AND runs.started_at > ?
          AND runs.wake_reason IS NOT NULL`,
     )

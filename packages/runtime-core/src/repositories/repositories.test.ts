@@ -263,6 +263,13 @@ test('agentTurnsSinceHumanMessage counts turns agents started since a person las
       }),
     );
 
+  // Agent ids repeat across workspaces; another workspace must not count.
+  const otherOrgId = randomUUID();
+  repo.saveOrganization(
+    OrganizationSchema.parse({ id: otherOrgId, name: 'Other', workspace: { root: '/tmp/other', roleScopes: {} } }),
+  );
+  repo.saveMember({ id: 'ben', organizationId: otherOrgId, name: 'ben', kind: 'agent', roleName: 'member', presence: 'online' } as Member);
+
   run('general', 1, 'ben');
   write('general', 2, 'human');
   run('general', 3, 'ben');
@@ -611,6 +618,8 @@ test('updating a message rewrites its search entry only when the text changes', 
   repo.updateMessage({ ...message, content: 'banana' });
   expect(search('apple')).toEqual([]);
   expect(search('banana')).toEqual(['message-1']);
+  // Terms without a letter or digit are not in the index.
+  for (const text of ['banana &', '- banana', '🚀 banana']) expect(search(text)).toEqual(['message-1']);
 });
 
 // Regression: paginators used to cursor only on `created_at`, so two rows

@@ -34,7 +34,6 @@ const require = createRequire(join(REPO_ROOT, "apps/api/package.json"));
 const dryRun = process.argv.includes("--dry-run");
 const nativeRuntimeExternals = [
   "better-sqlite3",
-  "onnxruntime-node",
 ];
 
 /** The Claude Agent SDK reads `import.meta.url`, which CommonJS output lacks. */
