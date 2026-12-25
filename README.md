@@ -15,8 +15,6 @@ Ujima Agents runs a team of AI agents on your computer. Each agent has a role an
 - Workflows, schedules, skills, and MCP connectors
 - One command to start everything, and an optional config file to define your team in code
 
-A VS Code extension is in development.
-
 ## Quick start
 
 You need Node.js 20 or later and a model provider.

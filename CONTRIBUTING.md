@@ -19,7 +19,6 @@ bun run dev:stack   # API on 7511, web UI on 3452
 | `packages/cli` | The `ujima` command |
 | `apps/api` | Local API |
 | `apps/web` | Web UI |
-| `apps/vscode-extension` | VS Code extension, in development |
 
 [CONTEXT.md](CONTEXT.md) defines the project vocabulary. [docs/adr](docs/adr) records design decisions.
 

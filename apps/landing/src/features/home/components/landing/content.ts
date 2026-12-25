@@ -57,18 +57,12 @@ export const workflowSteps = [
   },
 ];
 
-export type ProductSurface =
-  | {
-      title: string;
-      text: string;
-      comingSoon: true;
-    }
-  | {
-      title: string;
-      text: string;
-      href: string;
-      external?: boolean;
-    };
+export interface ProductSurface {
+  title: string;
+  text: string;
+  href: string;
+  external?: boolean;
+}
 
 export const productSurfaces: ProductSurface[] = [
   {
@@ -77,7 +71,6 @@ export const productSurfaces: ProductSurface[] = [
     href: "/onboarding",
     external: false,
   },
-  { title: "VS Code", text: "Same team inside your editor.", comingSoon: true },
   {
     title: "CLI",
     text: "Install from npm, then run ujima start.",

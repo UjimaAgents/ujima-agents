@@ -148,24 +148,6 @@ export function GitHubButton({
   );
 }
 
-export function ComingSoonButton({
-  children = "Coming soon",
-  className = "",
-}: {
-  children?: string;
-  className?: string;
-}) {
-  return (
-    <span
-      className={`${buttonSecondaryClass} pointer-events-none cursor-default opacity-70 ${className}`}
-      aria-disabled="true"
-      title="Available in a future release"
-    >
-      {children}
-    </span>
-  );
-}
-
 export function GitHubIconLink({ className = "" }: { className?: string }) {
   return (
     <a

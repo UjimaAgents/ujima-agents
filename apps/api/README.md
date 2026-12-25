@@ -1,6 +1,6 @@
 # @ujima/api
 
-The local API that runs agents and stores all organization data. The [web UI](../web), the [VS Code extension](../vscode-extension), and the CLI are its clients.
+The local API that runs agents and stores all organization data. The [web UI](../web) and the CLI are its clients.
 
 | Path | Contents |
 |------|----------|
