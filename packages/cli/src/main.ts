@@ -15,7 +15,7 @@ import {
   resolveWebServerCwd,
   resolveWebServerEntry,
 } from './runtime-paths.js';
-import { compareVersions, getLocalVersion } from './version.js';
+import { compareVersions, fetchLatestVersion, getLocalVersion } from './version.js';
 import {
   printCommandRow,
   printInfoRow,
@@ -58,6 +58,7 @@ import {
   type OnboardingStatus,
 } from './stack-probe.js';
 import {
+  isReusedPid,
   isYes,
   pidsToStop,
   readPreferences,
@@ -704,20 +705,22 @@ async function cmdStartMonorepo(root: string, argv: string[]): Promise<void> {
   });
 }
 
-/** Send SIGTERM; "already gone" counts as stopped. Returns false only on a real failure. */
-function signalPid(pid: number): 'stopped' | 'gone' | 'failed' {
+/** Send SIGTERM; "already gone" counts as stopped. Returns 'failed' only on a real failure. */
+function signalPid(pid: number, recordedAt: string | undefined): 'stopped' | 'gone' | 'failed' {
+  const gone = () => {
+    process.stdout.write(
+      chalk.gray('  PID ') + chalk.cyan(String(pid)) + chalk.gray(' was already stopped') + '\n',
+    );
+    return 'gone' as const;
+  };
+  if (isReusedPid(pid, recordedAt)) return gone();
   try {
     process.kill(pid, 'SIGTERM');
     process.stdout.write(chalk.gray('  Stopped PID ') + chalk.cyan(String(pid)) + '\n');
     return 'stopped';
   } catch (err: unknown) {
     const nodeErr = err as NodeJS.ErrnoException;
-    if (nodeErr.code === 'ESRCH') {
-      process.stdout.write(
-        chalk.gray('  PID ') + chalk.cyan(String(pid)) + chalk.gray(' was already stopped') + '\n',
-      );
-      return 'gone';
-    }
+    if (nodeErr.code === 'ESRCH') return gone();
     process.stderr.write(
       chalk.yellow('⚠') +
         chalk.yellow(' Could not stop PID ') +
@@ -772,13 +775,13 @@ async function cmdStop(): Promise<void> {
   const supervisor = pidData.supervisor;
   if (supervisor !== undefined && targets[0] === supervisor) {
     // The foreground supervisor stops its own children on SIGTERM.
-    const result = signalPid(supervisor);
+    const result = signalPid(supervisor, pidData.timestamp);
     if (result === 'stopped') stoppedCount++;
     // A dead supervisor can leave orphaned children behind; stop those directly.
     targets = result === 'gone' ? pidsToStop({ api: pidData.api, web: pidData.web }) : [];
   }
   for (const pid of targets) {
-    if (signalPid(pid) !== 'failed') stoppedCount++;
+    if (signalPid(pid, pidData.timestamp) !== 'failed') stoppedCount++;
   }
 
   // Clean up PID file
@@ -1069,14 +1072,10 @@ async function fetchLatestVersionCached(): Promise<string | null> {
     // No cache; fall through.
   }
   try {
-    const res = await fetch('https://registry.npmjs.org/@ujima/agents/latest', {
-      headers: { 'user-agent': 'ujima-cli-update-check' },
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { version?: unknown };
-    if (typeof data.version !== 'string') return null;
-    writeUpdateCheckCache(data.version);
-    return data.version;
+    // Short: this runs before every start, also when offline.
+    const latest = await fetchLatestVersion(3_000);
+    writeUpdateCheckCache(latest);
+    return latest;
   } catch {
     return null;
   }
@@ -1106,14 +1105,7 @@ async function cmdUpdate(argv: string[]): Promise<void> {
 
   let latestVersion = '';
   try {
-    const res = await fetch('https://registry.npmjs.org/@ujima/agents/latest', {
-      headers: { 'User-Agent': 'ujima-cli-update' },
-    });
-    if (!res.ok) {
-      throw new Error(`Registry returned status ${res.status}`);
-    }
-    const data = (await res.json()) as { version: string };
-    latestVersion = data.version;
+    latestVersion = await fetchLatestVersion(15_000);
     writeUpdateCheckCache(latestVersion);
   } catch (err) {
     process.stderr.write(

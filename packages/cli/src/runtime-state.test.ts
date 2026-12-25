@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import {
+  isReusedPid,
   isYes,
   pidsToStop,
   readPreferences,
@@ -44,6 +45,23 @@ describe('preferences', () => {
     expect(isYes('n')).toBe(false);
     expect(isYes('Y')).toBe(true);
     expect(isYes(' yes ')).toBe(true);
+  });
+});
+
+describe('isReusedPid', () => {
+  const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+  // Windows has no start time to read, so only a restart since then can be detected.
+  it.skipIf(process.platform === 'win32')('spots a process that started after its PID was recorded', () => {
+    expect(isReusedPid(process.pid, dayAgo)).toBe(true);
+  });
+
+  it('accepts the process that was running when the PID was recorded', () => {
+    expect(isReusedPid(process.pid, new Date().toISOString())).toBe(false);
+  });
+
+  it('does not guess when the PID file has no time', () => {
+    expect(isReusedPid(process.pid, undefined)).toBe(false);
   });
 });
 
