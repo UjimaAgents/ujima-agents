@@ -309,6 +309,30 @@ export function countMessagesSince(
   return typeof row?.count === 'number' ? row.count : 0;
 }
 
+export interface TokenUsageRow {
+  memberId: string;
+  /** UTC date, YYYY-MM-DD. */
+  day: string;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/** Tokens recorded on messages since `since`, per member and day, newest day first. */
+export function listTokenUsage(db: DbHandle, organizationId: string, since: string): TokenUsageRow[] {
+  return db.prepare(
+    `SELECT sender_id AS memberId,
+            substr(created_at, 1, 10) AS day,
+            SUM(COALESCE(input_tokens, 0)) AS inputTokens,
+            SUM(COALESCE(output_tokens, 0)) AS outputTokens
+       FROM messages
+      WHERE organization_id = ?
+        AND created_at >= ?
+        AND COALESCE(input_tokens, output_tokens) IS NOT NULL
+      GROUP BY day, sender_id
+      ORDER BY day DESC, sender_id`,
+  ).all(organizationId, since) as TokenUsageRow[];
+}
+
 export function countUncompactedMessageChars(
   db: DbHandle,
   organizationId: string,

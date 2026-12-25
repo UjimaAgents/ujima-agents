@@ -215,6 +215,15 @@ describe('transport (in-process)', () => {
     expect(await found.json()).toEqual({ messages: [] });
   });
 
+  it('reports token use only to a signed-in member', async () => {
+    const usage = (headers: Record<string, string>) =>
+      fetch(`${baseUrl}/api/settings/token-usage?organizationId=another-org`, {
+        headers: { authorization: `Bearer ${TOKEN}`, ...headers },
+      });
+    expect((await usage({})).status).toBe(401);
+    expect((await usage({ 'x-ujima-session': sessionToken })).status).toBe(403);
+  });
+
   it('returns 409 ERR_NO_WORKSPACE_ROOT when starting a task on an unready workspace', async () => {
     const client = createClient({ baseUrl, token: TOKEN });
     try {

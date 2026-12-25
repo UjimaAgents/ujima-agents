@@ -133,12 +133,14 @@ import {
   countUncompactedMessageChars as readUncompactedMessageChars,
   listMessages as readMessages,
   listChannelMessages as readChannelMessages,
+  listTokenUsage as readTokenUsage,
   saveMessage as writeMessage,
   searchChannelMessages as searchMessagesByChannel,
   updateMessage as writeMessageUpdate,
   type MessageSearchOptions,
   type MessageSearchScope,
   type PaginatedMessages,
+  type TokenUsageRow,
 } from './messages.js';
 import type { SecretStore } from '../secret-store.js';
 import { createInMemorySecretStore } from '../secret-store.js';
@@ -557,6 +559,8 @@ export class Repository {
     threadId: string,
     input?: { since?: string; excludeSenderId?: string },
   ): number => readMessageCountSince(this.db, organizationId, threadId, input);
+  listTokenUsage = (organizationId: string, since: string): TokenUsageRow[] =>
+    readTokenUsage(this.db, organizationId, since);
   countUncompactedMessageChars = (organizationId: string, threadId: string): number =>
     readUncompactedMessageChars(this.db, organizationId, threadId);
   listChannelMessages = (

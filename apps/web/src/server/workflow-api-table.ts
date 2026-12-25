@@ -46,6 +46,12 @@ export const WORKFLOW_API_ROUTES: readonly WorkflowApiRouteSpec[] = [
   },
   {
     method: "GET",
+    pattern: ["settings", "token-usage"],
+    daemonPath: "/api/settings/token-usage",
+    fallbackMessage: "Unable to load token use.",
+  },
+  {
+    method: "GET",
     pattern: ["workflow-approvals"],
     daemonPath: "/api/workflow-approvals",
     fallbackMessage: "Unable to load workflow approvals.",

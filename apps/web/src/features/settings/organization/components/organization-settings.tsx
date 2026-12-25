@@ -4,6 +4,7 @@ import {
   Activity,
   Bell,
   Building2,
+  ChartColumn,
   Clock,
   Layers,
   MessageSquare,
@@ -45,6 +46,7 @@ import { McpsTab } from "./mcps-tab";
 import { WorkspacesTab } from "./workspaces-tab";
 import { CultureTab } from "@/features/settings/shared/culture-tab";
 import { NotificationsTab } from "./notifications-tab";
+import { TokenUsageTab } from "./token-usage-tab";
 
 export type SettingsTabId =
   | "general"
@@ -60,7 +62,8 @@ export type SettingsTabId =
   | "mcps"
   | "notifications"
   | "heartbeats"
-  | "self-improvement";
+  | "self-improvement"
+  | "token-usage";
 
 const VALID_TABS: SettingsTabId[] = [
   "general",
@@ -77,6 +80,7 @@ const VALID_TABS: SettingsTabId[] = [
   "notifications",
   "heartbeats",
   "self-improvement",
+  "token-usage",
 ];
 
 const NAV_GROUPS: SettingsNavGroup<SettingsTabId>[] = [
@@ -112,6 +116,7 @@ const NAV_GROUPS: SettingsNavGroup<SettingsTabId>[] = [
       { id: "schedules", label: "Schedules", icon: Clock },
       { id: "heartbeats", label: "Heartbeats", icon: Activity },
       { id: "self-improvement", label: "Self-Improvement", icon: Sparkles },
+      { id: "token-usage", label: "Token use", icon: ChartColumn },
     ],
   },
 ];
@@ -281,6 +286,7 @@ function OrganizationSettingsContent({
         {activeTab === "schedules" && <SchedulesTab />}
         {activeTab === "heartbeats" && <HeartbeatsTab />}
         {activeTab === "self-improvement" && <SelfImprovementTab />}
+        {activeTab === "token-usage" && <TokenUsageTab orgId={orgId} />}
         {activeTab === "notifications" && <NotificationsTab />}
         {activeTab === "mcps" && (
           <McpsTab orgId={orgId} createdBy={createdBy} members={members} />
