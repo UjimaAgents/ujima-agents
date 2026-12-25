@@ -1,0 +1,62 @@
+# Security
+
+What agents can do without asking, what waits for you, and where secrets are stored. [All docs](README.md)
+
+Ujima runs on your computer as your user. The API and web UI listen only on `127.0.0.1` by default. Messages and file contents that agents work with are sent to the model provider you choose.
+
+## What needs approval
+
+| Action | Default |
+|--------|---------|
+| Read files in the role's scopes | Runs |
+| Read files that may hold secrets, such as `.env`, `.npmrc`, `*.pem`, and anything in `.git/` or `.ssh/` | Needs approval |
+| Write, edit, or download files in the role's scopes, including files such as `.env` | **Runs without approval** |
+| Read or write outside the role's scopes or the project folder | Blocked |
+| Run a shell command | Needs approval |
+| Fetch a web page or search the web | Runs |
+| Call a connector (MCP) tool | Needs approval, unless you set another rule in **Settings → MCPs** |
+
+Agents change files directly, so keep the project in Git and review the diff. The **Require approval for writes** setting under **Settings → Policies** does not change this yet.
+
+A tool call that contains `rm -rf /`, `git push --force`, `DROP TABLE`, or one of a few similar patterns always asks first. This is a short list of text patterns, so do not rely on it to catch every harmful command.
+
+## Shell commands
+
+An approved command is not sandboxed. It runs as your user and can reach anything your user can, including files outside the project folder. Ujima checks the folder it starts in, not every path it uses.
+
+Set the policy under **Settings → Policies → Approval for shell**, or with `policies.shellApprovalMode` in the [team config](configuration.md):
+
+| Setting | Config value | Effect |
+|---------|--------------|--------|
+| Ask for approval (default) | `always_review` | Every command waits for you |
+| Approve for me | `auto_review` | The agent's model reviews each command and asks you about risky ones |
+| Full access | `allow_all` | Commands run without asking, except for the patterns above |
+
+You can override the setting for one agent. While goal mode is on in a conversation, the agent's model reviews every action that would need approval, including secret files and connector tools, whatever the setting is.
+
+## Approval choices
+
+| Choice | Effect |
+|--------|--------|
+| Allow once | Runs this command only |
+| Always allow this command | Stops asking for this exact command in this folder |
+| Always allow all commands of a program | Stops asking for that program in this folder |
+| Reject | Blocks the command |
+
+## Limit what an agent can reach
+
+Set `workspaceScopes` on its role. File tools cannot read or write outside those folders, and symbolic links do not get around the check. The `tools` list on a role does not remove tools.
+
+## Where secrets are stored
+
+- Provider keys are plain-text files in `~/.ujima/secrets`, readable only by your user. They are not encrypted.
+- The browser sends a key to the local API once and does not store it.
+- Owner sign-in uses a session cookie that page scripts cannot read. The API token stays on the server.
+
+## Open the web UI to other computers
+
+`WEB_HOST=0.0.0.0 ujima start` makes the web UI reachable from your network over plain HTTP. Anyone who can sign in can direct agents that act as your user. Put it behind a VPN or a proxy with TLS, and set `UJIMA_WEB_SECURE_COOKIES=1` when you use HTTPS.
+
+## Report a vulnerability
+
+Follow the [security policy](../SECURITY.md). Do not open a public issue.

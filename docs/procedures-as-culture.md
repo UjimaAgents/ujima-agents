@@ -190,21 +190,21 @@ The Channel Culture tab is the new UI element that changes the product feel. Rig
 Concrete file and route references so engineers can start without re-discovering the layout:
 
 **Workspace Culture** — new tab inside Settings → Organization
-- **Route**: `/settings/organization` (already exists, see [apps/web/src/app/settings/organization/page.tsx](apps/web/src/app/settings/organization/page.tsx))
-- **Tab registration**: extend `SettingsTabId` + `NAV_GROUPS` in [apps/web/src/features/settings/organization/components/organization-settings.tsx](apps/web/src/features/settings/organization/components/organization-settings.tsx) — add `"culture"` to the union, mount it in the existing **Workspace** nav group next to `General` / `Workspaces` / `Policies`
+- **Route**: `/settings/organization` (already exists, see [apps/web/src/app/settings/organization/page.tsx](../apps/web/src/app/settings/organization/page.tsx))
+- **Tab registration**: extend `SettingsTabId` + `NAV_GROUPS` in [apps/web/src/features/settings/organization/components/organization-settings.tsx](../apps/web/src/features/settings/organization/components/organization-settings.tsx) — add `"culture"` to the union, mount it in the existing **Workspace** nav group next to `General` / `Workspaces` / `Policies`
 - **New component**: `apps/web/src/features/settings/organization/components/culture-tab.tsx` — modelled on the existing `policies-tab.tsx` (similar CRUD shape; humans only)
 - **New API routes**: `apps/web/src/app/api/settings/culture/route.ts` (list + create); `apps/web/src/app/api/settings/culture/[name]/route.ts` (read, update, disable, history)
 - **Backend handler**: `apps/api/src/transport/routes/org-culture.ts` (mirrors `channel-tasks.ts` / `channel-goals.ts` pattern), wired in `apps/api/src/transport/server.ts`
 
 **Channel Culture** — new tab in the channel header
-- **Route**: channel view is `/workspace?channelId=...` (already exists, see [apps/web/src/app/workspace/page.tsx](apps/web/src/app/workspace/page.tsx))
-- **Tab registration**: extend `CHANNEL_TABS` in [apps/web/src/features/workspace/components/channel-view.tsx](apps/web/src/features/workspace/components/channel-view.tsx) — add `{ id: "culture", label: "Culture" }` between `Tasks` and `Files`
+- **Route**: channel view is `/workspace?channelId=...` (already exists, see [apps/web/src/app/workspace/page.tsx](../apps/web/src/app/workspace/page.tsx))
+- **Tab registration**: extend `CHANNEL_TABS` in [apps/web/src/features/workspace/components/channel-view.tsx](../apps/web/src/features/workspace/components/channel-view.tsx) — add `{ id: "culture", label: "Culture" }` between `Tasks` and `Files`
 - **New component**: `apps/web/src/features/workspace/components/channel-culture-tab.tsx` — same editor component as Workspace Culture, scoped to one channel id
 - **New API routes**: `apps/web/src/app/api/channels/[id]/culture/route.ts` (list + create); `apps/web/src/app/api/channels/[id]/culture/[name]/route.ts` (read, update, disable, history)
 - **Backend handler**: `apps/api/src/transport/routes/channel-culture.ts` — same shape as the new org route, scoped by channelId
 
 **Agent procedures view** — section on the agent's profile page
-- **Route**: `/profile` for the current human user; agent profiles surface inside the workspace sidebar (see [apps/web/src/features/workspace/components/sidebar/](apps/web/src/features/workspace/components/sidebar))
+- **Route**: `/profile` for the current human user; agent profiles surface inside the workspace sidebar (see [apps/web/src/features/workspace/components/sidebar/](../apps/web/src/features/workspace/components/sidebar))
 - For v1: a read-only "Procedures" section on the human's `/profile` page showing procedures the *agents the human manages* have self-written — keeps it simple. Per-agent profile cards (a click-through from the sidebar's Agents list) can come later.
 - **Reuses**: the same list component the cross-scope `procedure.list` tool returns; no editor UI needed because writes go through `self.procedure.*` tools, not the UI
 
