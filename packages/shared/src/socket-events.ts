@@ -172,6 +172,8 @@ export const RunChunkEventSchema = z.object({
   agentId: IdSchema,
   kind: z.enum(['text', 'reasoning']),
   delta: z.string(),
+  /** The step starts again. Discard the live text of this run. */
+  restart: z.boolean().optional(),
 });
 export type RunChunkEvent = z.infer<typeof RunChunkEventSchema>;
 

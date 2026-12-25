@@ -8,6 +8,7 @@ export {
   PROVIDER_ERROR_CODES,
   classifyProviderError,
   isNetworkError,
+  isTransientProviderError,
   providerDisplayName,
   providerErrorCodeFromStatus,
   type ClassifiedProviderError,

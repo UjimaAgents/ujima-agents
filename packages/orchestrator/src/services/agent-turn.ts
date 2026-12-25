@@ -711,6 +711,7 @@ export class AgentTurn {
         detectExternalPause: () => this.host.detectRunPauseForHuman(run.organizationId, run.id),
         onChunk: (chunk) => {
           if (abortController.signal.aborted) return;
+          if (chunk.restart) Object.assign(streamedTrace, { text: '', reasoning: '' });
           if (chunk.kind === 'text') streamedTrace.text += chunk.delta;
           if (chunk.kind === 'reasoning') streamedTrace.reasoning += chunk.delta;
           this.host.emitRunChunk(running, chunk, rooms);

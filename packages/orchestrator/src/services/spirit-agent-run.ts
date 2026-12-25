@@ -336,8 +336,8 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       abortSignal: params.abortSignal,
       detectExternalPause: () => this.detectRunPauseForHuman(params.organizationId, params.runId),
       onChunk: (chunk) => {
-        const c = chunk as { kind: string; delta: string };
-        if (c.kind === 'reasoning') streamedReasoning += c.delta;
+        if (chunk.restart) streamedReasoning = '';
+        if (chunk.kind === 'reasoning') streamedReasoning += chunk.delta;
         debugLogger.handleChunk(chunk as AgentLoopChunk);
         if (params.onChunk) {
           params.onChunk(chunk as AgentLoopChunk);

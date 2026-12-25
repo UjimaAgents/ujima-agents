@@ -1,5 +1,5 @@
-import { ContextLengthExceededError, isContextLengthExceededError, runAgentLoop } from '@ujima/agent-core';
-import { configureClaudeCodeTools } from '@ujima/llm';
+import { runAgentLoop, type ContextLengthExceededError } from '@ujima/agent-core';
+import { configureClaudeCodeTools, isTransientProviderError } from '@ujima/llm';
 import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
 
 /**
@@ -53,40 +53,19 @@ export interface LoopRetryHooks {
 }
 
 /**
- * Single retry/compaction policy. Context-length errors are recognized via
- * agent-core's classifier (so opaque provider error shapes get the same
- * treatment as `ContextLengthExceededError` instances); when the hook
- * supplies a reduced message set the loop is retried exactly once — a
- * second context-length failure always surfaces.
+ * Single retry/compaction policy. The loop itself goes on from the last
+ * finished step; this decides which failures are worth it.
  */
 export async function runAgentLoopWithRetry(
   buildArgs: () => Parameters<typeof runAgentLoop>[0],
   hooks: LoopRetryHooks = {},
 ): Promise<Awaited<ReturnType<typeof runAgentLoop>>> {
-  let contextReduced = false;
-  for (;;) {
-    try {
-      return await runAgentLoop(buildArgs());
-    } catch (error) {
-      if (!contextReduced && hooks.onContextLengthExceeded && isContextLengthExceededError(error)) {
-        contextReduced = true;
-        const reduced = await hooks.onContextLengthExceeded(
-          error instanceof ContextLengthExceededError ? error : new ContextLengthExceededError(contextErrorMessage(error)),
-        );
-        if (reduced) {
-          continue;
-        }
-      }
-      throw error;
-    }
-  }
-}
-
-function contextErrorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === 'object' && error !== null && 'message' in error) {
-    const message = (error as { message?: unknown }).message;
-    if (typeof message === 'string') return message;
-  }
-  return String(error);
+  const args = buildArgs();
+  // Claude Code runs its tools inside the stream, so asking again would repeat them.
+  const runsOwnTools = (args.model as { provider?: string }).provider === 'anthropic.claude-code';
+  return runAgentLoop({
+    ...args,
+    ...hooks,
+    isTransientError: runsOwnTools ? undefined : isTransientProviderError,
+  });
 }

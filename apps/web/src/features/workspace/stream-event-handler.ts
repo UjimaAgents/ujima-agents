@@ -124,6 +124,11 @@ export function handleStreamEvent(
     case "run:chunk": {
       const chunk = parseRunChunkPayload(envelope.payload);
       if (!chunk) return;
+      if (chunk.restart) {
+        actions.flushRunChunks(actions.expectedConversationKey);
+        actions.removeMessage(`stream:${chunk.runId}:${chunk.agentId}`);
+        return;
+      }
       actions.appendRunChunk(chunk, actions.expectedConversationKey);
       return;
     }

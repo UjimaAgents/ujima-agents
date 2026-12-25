@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SocketEventNames, type Message, type RunState } from '@ujima/shared';
+import { SocketEventNames, type Message, type RunChunkEvent, type RunState } from '@ujima/shared';
 import { createSpiritTestFixture, type SpiritFixture, type SpiritFixtureOptions } from './helpers/spirit-test-fixture.js';
 import { makeScriptedModel, textParts, toolCallParts } from './helpers/mock-language-models.js';
 
@@ -103,6 +103,41 @@ describe('direct run loop', () => {
     expect(run.status).toBe('cancelled');
     expect(streamed).toEqual(['one ', 'two ']);
     expect(agentMessages(fixture, source.threadId).map((message) => message.content)).toEqual(['one two']);
+  });
+
+  it.each([
+    ['the connection drops', new TypeError('terminated')],
+    ['the provider reports an error', { type: 'error' as const, error: { type: 'overloaded_error', message: 'Overloaded' } }],
+  ])('asks only the broken step again when %s in the middle of a stream', async (_name, breakage) => {
+    const { model, prompts } = makeScriptedModel([
+      toolCallParts('list', 'channel_list', {}),
+      [...textParts('There are ').slice(0, 2), breakage],
+      textParts('There are two channels.'),
+    ]);
+    let live = '';
+    const fixture = await setup({
+      staticModel: model,
+      realToolPipeline: true,
+      realtime: {
+        emit: (event, payload) => {
+          if (event !== SocketEventNames.runChunk) return;
+          const chunk = payload as RunChunkEvent;
+          live = chunk.restart ? '' : live + chunk.delta;
+        },
+      },
+    });
+    const source = ask(fixture, '@frontend-alice which channels exist?');
+
+    const run = await startRun(fixture, source);
+
+    expect(run.status).toBe('completed');
+    expect(prompts).toHaveLength(3);
+    expect(prompts[2]).toEqual(prompts[1]);
+    expect(fixture.repo.listRunSteps(fixture.organizationId, run.id)).toHaveLength(1);
+    expect(live).toBe('There are two channels.');
+    expect(agentMessages(fixture, source.threadId).map(({ content }) => content).filter(Boolean)).toEqual([
+      'There are two channels.',
+    ]);
   });
 
   it('treats only the text after the last tool as the answer when the provider runs the tools', async () => {

@@ -622,7 +622,7 @@ export class SpiritServiceBase {
     chunk: AgentLoopChunk,
     rooms: string[],
   ): void {
-    if (!run.threadId || !chunk.delta) {
+    if (!run.threadId || (!chunk.delta && !chunk.restart)) {
       return;
     }
 
@@ -635,6 +635,7 @@ export class SpiritServiceBase {
         agentId: run.agentId,
         kind: chunk.kind,
         delta: chunk.delta,
+        restart: chunk.restart,
       },
       rooms,
     );

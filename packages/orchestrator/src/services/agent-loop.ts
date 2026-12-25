@@ -65,8 +65,7 @@ export interface RunAgentRetryHooks {
 /**
  * Spirit-mode host entry: delegates the shared machinery (tool adapter,
  * temperature decision, retry/compaction policy) to the consolidated host in
- * `@ujima/agent-runtime`, keeping only the mode-specific message mutation for
- * compaction here.
+ * `@ujima/agent-runtime`.
  */
 export async function runAgentWithRetry(
   config: RunAgentExecutionConfig,
@@ -74,7 +73,6 @@ export async function runAgentWithRetry(
 ): Promise<Awaited<ReturnType<typeof runAgentLoop>>> {
   const model = wrapToolFallback(config.model, config.tools, config.abortSignal);
   const temperature = supportsTemperature(model) ? config.temperature : undefined;
-  let compacted = false;
 
   return runAgentLoopWithRetry(
     () => ({
@@ -93,21 +91,7 @@ export async function runAgentWithRetry(
       loadInterruptMessages: config.loadInterruptMessages,
       detectExternalPause: config.detectExternalPause,
     }),
-    {
-      onContextLengthExceeded: hooks?.onContextLengthExceeded
-        ? async (error) => {
-            if (compacted) return null;
-            const handler = hooks.onContextLengthExceeded;
-            if (!handler) return null;
-            const reduced = await handler(error);
-            if (reduced) {
-              compacted = true;
-              config.messages = reduced;
-            }
-            return reduced;
-          }
-        : undefined,
-    },
+    hooks,
   );
 }
 

@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { streamText, type AssistantContent, type LanguageModel, type ModelMessage, type ToolContent, type ToolSet } from 'ai';
 import {
   classifyModelError,
@@ -78,6 +79,8 @@ export function normalizedToolResults(
 export interface AgentLoopChunk {
   kind: 'text' | 'reasoning';
   delta: string;
+  /** The step starts again. Discard what it streamed so far. */
+  restart?: boolean;
 }
 
 export interface AgentLoopResult {
@@ -264,6 +267,9 @@ function stepHasPendingToolCall(step: AgentLoopStep): boolean {
   return normalizedToolCalls(step).some((item) => item.providerExecuted !== true);
 }
 
+const MAX_STEP_RETRIES = 2;
+const STEP_RETRY_DELAY_MS = 500;
+
 export async function runAgentLoop(input: {
   model: LanguageModel;
   system: string;
@@ -280,13 +286,22 @@ export async function runAgentLoop(input: {
   onChunk?: (chunk: AgentLoopChunk) => PromiseLike<void> | void;
   onStepFinish?: (step: AgentLoopStep, steps: AgentLoopStep[]) => PromiseLike<void> | void;
   detectExternalPause?: () => HumanPause | null;
+  /** True for a failure that can go away by itself, such as a lost connection. */
+  isTransientError?: (error: unknown) => boolean;
+  /** Returns shorter messages that include the finished steps, or null to give up. Called once. */
+  onContextLengthExceeded?: (error: ContextLengthExceededError) => Promise<ModelMessage[] | null>;
 }): Promise<AgentLoopResult> {
   const steps: AgentLoopStep[] = [];
-  const messages = sanitizeModelMessages(input.messages);
+  let messages = sanitizeModelMessages(input.messages);
+  let responseMessages: ModelMessage[] = [];
+  let stepIsOpen = false;
+  let stepCalledTool = false;
+  let stepRetries = 0;
+  let contextReduced = false;
   const userStopWhen = input.stopWhen;
   const onChunk = input.onChunk;
   // The SDK builds the messages again at each step and leaves out what an earlier step added.
-  const interrupts: { after: number; messages: ModelMessage[] }[] = [];
+  let interrupts: { after: number; messages: ModelMessage[] }[] = [];
 
   const stopWhen: NonNullable<Parameters<typeof streamText>[0]['stopWhen']> = async (info) => {
     if (humanPauseFromSteps(steps)) return true;
@@ -294,7 +309,8 @@ export async function runAgentLoop(input: {
     if (steps.some(stepTerminatesRun)) return true;
     if (typeof userStopWhen === 'function') {
       try {
-        return await (userStopWhen as unknown as (i: typeof info) => boolean | Promise<boolean>)(info);
+        // `info` leaves out the steps from before a retry.
+        return await (userStopWhen as unknown as (i: unknown) => boolean | Promise<boolean>)({ ...info, steps });
       } catch {
         return false;
       }
@@ -303,6 +319,7 @@ export async function runAgentLoop(input: {
   };
 
   const execute = async (): Promise<AgentLoopResult> => {
+    let stepBroke = false;
     const result = streamText({
       model: input.model,
       system: input.system,
@@ -337,31 +354,32 @@ export async function runAgentLoop(input: {
         if (!interrupts.length) return undefined;
         return { messages: sanitizeModelMessages(withInterrupts(nextMessages, interrupts)) };
       },
+      onError: () => {
+        stepBroke = true;
+      },
       onStepFinish: async (step) => {
+        // The SDK also finishes a step that an error cut short.
+        if (stepBroke) return;
         const loopStep = step as unknown as AgentLoopStep;
         steps.push(loopStep);
+        responseMessages = step.response?.messages ?? [];
+        stepRetries = 0;
         const pause = humanPauseFromSteps([loopStep]) ?? input.detectExternalPause?.();
         if (pause) throwHumanPause(pause);
         await input.onStepFinish?.(loopStep, steps);
       },
     });
 
-    try {
-      for await (const part of result.fullStream) {
-        if (part.type === 'error') rethrowClassified(part.error);
+    for await (const part of result.fullStream) {
+      if (part.type === 'start-step') {
+        stepIsOpen = true;
+        stepCalledTool = false;
       }
-    } catch (streamError) {
-      rethrowClassified(streamError);
+      if (part.type === 'tool-call') stepCalledTool = true;
+      if (part.type === 'finish-step') stepIsOpen = false;
+      if (part.type === 'error') throw part.error;
     }
-
-    let text: string;
-    let usage: AgentLoopResult['usage'];
-    let finishReason: unknown;
-    try {
-      [text, usage, finishReason] = await Promise.all([result.text, result.totalUsage, result.finishReason]);
-    } catch (resolveError) {
-      rethrowClassified(resolveError);
-    }
+    const [text, usage, finishReason] = await Promise.all([result.text, result.totalUsage, result.finishReason]);
 
     const toolResults = steps.flatMap((step) => step.toolResults ?? []);
     const pause = humanPauseFromSteps(steps) ?? input.detectExternalPause?.();
@@ -376,10 +394,37 @@ export async function runAgentLoop(input: {
     } as unknown as AgentLoopResult;
   };
 
-  try {
-    return await execute();
-  } catch (error) {
-    rethrowClassified(error);
+  /** The messages to go on with after a failure, or null when the run must fail. */
+  const recover = async (error: unknown): Promise<ModelMessage[] | null> => {
+    if (input.abortSignal?.aborted) return null;
+    const classified = classifyModelError(error);
+    if (classified instanceof ContextLengthExceededError) {
+      if (contextReduced) return null;
+      contextReduced = true;
+      return (await input.onContextLengthExceeded?.(classified)) ?? null;
+    }
+    // A call that failed before the stream opened was already retried by the SDK,
+    // and a tool that this step called would run a second time.
+    if (!stepIsOpen || stepCalledTool || stepRetries === MAX_STEP_RETRIES) return null;
+    if (!input.isTransientError?.(error)) return null;
+    stepRetries += 1;
+    console.warn('[agent-loop] model stream broke, asking the step again', { retry: stepRetries, error });
+    await sleep(STEP_RETRY_DELAY_MS * stepRetries, undefined, { signal: input.abortSignal });
+    return withInterrupts([...messages, ...responseMessages], interrupts);
+  };
+
+  for (;;) {
+    try {
+      return await execute();
+    } catch (error) {
+      const next = await recover(error);
+      if (!next) rethrowClassified(error);
+      if (stepIsOpen) await onChunk?.({ kind: 'text', delta: '', restart: true });
+      messages = sanitizeModelMessages(next);
+      responseMessages = [];
+      interrupts = [];
+      stepIsOpen = false;
+    }
   }
 }
 

@@ -162,6 +162,16 @@ describe("handleStreamEvent", () => {
     expect(calls).toEqual(["chunk:text:hi"]);
   });
 
+  it("removes the live text of a run whose step starts again", () => {
+    const { actions, calls } = makeActions();
+    const payload = { organizationId: "org", runId: "run-1", threadId: "thread", agentId: "ava" };
+    handleStreamEvent(
+      { type: "socket", event: "run:chunk", payload: { ...payload, kind: "text", delta: "", restart: true } },
+      actions,
+    );
+    expect(calls).toEqual(["flush:org:thread", "remove:stream:run-1:ava"]);
+  });
+
   it("records token usage", () => {
     const { actions, calls } = makeActions();
     handleStreamEvent(
