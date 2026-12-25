@@ -74,6 +74,11 @@ async function main(): Promise<void> {
   const port = Number.parseInt(process.env.UJIMA_PORT ?? String(DEFAULT_BIND_PORT), 10);
   const homeDir = resolveHomeDir();
   mkdirSync(homeDir, { recursive: true });
+  // Output errors arrive when the terminal closes. Unhandled, each one was
+  // logged, which failed again: the daemon used a full core and could not stop.
+  process.stdout.on('error', () => undefined);
+  process.stderr.on('error', () => undefined);
+
   const logger = createJsonLogger({
     write: (line: string) => {
       if (process.env.NODE_ENV === 'production') {
@@ -253,13 +258,6 @@ async function main(): Promise<void> {
   console.info(`   ${chalk.gray('↳')} ${chalk.white('Events:')}      ${chalk.dim(displayUrl + '/events')}`);
   console.info(`   ${chalk.gray('↳')} ${chalk.white('Docs:')}        ${chalk.cyan(displayUrl + '/docs')}\n`);
 
-  logger.info('runtime: ready', {
-    homeDir,
-    dbPath: host.dbPath,
-    pid: process.pid,
-    url: transport.url,
-  });
-
   let shuttingDown = false;
   // Keep the event loop alive — daemons have nothing scheduled by default, so
   // without this the process would exit before any signal arrives.
@@ -294,6 +292,13 @@ async function main(): Promise<void> {
         stack: reason instanceof Error ? reason.stack : undefined,
       });
     });
+  });
+
+  logger.info('runtime: ready', {
+    homeDir,
+    dbPath: host.dbPath,
+    pid: process.pid,
+    url: transport.url,
   });
 
   const code = await exited;

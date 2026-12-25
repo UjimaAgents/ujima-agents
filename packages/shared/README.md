@@ -9,5 +9,5 @@ Schemas, realtime event contracts, and workspace path checks shared by the API, 
 Keep this package independent of any framework, and keep the path checks strict.
 
 ```bash
-bun --cwd packages/shared run build
+bun run --cwd packages/shared build
 ```

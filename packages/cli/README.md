@@ -7,7 +7,7 @@ Commands, flags, and environment variables are in the [CLI reference](../../docs
 `src/main.ts` parses commands and runs them. `src/init-flow.ts` holds the `ujima init` questions.
 
 ```bash
-bun --cwd packages/cli run build
+bun run --cwd packages/cli build
 ```
 
 In this repository, `ujima update` does not install anything, so it cannot replace a development build.

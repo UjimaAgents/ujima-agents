@@ -13,5 +13,5 @@ Validates and normalizes the [team config](../../docs/configuration.md), and hol
 Role presets are in `roles/<industry>/`, one Markdown file per role: title and description on top, then the prompt.
 
 ```bash
-bun --cwd packages/ujima run build
+bun run --cwd packages/ujima build
 ```

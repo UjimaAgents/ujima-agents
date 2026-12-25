@@ -24,7 +24,7 @@ Agent turns, tools, and approvals are in `packages/orchestrator`. Storage is in 
 ## Develop
 
 ```bash
-bun --cwd apps/api run dev
-bun --cwd apps/api run typecheck
-bun --cwd apps/api run test
+bun run --cwd apps/api dev
+bun run --cwd apps/api typecheck
+bun run --cwd apps/api test
 ```
