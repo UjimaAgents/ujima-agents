@@ -4,9 +4,7 @@ import type { Repository } from '@ujima/runtime-core';
 import type { AuthService } from '@ujima/orchestrator';
 import {
   ListSelfImprovementReviewsResponseSchema,
-  GetSelfImprovementReviewResponseSchema,
 } from '@ujima/api-schema';
-import { httpError } from './route-errors.js';
 import {
   registerRoute,
   type RouteSpec,
@@ -37,24 +35,6 @@ export function registerSelfImprovementRoutes(api: FastifyInstance, deps: SelfIm
         : 50;
       const reviews = deps.repo.listSelfImprovementReviews(organizationId, limit);
       return { reviews };
-    },
-  });
-
-  register({
-    method: 'get',
-    path: '/self-improvement/reviews/:id',
-    auth: { kind: 'user' },
-    schema: {
-      description: 'Get a single self-improvement review',
-      tags: ['Self-Improvement'],
-      response: { 200: GetSelfImprovementReviewResponseSchema },
-    },
-    handler: async (req, { organizationId }) => {
-      const review = deps.repo.getSelfImprovementReview(organizationId, req.params.id);
-      if (!review) {
-        throw httpError(404, 'Review not found');
-      }
-      return { review };
     },
   });
 }

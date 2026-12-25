@@ -24,7 +24,6 @@ import { createConnectorAuditWriter } from './connector-audit.js';
 import { createSpiritModelResolver } from '../utils/create-spirit-model-resolver.js';
 import { ActiveSpiritRegistry } from './active-spirit-registry.js';
 import { AsyncMutex } from '../utils/async-mutex.js';
-import { collectCursorPages } from '../utils/cursor-pages.js';
 import { filterVisibleMessages } from '../utils/message-visibility.js';
 import { isPendingToolResult } from '../utils/run-transcript.js';
 import type { ConversationService } from './conversation.js';
@@ -648,14 +647,6 @@ export class SpiritServiceBase {
     );
   }
 
-  protected listAllThreadMessages(organizationId: string, threadId: string): Message[] {
-    return filterVisibleMessages(
-      collectCursorPages((cursor) =>
-        this.repo.listMessages(organizationId, threadId, cursor, 100),
-      ),
-    );
-  }
-
   protected findLatestThreadMessageForRun(
     organizationId: string,
     threadId: string,
@@ -678,14 +669,6 @@ export class SpiritServiceBase {
       cursor = page.hasMore ? page.nextCursor : undefined;
     } while (cursor);
     return undefined;
-  }
-
-  protected listAllChannelMessages(organizationId: string, channelId: string): Message[] {
-    return filterVisibleMessages(
-      collectCursorPages((cursor) =>
-        this.repo.listChannelMessages(organizationId, channelId, { cursor, limit: 100 }),
-      ),
-    );
   }
 
   protected runKey(organizationId: string, runId: string): string {

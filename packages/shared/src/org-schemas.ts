@@ -909,30 +909,6 @@ export interface WorkspaceFileNode {
 }
 
 // -----------------------------------------------------------------------
-// Decision log — Bet 6
-//
-// Append-only record of channel decisions, harvested from messages
-// by the same regex pattern the existing compaction extractor uses
-// at conversation-summary.ts:216. Survives L1 compaction so the
-// load-bearing "we decided X" lines can never be lost to summariser
-// drift. `supersedesId` lets a later decision shadow an earlier one
-// without delete.
-// -----------------------------------------------------------------------
-
-export const DecisionLogEntrySchema = z.object({
-  id: IdSchema,
-  organizationId: IdSchema,
-  channelId: IdSchema,
-  decidedAt: TimestampSchema,
-  decidedBy: IdSchema,
-  decisionText: z.string().min(1),
-  sourceMessageId: IdSchema,
-  supersedesId: IdSchema.optional(),
-  createdAt: TimestampSchema,
-});
-export type DecisionLogEntry = z.infer<typeof DecisionLogEntrySchema>;
-
-// -----------------------------------------------------------------------
 // Procedures as Culture (docs/procedures-as-culture.md)
 // -----------------------------------------------------------------------
 

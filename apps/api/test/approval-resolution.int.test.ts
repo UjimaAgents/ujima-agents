@@ -90,7 +90,6 @@ describe('approval resolution route', () => {
     const runs = {
       getRun: (orgId: string, runId: string) =>
         orgId === organizationId && runId === runRecord.id ? runRecord : null,
-      getRunDetail: () => null,
       listRuns: () => ({ data: [], nextCursor: undefined, hasMore: false }),
       createRun: async () => runRecord,
     };

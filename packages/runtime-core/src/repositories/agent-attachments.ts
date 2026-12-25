@@ -112,21 +112,6 @@ export function pinAgentAttachmentToMessage(
   return getAgentAttachment(db, organizationId, id);
 }
 
-export function listAgentAttachmentsForRun(
-  db: DbHandle,
-  organizationId: string,
-  runId: string,
-): AgentAttachment[] {
-  const rows = db
-    .prepare(
-      `SELECT * FROM agent_attachments
-         WHERE organization_id = ? AND run_id = ?
-         ORDER BY created_at ASC`,
-    )
-    .all(organizationId, runId) as Row[];
-  return rows.map(rowToAgentAttachment);
-}
-
 /**
  * The LRU cleanup query. Returns the unpinned rows older than the
  * cutoff so the caller can delete the files from disk + then the rows.

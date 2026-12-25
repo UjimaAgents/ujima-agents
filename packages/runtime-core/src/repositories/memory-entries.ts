@@ -153,20 +153,6 @@ export async function recallMemoryEntries(
   return entries;
 }
 
-/**
- * Drop expired memory entries. Best-effort, no return value beyond the count.
- */
-export function deleteExpiredMemoryEntries(db: DbHandle, nowIso: string): number {
-  const result = db
-    .prepare(
-      `DELETE FROM memory_entries
-        WHERE expires_at IS NOT NULL
-          AND expires_at <= ?`,
-    )
-    .run(nowIso);
-  return result.changes ?? 0;
-}
-
 export async function deleteMemoryEntry(
   db: DbHandle,
   organizationId: string,

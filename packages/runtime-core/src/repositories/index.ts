@@ -15,7 +15,6 @@ import type {
   ChannelMemberSettings,
   ConfigFieldOwnership,
   ConversationThread,
-  DecisionLogEntry,
   GovernancePolicy,
   ProcedureRevision,
   RunProcedureApplied,
@@ -178,7 +177,6 @@ import {
   getWorkflowDefinition as readWorkflowDefinition,
   getWorkflowDefinitionByName as readWorkflowDefinitionByName,
   getWorkflowNodeRun as readWorkflowNodeRun,
-  getWorkflowNodeRunByNode as readWorkflowNodeRunByNode,
   getWorkflowNodeRunByChildRun as readWorkflowNodeRunByChildRun,
   getWorkflowRun as readWorkflowRun,
   listWorkflowDefinitions as readWorkflowDefinitions,
@@ -219,7 +217,6 @@ import {
   updateGoalTaskStatus as writeGoalTaskStatus,
 } from './goals.js';
 import {
-  deleteExpiredMemoryEntries as removeExpiredMemoryEntries,
   deleteMemoryEntry as removeMemoryEntry,
   recallMemoryEntries as readMemoryEntries,
   upsertMemoryEntry as writeMemoryEntry,
@@ -231,21 +228,13 @@ import {
   type WorkspaceFileSearchHit,
 } from './workspace-files.js';
 import {
-  appendDecisionLogEntry as writeDecisionLogEntry,
-  findDecisionBySourceMessage as readDecisionBySourceMessage,
-  listDecisionLogForChannel as readDecisionLogForChannel,
-} from './decision-log.js';
-import {
   appendProcedureRevision as writeProcedureRevision,
-  listProcedureRevisions as readProcedureRevisions,
   listRunProceduresApplied as readRunProceduresApplied,
   recordRunProceduresApplied as writeRunProceduresApplied,
 } from './procedure-revisions.js';
 import {
   ensureThread as ensureThreadRecord,
   getThread as readThread,
-  saveThread as writeThread,
-  setThreadMembers as writeThreadMembers,
 } from './threads.js';
 import {
   getSpirit as readSpirit,
@@ -263,15 +252,11 @@ import {
   saveScheduledJob as writeScheduledJob,
 } from './scheduled-jobs.js';
 import {
-  deleteSelfImprovementReview as removeSelfImprovementReview,
-  getSelfImprovementReview as readSelfImprovementReview,
   listSelfImprovementReviews as readSelfImprovementReviews,
-  listSelfImprovementReviewsByRun as readSelfImprovementReviewsByRun,
   saveSelfImprovementReview as writeSelfImprovementReview,
 } from './self-improvement-reviews.js';
 import {
   deleteMemory as removeMemory,
-  getMemory as readMemory,
   listMemories as readMemories,
   listOrgMemories as readOrgMemories,
   saveMemory as writeMemory,
@@ -310,15 +295,12 @@ import {
   getAgentAttachment as readAgentAttachment,
   findAgentAttachmentByToolCall as readAgentAttachmentByToolCall,
   pinAgentAttachmentToMessage as mutatePinAgentAttachmentToMessage,
-  listAgentAttachmentsForRun as readAgentAttachmentsForRun,
   listExpiredUnpinnedAgentAttachments as readExpiredUnpinnedAgentAttachments,
   deleteAgentAttachment as removeAgentAttachment,
   sumAgentAttachmentBytes as readSumAgentAttachmentBytes,
 } from './agent-attachments.js';
 import {
-  deleteMcpToolClassification as removeMcpToolClassification,
   getMcpToolClassification as readMcpToolClassification,
-  listMcpToolClassifications as readMcpToolClassifications,
   seedInferredClassifications as writeSeedClassifications,
   upsertMcpToolClassification as writeMcpToolClassification,
   type SeedClassificationEntry,
@@ -328,7 +310,6 @@ import {
   saveGovernancePolicyForOrg as writeGovernancePolicy,
 } from './governance-policy-store.js';
 import {
-  countAgentToolAttachments as countToolAttachments,
   deleteAgentToolAttachment as removeAgentToolAttachment,
   deleteAgentToolAttachmentsForAgent as removeToolAttachmentsForAgent,
   listAgentToolAttachments as readAgentToolAttachments,
@@ -339,7 +320,6 @@ import { createPluginRepository, type PluginRepository } from './plugins.js';
 import {
   deleteGovernanceRule as removeGovernanceRule,
   listGovernanceRules as readGovernanceRules,
-  saveGovernanceRule as writeGovernanceRule,
   type GovernanceRuleRow,
 } from './governance-rules.js';
 import {
@@ -505,17 +485,10 @@ export class Repository {
     memberId: string,
   ): void => deleteChannelMemberMode(this.db, organizationId, channelId, memberId);
 
-  saveThread = (thread: ConversationThread): ConversationThread =>
-    writeThread(this.db, thread);
   ensureThread = (thread: ConversationThread): ConversationThread =>
     ensureThreadRecord(this.db, thread);
   getThread = (organizationId: string, threadId: string): ConversationThread | null =>
     readThread(this.db, organizationId, threadId);
-  setThreadMembers = (
-    organizationId: string,
-    threadId: string,
-    memberIds: string[],
-  ): void => writeThreadMembers(this.db, organizationId, threadId, memberIds);
 
   saveMessage = (message: Message): Message => writeMessage(this.db, message);
   updateMessage = (message: Message): Message => writeMessageUpdate(this.db, message);
@@ -687,12 +660,6 @@ export class Repository {
     workflowRunId: string,
     id: string,
   ): WorkflowNodeRun | null => readWorkflowNodeRun(this.db, workflowRunId, id);
-  getWorkflowNodeRunByNode = (
-    workflowRunId: string,
-    nodeId: string,
-    attempt: number,
-  ): WorkflowNodeRun | null =>
-    readWorkflowNodeRunByNode(this.db, workflowRunId, nodeId, attempt);
   getWorkflowNodeRunByChildRun = (childRunId: string): WorkflowNodeRun | null =>
     readWorkflowNodeRunByChildRun(this.db, childRunId);
   listWorkflowNodeRuns = (workflowRunId: string): WorkflowNodeRun[] =>
@@ -872,8 +839,6 @@ export class Repository {
     memberId: string | null,
     key: string,
   ): Promise<boolean> => removeMemoryEntry(this.db, organizationId, memberId, key);
-  deleteExpiredMemoryEntries = (nowIso: string): number =>
-    removeExpiredMemoryEntries(this.db, nowIso);
 
   // Bet 4 — workspace files FTS
   upsertWorkspaceFile = (
@@ -888,30 +853,10 @@ export class Repository {
     limit?: number;
     sinceIso?: string;
   }): WorkspaceFileSearchHit[] => searchWorkspaceFilesByQuery(this.db, input);
-  // Bet 6 — decision log
-  appendDecisionLogEntry = (entry: DecisionLogEntry): DecisionLogEntry =>
-    writeDecisionLogEntry(this.db, entry);
-  listDecisionLogForChannel = (
-    organizationId: string,
-    channelId: string,
-    limit?: number,
-  ): DecisionLogEntry[] => readDecisionLogForChannel(this.db, organizationId, channelId, limit);
-  findDecisionBySourceMessage = (
-    organizationId: string,
-    sourceMessageId: string,
-  ): DecisionLogEntry | null =>
-    readDecisionBySourceMessage(this.db, organizationId, sourceMessageId);
 
   // Procedures as Culture (docs/procedures-as-culture.md).
   appendProcedureRevision = (rev: ProcedureRevision): ProcedureRevision =>
     writeProcedureRevision(this.db, rev);
-  listProcedureRevisions = (input: {
-    organizationId: string;
-    scope: string;
-    scopeId: string;
-    name: string;
-    limit?: number;
-  }): ProcedureRevision[] => readProcedureRevisions(this.db, input);
   recordProceduresApplied = (input: {
     organizationId: string;
     runId: string;
@@ -934,14 +879,8 @@ export class Repository {
 
   saveSelfImprovementReview = (review: SelfImprovementReview): SelfImprovementReview =>
     writeSelfImprovementReview(this.db, review);
-  getSelfImprovementReview = (organizationId: string, reviewId: string): SelfImprovementReview | null =>
-    readSelfImprovementReview(this.db, organizationId, reviewId);
   listSelfImprovementReviews = (organizationId: string, limit?: number): SelfImprovementReview[] =>
     readSelfImprovementReviews(this.db, organizationId, limit);
-  listSelfImprovementReviewsByRun = (organizationId: string, runId: string): SelfImprovementReview[] =>
-    readSelfImprovementReviewsByRun(this.db, organizationId, runId);
-  deleteSelfImprovementReview = (organizationId: string, reviewId: string): void =>
-    removeSelfImprovementReview(this.db, organizationId, reviewId);
 
   // Generic secret-store passthrough — used by the MCP registry (env
   // maps + auth headers) and any other component that needs to put
@@ -1042,11 +981,6 @@ export class Repository {
     messageId: string,
   ): AgentAttachment | null =>
     mutatePinAgentAttachmentToMessage(this.db, organizationId, id, messageId);
-  listAgentAttachmentsForRun = (
-    organizationId: string,
-    runId: string,
-  ): AgentAttachment[] =>
-    readAgentAttachmentsForRun(this.db, organizationId, runId);
   listExpiredUnpinnedAgentAttachments = (
     organizationId: string,
     createdBefore: string,
@@ -1078,11 +1012,6 @@ export class Repository {
     toolName: string,
   ): McpToolClassification | null =>
     readMcpToolClassification(this.db, organizationId, mcpServerId, toolName);
-  listMcpToolClassifications = (
-    organizationId: string,
-    mcpServerId?: string,
-  ): McpToolClassification[] =>
-    readMcpToolClassifications(this.db, organizationId, mcpServerId);
   upsertMcpToolClassification = (
     payload: McpToolClassification,
   ): McpToolClassification => writeMcpToolClassification(this.db, payload);
@@ -1092,11 +1021,6 @@ export class Repository {
     entries: readonly SeedClassificationEntry[],
     updatedBy?: string,
   ): number => writeSeedClassifications(this.db, organizationId, mcpServerId, entries, updatedBy);
-  deleteMcpToolClassification = (
-    organizationId: string,
-    mcpServerId: string,
-    toolName: string,
-  ): void => removeMcpToolClassification(this.db, organizationId, mcpServerId, toolName);
 
   getGovernancePolicy = (organizationId: string): GovernancePolicy =>
     readGovernancePolicy(this.db, organizationId);
@@ -1127,11 +1051,6 @@ export class Repository {
     mcpServerId: string,
     toolName: string,
   ): string[] => readAgentsForTool(this.db, organizationId, mcpServerId, toolName);
-  countAgentToolAttachments = (
-    organizationId: string,
-    memberId: string,
-    mcpServerId: string,
-  ): number => countToolAttachments(this.db, organizationId, memberId, mcpServerId);
   deleteAgentToolAttachmentsForAgent = (
     organizationId: string,
     memberId: string,
@@ -1139,8 +1058,6 @@ export class Repository {
   ): void => removeToolAttachmentsForAgent(this.db, organizationId, memberId, mcpServerId);
 
   saveMemory = (entry: MemoryEntry): Promise<MemoryEntry> => writeMemory(this.db, entry);
-  getMemory = (organizationId: string, memoryId: string): MemoryEntry | null =>
-    readMemory(this.db, organizationId, memoryId);
   listMemories = (organizationId: string, memberId: string): MemoryEntry[] =>
     readMemories(this.db, organizationId, memberId);
   listOrgMemories = (organizationId: string): MemoryEntry[] =>
@@ -1169,16 +1086,6 @@ export class Repository {
     toolName: string,
   ): GovernanceRuleRow | null =>
     removeGovernanceRule(this.db, organizationId, agentId, mcpId, toolName);
-  saveGovernanceRule = (rule: {
-    id: string;
-    organizationId: string;
-    agentId: string;
-    mcpId: string;
-    toolName: string;
-    state: string;
-    reason?: string;
-    updatedBy?: string;
-  }): GovernanceRuleRow => writeGovernanceRule(this.db, rule);
 }
 
 import type { ChannelStore } from './channel-store.js';

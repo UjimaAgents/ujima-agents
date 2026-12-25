@@ -11,28 +11,6 @@ const PER_ORG_BYTE_CAP_DEFAULT = 50 * 1024 * 1024;
 const PER_FILE_BYTE_CAP_DEFAULT = 100 * 1024;
 const DELETE_BATCH_SIZE = 500;
 
-// Kept for future read-by-path API; intentionally retained behind
-// an underscore alias so the rest of the file can use the same row
-// shape without rewriting the column mapping later.
-function _rowToWorkspaceFile(row: Row): WorkspaceFile {
-  const sizeBytesRaw = row['size_bytes'];
-  const sizeBytes =
-    typeof sizeBytesRaw === 'number'
-      ? sizeBytesRaw
-      : typeof sizeBytesRaw === 'string'
-        ? Number.parseInt(sizeBytesRaw, 10) || 0
-        : 0;
-  return WorkspaceFileSchema.parse({
-    organizationId: rowString(row, 'organization_id'),
-    path: rowString(row, 'path'),
-    body: rowString(row, 'body'),
-    writtenBy: rowString(row, 'written_by'),
-    channelId: optionalRowString(row, 'channel_id'),
-    sizeBytes,
-    updatedAt: rowString(row, 'updated_at'),
-  });
-}
-
 function rowNumber(row: Row, key: string): number {
   const raw = row[key];
   return typeof raw === 'number'

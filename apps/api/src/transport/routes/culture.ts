@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { ApiErrorSchema } from '@ujima/api-schema';
-import { ProcedureRevisionSchema, ProcedureScopeSchema } from '@ujima/shared';
+import { ProcedureScopeSchema } from '@ujima/shared';
 import type { ApiRepository, AuthService, ProcedureFile, ProcedureScope } from '@ujima/orchestrator';
 import { isValidProcedureName, listProceduresByScope, removeProcedure, saveProcedure } from '@ujima/orchestrator';
 import { apiError, errorMessage, workspaceRootError } from './route-errors.js';
@@ -50,9 +50,6 @@ const ListResponseSchema = z.object({
   procedures: z.array(ProcedureSummarySchema),
 });
 const DetailResponseSchema = z.object({ procedure: ProcedureDetailSchema });
-const HistoryResponseSchema = z.object({
-  revisions: z.array(ProcedureRevisionSchema),
-});
 
 function toSummary(p: ProcedureFile): z.infer<typeof ProcedureSummarySchema> {
   return {
@@ -148,13 +145,6 @@ export function registerCultureRoutes(fastify: FastifyInstance, options: Culture
     const removed = await removeProcedure(check.workspaceRoot, scope, scopeId, name);
     if (!removed) return apiError(reply, 404, `procedure "${name}" not found`);
     return { removed: true };
-  }
-
-  function handleHistory(scope: ProcedureScope, scopeId: string, organizationId: string, name: string, sessionToken: string | undefined, reply: CultureReply) {
-    const check = checkAuthAndWorkspace(repo, auth, sessionToken, organizationId);
-    if (!check.ok) return authFailure(reply, check);
-    const revisions = repo.listProcedureRevisions?.({ organizationId, scope, scopeId, name }) ?? [];
-    return { revisions };
   }
 
   app.get(
@@ -355,38 +345,6 @@ export function registerCultureRoutes(fastify: FastifyInstance, options: Culture
     },
     async (req, reply) => {
       return handleRemove('channel', req.params.id, req.query.organizationId, req.params.name, readSessionToken(req), reply);
-    },
-  );
-
-  app.get(
-    '/org/culture/:name/history',
-    {
-      schema: {
-        description: 'Newest-first version history for a Workspace Culture procedure.',
-        tags: ['Culture'],
-        params: OrgNameParamsSchema,
-        querystring: OrgQuerySchema,
-        response: { 200: HistoryResponseSchema, 401: ApiErrorSchema },
-      },
-    },
-    async (req, reply) => {
-      return handleHistory('org', '', req.query.organizationId, req.params.name, readSessionToken(req), reply);
-    },
-  );
-
-  app.get(
-    '/channels/:id/culture/:name/history',
-    {
-      schema: {
-        description: 'Newest-first version history for a Channel Culture procedure.',
-        tags: ['Culture'],
-        params: ChannelNameParamsSchema,
-        querystring: OrgQuerySchema,
-        response: { 200: HistoryResponseSchema, 401: ApiErrorSchema },
-      },
-    },
-    async (req, reply) => {
-      return handleHistory('channel', req.params.id, req.query.organizationId, req.params.name, readSessionToken(req), reply);
     },
   );
 }

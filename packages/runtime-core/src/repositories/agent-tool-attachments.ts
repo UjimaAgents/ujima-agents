@@ -100,34 +100,6 @@ export function listAgentsForTool(
   return rows.map((r) => rowString(r, 'member_id'));
 }
 
-// Used by the runtime tool-palette filter to know if the (agent, server)
-// pair is in "allowlist mode" (any rows) or "all tools mode" (no rows).
-export function countAgentToolAttachments(
-  db: DbHandle,
-  organizationId: string,
-  memberId: string,
-  mcpServerId: string,
-): number {
-  const row = db
-    .prepare(
-      `SELECT COUNT(*) AS c FROM agent_tool_attachments
-         WHERE organization_id = ? AND member_id = ? AND mcp_server_id = ?`,
-    )
-    .get(organizationId, memberId, mcpServerId) as { c?: number } | undefined;
-  return Number(row?.c ?? 0);
-}
-
-export function deleteAgentToolAttachmentsForServer(
-  db: DbHandle,
-  organizationId: string,
-  mcpServerId: string,
-): void {
-  db.prepare(
-    `DELETE FROM agent_tool_attachments
-       WHERE organization_id = ? AND mcp_server_id = ?`,
-  ).run(organizationId, mcpServerId);
-}
-
 export function deleteAgentToolAttachmentsForAgent(
   db: DbHandle,
   organizationId: string,

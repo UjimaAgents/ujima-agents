@@ -3,7 +3,6 @@ export type { McpServerSummary } from './spirit-mcp-helpers.js';
 export {
   pickProviderModel,
   deriveTaskSessionOutcome,
-  aggregateToolUsage,
   TERMINAL_TASK_SESSION_STATUSES,
   _defaultResolveModelId,
 } from './spirit-run-detail.js';
@@ -18,9 +17,6 @@ export type {
   CreateRunInput,
   RunSpiritInput,
   RunSpiritOutcome,
-  RunDetailAggregate,
-  RunTraceDetail,
-  RunDetail,
   SpiritAlertInput,
   SpiritSupervisorReplyOutcome,
   SpiritAlertDispatchResult,

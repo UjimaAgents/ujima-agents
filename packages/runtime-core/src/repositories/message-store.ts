@@ -61,18 +61,11 @@ export interface MessageStore {
   ): void;
 
   // Threads
-  saveThread(thread: ConversationThread): ConversationThread;
   ensureThread(thread: ConversationThread): ConversationThread;
   getThread(
     organizationId: string,
     threadId: string,
   ): ConversationThread | null;
-  setThreadMembers(
-    organizationId: string,
-    threadId: string,
-    memberIds: string[],
-  ): void;
-
   // Attachments
   saveAttachment(attachment: Attachment): Attachment;
   deleteAttachment(organizationId: string, attachmentId: string): number;

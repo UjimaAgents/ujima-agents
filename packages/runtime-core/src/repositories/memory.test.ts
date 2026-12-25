@@ -32,8 +32,8 @@ describe('memory entries repository', () => {
     const memory = baseMemory({ id: 'mem-1', key: 'quinn.lang', content: 'Quinn knows python.' });
     await repo.upsertMemoryEntry(memory);
 
-    const stored = repo.getMemory(organizationId, 'mem-1');
-    expect(stored).not.toBeNull();
+    const stored = repo.listOrgMemories(organizationId).find((entry) => entry.id === 'mem-1');
+    expect(stored).toBeDefined();
     expect(stored?.content).toBe('Quinn knows python.');
     expect(stored?.key).toBe('quinn.lang');
   });

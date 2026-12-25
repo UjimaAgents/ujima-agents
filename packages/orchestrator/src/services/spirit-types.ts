@@ -4,8 +4,6 @@ import type {
   MCPDef,
   Message,
   ReasoningEffort,
-  RunState,
-  RunStep,
   Spirit,
   SpiritRole,
   WakeReason,
@@ -14,7 +12,6 @@ import type { ActiveSpiritRegistry } from './active-spirit-registry.js';
 import type { AttachmentCaptureClosure } from './agent-attachment-closure.js';
 import type { ConversationService } from './conversation.js';
 import type { McpRuntimePool } from './mcp-runtime.js';
-import type { ApiRepository } from './repository-reader.js';
 import type { AttachmentApprovalRequest } from '../tools/discovery-tools.js';
 
 export interface ModelResolverInput {
@@ -115,30 +112,6 @@ export interface RunSpiritOutcome {
   tokensUsed: number;
   /** Publishing/pass terminators; null when the run ended without one. */
   terminatingTool: string | null;
-}
-
-export interface RunDetailAggregate {
-  count: number;
-  pending: number;
-}
-
-export interface RunTraceDetail {
-  run: RunState;
-  approvals: ReturnType<ApiRepository['listPendingApprovals']>;
-  messages: Message[];
-  steps: RunStep[];
-  message?: Message;
-}
-
-export interface RunDetail {
-  run: RunState;
-  approvals: ReturnType<ApiRepository['listPendingApprovals']>;
-  messages: ReturnType<ApiRepository['listMessages']>['data'];
-  steps: RunStep[];
-  message?: Message;
-  activeAgents: { memberId: string; statusLabel: string }[];
-  tokens: { perMemberId: Record<string, number> };
-  tools: Record<string, RunDetailAggregate>;
 }
 
 export interface SpiritAlertInput {

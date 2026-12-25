@@ -15,7 +15,6 @@ import type {
   ChildTask,
   ConfigFieldOwnership,
   ConversationThread,
-  DecisionLogEntry,
   GovernancePolicy,
   ProcedureRevision,
   RunProcedureApplied,
@@ -320,10 +319,7 @@ export interface ApiRepository extends ConversationRepository {
   deleteScheduledJob(organizationId: string, jobId: string): void;
   listDueJobsGlobally(): ScheduledJob[];
   saveSelfImprovementReview(review: SelfImprovementReview): SelfImprovementReview;
-  getSelfImprovementReview(organizationId: string, reviewId: string): SelfImprovementReview | null;
   listSelfImprovementReviews(organizationId: string, limit?: number): SelfImprovementReview[];
-  listSelfImprovementReviewsByRun(organizationId: string, runId: string): SelfImprovementReview[];
-  deleteSelfImprovementReview(organizationId: string, reviewId: string): void;
   listNotificationChannels(organizationId: string): NotificationChannelRow[];
   getNotificationChannel(organizationId: string, channelId: string): NotificationChannelRow | null;
   saveNotificationChannel(channel: NotificationChannelRow): void;
@@ -355,7 +351,6 @@ export interface ApiRepository extends ConversationRepository {
   listWorkflowRunsByStatus(organizationId: string, statuses: string[]): WorkflowRun[];
   saveWorkflowNodeRun(nodeRun: WorkflowNodeRun): WorkflowNodeRun;
   getWorkflowNodeRun(workflowRunId: string, id: string): WorkflowNodeRun | null;
-  getWorkflowNodeRunByNode(workflowRunId: string, nodeId: string, attempt: number): WorkflowNodeRun | null;
   getWorkflowNodeRunByChildRun(childRunId: string): WorkflowNodeRun | null;
   listWorkflowNodeRuns(workflowRunId: string): WorkflowNodeRun[];
   enqueueWakeIntent(input: WakeIntentInput): WakeIntent;
@@ -510,10 +505,6 @@ export interface ApiRepository extends ConversationRepository {
     id: string,
     messageId: string,
   ): AgentAttachment | null;
-  listAgentAttachmentsForRun(
-    organizationId: string,
-    runId: string,
-  ): AgentAttachment[];
   listExpiredUnpinnedAgentAttachments(
     organizationId: string,
     createdBefore: string,
@@ -532,10 +523,6 @@ export interface ApiRepository extends ConversationRepository {
     mcpServerId: string,
     toolName: string,
   ): McpToolClassification | null;
-  listMcpToolClassifications(
-    organizationId: string,
-    mcpServerId?: string,
-  ): McpToolClassification[];
   upsertMcpToolClassification(
     payload: McpToolClassification,
   ): McpToolClassification;
@@ -550,11 +537,6 @@ export interface ApiRepository extends ConversationRepository {
     }[],
     updatedBy?: string,
   ): number;
-  deleteMcpToolClassification(
-    organizationId: string,
-    mcpServerId: string,
-    toolName: string,
-  ): void;
   getGovernancePolicy(organizationId: string): GovernancePolicy;
   saveGovernancePolicy(
     organizationId: string,
@@ -577,11 +559,6 @@ export interface ApiRepository extends ConversationRepository {
     mcpServerId: string,
     toolName: string,
   ): string[];
-  countAgentToolAttachments(
-    organizationId: string,
-    memberId: string,
-    mcpServerId: string,
-  ): number;
   deleteAgentToolAttachmentsForAgent(
     organizationId: string,
     memberId: string,
@@ -643,7 +620,6 @@ export interface ApiRepository extends ConversationRepository {
     memberId: string | null,
     key: string,
   ): Promise<boolean> | boolean;
-  deleteExpiredMemoryEntries?(nowIso: string): number;
 
   // Bet 4 — workspace files FTS index.
   upsertWorkspaceFile?(
@@ -664,28 +640,10 @@ export interface ApiRepository extends ConversationRepository {
     channelId?: string;
     updatedAt: string;
   }[];
-  // Bet 6 — append-only decision log.
-  appendDecisionLogEntry?(entry: DecisionLogEntry): DecisionLogEntry;
-  listDecisionLogForChannel?(
-    organizationId: string,
-    channelId: string,
-    limit?: number,
-  ): DecisionLogEntry[];
-  findDecisionBySourceMessage?(
-    organizationId: string,
-    sourceMessageId: string,
-  ): DecisionLogEntry | null;
 
   // Procedures as Culture (docs/procedures-as-culture.md). Optional —
   // older Repository fakes in tests can omit these without breaking.
   appendProcedureRevision?(rev: ProcedureRevision): ProcedureRevision;
-  listProcedureRevisions?(input: {
-    organizationId: string;
-    scope: string;
-    scopeId: string;
-    name: string;
-    limit?: number;
-  }): ProcedureRevision[];
   recordProceduresApplied?(input: {
     organizationId: string;
     runId: string;
@@ -742,7 +700,6 @@ export interface ApiRepository extends ConversationRepository {
   touchAuthSession(sessionId: string, lastSeenAt?: string): AuthSession | null;
   getBootstrapSnapshot(organizationId?: string): BootstrapSnapshot;
   saveMemory(entry: MemoryEntry): Promise<MemoryEntry> | MemoryEntry;
-  getMemory(organizationId: string, memoryId: string): MemoryEntry | null;
   listMemories(organizationId: string, memberId: string): MemoryEntry[];
   listOrgMemories(organizationId: string): MemoryEntry[];
   deleteMemory(organizationId: string, memoryId: string): Promise<void> | void;
@@ -753,16 +710,6 @@ export interface ApiRepository extends ConversationRepository {
     mcpId: string,
     toolName: string,
   ): GovernanceRuleRow | null;
-  saveGovernanceRule?(rule: {
-    id: string;
-    organizationId: string;
-    agentId: string;
-    mcpId: string;
-    toolName: string;
-    state: string;
-    reason?: string;
-    updatedBy?: string;
-  }): GovernanceRuleRow;
 
   // First-class child-task records (replaces message-metadata delegation).
   saveChildTask?(task: ChildTask): ChildTask;
