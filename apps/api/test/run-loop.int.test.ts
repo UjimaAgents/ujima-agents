@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises';
-import { afterEach, describe, expect, it } from 'vitest';
-import type { Message, RunState } from '@ujima/shared';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SocketEventNames, type Message, type RunState } from '@ujima/shared';
 import { createSpiritTestFixture, type SpiritFixture, type SpiritFixtureOptions } from './helpers/spirit-test-fixture.js';
 import { makeScriptedModel, textParts, toolCallParts } from './helpers/mock-language-models.js';
 
@@ -67,5 +67,41 @@ describe('direct run loop', () => {
     expect(agentMessages(fixture, source.threadId).map((message) => message.content)).toEqual([
       'The report is not ready.',
     ]);
+  });
+
+  it('reads the database per step, not per streamed chunk', async () => {
+    const readsFor = async (chunks: number) => {
+      const { model } = makeScriptedModel([textParts(...Array.from({ length: chunks }, () => 'word '))]);
+      const fixture = await setup({ staticModel: model });
+      const source = ask(fixture, '@frontend-alice hello');
+      const reads = [vi.spyOn(fixture.repo, 'getRun'), vi.spyOn(fixture.repo, 'getThread')];
+      expect((await startRun(fixture, source)).status).toBe('completed');
+      return reads.map((spy) => spy.mock.calls.length);
+    };
+
+    expect(await readsFor(200)).toEqual(await readsFor(1));
+  });
+
+  it('streams nothing more once the run is stopped', async () => {
+    const streamed: string[] = [];
+    const { model } = makeScriptedModel([textParts('one ', 'two ', 'three ', 'four')]);
+    const fixture = await setup({
+      staticModel: model,
+      realtime: {
+        emit: (event, payload) => {
+          if (event !== SocketEventNames.runChunk) return;
+          const chunk = payload as { runId: string; delta: string };
+          streamed.push(chunk.delta);
+          if (streamed.length === 2) fixture.spirits.cancelRun(fixture.organizationId, chunk.runId);
+        },
+      },
+    });
+    const source = ask(fixture, '@frontend-alice count');
+
+    const run = await startRun(fixture, source);
+
+    expect(run.status).toBe('cancelled');
+    expect(streamed).toEqual(['one ', 'two ']);
+    expect(agentMessages(fixture, source.threadId).map((message) => message.content)).toEqual(['one two']);
   });
 });

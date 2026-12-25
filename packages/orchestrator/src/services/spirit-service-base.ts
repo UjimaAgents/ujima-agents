@@ -591,7 +591,7 @@ export class SpiritServiceBase {
     }
   }
 
-  protected getRooms(run: RunState) {
+  protected getRooms(run: Pick<RunState, 'organizationId' | 'id' | 'agentId' | 'threadId'>) {
     const rooms = [orgRoom(run.organizationId), memberRoom(run.agentId), runRoom(run.id)];
     if (run.threadId) {
       rooms.push(threadRoom(run.threadId));
@@ -616,25 +616,21 @@ export class SpiritServiceBase {
     return saved;
   }
 
+  /** Called for every streamed delta, so the caller resolves `rooms` once per run. */
   protected emitRunChunk(
-    run: { organizationId: string; runId: string; threadId?: string; agentId: string },
+    run: Pick<RunState, 'organizationId' | 'id' | 'agentId' | 'threadId'>,
     chunk: AgentLoopChunk,
+    rooms: string[],
   ): void {
     if (!run.threadId || !chunk.delta) {
       return;
-    }
-
-    const rooms = [orgRoom(run.organizationId), memberRoom(run.agentId), runRoom(run.runId), threadRoom(run.threadId)];
-    const channelId = this.repo.getThread(run.organizationId, run.threadId)?.channelId;
-    if (channelId) {
-      rooms.push(channelRoom(channelId));
     }
 
     this.realtime.emit(
       SocketEventNames.runChunk,
       {
         organizationId: run.organizationId,
-        runId: run.runId,
+        runId: run.id,
         threadId: run.threadId,
         agentId: run.agentId,
         kind: chunk.kind,
@@ -654,13 +650,6 @@ export class SpiritServiceBase {
     const usage = normalizeStepTokenUsage(steps);
     if (usage.inputTokens === 0 && usage.outputTokens === 0) return;
 
-    const rooms = [orgRoom(organizationId), memberRoom(agentId), runRoom(runId)];
-    if (threadId) {
-      rooms.push(threadRoom(threadId));
-      const channelId = this.repo.getThread(organizationId, threadId)?.channelId;
-      if (channelId) rooms.push(channelRoom(channelId));
-    }
-
     this.realtime.emit(
       SocketEventNames.runTokens,
       {
@@ -671,7 +660,7 @@ export class SpiritServiceBase {
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
       },
-      rooms,
+      this.getRooms({ organizationId, id: runId, agentId, threadId }),
     );
   }
 

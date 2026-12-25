@@ -9,6 +9,7 @@ import {
   type ApiRepository,
   type ApprovalRequester,
   type ModelResolver,
+  type RealtimeService,
   type SpiritServiceOptions,
   type ToolInvocationInput,
   type ToolInvocationResult,
@@ -26,6 +27,7 @@ export interface SpiritFixtureOptions {
   realToolPipeline?: boolean;
   mcpPool?: SpiritServiceOptions['mcpPool'];
   mcpResolver?: SpiritServiceOptions['mcpResolver'];
+  realtime?: RealtimeService;
   toolInvoke?: (input: ToolInvocationInput) => ToolInvocationResult | Promise<ToolInvocationResult>;
 }
 
@@ -111,7 +113,7 @@ export async function createSpiritTestFixture(opts: SpiritFixtureOptions = {}): 
   }
 
   const registry = new ActiveSpiritRegistry();
-  const spirits = new SpiritService(base.teamStore, base.repo, noopRealtime(), tools, {
+  const spirits = new SpiritService(base.teamStore, base.repo, opts.realtime ?? noopRealtime(), tools, {
     modelResolver,
     maxIterationsPerRun: 8,
     registry,

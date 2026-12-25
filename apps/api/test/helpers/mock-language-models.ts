@@ -41,10 +41,11 @@ export function makeStreamingModel(parts: LanguageModelV3StreamPart[]): Language
   }) as unknown as LanguageModel;
 }
 
-export function textParts(text: string): LanguageModelV3StreamPart[] {
+/** A final text answer, streamed as one delta per argument. */
+export function textParts(...deltas: string[]): LanguageModelV3StreamPart[] {
   return [
     { type: 'text-start', id: '1' },
-    { type: 'text-delta', id: '1', delta: text },
+    ...deltas.map((delta) => ({ type: 'text-delta' as const, id: '1', delta })),
     { type: 'text-end', id: '1' },
     finishChunk(11, 7),
   ];
