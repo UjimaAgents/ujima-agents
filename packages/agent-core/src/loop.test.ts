@@ -100,6 +100,17 @@ describe('classifyModelError', () => {
     expect(classified).toBeInstanceOf(ContextLengthExceededError);
   });
 
+  it.each([
+    'prompt is too long: 210000 tokens > 200000 maximum',
+    'input length and `max_tokens` exceed context limit: 195000 + 8192 > 200000',
+    'The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).',
+    'Your input exceeds the context window of this model.',
+  ])('classifies "%s"', (message) => {
+    expect(classifyModelError({ name: 'AI_APICallError', statusCode: 400, message })).toBeInstanceOf(
+      ContextLengthExceededError,
+    );
+  });
+
   it('classifies raw provider errors by the context_length_exceeded code string', () => {
     const classified = classifyModelError({
       error: { code: 'context_length_exceeded', message: 'too long' },
