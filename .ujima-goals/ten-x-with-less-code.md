@@ -12,18 +12,46 @@ Make Ujima agents much more reliable, faster and cheaper to run, and end with le
 
 ## Result (25 December 2026)
 
-All owner decisions follow the recommendation in the table below. The rows are done, each with the tests it needs, except:
+All owner decisions follow the recommendation in the table below. All rows are done, except:
 
 | Row | State |
 |---|---|
 | S11: the `tools` list of a role only adds tools, so it cannot withhold one | **Open, owner decision.** Recommended: a new role field `withheldTools` that can never hold the reply, close and question tools. |
 | M7: expired events are never removed | Closed: nothing uses the queue any more. Its empty table stays. |
 
-Rows found during the work, also done: S10 (short forms such as `rm -r -f` and `git push -f` ask too), R23 (the daemon stops when its terminal is gone), M15 (the database is saved on shutdown under Bun), M16 (`ujima init` stops when the config file is missing), M17 (an unused provider field), private conversations reach only their members, browser setup works in Docker, and agents made in the browser get the project folder.
+Rows found during the work, also done: S10 (short forms such as `rm -r -f` and `git push -f` ask too), R23 (the daemon stops when its terminal is gone), M15 (the database is saved on shutdown under Bun), M16 (`ujima init` stops when the config file is missing), M17 (an unused provider field), private conversations reach only their members, browser setup accepts the addresses that Docker uses, and agents made in the browser get the project folder.
 
-Four independent reviews of the whole change and one of the fixes that followed are done, and what they confirmed is fixed.
+Four independent reviews covered the change by area, and a fifth covered the fixes that followed. What they confirmed is fixed, except one case left on purpose: a message that an agent has taken into a run which then fails is not answered, but the failure shows in the conversation. The fixes after the fifth review (`bd51ac80`) have tests but no further review.
 
-@@NUMBERS@@
+### Measured
+
+Both versions ran the same script on the same computer: the daemon with eight agents and a local model that only follows a script. "Before" is commit `b0f3aa39`.
+
+| What | Before | After | Change |
+|---|---|---|---|
+| Model requests for "@Ava fix this" in a channel with 8 agents | 8 | 1 | 8 times fewer |
+| Text sent to models for that message | 368,256 characters | 32,121 characters | 11 times less |
+| Text sent for a direct message that takes 5 steps | 222,125 characters | 161,761 characters | 27% less |
+| The same 5 steps on Claude, weighted with its cache prices | 222,125 | about 54,400 | about 75% less (calculated, not measured at the provider) |
+| Text sent for a message that mentions nobody (8 agents read it) | 397,816 characters | 258,650 characters | 35% less |
+| Role presets loaded with the workspace page | 2,279,966 bytes | 74,695 bytes | 30 times less |
+| Loading a page of channel history (50,000 messages) | 5.6 ms | 0.2 ms | 28 times faster |
+| Loading a page of thread history (50,000 messages) | 0.25 ms | 0.23 ms | no real change |
+| Production lines | 146,404 | 113,405 | 32,999 fewer (23%) |
+| Test lines | 37,478 | 38,457 | 979 more |
+
+A single model reply is not faster, as expected. The audit's figure for history (6.40 ms) holds for channels, not for threads.
+
+About 19,200 of the removed production lines come from the owner decisions O4, O5, O6, O8 and O10, and about 13,800 from the other rows.
+
+| "Done when" | Result |
+|---|---|
+| Safety and "Agents finish the work" rows fixed or closed | Yes, except S11 |
+| An addressed message starts one run | Yes |
+| At least 50% fewer input tokens at full price per turn | Yes by calculation: about 85% fewer over 5 steps on Claude |
+| Under 200 KB of role data per workspace page | Yes, 75 KB |
+| At least 8,500 production lines fewer before owner decisions | Yes, about 13,800 |
+| Unit, integration, lint and type checks pass | Yes: 1,520 tests pass, 6 are skipped |
 
 ### Known limits
 
@@ -31,7 +59,8 @@ Four independent reviews of the whole change and one of the fixes that followed 
 - Connector sign-in was tested with a provider written for the test, not with a real one. It needs a provider with dynamic client registration and PKCE. Tokens are plain-text files that only the owner's user can read, like all other secrets.
 - The fallback model does not cover summaries and automatic reviews.
 - Not reviewed by anyone: the plugin registry, the procedure and skill tools, the inside of the workflow engine, and Windows and Unicode paths. Docker and real model providers were not run.
-- A database upgraded by this branch (migrations 065 to 069) does not open in an earlier version.
+- A database upgraded by this branch (migrations 065 to 069) cannot go back to an earlier version.
+- Reloading a page that holds an unsent draft logs a React hydration error. The draft is kept. This is older than the branch.
 
 ## What "10x" can and cannot mean
 
