@@ -15,7 +15,7 @@ import { assertWorkspaceRootPathExists, normalizeProjectFolderPath } from './wor
 import type { ApiRepository } from './repository-reader.js';
 import type { TeamStore } from './team-store.js';
 import { provisionOrganization } from './provision-organization.js';
-import { TEAM_CONFIG_SETTING_KEY } from './config-sync.js';
+import { ConfigSyncService, TEAM_CONFIG_SETTING_KEY } from './config-sync.js';
 import {
   assertProjectFolderAvailable,
   reclaimOrphanOrganizationsAtPath,
@@ -281,6 +281,9 @@ export class WorkspaceService {
     let sourceTeam: ReturnType<typeof loadAgentTeam>;
     try {
       sourceTeam = loadAgentTeam(JSON.parse(storedConfig) as Record<string, unknown>);
+      // With what was edited in the dashboard.
+      new ConfigSyncService(this.repo, this.teamStore).loadFromStoredConfig(sourceOrganizationId);
+      sourceTeam = this.teamStore.getTeam(sourceOrganizationId) ?? sourceTeam;
     } catch {
       throw new Error('Source workspace has invalid team configuration');
     }

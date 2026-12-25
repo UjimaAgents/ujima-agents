@@ -278,7 +278,9 @@ export function AgentTeam(config: AgentTeamConfig | Record<string, unknown>): Ag
       return normalized.agents.find((agent) => agent.name === name);
     },
     getRole(name: string): RoleConfig | undefined {
-      return normalized.roles.find((role) => role.name === name || role.id === name);
+      // A renamed role keeps its id, which another role can have as its name.
+      const { roles } = normalized;
+      return roles.find((role) => role.name === name) ?? roles.find((role) => role.id === name);
     },
     getChannel(name: string): Channel | undefined {
       return normalized.channels.find(

@@ -293,6 +293,24 @@ describe('workspace routes', () => {
   it('duplicates a workspace with agents and provider configuration', async () => {
     const duplicateHome = await mkdtemp(join(tmpdir(), 'ujima-ws-duplicate-'));
     try {
+      const edited = await fetch(`${baseUrl}/api/orgs/${organizationId}/members/frontend-engineer`, {
+        method: 'PATCH',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          name: 'frontend-engineer',
+          roleName: 'frontend-engineer',
+          personalityName: 'direct',
+          role: {
+            name: 'frontend-engineer',
+            title: 'Frontend Engineer',
+            instructions: 'Build the product.',
+            provider: 'openai',
+            withheldTools: ['shell'],
+          },
+        }),
+      });
+      expect(edited.status).toBe(200);
+
       const response = await fetch(`${baseUrl}/api/workspaces`, {
         method: 'POST',
         headers: authHeaders(),
@@ -323,9 +341,10 @@ describe('workspace routes', () => {
       const parsedTeam = JSON.parse(storedTeam!) as {
         agents?: Array<{ name?: string; roleName?: string }>;
         providers?: Record<string, unknown>;
-        roles?: Array<{ name?: string; provider?: string }>;
+        roles?: Array<{ name?: string; provider?: string; withheldTools?: string[] }>;
       };
 
+      expect(parsedTeam.roles?.find((role) => role.name === 'frontend-engineer')?.withheldTools).toEqual(['shell']);
       expect(parsedTeam.providers?.openai).toBeTruthy();
       expect(parsedTeam.roles?.some((role) => role.name === 'frontend-engineer' && role.provider === 'openai')).toBe(true);
       expect(parsedTeam.agents?.some((agent) => agent.name === 'frontend-engineer')).toBe(true);

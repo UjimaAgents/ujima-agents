@@ -164,6 +164,15 @@ describe('createMCPPool', () => {
     expect(pool.has('srv-2', { cwd })).toBe(true);
   });
 
+  it('does not start a deleted connector again for who held it before its settings changed', async () => {
+    const old = await pool.get(def(), { cwd });
+    await pool.get(def({ env: { TAG: 'two' } }), { cwd });
+    pool.closeOne('srv');
+    await expect(old.listTools()).rejects.toThrow(/turned off/);
+    expect(pool.size()).toBe(0);
+    await (await pool.get(def(), { cwd })).listTools();
+  });
+
   it('tries again after a server that did not start', async () => {
     const starts = join(folder, 'starts');
     appendFileSync(starts, '');

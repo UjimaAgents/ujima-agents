@@ -53,7 +53,8 @@ export function AgentEditorModal({
   const [instructionsError, setInstructionsError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
 
-  const roleName = agent?.roleName;
+  /** The role whose settings are in the form. */
+  const [roleName, setRoleName] = useState(agent?.roleName);
   useEffect(() => {
     if (!roleName || !orgId) return;
     let ignore = false;
@@ -112,6 +113,16 @@ export function AgentEditorModal({
     setDraft((current) => (current ? { ...current, ...patch } : current));
   };
 
+  /** Take over the settings of a role that exists: saving the old ones under its name would change it for its other agents. */
+  const joinRole = () => {
+    const name = draft.roleName.trim();
+    if (name === roleName || !teamSettings?.roles.some((role) => role.name === name)) return;
+    const { title, description, instructions, workspaceScopes, tools, withheldTools, channels, skills } =
+      buildAgentEditorDraft({ agent: { ...agent, roleName: name }, teamSettings, rolePresets, channels: visibleChannels });
+    patchDraft({ title, description, instructions, workspaceScopes, tools, withheldTools, channels, skills });
+    setRoleName(name);
+  };
+
   return (
     <Modal isOpen onClose={requestClose} title="Edit Agent">
       <div className="space-y-5">
@@ -154,6 +165,7 @@ export function AgentEditorModal({
               id="agentRoleName"
               value={draft.roleName}
               onChange={(event) => patchDraft({ roleName: event.target.value })}
+              onBlur={joinRole}
             />
           </FieldShell>
         </div>
@@ -230,7 +242,7 @@ export function AgentEditorModal({
         </FieldShell>
 
         {/* Uncontrolled: a value rebuilt from the list would drop each comma as it is typed. */}
-        <div className="grid gap-4">
+        <div key={roleName} className="grid gap-4">
           <FieldShell
             label="Workspace scopes"
             htmlFor="agentWorkspaceScopes"

@@ -511,7 +511,8 @@ export class SettingsService {
       throw new Error('Only agents can be edited here');
     }
 
-    const existingRole = team.getRole(member.roleName);
+    // An agent that moves to another role must not bring its old settings into that role.
+    const existingRole = team.roles.find((role) => role.name === input.roleName) ?? team.getRole(member.roleName);
     const nextRole = defineRole({
       ...existingRole,
       ...input.role,

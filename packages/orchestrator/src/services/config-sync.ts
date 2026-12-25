@@ -28,6 +28,7 @@ import { summarizeTeam, type TeamSummary } from './team.js';
 import { applyDashboardTeamOverrides } from './dashboard-team-overrides.js';
 import { upsertWorkspaceMemberScopes } from './workspace-root.js';
 import { visiblePublicChannels } from './channel-visibility.js';
+import { requireTeam } from '../utils/require-team.js';
 import { normalizeStoredTeamConfig } from './team-config-reconciliation.js';
 
 export interface ReconcileTeamConfigInput {
@@ -374,7 +375,14 @@ export class ConfigSyncService {
 
     this.teamStore.setTeam(input.team, organizationId);
     persistTeamConfig(this.repo, organizationId, input.team);
-    applyDashboardTeamOverrides(this.repo, organizationId, this.teamStore);
+    applyDashboardTeamOverrides(this.repo, organizationId, this.teamStore, { fromFile: configManaged });
+    // An agent that the dashboard moved to another role keeps it. Approvals and limits go by the member.
+    for (const agent of requireTeam(this.teamStore, organizationId).agents) {
+      const member = this.repo.getMember(organizationId, agent.name);
+      if (member && member.roleName !== agent.roleName) {
+        this.repo.saveMember({ ...member, roleName: agent.roleName });
+      }
+    }
 
     this.repo.saveAuditEvent(
       AuditEventSchema.parse({

@@ -301,7 +301,10 @@ describe('tool approvals, end to end', () => {
   });
 
   it('rejects names that would have no effect, and tools that every agent needs', () => {
-    expect(() => saveRole({ withheldTools: ['shel'] })).toThrow('\\"shel\\" is not a tool to withhold');
+    // `filesystem` was a tool once. It would read as "no file access" and withhold nothing.
+    for (const name of ['shel', 'filesystem']) {
+      expect(() => saveRole({ withheldTools: [name] })).toThrow(`\\"${name}\\" is not a tool to withhold`);
+    }
     for (const name of ['channel.reply', 'channel.close', 'question.ask']) {
       expect(() => saveRole({ withheldTools: [name] })).toThrow('cannot be withheld');
     }

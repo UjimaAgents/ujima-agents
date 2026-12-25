@@ -51,12 +51,13 @@ interface Slot {
   calls: number;
   /** Replaced by a server with other settings. Closes after its last call. */
   retired?: boolean;
-  /** The connector was turned off or deleted. Who still holds it must not start it again. */
-  removed?: boolean;
 }
 
 export function createMCPPool(defaults: ConnectOptions = {}): MCPPool {
   const slots = new Map<string, Slot>();
+  /** How often each connector was turned off or deleted. Who holds it from before must not start it again. */
+  const removals = new Map<string, number>();
+  const removalsOf = (mcpId: string) => removals.get(mcpId) ?? 0;
 
   function start(def: MCPDef, key: string, opts: PoolGetOptions | undefined): Slot {
     const slot: Slot = {
@@ -101,10 +102,11 @@ export function createMCPPool(defaults: ConnectOptions = {}): MCPPool {
   }
 
   /** Stays usable for as long as the caller keeps it: a server that ended is started again. */
-  function createHandle(def: MCPDef, opts: PoolGetOptions | undefined, first: Slot): MCPConnection {
-    let slot = first;
+  async function createHandle(def: MCPDef, opts: PoolGetOptions | undefined): Promise<MCPConnection> {
+    const removalsBefore = removalsOf(def.id);
+    let slot = await running(def, opts);
     async function use<T>(work: (connection: MCPConnection) => Promise<T>): Promise<T> {
-      if (slot.removed) throw new Error(`Connector "${def.name}" was turned off or changed`);
+      if (removalsOf(def.id) !== removalsBefore) throw new Error(`Connector "${def.name}" was turned off or changed`);
       if (!slot.connection?.isOpen()) slot = await running(def, opts);
       const used = slot;
       used.calls += 1;
@@ -145,9 +147,7 @@ export function createMCPPool(defaults: ConnectOptions = {}): MCPPool {
   }
 
   return {
-    async get(def, opts) {
-      return createHandle(def, opts, await running(def, opts));
-    },
+    get: createHandle,
 
     has(mcpId, opts) {
       return !!slots.get(poolKey(mcpId, opts?.agentId, opts?.cwd))?.connection?.isOpen();
@@ -158,11 +158,11 @@ export function createMCPPool(defaults: ConnectOptions = {}): MCPPool {
     },
 
     closeOne(mcpId) {
+      removals.set(mcpId, removalsOf(mcpId) + 1);
       for (const [key, slot] of slots) {
         if (key !== mcpId && !key.startsWith(`${mcpId}::`)) continue;
         slots.delete(key);
         slot.retired = true;
-        slot.removed = true;
         closeWhenIdle(slot);
       }
     },

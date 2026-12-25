@@ -11,6 +11,7 @@ Ujima runs on your computer as your user. The API and web UI listen only on `127
 | Read files in the role's scopes | Runs |
 | Read files that may hold secrets, such as `.env`, `.npmrc`, `*.pem`, and anything in `.git/` or `.ssh/` | Needs approval |
 | Write, edit, or download files in the role's scopes, including files such as `.env` | **Runs without approval**, unless **Require approval for writes** is on |
+| Write to a file that can run commands: the team config `ujima.config.ts` or `.js`, and anything in `.git/` | Needs approval |
 | Read or write outside the role's scopes or the project folder | Blocked |
 | Run a shell command, or type into one that is still running | Needs approval |
 | Fetch a web page or search the web | Runs |
@@ -61,8 +62,8 @@ Withhold every tool that leads to the same result:
 
 | To prevent | Withhold |
 |------------|----------|
-| Commands | `shell` |
-| File changes | `write`, `edit`, `multiedit`, `download`, `shell`, and `mcp` if a connector can write files |
+| Commands | `shell`, and `mcp` if a connector can run commands |
+| File changes | `write`, `edit`, `multiedit`, `download`, `procedure`, `shell`, and `mcp` if a connector can write files |
 | Connectors | `mcp` |
 | Asking another agent to do it | `agent.delegate`, `agent.manage` |
 

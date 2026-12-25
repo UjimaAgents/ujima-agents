@@ -66,6 +66,7 @@ function readOverrides(
   repo: ApiRepository,
   organizationId: string,
   teamStore: TeamStore,
+  { fromFile = false } = {},
 ): DashboardTeamOverrides {
   const value = repo.getWorkspaceSetting(organizationId, DASHBOARD_TEAM_OVERRIDES_KEY);
   if (!value) return { roles: [], agents: [] };
@@ -83,7 +84,13 @@ function readOverrides(
           return normalizeRoleScopes(
             normalizeRoleTools(
               normalizeRoleProvider(
-                mergeRoleOverride(baseRole, defineRole(upgradeLegacyDefaultRoleTools(role))),
+                mergeRoleOverride(baseRole, {
+                  ...defineRole(upgradeLegacyDefaultRoleTools(role)),
+                  // A dashboard save stores the whole role. What the file withholds since then still counts.
+                  ...(fromFile && baseRole?.withheldTools
+                    ? { withheldTools: [...new Set([...(role.withheldTools ?? []), ...baseRole.withheldTools])] }
+                    : {}),
+                }),
                 baseRole,
                 team,
               ),
@@ -188,8 +195,9 @@ export function applyDashboardTeamOverrides(
   repo: ApiRepository,
   organizationId: string,
   teamStore: TeamStore,
+  options?: { fromFile?: boolean },
 ): void {
-  applyOverrides(repo, teamStore, organizationId, readOverrides(repo, organizationId, teamStore));
+  applyOverrides(repo, teamStore, organizationId, readOverrides(repo, organizationId, teamStore, options));
 }
 
 export function upsertDashboardTeamOverride(

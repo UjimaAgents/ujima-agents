@@ -185,7 +185,8 @@ export const WithheldToolsSchema = z
       const [toolId] = filterDeprecatedToolIds([name]);
       if (toolId && NEVER_WITHHELD_TOOL_IDS.includes(toolId)) {
         ctx.addIssue({ code: 'custom', message: `"${name}" cannot be withheld: every agent needs it.` });
-      } else if (toolId && !ALWAYS_AVAILABLE_AGENT_TOOLS.includes(toolId)) {
+      } else if (!toolId || !ALWAYS_AVAILABLE_AGENT_TOOLS.includes(toolId)) {
+        // To remove a tool from the registry, also migrate stored roles that withhold it.
         const names = ALWAYS_AVAILABLE_AGENT_TOOLS.filter((id) => !NEVER_WITHHELD_TOOL_IDS.includes(id));
         ctx.addIssue({ code: 'custom', message: `"${name}" is not a tool to withhold. Use: ${names.join(', ')}.` });
       }

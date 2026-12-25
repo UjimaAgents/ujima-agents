@@ -343,6 +343,80 @@ describe('team config reconcile', () => {
     }
   });
 
+  describe('roles that withhold tools', () => {
+    const role = (name: string, withheldTools?: string[]) => ({
+      name,
+      title: name,
+      instructions: 'Work.',
+      provider: 'openai',
+      model: 'gpt-5.4',
+      workspaceScopes: ['.'],
+      tools: [],
+      channels: ['general'],
+      ...(withheldTools ? { withheldTools } : {}),
+    });
+    function setup(roles: ReturnType<typeof role>[]) {
+      const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+      const teamStore = createTeamStore();
+      const sync = new ConfigSyncService(repo, teamStore);
+      const load = (fileRoles: ReturnType<typeof role>[]) =>
+        sync.reconcileTeamConfig({
+          configPath: '/tmp/ujima.config.json',
+          team: loadAgentTeam(
+            teamConfig({ roles: fileRoles, agents: [{ name: 'ava', roleName: roles[0]!.name }], organizationChart: { reportsTo: {} } }),
+          ),
+        });
+      const organizationId = load(roles).organization.id;
+      const settings = new SettingsService(repo, teamStore);
+      return {
+        repo,
+        load,
+        save: (roleName: string, withheldTools?: string[], memberId = 'ava') =>
+          settings.updateMember({
+            organizationId, memberId, name: memberId, roleName, personalityName: 'direct', role: role(roleName, withheldTools),
+          }),
+        add: (name: string, roleName: string, withheldTools: string[]) =>
+          settings.addMember({
+            organizationId, name, roleName, kind: 'agent', personalityName: 'direct', role: role(roleName, withheldTools),
+          }),
+        withheld: (roleName: string) => teamStore.getTeam(organizationId)?.getRole(roleName)?.withheldTools,
+        roleOf: (memberId: string) => repo.getMember(organizationId, memberId)?.roleName,
+      };
+    }
+
+    it('keeps an agent on the role that the dashboard gave it when the file is loaded again', () => {
+      const roles = [role('eng'), role('reviewer', ['shell'])];
+      const { load, save, roleOf } = setup(roles);
+      save('reviewer');
+      load(roles);
+      expect(roleOf('ava')).toBe('reviewer');
+    });
+
+    it('keeps the list of the role that an agent moves to', () => {
+      const { save, withheld } = setup([role('eng', ['shell']), role('reviewer', ['write'])]);
+      save('reviewer');
+      expect(withheld('reviewer')).toEqual(['write']);
+    });
+
+    it('finds a new role that has the old name of a renamed one', () => {
+      const { save, add, withheld } = setup([role('eng')]);
+      save('eng');
+      save('senior');
+      add('bob', 'eng', ['shell']);
+      expect(withheld('eng')).toEqual(['shell']);
+      expect(withheld('senior') ?? []).toEqual([]);
+    });
+
+    it('adds what the file withholds to a role that was saved in the dashboard', () => {
+      const { load, save, withheld } = setup([role('eng')]);
+      save('eng', ['mcp']);
+      load([role('eng', ['shell'])]);
+      expect(withheld('eng')).toEqual(['mcp', 'shell']);
+      save('eng', []);
+      expect(withheld('eng')).toEqual([]);
+    });
+  });
+
   it('keeps the fallback provider that the dashboard set until that provider is removed', () => {
     const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
     const teamStore = createTeamStore();

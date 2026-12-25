@@ -18,6 +18,7 @@ export type { RuntimeHost, RuntimeHostDeps } from './runtime-host';
 export { createRuntimeHost } from './runtime-host';
 
 export {
+  isTeamConfigFile,
   maybeLoadTeam,
   resolveTeamConfigPath,
 } from './config';

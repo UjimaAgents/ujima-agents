@@ -38,6 +38,16 @@ describe('checkToolPolicy', () => {
     } as Record<string, unknown>);
   }
 
+  it.each(['ujima.config.js', 'apps/Ujima.Config.TS', '.git/hooks/pre-commit', 'apps/web/.GIT/config'])(
+    'asks before a write to %s, which can run commands',
+    (path) => {
+      const team = teamWithRole({ name: 'eng', title: 'Eng', instructions: 'Build.', workspaceScopes: ['.'], tools: [], channels: ['general'] });
+      const write = (target: string) => checkToolPolicy(team, 'eng', 'write', 'write', join(workspaceRoot, target));
+      expect(write(path)).toMatchObject({ allowed: true, requiresApproval: true });
+      expect(write('apps/web/gitignore.ts')).toMatchObject({ allowed: true, requiresApproval: false });
+    },
+  );
+
   it('evaluates relative workspace scopes against the workspace root instead of process cwd', () => {
     const team = loadAgentTeam({
       name: 'Policy Org',

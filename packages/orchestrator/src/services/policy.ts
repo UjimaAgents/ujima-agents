@@ -1,6 +1,7 @@
 import { join, relative, sep } from 'node:path';
 import type { AgentTeamHandle } from '@ujima/framework';
 import type { ShellApprovalMode, ToolAction, WakeReason } from '@ujima/shared';
+import { isTeamConfigFile } from '@ujima/runtime-core';
 import { resolveWorkspaceAccess } from '@ujima/shared';
 import { isSensitiveWorkspacePath } from '@ujima/shared/workspace-file-filters';
 import { canonicalWorkspacePath } from '@ujima/shared/workspace';
@@ -220,7 +221,16 @@ export function checkToolPolicy(
         reason: access.reason,
       };
     }
-    const pathForSensitivityCheck = relative(team.workspace.root, access.canonicalPath ?? resourcePath);
+    const target = access.canonicalPath ?? resourcePath;
+    const pathForSensitivityCheck = relative(team.workspace.root, target);
+    // Ujima runs its team config, and Git runs hooks and commands from `.git`, so a write there is a command.
+    if (action === 'write' && (isTeamConfigFile(target) || /(^|[\\/])\.git([\\/]|$)/i.test(pathForSensitivityCheck))) {
+      return {
+        allowed: true,
+        requiresApproval: true,
+        reason: `Changing "${resourcePath}" requires approval because it can run commands on this computer`,
+      };
+    }
     if (action === 'read' && isSensitiveWorkspacePath(pathForSensitivityCheck)) {
       return {
         allowed: true,
