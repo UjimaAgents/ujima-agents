@@ -23,6 +23,11 @@ import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-st
 import { SettingsList, SettingsListRow, SettingsRowIcon } from "@/features/settings/shared/settings-list-row";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
 import { SettingsSection } from "@/features/settings/shared/settings-section";
+import {
+  INACTIVE_ATTACHMENT_NOTE,
+  attachServerToAgent,
+  isInactiveAttachment,
+} from "./mcps/agent-attachments";
 import { McpAttachModal } from "./mcps/mcp-attach-modal";
 import { serverLabel } from "./mcps/mcp-form-types";
 import { McpImportModal } from "./mcps/mcp-import-modal";
@@ -213,6 +218,20 @@ export const McpsTab = memo(function McpsTab({
       setBusy(null);
     }
   }, [orgId, refreshServers, catalog]);
+
+  const reattachServer = async (mcpServerId: string) => {
+    setError(null);
+    setBusy(`attach:${mcpServerId}`);
+    try {
+      await attachServerToAgent(orgId, activeAgentId, mcpServerId);
+      await loadAttachments(activeAgentId);
+      await catalog.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to attach.");
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const detachServer = useCallback(async (mcpServerId: string) => {
     if (!activeAgentId) return;
@@ -443,18 +462,35 @@ export const McpsTab = memo(function McpsTab({
                   <SettingsList>
                     {attachments.map((attachment) => {
                       const server = servers.find((s) => s.id === attachment.mcpServerId);
+                      const inactive = isInactiveAttachment(
+                        attachment.scope,
+                        catalog.catalogByServer[attachment.mcpServerId]?.allowlistAgents.includes(
+                          activeAgentId,
+                        ),
+                      );
                       return (
                         <SettingsListRow
                           key={attachment.id}
                           primary={server ? serverLabel(server) : attachment.mcpServerId}
-                          secondary={attachment.scope}
+                          secondary={inactive ? INACTIVE_ATTACHMENT_NOTE : undefined}
+                          badge={inactive ? <SettingsBadge variant="warning">Inactive</SettingsBadge> : undefined}
                           actions={
-                            <SettingsSecondaryButton
-                              disabled={busy === `detach:${attachment.mcpServerId}`}
-                              onClick={() => void detachServer(attachment.mcpServerId)}
-                            >
-                              Detach
-                            </SettingsSecondaryButton>
+                            <>
+                              {inactive ? (
+                                <SettingsSecondaryButton
+                                  disabled={busy === `attach:${attachment.mcpServerId}`}
+                                  onClick={() => void reattachServer(attachment.mcpServerId)}
+                                >
+                                  Re-attach
+                                </SettingsSecondaryButton>
+                              ) : null}
+                              <SettingsSecondaryButton
+                                disabled={busy === `detach:${attachment.mcpServerId}`}
+                                onClick={() => void detachServer(attachment.mcpServerId)}
+                              >
+                                Detach
+                              </SettingsSecondaryButton>
+                            </>
                           }
                         />
                       );

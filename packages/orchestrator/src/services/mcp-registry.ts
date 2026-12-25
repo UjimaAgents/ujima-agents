@@ -993,16 +993,34 @@ export class McpRegistryService {
     }
 
     const now = new Date().toISOString();
-    this.repo.saveAgentMcpAttachment({
-      id: randomUUID(),
-      organizationId: input.organizationId,
-      memberId: input.memberId,
-      mcpServerId: input.mcpServerId,
-      scope: input.scope ?? 'worker',
-      // Legacy attachment-creation path; see grantToolToAgent comment above.
-      tier: 'native',
-      createdAt: now,
-      updatedAt: now,
+    const scope = input.scope ?? 'worker';
+    const existing = this.repo
+      .listAgentMcpAttachments(input.organizationId, input.memberId)
+      .find((row) => row.mcpServerId === input.mcpServerId);
+    this.repo.transaction(() => {
+      this.repo.saveAgentMcpAttachment({
+        id: randomUUID(),
+        organizationId: input.organizationId,
+        memberId: input.memberId,
+        mcpServerId: input.mcpServerId,
+        scope,
+        // Legacy attachment-creation path; see grantToolToAgent comment above.
+        tier: existing?.tier ?? 'native',
+        createdAt: now,
+        updatedAt: now,
+      });
+      if (existing?.scope !== 'supervisor' || scope === 'supervisor') return;
+      // Move the tool list with the attachment. Left behind, it would no longer
+      // match and the agent would get every tool on the server.
+      for (const grant of this.repo.listAgentToolAttachments(
+        input.organizationId,
+        input.memberId,
+        input.mcpServerId,
+      )) {
+        if (grant.scope === 'supervisor') {
+          this.repo.saveAgentToolAttachment({ ...grant, scope, updatedAt: now });
+        }
+      }
     });
   }
 
@@ -1136,6 +1154,9 @@ export class McpRegistryService {
       throw new Error(`Channel not found: ${input.channelId}`);
     }
     const now = new Date().toISOString();
+    const existing = this.repo
+      .listChannelMcpAttachments(input.organizationId, input.channelId)
+      .find((row) => row.mcpServerId === input.mcpServerId);
     return this.repo.saveChannelMcpAttachment({
       id: randomUUID(),
       organizationId: input.organizationId,
@@ -1145,7 +1166,7 @@ export class McpRegistryService {
       // Defaults to 'dispatch' per the Zod schema default — channel
       // attachments lean dispatch to keep the §17.5.3 native-balloon
       // surface narrow.
-      tier: 'dispatch',
+      tier: existing?.tier ?? 'dispatch',
       createdAt: now,
       updatedAt: now,
     });

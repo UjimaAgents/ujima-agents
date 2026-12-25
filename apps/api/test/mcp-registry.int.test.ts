@@ -1320,6 +1320,51 @@ describe('McpRegistryService — Phase 3 MCP integration', () => {
     expect(row.allowlistAgents).not.toContain('agent-x');
   });
 
+  it('re-attaching a supervisor-only connector keeps its delivery tier and its tool list', async () => {
+    const fixture = await createFixture();
+    tempDirs.push(fixture.archiveRoot);
+    const { registry, repo, organizationId } = fixture;
+    const server = registry.create({
+      organizationId,
+      createdBy: fixture.ownerId,
+      name: 'old-scope',
+      transport: 'stdio',
+      command: 'x',
+    });
+    repo.saveMcpToolCache({
+      mcpServerId: server.id,
+      organizationId,
+      tools: [
+        { name: 'read_page', description: '' },
+        { name: 'delete_page', description: '' },
+      ],
+      fetchedAt: new Date().toISOString(),
+    });
+    const agent = { organizationId, memberId: 'agent-x', mcpServerId: server.id };
+    registry.attach({ ...agent, scope: 'supervisor' });
+    registry.updateAttachmentTier({ ...agent, tier: 'dispatch' });
+    registry.grantToolToAgent({ ...agent, toolName: 'read_page', scope: 'supervisor' });
+
+    registry.attach({ ...agent, scope: 'worker' });
+
+    expect(repo.listAgentMcpAttachments(organizationId, 'agent-x')[0]).toMatchObject({
+      scope: 'worker',
+      tier: 'dispatch',
+    });
+    const view = registry.getCatalog(organizationId, 'agent-x', 'worker').agentView!;
+    expect(view[`${server.id}::read_page`]?.exposed).toBe(true);
+    expect(view[`${server.id}::delete_page`]?.exposed).toBe(false);
+
+    const channelId = repo.getBootstrapSnapshot(organizationId).channels[0]!.id;
+    const channel = { organizationId, channelId, mcpServerId: server.id };
+    registry.attachServerToChannel({ ...channel, scope: 'supervisor' });
+    registry.updateChannelAttachmentTier({ ...channel, tier: 'native' });
+    expect(registry.attachServerToChannel({ ...channel, scope: 'worker' })).toMatchObject({
+      scope: 'worker',
+      tier: 'native',
+    });
+  });
+
   // Regression: the test() pipeline used to drop the server-declared
   // destructive metadata at the descriptor boundary, so an MCP that
   // explicitly marks a tool destructive would always get reclassified

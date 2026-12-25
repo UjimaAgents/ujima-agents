@@ -4,7 +4,6 @@ import { Check, Hash, Plug, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ChannelMcpAttachment,
-  McpAttachmentScope,
   McpAttachmentTier,
 } from "@ujima/shared";
 import type {
@@ -15,6 +14,8 @@ import type {
 } from "@ujima/api-schema";
 import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
 import { useSettingsPage } from "@/features/settings/shared/settings-workspace-context";
+import { SettingsSecondaryButton } from "@/features/settings/shared/settings-buttons";
+import { INACTIVE_ATTACHMENT_NOTE, isInactiveAttachment } from "./agent-attachments";
 import type { UseMcpCatalog } from "./use-mcp-catalog";
 import { SegmentedRadio } from "./segmented-radio";
 
@@ -32,11 +33,6 @@ interface Props {
 const TIER_OPTIONS = [
   { value: "native", label: "Always on" },
   { value: "dispatch", label: "On demand" },
-] as const;
-const SCOPE_OPTIONS = [
-  { value: "worker", label: "Workers" },
-  { value: "supervisor", label: "Supervisors" },
-  { value: "both", label: "Both" },
 ] as const;
 
 export function ChannelsSubtab({ orgId, catalog }: Props) {
@@ -56,15 +52,6 @@ export function ChannelsSubtab({ orgId, catalog }: Props) {
   const [attachmentsError, setAttachmentsError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [showAttach, setShowAttach] = useState(false);
-  // Default scope='both' for new channel attachments — channel
-  // attachments are inherited by every member of the channel
-  // regardless of role, so the role gate would silently exclude
-  // supervisor agents from a "channel-wide" attach if we defaulted
-  // to 'worker' (the per-agent default). Operators can narrow to a
-  // single role via the scope selector below before clicking
-  // Attach. Matches the §17.5.3 mental model: channel attachments
-  // are bulk reach, scope is the operator-deliberate narrowing.
-  const [attachScope, setAttachScope] = useState<McpAttachmentScope>("both");
   // Implicit loading state — `attachments === null` is "not yet
   // fetched". This avoids the React 19 react-hooks/set-state-in-effect
   // warning that fires when an effect dispatches setLoading(true)
@@ -215,7 +202,7 @@ export function ChannelsSubtab({ orgId, catalog }: Props) {
         const body: ChannelMcpAttachInput = {
           organizationId: orgId,
           mcpServerId,
-          scope: attachScope,
+          scope: "worker",
         };
         await settingsFetchVoid(
           `/api/settings/channels/${encodeURIComponent(activeChannelId)}/mcps`,
@@ -234,7 +221,7 @@ export function ChannelsSubtab({ orgId, catalog }: Props) {
         setBusy(null);
       }
     },
-    [activeChannelId, orgId, loadAttachments, attachScope],
+    [activeChannelId, orgId, loadAttachments],
   );
 
   // No channels-loading branch — the context is populated by the
@@ -302,23 +289,6 @@ export function ChannelsSubtab({ orgId, catalog }: Props) {
 
         {showAttach ? (
           <div className="space-y-2 rounded-md border border-zinc-200 bg-zinc-50 p-2 dark:border-zinc-800 dark:bg-zinc-900/50">
-            {/*
-              Scope selector — controls which spirit role inherits
-              the new attachment. Defaults to 'both' because channel
-              attachments are conceptually "everyone in the channel"
-              gets it; the per-role narrow options exist for the
-              rare case where only worker or supervisor agents in
-              the channel should see the MCP.
-            */}
-            <div className="flex items-center gap-2 px-1 text-[11px] text-zinc-600 dark:text-zinc-400">
-              <span>Visible to:</span>
-              <SegmentedRadio
-                ariaLabel="Attachment scope"
-                value={attachScope}
-                options={SCOPE_OPTIONS}
-                onChange={setAttachScope}
-              />
-            </div>
             {availableServers.length === 0 ? (
               <p className="px-1 py-2 text-[11px] text-zinc-500 dark:text-zinc-400">
                 Every org MCP is already attached to this channel.
@@ -367,6 +337,7 @@ export function ChannelsSubtab({ orgId, catalog }: Props) {
               const server = catalog.catalogByServer[attachment.mcpServerId];
               const name = server?.name ?? attachment.mcpServerId;
               const toolCount = server?.tools.length ?? 0;
+              const inactive = isInactiveAttachment(attachment.scope);
               return (
                 <li
                   key={attachment.id}
@@ -376,10 +347,18 @@ export function ChannelsSubtab({ orgId, catalog }: Props) {
                     <p className="truncate font-medium text-zinc-900 dark:text-zinc-100">
                       {name}
                     </p>
-                    <p className="truncate text-zinc-500 dark:text-zinc-400">
-                      {toolCount} tools &middot; scope: {attachment.scope}
+                    <p className="text-zinc-500 dark:text-zinc-400">
+                      {inactive ? `Inactive. ${INACTIVE_ATTACHMENT_NOTE}` : `${toolCount} tools`}
                     </p>
                   </div>
+                  {inactive ? (
+                    <SettingsSecondaryButton
+                      disabled={busy === `attach:${attachment.mcpServerId}`}
+                      onClick={() => void handleAttach(attachment.mcpServerId)}
+                    >
+                      Re-attach
+                    </SettingsSecondaryButton>
+                  ) : null}
                   <SegmentedRadio
                     ariaLabel="Attachment tier"
                     value={attachment.tier}
