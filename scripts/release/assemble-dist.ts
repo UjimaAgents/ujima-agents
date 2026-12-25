@@ -15,14 +15,12 @@ import {
 import {join, dirname} from "node:path";
 import {createRequire} from "node:module";
 import {$} from "bun";
-import {bannerCdnUrl} from "./lib/banner-cdn.ts";
 import {copyApiBinariesToRuntime} from "./lib/copy-api-binaries.ts";
 import {prepareTracedStandaloneNodeModules} from "./lib/materialize-web-deps.ts";
 import {
   API_RUNTIME_DIR,
   DIST_OUT_DIR,
   DIST_PKG_DIR,
-  BANNER_PATH,
   DISTRIBUTION_PKG_JSON,
   LICENSE_PATH,
   README_PATH,
@@ -168,31 +166,9 @@ function copyLicense(): void {
   cpSync(LICENSE_PATH, join(DIST_PKG_DIR, "LICENSE"));
 }
 
-function copyBannerForPublish(): void {
-  if (!existsSync(BANNER_PATH)) {
-    console.error(`Missing banner asset: ${BANNER_PATH}`);
-    process.exit(1);
-  }
-  const assetsDir = join(DIST_PKG_DIR, "assets");
-  mkdirSync(assetsDir, {recursive: true});
-  cpSync(BANNER_PATH, join(assetsDir, "banner.webp"));
-  log(`Copied banner.webp for npm (README references ${bannerCdnUrl()}).`);
-}
-
-/** npm displays README.md from packages/distribution — not the monorepo root. */
-function copyReadmeForPublish(): void {
-  const bannerUrl = bannerCdnUrl();
-
-  let readme = readFileSync(README_PATH, "utf8");
-  // Public CDN only — private GitHub raw/blob URLs do not render on npm.
-  readme = readme.replace(
-    /!\[Ujima Agents Banner\]\([^)]+\)/,
-    `![Ujima Agents Banner](${bannerUrl})`,
-  );
-  // Keep ./LICENSE — LICENSE ships in the tarball. Do not rewrite to GitHub while the repo is private.
-
-  writeFileSync(join(DIST_PKG_DIR, "README.md"), readme, "utf8");
-  log(`Copied root README for npm (banner → ${bannerUrl}).`);
+/** npm shows the README in packages/distribution, so publish a copy of the root one. */
+function copyReadme(): void {
+  cpSync(README_PATH, join(DIST_PKG_DIR, "README.md"));
 }
 
 /** Remove stray source maps from the publishable tree (Next chunks, tooling, etc.). */
@@ -252,8 +228,7 @@ async function main(): Promise<void> {
   await copyWebStandalone();
   await bundleCli();
   copyLicense();
-  copyBannerForPublish();
-  copyReadmeForPublish();
+  copyReadme();
   writeDistManifest();
 
   const mapsRemoved = stripSourceMaps(DIST_OUT_DIR);

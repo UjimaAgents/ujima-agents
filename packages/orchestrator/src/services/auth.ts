@@ -28,6 +28,18 @@ export interface RegisterOwnerAuthInput {
   password: string;
 }
 
+export const MIN_PASSWORD_LENGTH = 8;
+
+export class PasswordResetError extends Error {
+  constructor(
+    readonly reason: 'weak_password' | 'not_found',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'PasswordResetError';
+  }
+}
+
 export interface LoginInput {
   organizationId?: string;
   email: string;
@@ -141,6 +153,39 @@ export class AuthService {
     }
 
     return this.issueSession(match.user, member);
+  }
+
+  /**
+   * Operator-level password reset (daemon-token callers only — the route is
+   * not reachable with a browser session). Updates every credential row for
+   * the email, across organizations, using the same scrypt hashing as
+   * onboarding, and revokes every existing session for the affected members
+   * so a leaked or forgotten browser session cannot outlive the reset.
+   */
+  resetPassword(input: { email: string; newPassword: string }): { updated: number; revokedSessions: number } {
+    if (input.newPassword.length < MIN_PASSWORD_LENGTH) {
+      throw new PasswordResetError('weak_password', 'Use at least 8 characters for the password.');
+    }
+    const emailNormalized = normalizeEmail(input.email);
+    const matches = emailNormalized ? this.repo.findAuthUsersByEmail(emailNormalized) : [];
+    if (matches.length === 0) {
+      throw new PasswordResetError('not_found', `No member with email ${input.email.trim()}.`);
+    }
+    const revokedAt = new Date().toISOString();
+    let revokedSessions = 0;
+    for (const match of matches) {
+      this.repo.saveAuthUser({
+        user: match.user,
+        passwordHash: hashPassword(input.newPassword),
+        emailNormalized: match.emailNormalized,
+      });
+      revokedSessions += this.repo.revokeAuthSessionsForMember(
+        match.user.organizationId,
+        match.user.memberId,
+        revokedAt,
+      );
+    }
+    return { updated: matches.length, revokedSessions };
   }
 
   getAuthState(sessionToken?: string | null): AuthState {

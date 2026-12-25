@@ -56,14 +56,28 @@ export interface LLMProvider {
   stream(input: LLMStreamInput): AsyncIterable<LLMStreamDelta>;
 }
 
+export type LLMErrorCode =
+  | 'rate_limited'
+  | 'not_configured'
+  | 'timeout'
+  | 'bad_response'
+  | 'unknown'
+  | 'auth'
+  | 'unreachable'
+  | 'model_not_found';
+
 export class LLMError extends Error {
-  readonly code: 'rate_limited' | 'not_configured' | 'timeout' | 'bad_response' | 'unknown';
+  readonly code: LLMErrorCode;
+  /** HTTP status from the provider, when the failure came from a response. */
+  readonly status?: number;
   constructor(
-    code: 'rate_limited' | 'not_configured' | 'timeout' | 'bad_response' | 'unknown',
+    code: LLMErrorCode,
     message: string,
+    options: { status?: number; cause?: unknown } = {},
   ) {
-    super(message);
+    super(message, options.cause === undefined ? undefined : { cause: options.cause });
     this.code = code;
+    this.status = options.status;
     this.name = 'LLMError';
   }
 }

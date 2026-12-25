@@ -88,6 +88,13 @@ export {
   ActiveSpiritRegistry,
   ApprovalService,
   AuthService,
+  PasswordResetError,
+  MIN_PASSWORD_LENGTH,
+  probeProviderConnection,
+  type ProviderProbeCode,
+  type ProviderProbeInput,
+  type ProviderProbeResult,
+  buildStarterTeam,
   BootstrapService,
   ChannelRetentionService,
   ConfigSyncService,
@@ -133,6 +140,13 @@ export {
 export { DEFAULT_SKILL_URLS } from './services/index.js';
 export { materializeMcpDef } from './services/mcp-runtime.js';
 export { createSpiritModelResolver } from './utils/create-spirit-model-resolver.js';
+export {
+  describeRunFailure,
+  friendlyProviderErrorMessage,
+  runFailureContextForMember,
+  type RunFailure,
+  type RunFailureContext,
+} from './utils/error-message.js';
 export {
   NotificationService,
   resolveApprovalFromTelegram,

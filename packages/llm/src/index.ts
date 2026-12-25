@@ -1,8 +1,18 @@
 export {
   LLMError,
   PROVIDER_KINDS,
+  type LLMErrorCode,
   type ProviderKind,
 } from './types.js';
+export {
+  PROVIDER_ERROR_CODES,
+  classifyProviderError,
+  isNetworkError,
+  providerDisplayName,
+  providerErrorCodeFromStatus,
+  type ClassifiedProviderError,
+  type ProviderErrorCode,
+} from './errors.js';
 export {
   selectLanguageModel,
   getDefaultOpenAiCompatBaseUrl,

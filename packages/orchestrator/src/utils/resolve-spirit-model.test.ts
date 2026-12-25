@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type * as UjimaLlm from '@ujima/llm';
 import { resolveSpiritModel, defaultResolveProviderName, defaultResolveModelId } from './to-model-messages.js';
 
-vi.mock('@ujima/llm', () => ({
+vi.mock('@ujima/llm', async (importOriginal) => ({
+  ...(await importOriginal<typeof UjimaLlm>()),
   selectLanguageModel: vi.fn((input) => ({ input })),
 }));
 

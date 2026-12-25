@@ -1772,6 +1772,15 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE workflow_runs ADD COLUMN origin_thread_id TEXT;
     `,
   },
+  {
+    // Machine-readable failure code (`auth`, `rate_limited`, ...) for
+    // failed runs, so clients fetching a run later can branch on it the
+    // same way they do on the live run.completed event.
+    id: "063_run_error_code",
+    up: `
+      ALTER TABLE runs ADD COLUMN error_code TEXT;
+    `,
+  },
 ];
 
 export interface DbOptions {
@@ -1874,6 +1883,13 @@ function runMigrations(db: DbHandle): void {
       // test fixtures simulate a pre-003 state that never materialised
       // the table; record applied and move on (no production DB hits
       // this branch). (b) column already present — idempotent re-run.
+      insert.run(m.id, Date.now());
+      continue;
+    }
+    if (
+      m.id === "063_run_error_code" &&
+      (!hasTable(db, "runs") || hasColumn(db, "runs", "error_code"))
+    ) {
       insert.run(m.id, Date.now());
       continue;
     }

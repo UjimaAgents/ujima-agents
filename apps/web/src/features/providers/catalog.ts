@@ -118,3 +118,15 @@ export function isClaudeCodeProvider(token: string) {
 export function isSubscriptionProvider(token: string) {
   return isCodexProvider(token) || isClaudeCodeProvider(token);
 }
+
+/**
+ * Human-readable provider + connection method, e.g.
+ * "Anthropic · Claude Code subscription" or "OpenAI · API key".
+ */
+export function providerConnectionLabel(token: string) {
+  const normalized = normalizeProviderToken(token);
+  if (normalized === "openai-codex") return "OpenAI · ChatGPT subscription (Codex)";
+  if (normalized === "anthropic-claude-code") return "Anthropic · Claude Code subscription";
+  if (normalized === "ollama") return "Ollama · local server";
+  return `${providerLabelFromToken(normalized)} · API key`;
+}

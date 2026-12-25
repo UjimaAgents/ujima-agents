@@ -9,10 +9,14 @@ import { redirect } from "next/navigation";
 import { LogoutButton } from "@/components/logout-button";
 import { SettingsBadge, SettingsSecondaryButton } from "@/features/settings/shared/settings-buttons";
 import { SettingsPageHeader } from "@/features/settings/shared/settings-page-header";
+import { DaemonUnavailablePanel } from "@/features/system/daemon-unavailable-panel";
 import { getServerBootstrap } from "@/server/ujima-daemon";
 
 export default async function ProfilePage() {
-  const bootstrap = await getServerBootstrap();
+  const bootstrap = await getServerBootstrap().catch(() => null);
+  if (!bootstrap) {
+    return <DaemonUnavailablePanel />;
+  }
 
   if (bootstrap.onboardingStatus === "pending") {
     redirect("/onboarding");
@@ -22,7 +26,7 @@ export default async function ProfilePage() {
   }
 
   const { user, member, session } = bootstrap.auth;
-  const workspaceName = bootstrap.organization?.name ?? "Unavailable";
+  const organizationName = bootstrap.organization?.name ?? "Unavailable";
   const workspaceRoot = bootstrap.team?.workspaceRoot ?? "Unavailable";
   const joinedAt = user.createdAt ? formatDate(user.createdAt) : "Unknown";
   const lastSeenAt = session?.lastSeenAt ? formatDate(session.lastSeenAt) : "Unavailable";
@@ -53,7 +57,7 @@ export default async function ProfilePage() {
           <div className="flex flex-wrap items-center gap-2">
             <SettingsBadge variant="violet">{member.roleName}</SettingsBadge>
             <SettingsBadge variant="success">{member.presence}</SettingsBadge>
-            <SettingsBadge>{workspaceName}</SettingsBadge>
+            <SettingsBadge>{organizationName}</SettingsBadge>
             <SettingsSecondaryButton>{bootstrap.onboardingStatus}</SettingsSecondaryButton>
             <LogoutButton />
           </div>
@@ -78,13 +82,13 @@ export default async function ProfilePage() {
           </ProfileSection>
 
           <ProfileSection
-            title="Workspace"
-            description="Current workspace context tied to this account."
+            title="Organization"
+            description="The organization and project folder tied to this account."
           >
             <ProfileRow
               icon={<FolderKanban className="h-4 w-4" />}
-              label="Workspace"
-              value={workspaceName}
+              label="Organization"
+              value={organizationName}
             />
             <ProfileRow
               icon={<FolderKanban className="h-4 w-4" />}

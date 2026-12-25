@@ -41,24 +41,24 @@ You need Node.js 20+ or Bun 1.3+, plus an LLM provider. Use a hosted API key fro
 npm install -g @ujima/agents
 # or: bun add -g @ujima/agents
 
-# Terminal 1: Start the API daemon (generates auth token)
 ujima start
-
-# Terminal 2: Onboard your organization (uses the token)
-ujima init --name "Acme Engineering" --owner "Alex" --owner-email "alex@example.com" --prompt-password --workspace "$(pwd)"
 ```
+
+`ujima start` opens setup in your browser. Create your owner account, connect a model provider (the connection is tested before you continue), and pick your first agent.
+
+Prefer the terminal? Run `ujima init` in a second terminal while `ujima start` is running. It asks for anything you leave out.
 
 **Contents:** [Core concepts](#core-concepts) · [Quick start](#quick-start-with-npm) · [Provider API keys](#provider-api-keys) · [Local models](#local-and-self-hosted-models) · [`ujima init` reference](#ujima-init-reference) · [Team config](#team-config-ujimaconfigts) · [After `init`](#after-ujima-init) · [Troubleshooting](#troubleshooting) · [Security model](#security-model) · [Source and development](#source-and-development) · [Community](#community)
 
 Open **[http://localhost:3452](http://localhost:3452)** for the web UI. The API listens on **http://127.0.0.1:7511**.
 
-> **Note:** `ujima start` runs in the foreground. Use two terminals, or run `ujima start &` in background.
+> **Note:** `ujima start` runs in the foreground. Use `ujima start --background` to run it in the background, and `ujima stop` to stop either mode.
 
 ---
 
 ## Provider API keys
 
-Pass keys at init (stored locally in daemon, never sent to web UI):
+Enter keys during setup in the browser, or when `ujima init` asks. Keys are sent once to the local daemon and are never stored in the browser. You can also pass them as flags, but flags are saved in your shell history:
 
 ```bash
 ujima init \
@@ -99,7 +99,7 @@ curl -fsSL https://ollama.com/install.sh | sh
 
 # Start the daemon and pull a small model to try
 ollama serve &
-ollama pull qwen2.5:0.5b
+ollama pull qwen2.5:0.5b   # setup lists the models you've pulled
 ```
 
 Ollama listens on `http://127.0.0.1:11434` and exposes an OpenAI-compatible
@@ -172,15 +172,17 @@ Test the connection, then assign the model to an agent the same way as above.
 ujima init [options]
 
 Options:
-  --name, -n             Organization name (required)
-  --owner, -o            Owner display name (required)
-  --owner-email, -e      Owner email address (required)
+  --name, -n             Organization name
+  --owner, -o            Owner display name
+  --owner-email, -e      Owner email address
   --owner-password, -p   Owner password, min 8 chars. Use -p - to prompt securely.
   --prompt-password      Prompt for password securely (hidden input)
-  --workspace, -w        Workspace root path (required, must exist)
+  --workspace, -w        Project folder agents can work in (must be an existing directory)
   --config, -c           Path to ujima.config.ts (optional)
   --provider             Provider key: name=key (repeatable)
 ```
+
+In a terminal, `ujima init` prompts for any option you leave out. In scripts (no terminal), `--name`, `--owner`, `--owner-email`, a password, and `--workspace` are required. Without `--config`, Ujima creates a starter team: one Senior Engineer agent in `#general`.
 
 ### Secure password input
 
@@ -245,26 +247,24 @@ export default team;
 
 ---
 
-## After `ujima init`
+## After setup
 
-1. Open http://localhost:3452 and sign in with the owner email and password from `init`.
-2. Invite team members from **Settings → Members → Invite**.
-3. Add channels from the channel list or with `/create-channel`. `#general` already exists.
-4. Mention an agent, such as `@backend-engineer`, in a channel.
+1. Open http://localhost:3452 and sign in with your owner email and password.
+2. Your starter agent's DM opens with a suggested first prompt. Use it, or ask anything about your project.
+3. Add agents and channels from the sidebar. `#general` already exists.
+4. Mention an agent by its name, such as `@Senior Engineer`, in a channel.
 5. Start a task. Ujima shows progress in a task-run channel and puts approval requests in the sidebar.
 
 ### Common commands
 
 ```bash
-# First-time setup (two terminals):
-# Terminal 1:
-ujima start
-# Terminal 2:
-ujima init --name "Acme" --owner "Alex" --owner-email "a@b.com" --prompt-password --workspace "$(pwd)"
-
-# Subsequent runs (single terminal):
+ujima start                              # Start and open the browser (setup on first run)
+ujima init                               # Terminal setup instead of the browser (while start is running)
 ujima start --no-open                    # Start without opening browser
-ujima start &                            # Run in background
+ujima start --background                 # Run in background
+ujima stop                               # Stop Ujima (foreground or background)
+ujima reset-password --email a@b.com     # Reset the owner password
+ujima startup register|unregister        # Start on boot, or stop doing so
 UJIMA_PORT=8080 WEB_PORT=3000 ujima start  # Custom ports
 UJIMA_HOME=/data/ujima ujima start       # Custom data directory
 ujima update --check-only                # Check for updates only
@@ -278,17 +278,18 @@ ujima update --force                     # Force reinstall
 | Issue | Fix |
 |-------|-----|
 | `ujima init`: "no token found" | Run `ujima start` first to generate daemon token, then `init` |
-| Port already in use | Change `UJIMA_PORT`/`WEB_PORT` or kill process on that port |
+| Port already in use | Run `ujima stop` if Ujima is already running, or use another port: `UJIMA_PORT=8080 ujima start`. Find the other program with `lsof -i :7511` |
 | Web UI won't load | Check `UJIMA_BIND_HOST`/`WEB_HOST`. Use `0.0.0.0` for Docker or remote hosts. |
 | Agent not responding | Verify agent is channel member; role has needed tools |
 | Approvals not showing | Ensure `requireApprovalForWrites`/`requireApprovalForShell` are `true` |
-| Lost owner session | Delete `$UJIMA_HOME/token` and re-run `ujima init` |
+| Forgot owner password | Run `ujima reset-password --email <owner email>` on the computer running Ujima. Existing sessions are signed out. |
+| Agent replies with a provider error | Update the key or server URL in **Settings → Organization → Providers**, then press **Retry** on the failed message. |
 
 ---
 
 ## Security model
 
-- Provider keys stay in the local daemon. The web UI and extension do not store or transmit them.
+- Provider keys stay in the local daemon. The web UI sends a key to the daemon once, when you enter it, and never stores it in the browser or sends it anywhere else.
 - Filesystem, shell, and git actions resolve under the organization's `workspaceRoot`. Ujima rejects path escapes.
 - Writes, shell commands, and other sensitive actions wait for confirmation in the web UI, Codex, or VS Code.
 - Role scopes can restrict agents to subtrees in a monorepo.

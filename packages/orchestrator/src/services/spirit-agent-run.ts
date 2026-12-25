@@ -262,12 +262,13 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     return waiting;
   }
 
-  protected failRun(run: RunState, summary: string): RunState {
+  protected failRun(run: RunState, summary: string, errorCode?: string): RunState {
     const failed = this.saveRunAndEmit(SocketEventNames.runCompleted, {
       ...run,
       status: 'failed',
       step: 'failed',
       summary,
+      ...(errorCode ? { errorCode } : {}),
       endedAt: new Date().toISOString(),
     });
     this.invokeRunTerminalHook(failed);
@@ -667,6 +668,8 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     threadId: string;
     agentId: string;
     error: string;
+    detail?: string;
+    errorCode?: string;
   }): void {
     this.repo.saveRunStep?.({
       id: crypto.randomUUID(),
@@ -680,7 +683,11 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       resourceType: 'message',
       resourcePath: '',
       input: {},
-      output: { error: input.error },
+      output: {
+        error: input.error,
+        ...(input.errorCode ? { errorCode: input.errorCode } : {}),
+        ...(input.detail ? { detail: input.detail } : {}),
+      },
       status: 'error',
       createdAt: new Date().toISOString(),
     });

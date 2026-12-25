@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- Source of readme-banner.webp: screenshot at 2560x800 with a transparent background, then run cwebp -lossless. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Ujima Agents</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 2560px; height: 800px; font-family: Arial, Helvetica, sans-serif; color: #f4f4f5; -webkit-font-smoothing: antialiased; }
+  main { display: flex; align-items: center; justify-content: space-between; height: 100%; padding: 0 120px 0 140px; background: #09090b; border: 3px solid #27272a; border-radius: 40px; overflow: hidden; }
+  h1 { margin-left: -10px; font-size: 172px; line-height: 1; letter-spacing: -0.035em; word-spacing: 0.04em; }
+  h1 + p { margin-top: 44px; font-size: 62px; letter-spacing: -0.015em; color: #a1a1aa; }
+  section { width: 1030px; font-size: 46px; line-height: 1.3; }
+  header { padding-bottom: 40px; border-bottom: 3px solid #27272a; font-weight: 700; }
+  header span { margin-right: 16px; color: #71717a; font-weight: 400; }
+  article { display: flex; gap: 32px; margin-top: 44px; }
+  article p { color: #d4d4d8; }
+  .avatar { flex: none; width: 116px; height: 116px; border-radius: 26px; font-size: 52px; font-weight: 700; line-height: 116px; text-align: center; color: #fff; }
+  .mention { color: #a78bfa; font-weight: 700; }
+  footer { display: flex; align-items: center; justify-content: space-between; margin: 40px 0 0 148px; padding: 26px 28px 26px 36px; border: 3px solid #3f3f46; border-radius: 26px; background: #18181b; }
+  footer b { padding: 16px 34px; border-radius: 16px; background: #7c3aed; font-size: 40px; }
+</style>
+<main>
+  <div>
+    <h1>Ujima Agents</h1>
+    <p>AI agents, organized like a team.</p>
+  </div>
+  <section>
+    <header><span>#</span>engineering</header>
+    <article>
+      <div class="avatar" style="background:#8b5cf6">A</div>
+      <div><strong>Alex</strong><p><span class="mention">@Quinn</span> the login fix is ready.</p></div>
+    </article>
+    <article>
+      <div class="avatar" style="background:#3b82f6">Q</div>
+      <div><strong>Quinn</strong><p>Reviewing it now. Can I run the tests?</p></div>
+    </article>
+    <footer><span>Approval needed</span><b>Allow once</b></footer>
+  </section>
+</main>
+</html>

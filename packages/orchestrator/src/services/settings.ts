@@ -45,6 +45,7 @@ import { resolveAgentMemberId } from './member-id.js';
 import { collectCursorPages } from '../utils/cursor-pages.js';
 import { hasCodexAccessToken } from '../utils/codex-auth.js';
 import { hasClaudeCodeLogin } from '../utils/claude-code-auth.js';
+import { probeProviderConnection } from './provider-probe.js';
 
 function activeMembers(repo: ApiRepository, organizationId: string): Member[] {
   return repo.listMembers(organizationId).filter((member) => !member.retiredAt);
@@ -147,44 +148,19 @@ export interface ProviderTestResult {
   provider: string;
   ok: boolean;
   message: string;
+  /** Failure code (`auth`, `unreachable`, `rate_limited`, `unknown`) when `ok` is false. */
+  code?: string;
 }
 
 async function testProviderEndpoint(
-  providerName: string,
   kind: ProviderKind,
   configuredBaseUrl: string | undefined,
   apiKey: string,
-): Promise<{ ok: boolean; message: string }> {
-  const baseUrl = configuredBaseUrl?.replace(/\/$/, '') ?? getDefaultOpenAiCompatBaseUrl(kind);
-  let url: string | undefined;
-  const headers: Record<string, string> = { Accept: 'application/json' };
-
-  if (kind === 'anthropic') {
-    url = configuredBaseUrl ? `${baseUrl}/models` : 'https://api.anthropic.com/v1/models?limit=1';
-    headers['x-api-key'] = apiKey;
-    headers['anthropic-version'] = '2023-06-01';
-  } else if (kind === 'google') {
-    url = 'https://generativelanguage.googleapis.com/v1beta/models';
-    headers['x-goog-api-key'] = apiKey;
-  } else if (baseUrl) {
-    url = `${baseUrl}/models`;
-    headers.Authorization = `Bearer ${apiKey}`;
-  }
-
-  if (!url) return { ok: false, message: `No test endpoint is available for ${providerName}.` };
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15_000);
-  try {
-    const response = await fetch(url, { headers, signal: controller.signal });
-    return response.ok
-      ? { ok: true, message: 'Provider connection verified' }
-      : { ok: false, message: `Provider rejected the request (HTTP ${response.status}).` };
-  } catch {
-    return { ok: false, message: 'Provider connection failed. Check the endpoint and network.' };
-  } finally {
-    clearTimeout(timeout);
-  }
+): Promise<{ ok: boolean; message: string; code?: string }> {
+  const result = await probeProviderConnection({ provider: kind, apiKey, baseUrl: configuredBaseUrl });
+  return result.ok
+    ? { ok: true, message: result.message }
+    : { ok: false, message: result.message, code: result.code };
 }
 
 function validateOrganizationChart(
@@ -419,8 +395,10 @@ export class SettingsService {
       };
     }
 
-    const key = this.repo.getProviderCredential(organizationId, providerKey);
-    if (!key || key.trim() === '') {
+    const provider = team.providers[providerKey];
+    const key = this.repo.getProviderCredential(organizationId, providerKey) ?? '';
+    // Ollama is keyless; every other API-key provider needs a saved key.
+    if (key.trim() === '' && provider.kind !== 'ollama') {
       return {
         provider: providerKey,
         ok: false,
@@ -428,8 +406,7 @@ export class SettingsService {
       };
     }
 
-    const provider = team.providers[providerKey];
-    const result = await testProviderEndpoint(providerKey, provider.kind as ProviderKind, provider.baseUrl, key.trim());
+    const result = await testProviderEndpoint(provider.kind as ProviderKind, provider.baseUrl, key.trim());
     return { provider: providerKey, ...result };
   }
 

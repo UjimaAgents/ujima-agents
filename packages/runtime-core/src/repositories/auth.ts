@@ -196,6 +196,26 @@ export function revokeAuthSession(
   return rowToAuthSession({ ...row, revoked_at: revokedAt, last_seen_at: revokedAt });
 }
 
+/**
+ * Revokes every still-active session for a member (e.g. after a password
+ * reset). Already-revoked sessions keep their original `revoked_at`.
+ * Returns the number of sessions revoked.
+ */
+export function revokeAuthSessionsForMember(
+  db: DbHandle,
+  organizationId: string,
+  memberId: string,
+  revokedAt = now(),
+): number {
+  return db
+    .prepare(
+      `UPDATE auth_sessions
+       SET revoked_at = ?, last_seen_at = ?
+       WHERE organization_id = ? AND member_id = ? AND revoked_at IS NULL`,
+    )
+    .run(revokedAt, revokedAt, organizationId, memberId).changes;
+}
+
 export function touchAuthSession(
   db: DbHandle,
   sessionId: string,

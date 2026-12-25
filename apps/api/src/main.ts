@@ -28,6 +28,7 @@ import { createTransport } from './transport/server.js';
 import { ensureBearerToken } from './transport/token.js';
 import { DEFAULT_BIND_HOST, DEFAULT_BIND_PORT } from '@ujima/api-schema';
 import { startTeamConfigWatcher } from './config-sync.js';
+import { describeListenError } from './listen-error.js';
 import {
   buildPolicyResolver,
   buildClassificationLookup,
@@ -359,7 +360,14 @@ async function main(): Promise<void> {
         }),
     },
   });
-  await transport.listen();
+  try {
+    await transport.listen();
+  } catch (err) {
+    const friendly = describeListenError(err, port);
+    if (!friendly) throw err;
+    console.error(chalk.red(friendly));
+    process.exit(1);
+  }
   transport.startBackgroundServices();
 
   // Migrate existing orgs: seed any DEFAULT_SKILL_URLS not yet installed.

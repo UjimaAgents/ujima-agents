@@ -45,7 +45,8 @@ export function ProviderCredentialField({
   const isAnthropic = isAnthropicProvider(provider);
   const isCodex = isCodexProvider(provider);
   const isClaudeCode = isClaudeCodeProvider(provider);
-  const effectiveMode: ProviderAuthModeUI = isCodex ? "codex" : isClaudeCode ? "claude-code" : (authMode ?? "apikey");
+  // An explicit authMode wins so the user can switch a subscription provider back to an API key.
+  const effectiveMode: ProviderAuthModeUI = authMode ?? (isCodex ? "codex" : isClaudeCode ? "claude-code" : "apikey");
 
   const [loginState, setLoginState] = useState<
     "checking" | "idle" | "starting" | "authorizing" | "completed" | "failed"
@@ -197,7 +198,7 @@ export function ProviderCredentialField({
   if (hasAuthModeToggle) {
     return (
       <div className={className ?? "min-w-0 flex-1 space-y-3"}>
-        {onAuthModeChange && !isCodex && !isClaudeCode ? (
+        {onAuthModeChange ? (
           <div className="grid grid-cols-2 rounded-lg bg-zinc-100 p-1 dark:bg-zinc-900">
             <button
               type="button"
@@ -233,7 +234,7 @@ export function ProviderCredentialField({
             type="password"
             value={apiKey}
             onChange={(e) => onApiKeyChange(e.target.value)}
-            placeholder="OpenAI API key (sk-…)"
+            placeholder={isOpenAI ? "OpenAI API key (sk-…)" : "Anthropic API key (sk-ant-…)"}
           />
         ) : effectiveMode === "claude-code" ? (
           <div className="space-y-3">

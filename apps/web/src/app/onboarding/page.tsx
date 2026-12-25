@@ -2,16 +2,19 @@ import { OnboardingExperience } from "@/features/onboarding/onboarding-experienc
 import { buildStarterDraft, INITIAL_DRAFT, type RolePresetTemplate } from "@/features/onboarding/types";
 import { getServerBootstrap, getServerRolePresets } from "@/server/ujima-daemon";
 import { redirect } from "next/navigation";
+import { DaemonUnavailablePanel } from "@/features/system/daemon-unavailable-panel";
+
+export const dynamic = "force-dynamic";
 
 export default async function OnboardingPage() {
-  try {
-    const bootstrap = await getServerBootstrap();
-    if (bootstrap.onboardingStatus === "ready") {
-      redirect(bootstrap.auth.authenticated ? "/workspace" : "/login");
-    }
-  } catch {
-    // If the daemon is offline, still let the onboarding UI render so the
-    // user can prepare the draft before the API becomes reachable.
+  // redirect() must run outside try/catch: it throws NEXT_REDIRECT.
+  const bootstrap = await getServerBootstrap().catch(() => null);
+  if (!bootstrap) {
+    // Testing the provider and creating the organization both need the daemon.
+    return <DaemonUnavailablePanel />;
+  }
+  if (bootstrap.onboardingStatus === "ready") {
+    redirect(bootstrap.auth.authenticated ? "/workspace" : "/login");
   }
 
   const starterDraft = buildStarterDraft();

@@ -84,7 +84,13 @@ export type {
   ApprovalResolveInput,
   ResumeRun,
 } from './approval.js';
-export { AuthService } from './auth.js';
+export { AuthService, PasswordResetError, MIN_PASSWORD_LENGTH } from './auth.js';
+export {
+  probeProviderConnection,
+  type ProviderProbeCode,
+  type ProviderProbeInput,
+  type ProviderProbeResult,
+} from './provider-probe.js';
 export type {
   AuthState,
   AuthenticatedSession,
@@ -125,7 +131,7 @@ export {
   isSelfSummaryNote,
   toReadableEnglishTimestamp,
 } from './conversation-summary.js';
-export { OnboardingService } from './onboarding.js';
+export { OnboardingService, buildStarterTeam } from './onboarding.js';
 export { DEFAULT_SKILL_URLS } from './onboarding.js';
 export type {
   OnboardingInlineTeam,

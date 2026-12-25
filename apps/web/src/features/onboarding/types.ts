@@ -55,6 +55,8 @@ export interface TeamProviderDraft {
   id: string;
   name: string;
   apiKey: string;
+  /** Server URL for local providers (Ollama). */
+  baseUrl?: string;
 }
 
 export interface OnboardingDraft {
@@ -110,27 +112,27 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
   {
     id: "owner",
     title: "Your account",
-    description: "Create the owner account that controls agents, approvals, and workspace settings.",
+    description: "Create the owner account that controls agents, approvals, and organization settings.",
   },
   {
     id: "organization",
-    title: "Workspace",
-    description: "Name your workspace and choose the project folder on disk.",
+    title: "Organization",
+    description: "Name your organization and choose the project folder agents can work in.",
   },
   {
     id: "provider",
     title: "Model provider",
-    description: "Connect the model provider your first agent will use.",
+    description: "Connect the model provider your first agent will use, then test the connection.",
   },
   {
     id: "agent",
     title: "Starter agent",
-    description: "Choose one useful agent and start working immediately.",
+    description: "Pick a role, a name, and the model your first agent will use.",
   },
   {
     id: "review",
     title: "Review & create",
-    description: "Review your configuration and initialize your workspace.",
+    description: "Check your setup, then create your organization.",
   },
 ];
 

@@ -151,3 +151,15 @@ describe("workspace-store helpers", () => {
   });
 
 });
+
+describe("create modal state", () => {
+  it("opens and closes the shared create-agent / create-channel modal", () => {
+    const store = useWorkspaceStore;
+    store.getState().openCreateModal("agent");
+    expect(store.getState().createModal).toBe("agent");
+    store.getState().openCreateModal("channel");
+    expect(store.getState().createModal).toBe("channel");
+    store.getState().closeCreateModal();
+    expect(store.getState().createModal).toBeNull();
+  });
+});

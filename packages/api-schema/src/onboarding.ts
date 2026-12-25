@@ -88,3 +88,37 @@ export const BootstrapResponseSchema = z.object({
   auth: SessionAuthStateSchema,
 });
 export type BootstrapResponse = z.infer<typeof BootstrapResponseSchema>;
+
+/**
+ * `POST /api/onboarding/test-provider` — live provider check for the web
+ * wizard. Only allowed while no organization exists.
+ */
+export const OnboardingTestProviderRequestSchema = z.object({
+  provider: z.string().trim().min(1),
+  apiKey: z.string().optional(),
+  baseUrl: z.string().optional(),
+  model: z.string().optional(),
+});
+export type OnboardingTestProviderRequest = z.infer<typeof OnboardingTestProviderRequestSchema>;
+
+export const ProviderTestFailureCodeSchema = z.enum([
+  'auth',
+  'unreachable',
+  'rate_limited',
+  'model_not_found',
+  'unknown',
+]);
+export type ProviderTestFailureCode = z.infer<typeof ProviderTestFailureCodeSchema>;
+
+export const OnboardingTestProviderResponseSchema = z.union([
+  z.object({
+    ok: z.literal(true),
+    models: z.array(z.string()).optional(),
+  }),
+  z.object({
+    ok: z.literal(false),
+    code: ProviderTestFailureCodeSchema,
+    message: z.string(),
+  }),
+]);
+export type OnboardingTestProviderResponse = z.infer<typeof OnboardingTestProviderResponseSchema>;

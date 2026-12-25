@@ -12,6 +12,7 @@ import type {
 } from '@ai-sdk/provider';
 import type { LanguageModel } from 'ai';
 import { z } from 'zod';
+import { LLMError, type LLMErrorCode } from './types.js';
 
 export type ClaudeCodeToolExecutor = (
   toolName: string,
@@ -211,13 +212,27 @@ function emitToolResult(
   });
 }
 
+// The SDK reports assistant-level failures as a short enum string
+// (`authentication_failed`, `rate_limit`, ...). Map the ones users can act on
+// to LLMError codes so the run surface can show actionable copy.
+const CLAUDE_CODE_ERROR_CODES: Record<string, LLMErrorCode> = {
+  authentication_failed: 'auth',
+  billing_error: 'auth',
+  rate_limit: 'rate_limited',
+};
+
+export function claudeCodeAssistantError(error: string): Error {
+  const code = CLAUDE_CODE_ERROR_CODES[error];
+  return code ? new LLMError(code, `Claude Code ${error}`) : new Error(`Claude Code ${error}`);
+}
+
 function collectSdkMessage(
   message: RawMessage,
   content: LanguageModelV2Content[],
   toolNames: Map<string, string>,
 ): { usage?: LanguageModelV2Usage; stopReason?: string | null } {
   if (message.type === 'assistant') {
-    if (message.error) throw new Error(`Claude Code ${message.error}`);
+    if (message.error) throw claudeCodeAssistantError(message.error);
     const blocks = Array.isArray(message.message?.content) ? message.message.content : [];
     for (const block of blocks) {
       const record = asRecord(block);
@@ -361,7 +376,7 @@ export function createClaudeCodeModel(options: ClaudeCodeModelOptions): Language
           response: { modelId: options.modelId, timestamp: new Date() },
         };
       } catch (error) {
-        throw new Error(`Claude Code SDK error: ${error instanceof Error ? error.message : String(error)}`);
+        throw new Error(`Claude Code SDK error: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
       }
     },
 
@@ -385,7 +400,7 @@ export function createClaudeCodeModel(options: ClaudeCodeModelOptions): Language
               }
             })();
           }).catch((error) => {
-            controller.enqueue({ type: 'error', error: new Error(`Claude Code SDK stream error: ${error instanceof Error ? error.message : String(error)}`) });
+            controller.enqueue({ type: 'error', error: new Error(`Claude Code SDK stream error: ${error instanceof Error ? error.message : String(error)}`, { cause: error }) });
             controller.close();
           });
         },

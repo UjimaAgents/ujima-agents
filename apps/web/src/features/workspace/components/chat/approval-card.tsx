@@ -1,4 +1,5 @@
 import { memo, useState } from "react";
+import Link from "next/link";
 import { Check, ShieldAlert, X } from "lucide-react";
 import { MarkdownInline } from "../markdown";
 import { shellInvocationDisplayLine, type ParsedFilesystemScope } from "@ujima/shared/browser";
@@ -7,6 +8,14 @@ import { FilesystemToolPane } from "./filesystem-tool-pane";
 import { TerminalPane } from "./terminal-pane";
 import { ExpandableOutput } from "./expandable-output";
 import { TERMINAL_PANEL } from "./terminal-chrome";
+import {
+  approvalOptionLabels,
+  isPersistentGrant,
+  scopedLabelText,
+  type ApprovalResolution,
+  type ScopedLabel,
+} from "../../approval-scope-labels";
+import { POLICY_SETTINGS_HREF } from "../../run-failure";
 
 export interface ApprovalCardData {
   id: string;
@@ -94,48 +103,24 @@ export interface ApprovalCardData {
   error?: string;
 }
 
-const APPROVAL_OPTIONS: Record<"reject" | "allow_once" | "allow_always" | "allow_family", {
-  label: string;
-  icon: typeof X;
-}> = {
-  reject: {
-    label: "Reject",
-    icon: X,
-  },
-  allow_once: {
-    label: "Allow once",
-    icon: Check,
-  },
-  allow_always: {
-    label: "Always allow",
-    icon: Check,
-  },
-  allow_family: {
-    label: "Allow family",
-    icon: Check,
-  },
+const APPROVAL_ICONS: Record<ApprovalResolution, typeof X> = {
+  reject: X,
+  allow_once: Check,
+  allow_always: Check,
+  allow_family: Check,
 };
 
-// Connector action_request semantics differ from the default
-// shell/filesystem allow_family: "Allow for this run" caches the grant
-// in the permission store for the current task session (same
-// agent + server + tool, same arg shape), not a command family in the
-// shell sense. Relabelled at the call site so the card reads correctly
-// to operators who aren't aware of the §17.5 vocabulary.
-const APPROVAL_OPTIONS_CONNECTOR: typeof APPROVAL_OPTIONS = {
-  ...APPROVAL_OPTIONS,
-  allow_family: {
-    // "Allow for this run" — relabelled connector_action_request
-    // variant of allow_family. The gate caches the grant in the
-    // permission store for the current task session, not a shell-
-    // sense command family. Renders the same icon as the other
-    // approve actions; the difference is only the label so
-    // operators not aware of the §17.5 vocabulary read it
-    // correctly.
-    label: "Allow for this run",
-    icon: Check,
-  },
-};
+function ScopedLabelText({ label }: { label: ScopedLabel }) {
+  return (
+    <>
+      {label.before}
+      {label.code ? (
+        <code className="rounded bg-zinc-100 px-1 dark:bg-white/10">{label.code}</code>
+      ) : null}
+      {label.after}
+    </>
+  );
+}
 
 /**
  * Renders the §5.2 action-request box: server label, tool label, and a
@@ -286,12 +271,13 @@ export const ApprovalCard = memo(function ApprovalCard({
   function resolveApproval(resolution: "allow_once" | "allow_always" | "allow_family" | "reject") {
     // Persistent grants get one confirmation step; session-scoped and
     // once-only resolutions go straight through.
-    if (resolution === "allow_always" || (resolution === "allow_family" && !data.connectorScope)) {
+    if (resolution !== "allow_once" && resolution !== "reject" && isPersistentGrant(resolution, data)) {
       setConfirmingGrant(resolution);
       return;
     }
     onResolve?.(data.id, resolution);
   }
+  const optionLabels = approvalOptionLabels(data);
   const approvalsText = data.approvalsNeeded === 1 ? "1 approval needed" : `${data.approvalsNeeded} approvals needed`;
   const showDescription = data.description && !data.shellScope && !data.filesystemScope && !data.commandPreview;
 
@@ -397,10 +383,11 @@ export const ApprovalCard = memo(function ApprovalCard({
             </button>
           </div>
         ) : isPending ? (
+          <div className="space-y-2">
           <div className="grid grid-cols-2 gap-2">
             {(["allow_once", "allow_always", "allow_family", "reject"] as const).map((resolution) => {
-              const option = (data.connectorScope ? APPROVAL_OPTIONS_CONNECTOR : APPROVAL_OPTIONS)[resolution];
-              const Icon = option.icon;
+              const label = optionLabels[resolution];
+              const Icon = APPROVAL_ICONS[resolution];
               return (
                 <button
                   key={resolution}
@@ -412,10 +399,23 @@ export const ApprovalCard = memo(function ApprovalCard({
                   <span className="shrink-0">
                     <Icon className="h-3.5 w-3.5" />
                   </span>
-                  <span className="min-w-0 flex-1 font-medium">{option.label}</span>
+                  <span className="min-w-0 flex-1 break-words font-medium">
+                    <ScopedLabelText label={label} />
+                  </span>
                 </button>
               );
             })}
+          </div>
+          <p className="text-[11px] text-foreground/55">
+            &ldquo;Always allow&rdquo; rules stay until you remove them. Change this anytime in{" "}
+            <Link
+              href={POLICY_SETTINGS_HREF}
+              className="font-medium text-violet-700 underline-offset-2 hover:underline dark:text-violet-300"
+            >
+              Settings → Policies
+            </Link>
+            .
+          </p>
           </div>
         ) : (
           <div className="flex justify-end pt-0.5">
@@ -429,13 +429,9 @@ export const ApprovalCard = memo(function ApprovalCard({
       <ConfirmDialog
         isOpen={confirmingGrant !== null}
         onClose={() => setConfirmingGrant(null)}
-        title={confirmingGrant === "allow_always" ? "Always allow?" : "Allow family?"}
-        message={
-          confirmingGrant === "allow_always"
-            ? `This grants ${data.requestedBy} standing permission to run this action without asking again.`
-            : `This grants ${data.requestedBy} standing permission to run similar actions of this type without asking again.`
-        }
-        confirmLabel={confirmingGrant ? APPROVAL_OPTIONS[confirmingGrant].label : "Allow"}
+        title={confirmingGrant ? `${scopedLabelText(optionLabels[confirmingGrant])}?` : "Always allow?"}
+        message={`${data.requestedBy} won't ask again for this. Change this anytime in Settings → Policies.`}
+        confirmLabel="Always allow"
         variant="primary"
         busy={resolving}
         onConfirm={() => {

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isOneToOneThread, type Message, type ReasoningEffort, type SpiritRole } from "@ujima/shared";
-import { selectLanguageModel } from '@ujima/llm';
+import { LLMError, selectLanguageModel } from '@ujima/llm';
 import { normalizeProviderKey, type AgentTeamHandle } from '@ujima/framework';
 import { generateText, streamText, tool } from 'ai';
 import type {
@@ -323,7 +323,7 @@ export async function resolveSpiritModel(params: {
     { provider: teamRole.provider },
   );
   if (!preferredProviderName) {
-    throw new Error(`Provider not resolved for member "${params.memberId}"`);
+    throw new LLMError('not_configured', `Provider not resolved for member "${params.memberId}"`);
   }
 
   // Build a (model, modelId) for one provider, or null if it isn't
@@ -452,7 +452,8 @@ export async function resolveSpiritModel(params: {
     triedButUnhealthy.length > 0
       ? ` Tried but unreachable: ${triedButUnhealthy.join(', ')}.`
       : '';
-  throw new Error(
+  throw new LLMError(
+    'not_configured',
     `No usable provider for member "${params.memberId}": preferred "${preferredProviderName}" ` +
       `has no API key and no fallback provider passed a live health check.${triedNote}`,
   );
@@ -465,7 +466,7 @@ export function defaultResolveProviderName(
 ): string {
   const provider = member.llm ?? teamRole.provider;
   if (!provider) {
-    throw new Error(`Role is missing a provider`);
+    throw new LLMError('not_configured', `Role is missing a provider`);
   }
   return provider;
 }

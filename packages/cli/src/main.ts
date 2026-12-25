@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import { readFileSync, mkdirSync, writeFileSync, existsSync, openSync, closeSync, unlinkSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
@@ -22,7 +22,49 @@ import {
   printReadyLine,
   printSplash,
 } from './cli-branding.js';
-import { maybeOpenBrowserAfterStart } from './open-browser.js';
+import {
+  DEFAULT_WEB_PORT,
+  announceWhenReady,
+  buildWebUrl,
+  openBrowser,
+  shouldSkipOpenBrowser,
+  waitForHttpReady,
+} from './open-browser.js';
+import {
+  MIN_PASSWORD_LENGTH,
+  askNewPassword,
+  assertRequiredInitFlags,
+  completeInitArgsInteractively,
+  isValidEmail,
+  parseInitArgs,
+  stripTrailingNewline,
+  type CompleteInitArgs,
+  type InitArgs,
+  type PromptIO,
+} from './init-flow.js';
+import {
+  describeOnboardingFailure,
+  describeResetPasswordFailure,
+  formatFailureLines,
+  formatOnboardingSuccess,
+  webBaseUrl,
+} from './onboarding-output.js';
+import {
+  fetchOnboardingStatus,
+  isApiHealthy,
+  isPortInUse,
+  landingUrl,
+  readPipedStdin,
+  type OnboardingStatus,
+} from './stack-probe.js';
+import {
+  isYes,
+  pidsToStop,
+  readPreferences,
+  shouldAskStartupPrompt,
+  writePreferences,
+  type PidFileData,
+} from './runtime-state.js';
 import {
   logDir as autoStartupLogDir,
   pidFilePath as autoStartupPidFile,
@@ -61,8 +103,8 @@ function baseUrl(): string {
 }
 
 function promptHiddenInput(prompt: string): Promise<string> {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    throw new Error('ujima init: -p - requires an interactive terminal');
+  if (!process.stdin.isTTY) {
+    throw new Error('ujima: hidden password input requires an interactive terminal');
   }
 
   return new Promise((resolve) => {
@@ -89,7 +131,8 @@ function promptHiddenInput(prompt: string): Promise<string> {
       if (done) return;
       done = true;
       cleanup();
-      process.exit(1);
+      process.stdout.write('\n');
+      process.exit(130);
     };
     const onKeypress = (str: string, key?: { name?: string; ctrl?: boolean; meta?: boolean }) => {
       if (key?.ctrl && key.name === 'c') {
@@ -117,102 +160,91 @@ function promptHiddenInput(prompt: string): Promise<string> {
   });
 }
 
+/** Both ends are a terminal, so we can ask questions. */
+function isInteractive(): boolean {
+  return Boolean(process.stdin.isTTY && process.stdout.isTTY);
+}
+
+async function askLine(question: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  rl.on('SIGINT', () => {
+    rl.close();
+    process.stdout.write('\n');
+    process.exit(130);
+  });
+  try {
+    return await rl.question(question);
+  } finally {
+    rl.close();
+  }
+}
+
+function terminalPromptIO(): PromptIO {
+  return {
+    ask: askLine,
+    askHidden: promptHiddenInput,
+    print: (line) => console.info(line),
+  };
+}
+
+/** Password from piped stdin (`echo "pass" | ujima ... -p -`). */
+async function readPasswordFromPipe(command: string): Promise<string> {
+  const password = stripTrailingNewline(await readPipedStdin());
+  if (!password) throw new Error(`ujima ${command}: no password received on stdin`);
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    throw new Error(`ujima ${command}: password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+  }
+  return password;
+}
+
+function writeLines(stream: NodeJS.WriteStream, lines: string[]): void {
+  stream.write(`${lines.join('\n')}\n`);
+}
+
+function printCannotConnect(title: string, err: unknown): void {
+  writeLines(process.stderr, [
+    `${chalk.red('✗')} ${chalk.bold(`${title}:`)} cannot connect to the Ujima API at ${baseUrl()}.`,
+    `  Start Ujima first: ${chalk.cyan('ujima start')} (in another terminal), then run this again.`,
+    chalk.dim(`  Details: ${err instanceof Error ? err.message : String(err)}`),
+  ]);
+}
+
 function isDevMode(): boolean {
   return process.env.UJIMA_DEV === '1' || findMonorepoRoot(__dirname) !== null;
 }
 
-interface InitOptions {
-  organizationName: string;
-  ownerName: string;
-  ownerEmail: string;
-  ownerPassword: string;
-  workspaceRoot: string;
-  configPath?: string;
-  providerKeys: Record<string, string>;
-  promptPassword: boolean;
-}
-
-function parseInitArgs(argv: string[]): InitOptions {
-  const result: Partial<InitOptions> & { providerKeys: Record<string, string> } = {
-    providerKeys: {},
-    promptPassword: false,
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    const next = () => {
-      const value = argv[++i];
-      if (value === undefined) throw new Error(`ujima init: missing value for ${arg}`);
-      return value;
-    };
-    switch (arg) {
-      case '--name':
-      case '-n':
-        result.organizationName = next();
-        break;
-      case '--owner':
-      case '-o':
-        result.ownerName = next();
-        break;
-      case '--owner-email':
-      case '-e':
-        result.ownerEmail = next();
-        break;
-      case '--owner-password':
-      case '-p': {
-        const value = next();
-        if (value === '-') {
-          result.promptPassword = true;
-        } else {
-          result.ownerPassword = value;
-        }
-        break;
-      }
-      case '--prompt-password':
-        result.promptPassword = true;
-        break;
-      case '--workspace':
-      case '-w':
-        result.workspaceRoot = resolve(next());
-        if (!existsSync(result.workspaceRoot)) {
-          throw new Error(`ujima init: workspace path does not exist: ${result.workspaceRoot}`);
-        }
-        break;
-      case '--config':
-      case '-c':
-        result.configPath = resolve(next());
-        break;
-      case '--provider': {
-        const spec = next();
-        const eq = spec.indexOf('=');
-        if (eq <= 0) {
-          throw new Error(`ujima init: --provider expects name=key, got "${spec}"`);
-        }
-        result.providerKeys[spec.slice(0, eq)] = spec.slice(eq + 1);
-        break;
-      }
-      default:
-        throw new Error(`ujima init: unknown argument "${arg}"`);
-    }
+async function resolveInitOptions(args: InitArgs): Promise<CompleteInitArgs> {
+  if (isInteractive()) {
+    return completeInitArgsInteractively(args, terminalPromptIO(), { cwd: process.cwd() });
   }
-  if (!result.organizationName) throw new Error('ujima init: --name is required');
-  if (!result.ownerName) throw new Error('ujima init: --owner is required');
-  if (!result.ownerEmail) throw new Error('ujima init: --owner-email is required');
-  if (!result.promptPassword && !result.ownerPassword) {
-    throw new Error('ujima init: --owner-password is required (use -p - to prompt securely)');
+  assertRequiredInitFlags(args);
+  let ownerPassword = args.ownerPassword;
+  if (!ownerPassword) {
+    ownerPassword = process.stdin.isTTY
+      ? await promptHiddenInput(`Owner password (min ${MIN_PASSWORD_LENGTH} chars): `)
+      : await readPasswordFromPipe('init');
   }
-  if (!result.workspaceRoot) throw new Error('ujima init: --workspace is required');
-  return result as InitOptions;
+  return { ...(args as CompleteInitArgs), ownerPassword };
 }
 
 async function cmdInit(argv: string[]): Promise<void> {
-  const opts = parseInitArgs(argv);
+  const args = parseInitArgs(argv);
   const homeDir = resolveHomeDir();
   const token = loadToken(homeDir);
 
-  let ownerPassword = opts.ownerPassword;
-  if (opts.promptPassword) {
-    ownerPassword = await promptHiddenInput('Owner password (min 8 chars): ');
+  if (Object.keys(args.providerKeys).length > 0) {
+    process.stderr.write(
+      chalk.dim('Tip: omit --provider to enter the key without saving it in shell history.') + '\n',
+    );
   }
+
+  // Don't make someone fill in every field only to learn the API is down.
+  if (isInteractive() && !(await isApiHealthy(baseUrl()))) {
+    printCannotConnect('Setup failed', new Error('health check did not respond'));
+    process.exit(1);
+  }
+
+  const opts = await resolveInitOptions(args);
 
   const team = await maybeLoadTeam(opts.configPath);
   const teamPayload = team
@@ -231,7 +263,7 @@ async function cmdInit(argv: string[]): Promise<void> {
     organizationName: opts.organizationName,
     ownerName: opts.ownerName,
     ownerEmail: opts.ownerEmail,
-    ownerPassword,
+    ownerPassword: opts.ownerPassword,
     workspaceRoot: opts.workspaceRoot,
     providerKeys: opts.providerKeys,
     team: teamPayload,
@@ -248,20 +280,80 @@ async function cmdInit(argv: string[]): Promise<void> {
       body: JSON.stringify(body),
     });
   } catch (err) {
-    process.stderr.write(
-      `ujima init: cannot connect to API at ${baseUrl()}.\n` +
-      `  Is 'ujima start' running in another terminal?\n` +
-      `  Details: ${err instanceof Error ? err.message : String(err)}\n`,
-    );
+    printCannotConnect('Setup failed', err);
     process.exit(1);
   }
 
   const text = await res.text();
   if (!res.ok) {
-    process.stderr.write(`ujima init failed (${res.status}): ${text}\n`);
+    const failure = describeOnboardingFailure({
+      status: res.status,
+      bodyText: text,
+      ownerEmail: opts.ownerEmail,
+    });
+    writeLines(process.stderr, formatFailureLines(failure, 'Setup failed'));
     process.exit(1);
   }
-  process.stdout.write(`${text}\n`);
+  writeLines(
+    process.stdout,
+    formatOnboardingSuccess(text, {
+      organizationName: opts.organizationName,
+      ownerEmail: opts.ownerEmail,
+      workspaceRoot: opts.workspaceRoot,
+    }),
+  );
+}
+
+function parseResetPasswordArgs(argv: string[]): { email: string } {
+  let email: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--email' || arg === '-e') {
+      email = argv[++i];
+      if (email === undefined) throw new Error(`ujima reset-password: missing value for ${arg}`);
+    } else {
+      throw new Error(`ujima reset-password: unknown argument "${arg}"`);
+    }
+  }
+  if (!email) throw new Error('ujima reset-password: --email is required');
+  if (!isValidEmail(email)) throw new Error(`ujima reset-password: not a valid email address: ${email}`);
+  return { email: email.trim() };
+}
+
+async function cmdResetPassword(argv: string[]): Promise<void> {
+  const { email } = parseResetPasswordArgs(argv);
+  const token = loadToken(resolveHomeDir());
+
+  const newPassword = process.stdin.isTTY
+    ? await askNewPassword(terminalPromptIO(), 'New password')
+    : await readPasswordFromPipe('reset-password');
+
+  let res: Response;
+  try {
+    res = await fetch(`${baseUrl()}/api/auth/reset-owner-password`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ email, newPassword }),
+    });
+  } catch (err) {
+    printCannotConnect('Password reset failed', err);
+    process.exit(1);
+  }
+
+  const text = await res.text();
+  if (!res.ok) {
+    writeLines(
+      process.stderr,
+      formatFailureLines(describeResetPasswordFailure(res.status, text), 'Password reset failed'),
+    );
+    process.exit(1);
+  }
+  process.stdout.write(
+    `${chalk.green('✓')} ${chalk.bold(`Password updated for ${email}.`)} Sign in at ${chalk.cyan.underline(`${webBaseUrl()}/login`)}\n`,
+  );
 }
 
 interface StartOptions {
@@ -288,6 +380,94 @@ function parseStartArgv(argv: string[]): StartOptions {
   return { passthrough, noOpen, background, registerStartup, unregisterStartup };
 }
 
+/** Best-effort onboarding status using the daemon token; any failure → "unknown". */
+async function currentOnboardingStatus(): Promise<OnboardingStatus> {
+  let token: string;
+  try {
+    token = loadToken(resolveHomeDir());
+  } catch {
+    return 'unknown';
+  }
+  return fetchOnboardingStatus(baseUrl(), token);
+}
+
+/**
+ * Before spawning: if Ujima is already up, point the user at it and exit 0.
+ * If our ports are taken by something else, explain how to fix it and exit 1.
+ */
+async function preflightStart(argv: string[]): Promise<void> {
+  if (await isApiHealthy(baseUrl())) {
+    const webUrl = buildWebUrl();
+    console.info(`${chalk.green('✓')} ${chalk.bold('Ujima is already running at')} ${chalk.cyan.underline(webUrl)}`);
+    console.info(chalk.gray('  Stop it with: ') + chalk.cyan('ujima stop'));
+    const status = await currentOnboardingStatus();
+    const target = landingUrl(webUrl, status);
+    if (status === 'pending') {
+      console.info(`Finish setup in your browser: ${chalk.cyan.underline(target)}`);
+    }
+    if (!shouldSkipOpenBrowser(argv)) openBrowser(target);
+    process.exit(0);
+  }
+
+  const apiHost = process.env.UJIMA_BIND_HOST ?? DEFAULT_BIND_HOST;
+  const apiPort = Number(process.env.UJIMA_PORT ?? DEFAULT_BIND_PORT);
+  const webHost = process.env.WEB_HOST ?? '127.0.0.1';
+  const webPort = Number(process.env.WEB_PORT ?? DEFAULT_WEB_PORT);
+  const checks: { port: number; host: string; envVar: string; example: string }[] = [
+    { port: apiPort, host: apiHost, envVar: 'UJIMA_PORT', example: '8080' },
+    { port: webPort, host: webHost, envVar: 'WEB_PORT', example: '3500' },
+  ];
+  for (const check of checks) {
+    if (!Number.isInteger(check.port) || check.port <= 0) continue;
+    if (await isPortInUse(check.port, check.host)) {
+      writeLines(process.stderr, [
+        `${chalk.red('✗')} ${chalk.bold(`Port ${check.port} is already in use by another program.`)}`,
+        `  Use another port: ${chalk.cyan(`${check.envVar}=${check.example} ujima start`)}`,
+        `  Find what is using it: ${chalk.cyan(`lsof -i :${check.port}`)}`,
+      ]);
+      process.exit(1);
+    }
+  }
+}
+
+/** Ask once (interactive packaged start only) whether to start on boot. Never registers silently. */
+async function maybeAskStartupPreference(explicitStartupFlag: boolean): Promise<void> {
+  const homeDir = resolveHomeDir();
+  if (explicitStartupFlag) {
+    writePreferences(homeDir, { startupPromptAnswered: true });
+    return;
+  }
+  const interactive = isInteractive();
+  if (!interactive) return;
+  const preferences = readPreferences(homeDir);
+  if (preferences.startupPromptAnswered === true) return;
+  if (
+    !shouldAskStartupPrompt({
+      interactive,
+      preferences,
+      alreadyRegistered: isStartupRegistered(),
+      explicitStartupFlag,
+    })
+  ) {
+    return;
+  }
+  const answer = await askLine('Start Ujima automatically when your computer boots? [y/N] ');
+  writePreferences(homeDir, { startupPromptAnswered: true });
+  if (isYes(answer)) {
+    const result = registerStartup();
+    if (result.success) {
+      console.info(`${chalk.green('✓')} ${chalk.bold('Ujima will start automatically when your computer boots')}`);
+    } else {
+      process.stderr.write(
+        `${chalk.yellow('⚠')} ${chalk.bold('Could not register auto-startup')}${chalk.gray(`: ${result.error ?? 'unknown error'}`)}\n`,
+      );
+    }
+  }
+  console.info(chalk.dim('Change this later: ujima startup register | ujima startup unregister'));
+}
+
+const BACKGROUND_READY_TIMEOUT_MS = 60_000;
+
 async function startBackground(runtimeDir: string, opts: StartOptions): Promise<void> {
   const apiEntry = join(runtimeDir, 'api', 'main.js');
   const webRuntimeDir = join(runtimeDir, 'web');
@@ -303,7 +483,7 @@ async function startBackground(runtimeDir: string, opts: StartOptions): Promise<
   mkdirSync(homeDir, { recursive: true });
   mkdirSync(autoStartupLogDir(), { recursive: true });
 
-  const webPort = process.env.WEB_PORT ?? '3452';
+  const webPort = process.env.WEB_PORT ?? DEFAULT_WEB_PORT;
   const webCwd = resolveWebServerCwd(webRuntimeDir, webEntry);
 
   const apiLog = join(autoStartupLogDir(), 'api.log');
@@ -340,24 +520,48 @@ async function startBackground(runtimeDir: string, opts: StartOptions): Promise<
   }
 
   // Write PID file for ujima stop
-  const pidData = JSON.stringify({
+  const pidData: PidFileData = {
     api: apiChild.pid,
     web: webChild.pid,
     timestamp: new Date().toISOString(),
-  });
-  writeFileSync(autoStartupPidFile(), pidData, 'utf8');
+  };
+  writeFileSync(autoStartupPidFile(), JSON.stringify(pidData), 'utf8');
 
   // Unref so the parent can exit independently
   apiChild.unref();
   webChild.unref();
 
+  const webUrl = buildWebUrl();
+  const [apiReady, webReady] = await Promise.all([
+    waitForHttpReady(`${baseUrl()}/health`, BACKGROUND_READY_TIMEOUT_MS),
+    waitForHttpReady(webUrl, BACKGROUND_READY_TIMEOUT_MS),
+  ]);
+
+  if (!apiReady || !webReady) {
+    process.stdout.write(
+      chalk.yellow('⚠') +
+        chalk.bold(' Ujima is still starting.') +
+        chalk.gray(' Logs: ') +
+        chalk.cyan(autoStartupLogDir()) +
+        '\n',
+    );
+    process.stdout.write(chalk.gray('  Stop: ') + chalk.cyan('ujima stop') + '\n');
+    return;
+  }
+
   process.stdout.write(
     chalk.green('✓') +
-      chalk.bold(' Ujima started in background') +
+      chalk.bold(' Ujima is running in the background at ') +
+      chalk.cyan.underline(webUrl) +
       chalk.gray(' (PID ') +
       chalk.cyan(String(apiChild.pid)) +
       chalk.gray(')\n'),
   );
+  if ((await currentOnboardingStatus()) === 'pending') {
+    process.stdout.write(
+      `  Finish setup in your browser: ${chalk.cyan.underline(landingUrl(webUrl, 'pending'))}\n`,
+    );
+  }
   process.stdout.write(
     chalk.gray('  Logs: ') + chalk.cyan(autoStartupLogDir()) + '\n',
   );
@@ -366,8 +570,22 @@ async function startBackground(runtimeDir: string, opts: StartOptions): Promise<
   );
 }
 
-async function cmdStartPackaged(runtimeDir: string, argv: string[]): Promise<void> {
+/** Remove the PID file only if it still describes this supervisor. */
+function removeOwnPidFile(): void {
+  const pidFile = autoStartupPidFile();
+  try {
+    const data = JSON.parse(readFileSync(pidFile, 'utf8')) as PidFileData;
+    if (data.supervisor === process.pid) unlinkSync(pidFile);
+  } catch {
+    // already gone or unreadable — nothing to clean up
+  }
+}
+
+async function cmdStartPackaged(runtimeDir: string, argv: string[], explicitStartupFlag: boolean): Promise<void> {
   const opts = parseStartArgv(argv);
+
+  await preflightStart(argv);
+  await maybeAskStartupPreference(explicitStartupFlag);
 
   if (opts.background) {
     await startBackground(runtimeDir, opts);
@@ -387,7 +605,7 @@ async function cmdStartPackaged(runtimeDir: string, argv: string[]): Promise<voi
 
   const homeDir = resolveHomeDir();
   mkdirSync(homeDir, { recursive: true });
-  const webPort = process.env.WEB_PORT ?? '3452';
+  const webPort = process.env.WEB_PORT ?? DEFAULT_WEB_PORT;
   const webCwd = resolveWebServerCwd(webRuntimeDir, webEntry);
 
   printReadyLine('Starting Ujima');
@@ -411,12 +629,26 @@ async function cmdStartPackaged(runtimeDir: string, argv: string[]): Promise<voi
     stdio: 'inherit',
   });
 
+  // Same PID file as --background so `ujima stop` works for foreground runs too.
+  const pidData: PidFileData = {
+    api: apiChild.pid,
+    web: webChild.pid,
+    supervisor: process.pid,
+    timestamp: new Date().toISOString(),
+  };
+  writeFileSync(autoStartupPidFile(), JSON.stringify(pidData), 'utf8');
+  process.on('exit', removeOwnPidFile);
+
   const supervised = [
     { child: apiChild, label: 'API' },
     { child: webChild, label: 'web UI' },
   ];
 
-  maybeOpenBrowserAfterStart(argv);
+  void announceWhenReady({
+    argv,
+    apiHealthUrl: `${baseUrl()}/health`,
+    onboardingStatus: currentOnboardingStatus,
+  });
 
   let shuttingDown = false;
   const shutdown = (signal: NodeJS.Signals) => {
@@ -432,6 +664,7 @@ async function cmdStartPackaged(runtimeDir: string, argv: string[]): Promise<voi
   const exitCode = await superviseChildren(supervised, {
     isGracefulShutdown: () => shuttingDown,
   });
+  removeOwnPidFile();
   process.exit(exitCode);
 }
 
@@ -441,7 +674,11 @@ async function cmdStartMonorepo(root: string, argv: string[]): Promise<void> {
   printReadyLine('Starting Ujima');
   printInfoRow('Mode:', `monorepo dev (${root})`, { dim: true });
 
-  maybeOpenBrowserAfterStart(argv);
+  void announceWhenReady({
+    argv,
+    apiHealthUrl: `${baseUrl()}/health`,
+    onboardingStatus: currentOnboardingStatus,
+  });
 
   const child = spawn('bun', ['run', 'dev', ...passthrough], {
     cwd: root,
@@ -466,10 +703,29 @@ async function cmdStartMonorepo(root: string, argv: string[]): Promise<void> {
   });
 }
 
-interface PidFile {
-  api: number;
-  web: number;
-  timestamp: string;
+/** Send SIGTERM; "already gone" counts as stopped. Returns false only on a real failure. */
+function signalPid(pid: number): 'stopped' | 'gone' | 'failed' {
+  try {
+    process.kill(pid, 'SIGTERM');
+    process.stdout.write(chalk.gray('  Stopped PID ') + chalk.cyan(String(pid)) + '\n');
+    return 'stopped';
+  } catch (err: unknown) {
+    const nodeErr = err as NodeJS.ErrnoException;
+    if (nodeErr.code === 'ESRCH') {
+      process.stdout.write(
+        chalk.gray('  PID ') + chalk.cyan(String(pid)) + chalk.gray(' was already stopped') + '\n',
+      );
+      return 'gone';
+    }
+    process.stderr.write(
+      chalk.yellow('⚠') +
+        chalk.yellow(' Could not stop PID ') +
+        chalk.yellow(String(pid)) +
+        chalk.gray(': ' + nodeErr.message) +
+        '\n',
+    );
+    return 'failed';
+  }
 }
 
 async function cmdStop(): Promise<void> {
@@ -484,10 +740,10 @@ async function cmdStop(): Promise<void> {
     process.exit(1);
   }
 
-  let pidData: PidFile;
+  let pidData: PidFileData;
   try {
     const raw = readFileSync(pidFile, 'utf8');
-    pidData = JSON.parse(raw) as PidFile;
+    pidData = JSON.parse(raw) as PidFileData;
   } catch {
     process.stderr.write(
       chalk.red('✗') +
@@ -498,8 +754,8 @@ async function cmdStop(): Promise<void> {
     process.exit(1);
   }
 
-  const pids = [pidData.api, pidData.web].filter(Boolean) as number[];
-  if (pids.length === 0) {
+  let targets = pidsToStop(pidData);
+  if (targets.length === 0) {
     process.stderr.write(
       chalk.yellow('⚠') +
         chalk.bold(' No PIDs found in PID file') +
@@ -512,34 +768,16 @@ async function cmdStop(): Promise<void> {
   process.stdout.write(chalk.bold('Stopping Ujima...') + '\n');
 
   let stoppedCount = 0;
-  for (const pid of pids) {
-    try {
-      process.kill(pid, 'SIGTERM');
-      stoppedCount++;
-      process.stdout.write(
-        chalk.gray('  Stopped PID ') + chalk.cyan(String(pid)) + '\n',
-      );
-    } catch (err: unknown) {
-      const nodeErr = err as NodeJS.ErrnoException;
-      if (nodeErr.code === 'ESRCH') {
-        // Process already gone — that's fine
-        process.stdout.write(
-          chalk.gray('  PID ') +
-            chalk.cyan(String(pid)) +
-            chalk.gray(' was already stopped') +
-            '\n',
-        );
-        stoppedCount++;
-      } else {
-        process.stderr.write(
-          chalk.yellow('⚠') +
-            chalk.yellow(' Could not stop PID ') +
-            chalk.yellow(String(pid)) +
-            chalk.gray(': ' + nodeErr.message) +
-            '\n',
-        );
-      }
-    }
+  const supervisor = pidData.supervisor;
+  if (supervisor !== undefined && targets[0] === supervisor) {
+    // The foreground supervisor stops its own children on SIGTERM.
+    const result = signalPid(supervisor);
+    if (result === 'stopped') stoppedCount++;
+    // A dead supervisor can leave orphaned children behind; stop those directly.
+    targets = result === 'gone' ? pidsToStop({ api: pidData.api, web: pidData.web }) : [];
+  }
+  for (const pid of targets) {
+    if (signalPid(pid) !== 'failed') stoppedCount++;
   }
 
   // Clean up PID file
@@ -559,6 +797,8 @@ async function cmdStop(): Promise<void> {
 }
 
 async function cmdStart(argv: string[]): Promise<void> {
+  const explicitStartupFlag =
+    argv.includes('--register-startup') || argv.includes('--unregister-startup');
 
   // Handle --register-startup and --unregister-startup explicitly
   if (argv.includes('--register-startup')) {
@@ -581,8 +821,7 @@ async function cmdStart(argv: string[]): Promise<void> {
     argv = argv.filter((a) => a !== '--register-startup');
   }
 
-  const wantsUnregisterStartup = argv.includes('--unregister-startup');
-  if (wantsUnregisterStartup) {
+  if (argv.includes('--unregister-startup')) {
     const result = unregisterStartup();
     if (result.success) {
       process.stdout.write(
@@ -608,26 +847,7 @@ async function cmdStart(argv: string[]): Promise<void> {
 
   const packagedRuntime = resolvePackagedRuntimeDir(__dirname);
   if (packagedRuntime) {
-    const shouldAutoRegister = !wantsUnregisterStartup && !isStartupRegistered();
-    if (shouldAutoRegister) {
-      const result = registerStartup();
-      if (result.success) {
-        process.stdout.write(
-          chalk.green('✓') +
-            chalk.bold(' Registered Ujima to start automatically on boot') +
-            '\n',
-        );
-      } else {
-        process.stderr.write(
-          chalk.yellow('⚠') +
-            chalk.bold(' Could not register auto-startup') +
-            chalk.gray(': ' + (result.error ?? 'unknown error')) +
-            '\n',
-        );
-      }
-    }
-
-    await cmdStartPackaged(packagedRuntime, argv);
+    await cmdStartPackaged(packagedRuntime, argv, explicitStartupFlag);
     return;
   }
 
@@ -651,8 +871,9 @@ function printUsage(): void {
   printInfoRow('Usage:', 'ujima <command> [options]');
   console.info(`   ${chalk.gray('↳')} ${chalk.white('Commands:')}`);
   printCommandRow('start', 'Start the local API daemon and web UI');
-  printCommandRow('stop', 'Stop the background Ujima daemon');
-  printCommandRow('init', 'Onboard organization, owner, and workspace');
+  printCommandRow('stop', 'Stop a running Ujima (foreground or background)');
+  printCommandRow('init', 'Set up your organization, owner account, and project folder');
+  printCommandRow('reset-password', 'Set a new password for an organization member');
   printCommandRow('update', 'Check for and install CLI updates');
   printCommandRow('startup', 'Manage automatic startup on boot');
   printCommandRow('help', 'Display help for a command');
@@ -679,7 +900,7 @@ function printCommandHelp(cmd: string): void {
       console.info(`   ${chalk.gray('↳')} ${chalk.white('Options:')}`);
       printInfoRow('--background, -b', 'Run in background (no terminal output)', { dim: true });
       printInfoRow('--no-open', 'Do not open the browser after start', { dim: true });
-      printInfoRow('--register-startup', 'Register Ujima to start on system boot', { dim: true });
+      printInfoRow('--register-startup', 'Register Ujima to start on system boot (otherwise asked once on first start)', { dim: true });
       printInfoRow('--unregister-startup', 'Remove Ujima from system startup', { dim: true });
       break;
 
@@ -696,15 +917,34 @@ function printCommandHelp(cmd: string): void {
         'Run "ujima start" first (in a separate terminal) to start the API daemon, then run init.',
         { dim: true },
       );
+      printInfoRow(
+        'Interactive:',
+        'In a terminal, init asks for anything you leave out. Flags skip those questions.',
+        { dim: true },
+      );
       console.info(`   ${chalk.gray('↳')} ${chalk.white('Options:')}`);
-      printInfoRow('--name, -n', 'Organization name (required)', { dim: true });
-      printInfoRow('--owner, -o', 'Owner display name (required)', { dim: true });
-      printInfoRow('--owner-email, -e', 'Owner email address (required)', { dim: true });
-      printInfoRow('--owner-password, -p', 'Owner password (min 8 chars). Use -p - to prompt securely.', { dim: true });
+      printInfoRow('--name, -n', 'Organization name', { dim: true });
+      printInfoRow('--owner, -o', 'Owner display name', { dim: true });
+      printInfoRow('--owner-email, -e', 'Owner email address', { dim: true });
+      printInfoRow('--owner-password, -p', 'Owner password (min 8 chars). Use -p - to read from stdin or prompt.', { dim: true });
       printInfoRow('--prompt-password', 'Prompt for password securely (hidden input)', { dim: true });
-      printInfoRow('--workspace, -w', 'Workspace root path (required, must exist)', { dim: true });
+      printInfoRow('--workspace, -w', 'Project folder (must be an existing directory)', { dim: true });
       printInfoRow('--config, -c', 'Path to ujima.config.ts', { dim: true });
-      printInfoRow('--provider', 'name=key (repeatable)', { dim: true });
+      printInfoRow('--provider', 'name=key (repeatable; prefer the prompt to keep keys out of shell history)', { dim: true });
+      printInfoRow('Non-interactive:', 'all of --name, --owner, --owner-email, --owner-password, --workspace are required', { dim: true });
+      break;
+
+    case 'reset-password':
+      printReadyLine('Command: reset-password');
+      printInfoRow('Usage:', 'ujima reset-password --email <email>');
+      printInfoRow(
+        'Description:',
+        'Set a new password for a member of this Ujima. Asks for the new password twice (hidden), or reads it from piped stdin.',
+        { dim: true },
+      );
+      console.info(`   ${chalk.gray('↳')} ${chalk.white('Options:')}`);
+      printInfoRow('--email, -e', 'Email address of the account (required)', { dim: true });
+      printInfoRow('Example:', 'echo "new-password" | ujima reset-password --email alex@example.com', { dim: true });
       break;
 
     case 'stop':
@@ -712,7 +952,7 @@ function printCommandHelp(cmd: string): void {
       printInfoRow('Usage:', 'ujima stop');
       printInfoRow(
         'Description:',
-        'Stop the background Ujima daemon started with --background.',
+        'Stop a running Ujima (foreground or background).',
         { dim: true },
       );
       break;
@@ -785,6 +1025,12 @@ async function maybeOfferUpdate(argv: string[]): Promise<void> {
   const latest = await fetchLatestVersionCached();
   if (!latest) return;
   if (compareVersions(latest, local) <= 0) return;
+  if (!process.stdin.isTTY) {
+    process.stdout.write(
+      `A new version of @ujima/agents is available: ${latest} (installed: ${local}). Run: ujima update\n`,
+    );
+    return;
+  }
   process.stdout.write(
     `\nA new version of @ujima/agents is available: ${chalk.green(latest)} (installed: ${local}).\n`,
   );
@@ -943,6 +1189,7 @@ async function cmdStartup(argv: string[]): Promise<void> {
     case 'register': {
       const result = registerStartup();
       if (result.success) {
+        writePreferences(resolveHomeDir(), { startupPromptAnswered: true });
         process.stdout.write(
           chalk.green('✓') + chalk.bold(' Registered Ujima to start automatically on boot') + '\n',
         );
@@ -958,6 +1205,7 @@ async function cmdStartup(argv: string[]): Promise<void> {
     case 'unregister': {
       const result = unregisterStartup();
       if (result.success) {
+        writePreferences(resolveHomeDir(), { startupPromptAnswered: true });
         process.stdout.write(
           chalk.green('✓') + chalk.bold(' Removed Ujima from system startup') + '\n',
         );
@@ -1024,6 +1272,9 @@ export async function main(): Promise<void> {
       return;
     case 'init':
       await cmdInit(rest);
+      return;
+    case 'reset-password':
+      await cmdResetPassword(rest);
       return;
     case 'update':
       await cmdUpdate(rest);

@@ -41,7 +41,7 @@ import {
 } from './run-trace-publisher.js';
 import { normalizeTokenUsage } from './token-usage.js';
 import { pendingApprovalRunSummary } from './approval-summary.js';
-import { errorMessage } from '../utils/error-message.js';
+import { describeRunFailure, runFailureContextForMember } from '../utils/error-message.js';
 import { findToolApprovalRequiredError, findToolInputRequiredError } from './tool-loop-result.js';
 import {
   findTerminatingTool,
@@ -133,7 +133,7 @@ export interface DirectAgentTurnHost {
   persistSilentTrace(run: RunState, reasoningContent?: string): void;
   waitForApproval(run: RunState, summary: string): RunState;
   waitForInput(run: RunState, summary: string): RunState;
-  failRun(run: RunState, summary: string): RunState;
+  failRun(run: RunState, summary: string, errorCode?: string): RunState;
 }
 
 export interface ResolvedAgentTurnContext {
@@ -266,6 +266,9 @@ export interface AgentTurnHost {
     threadId: string;
     agentId: string;
     error: string;
+    /** Raw provider detail kept alongside the friendly `error` copy. */
+    detail?: string;
+    errorCode?: string;
   }): void;
 }
 
@@ -568,13 +571,22 @@ export class AgentTurn {
         return this.waitingOutcome(waiting, runState, pausedTerminatingTool);
       }
 
-      const message = errorMessage(err);
+      const failure = describeRunFailure(err, runFailureContextForMember(team, member));
+      const message = failure.message;
       console.error('[agent-turn] turn failed', {
         organizationId: input.organizationId,
         memberId: input.memberId,
         runId: spirit.runId,
+        errorCode: failure.code,
         error: err instanceof Error ? err.stack ?? err.message : String(err),
       });
+      if (failure.code) {
+        console.warn('[agent-turn] provider error detail', {
+          runId: spirit.runId,
+          errorCode: failure.code,
+          detail: failure.detail,
+        });
+      }
       runState.fail(message);
       const failed = this.host.saveTerminalSpirit(runState, running);
       const failedRunSteps = spirit.runId
@@ -588,6 +600,8 @@ export class AgentTurn {
           threadId: session.channelId,
           agentId: input.memberId,
           error: message,
+          detail: failure.code ? failure.detail : undefined,
+          errorCode: failure.code,
         });
         const run = this.host.repo.getRun(input.organizationId, spirit.runId);
         if (run) {
@@ -596,6 +610,7 @@ export class AgentTurn {
             status: 'failed',
             step: 'failed',
             summary: message,
+            errorCode: failure.code,
             endedAt: new Date().toISOString(),
             terminatingTool: failedTerminatingTool,
           });
@@ -1011,6 +1026,15 @@ export class AgentTurn {
         agentId: run.agentId,
         error: error instanceof Error ? (error.stack ?? error.message) : String(error),
       });
+      const failure = describeRunFailure(error, runFailureContextForMember(team, member));
+      if (failure.code) {
+        console.warn('[agent-turn] provider error detail', {
+          runId: run.id,
+          errorCode: failure.code,
+          detail: failure.detail,
+        });
+        return this.host.failRun(running, failure.message, failure.code);
+      }
       return this.host.failRun(running, (error as Error).message);
     } finally {
       this.host.unregisterAbortController(abortKey);

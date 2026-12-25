@@ -24,6 +24,8 @@ export const ProviderTestResultSchema = z.object({
   provider: z.string(),
   ok: z.boolean(),
   message: z.string(),
+  /** Failure code when `ok` is false: auth | unreachable | rate_limited | unknown. */
+  code: z.string().optional(),
 });
 export type ProviderTestResult = z.infer<typeof ProviderTestResultSchema>;
 

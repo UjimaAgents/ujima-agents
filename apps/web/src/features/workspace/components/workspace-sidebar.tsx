@@ -31,7 +31,7 @@ import { useTheme } from "next-themes";
 import { TextInput } from "@/components/ui/form-fields";
 import type { RolePresetTemplate } from "../../onboarding/types";
 import { defaultModelForProvider } from "../../onboarding/types";
-import { resolveMemberActivity } from "../workspace-store";
+import { resolveMemberActivity, useWorkspaceStore } from "../workspace-store";
 import type { ActivityState } from "../activity-state";
 import type { RunState } from "@ujima/shared/browser";
 import { isLiveRun } from "../feed-selectors";
@@ -255,8 +255,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const { resolvedTheme, setTheme } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const [isChannelModalOpen, setIsChannelModalOpen] = useState(false);
-  const [isAgentModalOpen, setIsAgentModalOpen] = useState(false);
+  const createModal = useWorkspaceStore((state) => state.createModal);
+  const openCreateModal = useWorkspaceStore((state) => state.openCreateModal);
+  const closeCreateModal = useWorkspaceStore((state) => state.closeCreateModal);
   const [isCreateWorkspaceOpen, setIsCreateWorkspaceOpen] = useState(false);
   const [switchingOrgId, setSwitchingOrgId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ workspaceId: string; name: string } | null>(null);
@@ -562,7 +563,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         </div>
 
         <div className="mb-5">
-          <SidebarSectionHeader title="Channels" onAdd={() => setIsChannelModalOpen(true)} />
+          <SidebarSectionHeader title="Channels" onAdd={() => openCreateModal("channel")} />
           <div className="mt-1.5 space-y-0.5">
             {filteredChannels.length === 0 ? (
               searchQuery ? (
@@ -571,7 +572,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                 <SidebarSectionEmpty
                   message="No channels yet."
                   actionLabel="Add channel"
-                  onAction={() => setIsChannelModalOpen(true)}
+                  onAction={() => openCreateModal("channel")}
                 />
               )
             ) : (
@@ -607,7 +608,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         </div>
 
         <div className="mb-5">
-          <SidebarSectionHeader title="Agents" onAdd={() => setIsAgentModalOpen(true)} />
+          <SidebarSectionHeader title="Agents" onAdd={() => openCreateModal("agent")} />
           <div className="mt-1.5 space-y-0.5">
             {filteredAgents.length === 0 ? (
               searchQuery ? (
@@ -616,7 +617,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                 <SidebarSectionEmpty
                   message="No agents yet."
                   actionLabel="Add agent"
-                  onAction={() => setIsAgentModalOpen(true)}
+                  onAction={() => openCreateModal("agent")}
                 />
               )
             ) : (
@@ -763,8 +764,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       </div>
 
       <CreateChannelModal
-        isOpen={isChannelModalOpen}
-        onClose={() => setIsChannelModalOpen(false)}
+        isOpen={createModal === "channel"}
+        onClose={closeCreateModal}
         onCreateChannel={onCreateChannel}
         onSelect={onSelect}
       />
@@ -778,8 +779,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       />
 
       <CreateAgentModal
-        isOpen={isAgentModalOpen}
-        onClose={() => setIsAgentModalOpen(false)}
+        isOpen={createModal === "agent"}
+        onClose={closeCreateModal}
         rolePresets={rolePresets}
         initialProvider={initialProvider}
         channels={visibleChannels.map((channel) => ({ id: channel.id, name: channel.name }))}

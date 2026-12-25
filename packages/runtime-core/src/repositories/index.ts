@@ -54,6 +54,7 @@ import {
   getAuthUserByMember as readAuthUserByMember,
   getAuthUserCredentials as readAuthUserCredentials,
   revokeAuthSession as writeAuthSessionRevoke,
+  revokeAuthSessionsForMember as writeAuthSessionsRevokeForMember,
   saveAuthSession as writeAuthSession,
   saveAuthUser as writeAuthUser,
   touchAuthSession as writeAuthSessionTouch,
@@ -442,6 +443,11 @@ export class Repository {
     readAuthSessionByTokenHash(this.db, sessionTokenHash);
   revokeAuthSession = (sessionId: string, revokedAt?: string): AuthSession | null =>
     writeAuthSessionRevoke(this.db, sessionId, revokedAt);
+  revokeAuthSessionsForMember = (
+    organizationId: string,
+    memberId: string,
+    revokedAt?: string,
+  ): number => writeAuthSessionsRevokeForMember(this.db, organizationId, memberId, revokedAt);
   touchAuthSession = (sessionId: string, lastSeenAt?: string): AuthSession | null =>
     writeAuthSessionTouch(this.db, sessionId, lastSeenAt);
   getWorkspaceMember = (

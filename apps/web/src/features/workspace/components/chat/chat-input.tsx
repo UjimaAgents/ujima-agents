@@ -512,7 +512,8 @@ function ChatInputComponent({
   placeholder = "Message here or type / for commands",
   onSend,
   onCommand,
-  inlineError,
+  prefill,
+  sendBlockedReason,
   mentionSuggestions = [],
   replyTo,
   onCancelReply,
@@ -535,7 +536,13 @@ function ChatInputComponent({
   organizationId?: string;
   onSend: (content: string, attachmentIds?: string[], metadata?: ConversationMessageMetadata) => Promise<void> | void;
   onCommand: (command: ThreadCommand, rawContent?: string, metadata?: ConversationMessageMetadata) => Promise<void> | void;
-  inlineError?: string;
+  /**
+   * Programmatic composer fill (e.g. a suggested prompt). Each new `nonce`
+   * replaces the draft with `content` and focuses the editor.
+   */
+  prefill?: { content: string; nonce: number };
+  /** When set, sending is disabled and this text explains why (tooltip). */
+  sendBlockedReason?: string;
   mentionSuggestions?: MentionSuggestion[];
   replyTo?: ChatMessageData | null;
   onCancelReply?: () => void;
@@ -601,6 +608,13 @@ function ChatInputComponent({
   );
   const showReasoningSelect = reasoningOptions.length > 1;
   const reasoningDisabled = readOnly;
+
+  const [appliedPrefillNonce, setAppliedPrefillNonce] = useState(prefill?.nonce);
+  if (prefill && prefill.nonce !== appliedPrefillNonce) {
+    setAppliedPrefillNonce(prefill.nonce);
+    setContent(prefill.content);
+    setSelection({ start: prefill.content.length, end: prefill.content.length });
+  }
 
   const getDraft = useCallback(() => contentRef.current, []);
   const voice = useComposerVoiceInput({
@@ -677,6 +691,14 @@ function ChatInputComponent({
       URL.revokeObjectURL(attachment.previewUrl);
     }
   }, []);
+
+  useEffect(() => {
+    if (prefill && !readOnly) {
+      requestAnimationFrame(() => focusEditorAt(prefill.content.length));
+    }
+    // Focus only when a new prefill arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefill?.nonce]);
 
   useEffect(() => {
     if (replyTo && !readOnly) {
@@ -1053,6 +1075,7 @@ function ChatInputComponent({
 
   const send = async () => {
     const next = content.trim();
+    if (sendBlockedReason) return;
     if (isSending || uploading || (next.length === 0 && attachments.length === 0)) return;
 
     voice.stopListening();
@@ -1196,11 +1219,6 @@ function ChatInputComponent({
           handleFiles(Array.from(event.dataTransfer.files ?? []));
         }}
       >
-        {inlineError ? (
-          <p className="mb-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
-            {inlineError}
-          </p>
-        ) : null}
         <ConfirmDialog
           isOpen={clearConfirmation}
           onClose={() => { if (!isCommanding) { setClearConfirmation(false); setError(null); } }}
@@ -1652,7 +1670,7 @@ function ChatInputComponent({
               ) : voice.isListening && canSend ? (
                 <button
                   type="button"
-                  disabled={working}
+                  disabled={working || Boolean(sendBlockedReason)}
                   onClick={() => void submitComposer()}
                   aria-label="Send message"
                   title="Send message"
@@ -1687,10 +1705,13 @@ function ChatInputComponent({
               ) : (
                 <button
                   type="button"
-                  disabled={working || !canSend}
+                  disabled={working || !canSend || (Boolean(sendBlockedReason) && !exactSlashCommand)}
                   onClick={() => void submitComposer()}
+                  title={sendBlockedReason && !exactSlashCommand ? sendBlockedReason : undefined}
                   aria-label={
-                    exactSlashCommand?.command === "clear"
+                    sendBlockedReason && !exactSlashCommand
+                      ? sendBlockedReason
+                      : exactSlashCommand?.command === "clear"
                       ? "Clear conversation"
                       : exactSlashCommand?.command === "summarize"
                         ? "Run summarize"

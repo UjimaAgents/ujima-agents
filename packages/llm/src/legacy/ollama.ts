@@ -1,5 +1,5 @@
 import type { LLMMessage, LLMProvider, LLMStreamDelta, LLMToolSpec } from './types';
-import { LLMError } from './types';
+import { fetchProvider, responseError } from './http-errors';
 
 export interface OllamaProviderOptions {
   baseUrl?: string;
@@ -22,7 +22,7 @@ export function createOllamaProvider(options: OllamaProviderOptions = {}): LLMPr
           num_predict: input.maxTokens,
         },
       };
-      const res = await fetchImpl(`${baseUrl}/api/chat`, {
+      const res = await fetchProvider(fetchImpl, 'Ollama', `${baseUrl}/api/chat`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
@@ -30,7 +30,7 @@ export function createOllamaProvider(options: OllamaProviderOptions = {}): LLMPr
       });
       if (!res.ok || !res.body) {
         const text = await res.text().catch(() => '');
-        throw new LLMError('bad_response', `Ollama returned ${res.status}: ${text}`);
+        throw responseError('Ollama', res.status, text);
       }
       yield* parseNDJSON(res.body);
     },

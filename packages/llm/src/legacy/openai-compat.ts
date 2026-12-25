@@ -1,5 +1,6 @@
 import type { LLMMessage, LLMProvider, LLMStreamDelta, LLMStreamInput, LLMToolSpec } from './types';
 import { LLMError } from './types';
+import { fetchProvider, responseError } from './http-errors';
 
 export interface OpenAICompatProviderOptions {
   apiKey: string;
@@ -22,7 +23,7 @@ export function createOpenAICompatProvider(options: OpenAICompatProviderOptions)
     id: 'openai-compat',
     async *stream(input) {
       const body = buildRequest(input);
-      const res = await fetchImpl(`${baseUrl}/chat/completions`, {
+      const res = await fetchProvider(fetchImpl, 'OpenAI-compat', `${baseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
@@ -33,7 +34,7 @@ export function createOpenAICompatProvider(options: OpenAICompatProviderOptions)
       });
       if (!res.ok || !res.body) {
         const text = await res.text().catch(() => '');
-        throw new LLMError('bad_response', `OpenAI-compat returned ${res.status}: ${text}`);
+        throw responseError('OpenAI-compat', res.status, text);
       }
       yield* parseSSE(res.body);
     },

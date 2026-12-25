@@ -41,6 +41,13 @@ import {
   type ActiveJob,
 } from "../workspace-store";
 import { EmptyChat } from "./empty-chat";
+import { InlineNotice } from "./inline-notice";
+import {
+  PROVIDER_SETTINGS_HREF,
+  failureNeedsProviderSettings,
+  resolveRetryContent,
+} from "../run-failure";
+import { connectionNotice, sendBlockedReason } from "../connection-status";
 import { TypingIndicator } from "./typing-indicator";
 import { ActivityRow } from "./activity-row";
 import { ChannelGoalsBoard } from "./channel-goals-board";
@@ -749,6 +756,42 @@ export function ChannelView({
     [isAgent, openDetailsForAgentMessage],
   );
 
+  const [composerPrefill, setComposerPrefill] = useState<{ content: string; nonce: number } | undefined>(undefined);
+  const prefillComposer = useCallback((content: string) => {
+    setComposerPrefill((current) => ({ content, nonce: (current?.nonce ?? 0) + 1 }));
+  }, []);
+
+  const failedRun = useMemo(() => {
+    const runId = feed.errorDetail?.runId;
+    return runId ? feed.runs.find((run) => run.id === runId) : undefined;
+  }, [feed.errorDetail?.runId, feed.runs]);
+  const retryContent = useMemo(
+    () =>
+      feed.errorDetail?.runId
+        ? resolveRetryContent(failedRun ?? { startedAt: "" }, feed.messages, bootstrap.auth.member?.id)
+        : undefined,
+    [bootstrap.auth.member?.id, failedRun, feed.errorDetail?.runId, feed.messages],
+  );
+  const [retrying, setRetrying] = useState(false);
+  const retryFailedRun = useCallback(async () => {
+    if (!retryContent) return;
+    setRetrying(true);
+    try {
+      feedRef.current.dismissError();
+      await feedRef.current.sendMessage(retryContent);
+    } catch {
+      // Sending failed — put the message in the composer so nothing is lost.
+      prefillComposer(retryContent);
+    } finally {
+      setRetrying(false);
+    }
+  }, [prefillComposer, retryContent]);
+  const failedAgentName = feed.errorDetail?.agentId
+    ? memberById.get(feed.errorDetail.agentId)?.name
+    : undefined;
+  const connectionCopy = connectionNotice(feed.connection);
+  const composerSendBlocked = sendBlockedReason(feed.connection);
+
   const handleReasoningEffortChange = useCallback(
     (effort: ReasoningEffort) => {
       if (currentThreadId) setComposerReasoningEffort(currentThreadId, effort);
@@ -946,7 +989,7 @@ export function ChannelView({
                   ) : null}
                 </>
               ) : (
-                <EmptyChat conversation={conversation} />
+                <EmptyChat conversation={conversation} onUsePrompt={isReadOnly ? undefined : prefillComposer} />
               )}
               <div ref={bottomRef} className="h-px" />
             </ChatMessageList>
@@ -1169,6 +1212,46 @@ export function ChannelView({
             </div>
           </div>
         ) : null}
+        {connectionCopy || feed.error ? (
+          <div className="shrink-0 space-y-2 px-6 pt-1.5">
+            {connectionCopy ? (
+              <InlineNotice
+                variant={connectionCopy.variant}
+                title={connectionCopy.title}
+                body={connectionCopy.body}
+                primaryAction={
+                  feed.connection === "offline" ? { label: "Reconnect", onClick: feed.reconnect } : undefined
+                }
+              />
+            ) : null}
+            {feed.error ? (
+              <InlineNotice
+                variant="error"
+                title={
+                  feed.errorDetail
+                    ? `${failedAgentName ?? "The agent"} couldn't finish`
+                    : "Something went wrong in this conversation"
+                }
+                body={feed.error}
+                primaryAction={
+                  retryContent && !isReadOnly
+                    ? {
+                        label: retrying ? "Retrying…" : "Retry",
+                        onClick: () => void retryFailedRun(),
+                        disabled: retrying || Boolean(composerSendBlocked),
+                      }
+                    : undefined
+                }
+                secondaryAction={
+                  failureNeedsProviderSettings(feed.errorDetail?.errorCode)
+                    ? { label: "Open provider settings", href: PROVIDER_SETTINGS_HREF }
+                    : undefined
+                }
+                onDismiss={feed.dismissError}
+              />
+            ) : null}
+          </div>
+        ) : null}
         <div className="shrink-0 px-3 pt-1.5 pb-3">
           <ChatInput
             organizationId={organizationId}
@@ -1187,7 +1270,8 @@ export function ChannelView({
                 ? `Message @${conversation.name} or type / for commands`
                 : `Message #${conversation.name} or @agent · type / for commands`
             }
-            inlineError={feed.error}
+            prefill={composerPrefill}
+            sendBlockedReason={composerSendBlocked}
             mentionSuggestions={mentionSuggestions}
             replyTo={replyTo}
             draftKey={replyDraftKey}

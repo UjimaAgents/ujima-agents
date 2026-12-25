@@ -5,6 +5,7 @@ interface OnboardingStepperProps {
   steps: OnboardingStep[];
   activeStep: OnboardingStepId;
   isStepAccessible: (stepId: OnboardingStepId) => boolean;
+  isStepComplete: (stepId: OnboardingStepId) => boolean;
   onStepClick: (stepId: OnboardingStepId) => void;
 }
 
@@ -40,9 +41,9 @@ export function OnboardingStepProgress({
   steps,
   activeStep,
   isStepAccessible,
+  isStepComplete,
   onStepClick,
 }: OnboardingStepperProps) {
-  const activeIndex = steps.findIndex((step) => step.id === activeStep);
 
   return (
     <nav className="shrink-0 border-b border-zinc-200 bg-white px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-950 sm:px-4" aria-label="Onboarding progress">
@@ -50,7 +51,7 @@ export function OnboardingStepProgress({
         {steps.map((step, index) => {
           const isActive = step.id === activeStep;
           const isAccessible = isStepAccessible(step.id);
-          const isComplete = index < activeIndex;
+          const isComplete = !isActive && isStepComplete(step.id);
 
           return (
             <li key={step.id} className="flex shrink-0 items-center gap-1">
@@ -78,15 +79,14 @@ export function OnboardingStepProgress({
   );
 }
 
-export function OnboardingStepper({ steps, activeStep, isStepAccessible, onStepClick }: OnboardingStepperProps) {
-  const activeIndex = steps.findIndex((step) => step.id === activeStep);
+export function OnboardingStepper({ steps, activeStep, isStepAccessible, isStepComplete, onStepClick }: OnboardingStepperProps) {
 
   return (
     <aside className="flex min-h-full flex-col border-r border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
       <div className="px-4 pb-3 pt-4 xl:px-5 xl:pt-5">
         <h2 className="text-lg font-semibold tracking-tight text-zinc-950 dark:text-zinc-50 xl:text-xl">Onboarding</h2>
         <p className="mt-1 hidden text-xs leading-5 text-zinc-500 dark:text-zinc-400 xl:block">
-          Bootstrap your organization, owner account, and agent workspace.
+          Create your owner account, organization, and first agent.
         </p>
       </div>
 
@@ -94,7 +94,7 @@ export function OnboardingStepper({ steps, activeStep, isStepAccessible, onStepC
         {steps.map((step, index) => {
           const isActive = step.id === activeStep;
           const isAccessible = isStepAccessible(step.id);
-          const isComplete = index < activeIndex;
+          const isComplete = !isActive && isStepComplete(step.id);
 
           return (
             <li key={step.id}>

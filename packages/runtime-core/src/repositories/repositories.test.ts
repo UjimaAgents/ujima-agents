@@ -466,3 +466,67 @@ test('listChannelMessages preserves rows that share the same created_at across p
 // Goal System Repository tests
 // ---------------------------------------------------------------------
 
+
+test('a failed run keeps its errorCode across a re-read and later saves', () => {
+  const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+  const organizationId = randomUUID();
+  const runId = randomUUID();
+
+  repo.saveRun({
+    id: runId,
+    organizationId,
+    agentId: 'agent-1',
+    status: 'running',
+    step: 'thinking',
+    summary: '',
+    startedAt: new Date().toISOString(),
+  });
+  expect(repo.getRun(organizationId, runId)?.errorCode).toBeUndefined();
+
+  const running = repo.getRun(organizationId, runId)!;
+  repo.saveRun({
+    ...running,
+    status: 'failed',
+    step: 'failed',
+    summary: 'Anthropic rejected the API key.',
+    errorCode: 'auth',
+    endedAt: new Date().toISOString(),
+  });
+
+  const failed = repo.getRun(organizationId, runId);
+  expect(failed).toMatchObject({ status: 'failed', errorCode: 'auth' });
+  expect(repo.listRuns(organizationId).data[0]?.errorCode).toBe('auth');
+
+  // Re-saving the fetched row (e.g. a terminatingTool backfill) keeps it.
+  repo.saveRun({ ...failed!, terminatingTool: 'channel.close' });
+  expect(repo.getRun(organizationId, runId)?.errorCode).toBe('auth');
+});
+
+test('revokeAuthSessionsForMember revokes only that member\'s active sessions', () => {
+  const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+  const organizationId = randomUUID();
+  const otherOrganizationId = randomUUID();
+  const createdAt = '2026-01-01T00:00:00.000Z';
+  const expiresAt = '2099-01-01T00:00:00.000Z';
+  const session = (id: string, orgId: string, memberId: string, revokedAt?: string) =>
+    repo.saveAuthSession({
+      session: { id, userId: `user-${memberId}`, organizationId: orgId, memberId, createdAt, expiresAt, revokedAt },
+      sessionTokenHash: `hash-${id}`,
+    });
+
+  session('s1', organizationId, 'owner');
+  session('s2', organizationId, 'owner');
+  session('s3', organizationId, 'owner', '2026-02-01T00:00:00.000Z');
+  session('s4', organizationId, 'someone-else');
+  session('s5', otherOrganizationId, 'owner');
+
+  const revokedAt = '2026-03-01T00:00:00.000Z';
+  expect(repo.revokeAuthSessionsForMember(organizationId, 'owner', revokedAt)).toBe(2);
+
+  const revokedAtOf = (id: string) => repo.getAuthSessionByTokenHash(`hash-${id}`)?.session.revokedAt;
+  expect(revokedAtOf('s1')).toBe(revokedAt);
+  expect(revokedAtOf('s2')).toBe(revokedAt);
+  expect(revokedAtOf('s3')).toBe('2026-02-01T00:00:00.000Z');
+  expect(revokedAtOf('s4')).toBeUndefined();
+  expect(revokedAtOf('s5')).toBeUndefined();
+});

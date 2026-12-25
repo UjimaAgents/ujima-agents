@@ -542,6 +542,11 @@ export const RunStateSchema = z.object({
   // without it, the failure event always points back at the agent
   // itself, which makes triage useless.
   byMemberId: z.string().nullable().optional(),
+  // Machine code for a failed run (`auth`, `unreachable`, `rate_limited`,
+  // `model_not_found`, `not_configured`, ...). `summary` carries the
+  // user-facing copy; this lets clients branch without parsing it.
+  // Carried on the realtime run event and persisted on runs.error_code.
+  errorCode: z.string().optional(),
 });
 export type RunState = z.infer<typeof RunStateSchema>;
 

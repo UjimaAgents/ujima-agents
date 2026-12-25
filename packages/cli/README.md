@@ -8,14 +8,25 @@ The CLI initializes your org and runs `ujima start` so the web (Slack-like UI) a
 
 | Command | Description |
 |---------|-------------|
-| `ujima init` | Onboard organization, owner, and workspace |
+| `ujima init` | Set up organization, owner, and project folder (asks for anything you leave out) |
 | `ujima start` | Start the local API daemon and web UI |
+| `ujima stop` | Stop a running Ujima (foreground or background) |
+| `ujima reset-password --email <email>` | Set a new password for a member |
 | `ujima update` | Check for and install CLI updates |
 | `ujima help` | Display help for a command |
 
 ## `ujima init`
 
-Onboard a new organization against a running API.
+Onboard a new organization against a running API. In a terminal, `ujima init`
+with no flags asks for each field (password and API key input is hidden).
+Flags skip the matching questions. Without a terminal, all required flags must be
+given; `-p -` reads the password from piped stdin:
+
+```bash
+echo "securepass123" | ujima init -n "Acme" -o "Alex" -e "alex@example.com" -p - -w "$(pwd)"
+```
+
+`--provider name=key` still works but saves the key in your shell history; prefer the prompt.
 
 ```bash
 ujima init [options]

@@ -7,6 +7,7 @@ import type {
   LLMToolSpec,
 } from './types';
 import { LLMError } from './types';
+import { fetchProvider, responseError } from './http-errors';
 
 export interface AnthropicProviderOptions {
   apiKey: string;
@@ -57,7 +58,7 @@ export function createAnthropicProvider(options: AnthropicProviderOptions): LLMP
     id: 'anthropic',
     async *stream(input) {
       const body = buildAnthropicRequest(input);
-      const res = await fetchImpl(`${baseUrl}/v1/messages`, {
+      const res = await fetchProvider(fetchImpl, 'Anthropic', `${baseUrl}/v1/messages`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
@@ -70,7 +71,7 @@ export function createAnthropicProvider(options: AnthropicProviderOptions): LLMP
 
       if (!res.ok || !res.body) {
         const text = await res.text().catch(() => '');
-        throw new LLMError('bad_response', `Anthropic returned ${res.status}: ${text}`);
+        throw responseError('Anthropic', res.status, text);
       }
 
       yield* parseAnthropicSSE(res.body);

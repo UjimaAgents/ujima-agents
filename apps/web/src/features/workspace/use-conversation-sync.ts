@@ -41,6 +41,12 @@ import {
 } from "./stream-event-handler";
 import { StreamChunkBatcher, type RunChunkStoreItem } from "./stream-chunk-batcher";
 import { useWorkspaceStore } from "./workspace-store";
+import type { RunFailureDetail } from "./run-failure";
+import {
+  connectionAfterStreamError,
+  connectionStatusOverride,
+  type StreamConnection,
+} from "./connection-status";
 import { ClientApiError, clientApiUrl, clientFetchJson } from "@/lib/client-api";
 
 function isActiveRun(run: RunState): boolean {
@@ -64,6 +70,13 @@ export interface ConversationSyncResult {
   };
   loading: boolean;
   error?: string;
+  /** Present when `error` came from a failed agent run. */
+  errorDetail?: RunFailureDetail;
+  dismissError(): void;
+  /** Live state of the conversation event stream. */
+  connection: StreamConnection;
+  /** Re-open the event stream after it closed for good. */
+  reconnect(): void;
   sendMessage(
     content: string,
     parentMessageId?: string,
@@ -115,7 +128,13 @@ export function useConversationSync(
   const appendActivity = useWorkspaceStore((state) => state.appendActivity);
   const appendMember = useWorkspaceStore((state) => state.appendMember);
   const setMemberActivity = useWorkspaceStore((state) => state.setMemberActivity);
-  const [error, setError] = useState<{ conversationKey: string; message: string } | undefined>(undefined);
+  const [error, setError] = useState<
+    { conversationKey: string; message: string; detail?: RunFailureDetail } | undefined
+  >(undefined);
+  const [connectionState, setConnectionState] = useState<
+    { conversationKey: string; connection: StreamConnection } | undefined
+  >(undefined);
+  const [streamAttempt, setStreamAttempt] = useState(0);
   const [archivingState, setArchivingState] = useState<{
     conversationKey: string;
     mode: "summarize" | "clear";
@@ -255,7 +274,7 @@ export function useConversationSync(
       const parsed = parseStreamEnvelope(event.data);
       if (!parsed) return;
       if (parsed.type === "ready") {
-        setError(undefined);
+        setConnectionState({ conversationKey: currentConversationKey, connection: "connected" });
         if (seenReady) {
           void loadConversationState(abortController.signal, currentConversationKey).catch((err) => {
             if (abortController.signal.aborted || currentConversationKey !== conversationKey) return;
@@ -281,10 +300,10 @@ export function useConversationSync(
         appendMember,
         receiveMessage,
         removeMessage,
-        setConversationError: (message) =>
+        setConversationError: (message, detail) =>
           setError(
             message
-              ? { conversationKey: currentConversationKey, message }
+              ? { conversationKey: currentConversationKey, message, detail }
               : undefined,
           ),
         setLoading,
@@ -299,13 +318,14 @@ export function useConversationSync(
       });
     };
     source.onopen = () => {
-      setError(undefined);
+      setConnectionState({ conversationKey: currentConversationKey, connection: "connected" });
     };
     source.onerror = () => {
       setLoading(false);
-      if (source.readyState === EventSource.CLOSED) {
-        setError({ conversationKey: currentConversationKey, message: "Conversation stream disconnected." });
-        if (conversation.type === "agent") setMemberActivity(conversation.id, "error");
+      const connection = connectionAfterStreamError(source.readyState);
+      setConnectionState({ conversationKey: currentConversationKey, connection });
+      if (connection === "offline" && conversation.type === "agent") {
+        setMemberActivity(conversation.id, "error");
       }
     };
 
@@ -330,10 +350,23 @@ export function useConversationSync(
     setLoading,
     setMemberActivity,
     setRunTokens,
+    streamAttempt,
     transport,
     upsertApproval,
     upsertRun,
   ]);
+
+  const connection: StreamConnection =
+    connectionState && connectionState.conversationKey === conversationKey
+      ? connectionState.connection
+      : "connecting";
+  const reconnect = useCallback(() => {
+    setConnectionState((current) => (current ? { ...current, connection: "reconnecting" } : current));
+    setStreamAttempt((attempt) => attempt + 1);
+  }, []);
+  const dismissError = useCallback(() => {
+    setError(undefined);
+  }, []);
 
   const selectedMember = useMemo(() => {
     if (conversation.type !== "agent") return undefined;
@@ -350,6 +383,8 @@ export function useConversationSync(
   }, [runs, transport]);
 
   const status = useMemo(() => {
+    const connectionOverride = connectionStatusOverride(connection);
+    if (connectionOverride) return connectionOverride;
     if (conversation.type !== "agent") {
       return { variant: "active" as const, label: "online" };
     }
@@ -361,7 +396,7 @@ export function useConversationSync(
         presence: selectedMember?.presence,
       });
     return activityStateToStatus(activityState);
-  }, [activeRun, conversation.id, conversation.type, loading, memberActivity, selectedMember?.presence]);
+  }, [activeRun, connection, conversation.id, conversation.type, loading, memberActivity, selectedMember?.presence]);
 
   const sendMessage = useCallback<ConversationSyncResult["sendMessage"]>(
     async (content, parentMessageId, attachmentIds, metadata, options) => {
@@ -492,8 +527,7 @@ export function useConversationSync(
     }
   }, [activeRun, conversation.id, conversation.type, loading, selectedMember?.presence, setMemberActivity]);
 
-  const currentError =
-    error && error.conversationKey === conversationKey ? error.message : undefined;
+  const scopedError = error && error.conversationKey === conversationKey ? error : undefined;
   const archiving =
     archivingState && archivingState.conversationKey === conversationKey
       ? archivingState.mode
@@ -515,7 +549,11 @@ export function useConversationSync(
     selectedMember,
     status,
     loading,
-    error: currentError,
+    error: scopedError?.message,
+    errorDetail: scopedError?.detail,
+    dismissError,
+    connection,
+    reconnect,
     sendMessage,
     archiveConversation,
     archiving,

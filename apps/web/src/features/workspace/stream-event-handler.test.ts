@@ -122,6 +122,26 @@ describe("handleStreamEvent", () => {
     expect(calls).toContain("error:boom");
   });
 
+  it("passes run id, agent and error code with a failed run, with fallback copy", () => {
+    const { actions } = makeActions();
+    const errors: Array<[string | undefined, unknown]> = [];
+    actions.setConversationError = (message, detail) => errors.push([message, detail]);
+    handleStreamEvent(
+      {
+        type: "socket",
+        event: "run:completed",
+        payload: { run: makeRun({ status: "failed", summary: "", errorCode: "auth" }) },
+      },
+      actions,
+    );
+    expect(errors).toEqual([
+      [
+        "The agent stopped before finishing. Retry, or check the logs in your terminal.",
+        { runId: "run-1", agentId: "ava", errorCode: "auth" },
+      ],
+    ]);
+  });
+
   it("batches run chunks without flushing first", () => {
     const { actions, calls } = makeActions();
     handleStreamEvent(

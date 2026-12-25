@@ -5,7 +5,6 @@
   },
   "version": "0.0.72",
   "description": "Framework for building Slack-like teams of AI agents — CLI, API, and web UI.",
-  "readme": "README.md",
   "keywords": [
     "ai",
     "skills",
@@ -40,7 +39,6 @@
     "dist/manifest.json",
     "dist/runtime/api",
     "dist/runtime/web",
-    "assets",
     "LICENSE",
     "README.md"
   ],

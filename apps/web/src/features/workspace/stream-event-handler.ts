@@ -37,6 +37,7 @@ import {
   type MemberAlertedPayload,
 } from "./activity-events";
 import { formatTimestamp } from "./lib/format-timestamp";
+import { runFailureMessage, type RunFailureDetail } from "./run-failure";
 
 export interface StreamEventActions {
   appendActivity(event: ActivityEvent): void;
@@ -51,7 +52,8 @@ export interface StreamEventActions {
     expectedConversationKey?: string,
   ): void;
   removeMessage(id: string): void;
-  setConversationError(message: string | undefined): void;
+  /** `detail` is set when the error comes from a failed run (enables Retry / settings links). */
+  setConversationError(message: string | undefined, detail?: RunFailureDetail): void;
   setLoading(loading: boolean): void;
   setMemberActivity(memberId: string, activity: ActivityState): void;
   storeMembers: Member[];
@@ -106,7 +108,11 @@ export function handleStreamEvent(
       if (envelope.event === "run:started") {
         actions.setConversationError(undefined);
       } else if (envelope.event === "run:completed" && run.status === "failed") {
-        actions.setConversationError(run.summary || "Agent run failed.");
+        actions.setConversationError(runFailureMessage(run), {
+          runId: run.id,
+          agentId: run.agentId,
+          errorCode: run.errorCode,
+        });
       }
       const member = actions.storeMembers.find((m) => m.id === run.agentId);
       const nextActivity = runStatusToActivityState(run.status, member?.presence);

@@ -25,7 +25,7 @@ import { useWorkflowApprovalsLive } from "../use-workflow-approvals";
 import { CommandPalette, type SearchResult } from "@/components/ui/command-palette";
 import { BootstrapResponseSchema, type BootstrapResponse } from "@ujima/api-schema";
 import { resolveSelectedConversationFromSearchParams } from "../conversation-routing";
-import { resolveDefaultConversation } from "../workspace-channels";
+import { isWorkspaceEmpty, resolveDefaultConversation } from "../workspace-channels";
 import type { SelectedConversation, WorkspaceRoleInput } from "../types";
 import { useWorkspaceStore } from "../workspace-store";
 import type { RolePresetTemplate } from "../../onboarding/types";
@@ -103,6 +103,7 @@ export function WorkspaceShell(props: {
   const selected = useWorkspaceStore((state) => state.selectedConversation);
   const channels = useWorkspaceStore((state) => state.channels);
   const members = useWorkspaceStore((state) => state.members);
+  const openCreateModal = useWorkspaceStore((state) => state.openCreateModal);
   const agentColorIndexById = useMemo(
     () => new Map(members.filter((member) => member.kind === "agent").map((member, index) => [member.id, index])),
     [members],
@@ -814,17 +815,11 @@ export function WorkspaceShell(props: {
               }}
             />
           ) : (
-            <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900">
-                <MessageSquare className="h-7 w-7 text-zinc-400" />
-              </div>
-              <h3 className="mt-4 text-sm font-semibold text-zinc-900 dark:text-white">
-                No conversation selected
-              </h3>
-              <p className="mt-1 max-w-sm text-xs text-zinc-500">
-                Select a channel or agent from the sidebar to get started.
-              </p>
-            </div>
+            <NoConversationSelected
+              workspaceEmpty={isWorkspaceEmpty(channels, members)}
+              onAddAgent={() => openCreateModal("agent")}
+              onCreateChannel={() => openCreateModal("channel")}
+            />
           )}
         </div>
       </main>
@@ -1064,4 +1059,48 @@ function playApprovalSound(): void {
   } catch {
     // Ignore
   }
+}
+
+function NoConversationSelected({
+  workspaceEmpty,
+  onAddAgent,
+  onCreateChannel,
+}: {
+  workspaceEmpty: boolean;
+  onAddAgent: () => void;
+  onCreateChannel: () => void;
+}) {
+  return (
+    <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+      <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900">
+        <MessageSquare className="h-7 w-7 text-zinc-400" />
+      </div>
+      <h3 className="mt-4 text-sm font-semibold text-zinc-900 dark:text-white">
+        {workspaceEmpty ? "Add your first agent" : "No conversation selected"}
+      </h3>
+      <p className="mt-1 max-w-sm text-xs text-zinc-500">
+        {workspaceEmpty
+          ? "Agents reply when you message or @mention them."
+          : "Pick a channel or agent on the left."}
+      </p>
+      {workspaceEmpty ? (
+        <div className="mt-5 flex items-center gap-3">
+          <button
+            type="button"
+            onClick={onAddAgent}
+            className="inline-flex h-8 items-center rounded-lg bg-violet-600 px-3 text-xs font-semibold text-white transition hover:bg-violet-700"
+          >
+            Add agent
+          </button>
+          <button
+            type="button"
+            onClick={onCreateChannel}
+            className="inline-flex h-8 items-center rounded-lg border border-zinc-200 px-3 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-900"
+          >
+            Create channel
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
 }

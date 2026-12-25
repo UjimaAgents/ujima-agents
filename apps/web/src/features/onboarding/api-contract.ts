@@ -70,6 +70,7 @@ export function buildOnboardingRequest(draft: OnboardingDraft, attemptId?: strin
       return {
         name,
         apiKey: provider.apiKey.trim(),
+        baseUrl: provider.baseUrl?.trim() || undefined,
         authMode: name === "openai-codex" ? ("chatgpt" as const) : name === "anthropic-claude-code" ? ("claude-code" as const) : undefined,
       };
     })
@@ -152,6 +153,7 @@ export function buildOnboardingRequest(draft: OnboardingDraft, attemptId?: strin
           {
             kind: provider.name,
             authMode: provider.authMode,
+            ...(provider.baseUrl ? { baseUrl: provider.baseUrl } : {}),
             models: [],
           },
         ]),

@@ -738,6 +738,7 @@ export interface ApiRepository extends ConversationRepository {
   saveAuthSession(input: StoredAuthSession): AuthSession;
   getAuthSessionByTokenHash(sessionTokenHash: string): StoredAuthSession | null;
   revokeAuthSession(sessionId: string, revokedAt?: string): AuthSession | null;
+  revokeAuthSessionsForMember(organizationId: string, memberId: string, revokedAt?: string): number;
   touchAuthSession(sessionId: string, lastSeenAt?: string): AuthSession | null;
   getBootstrapSnapshot(organizationId?: string): BootstrapSnapshot;
   saveMemory(entry: MemoryEntry): Promise<MemoryEntry> | MemoryEntry;

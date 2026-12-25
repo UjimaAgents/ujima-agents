@@ -59,6 +59,8 @@ export interface ActiveAgentChat {
   activityText?: string;
 }
 
+export type CreateModalKind = "agent" | "channel";
+
 export interface WorkspaceState {
   sidebarWidth: number;
   activeTab: WorkspaceTab;
@@ -75,6 +77,8 @@ export interface WorkspaceState {
   approvals: ApprovalCardData[];
   /** Workflow run whose drawer is open (shell-level slide-over), or null. */
   workflowRunDrawerId: string | null;
+  /** Which sidebar create modal is open — shared so empty states can open it too. */
+  createModal: CreateModalKind | null;
   runs: RunState[];
   globalActiveRuns: RunState[];
   runTokenUsage: Record<string, { inputTokens: number; outputTokens: number }>;
@@ -125,6 +129,8 @@ export interface WorkspaceState {
   /** Open/close the shell-level workflow run drawer (used by run cards + the running indicator). */
   openWorkflowRunDrawer(runId: string): void;
   closeWorkflowRunDrawer(): void;
+  openCreateModal(kind: CreateModalKind): void;
+  closeCreateModal(): void;
   replaceRuns(runs: RunState[]): void;
   upsertApproval(approval: ApprovalRequest, toCard: (approval: ApprovalRequest, state: Pick<WorkspaceState, "members">) => ApprovalCardData, toActivity: (approval: ApprovalRequest) => ActivityEvent): void;
   upsertRun(run: RunState, toActivity: (run: RunState) => ActivityEvent): void;
@@ -158,6 +164,7 @@ const EMPTY_ACTIVITY = {
   messages: [],
   approvals: [],
   workflowRunDrawerId: null,
+  createModal: null,
   runs: [],
   globalActiveRuns: [],
   runTokenUsage: {},
@@ -796,6 +803,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
     set((state) => (state.workflowRunDrawerId === runId ? state : { workflowRunDrawerId: runId })),
   closeWorkflowRunDrawer: () =>
     set((state) => (state.workflowRunDrawerId === null ? state : { workflowRunDrawerId: null })),
+  openCreateModal: (kind) =>
+    set((state) => (state.createModal === kind ? state : { createModal: kind })),
+  closeCreateModal: () =>
+    set((state) => (state.createModal === null ? state : { createModal: null })),
   replaceRuns: (runs) =>
     set((state) => (sameItems(state.runs, runs) ? state : { runs })),
   upsertApproval: (approval, toCard, toActivity) =>

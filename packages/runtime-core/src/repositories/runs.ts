@@ -26,6 +26,7 @@ function rowToRun(row: Row): RunState {
     terminatingTool: optionalRowString(row, 'terminating_tool') ?? null,
     sourceMessageId: optionalRowString(row, 'source_message_id') ?? null,
     byMemberId: optionalRowString(row, 'by_member_id') ?? null,
+    errorCode: optionalRowString(row, 'error_code'),
   });
 }
 
@@ -46,9 +47,10 @@ export function saveRun(db: DbHandle, run: RunState): RunState {
        terminating_tool,
        wake_reason,
        source_message_id,
-       by_member_id
+       by_member_id,
+       error_code
      )
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        status = excluded.status,
        step = excluded.step,
@@ -57,7 +59,8 @@ export function saveRun(db: DbHandle, run: RunState): RunState {
        terminating_tool = excluded.terminating_tool,
        wake_reason = excluded.wake_reason,
        source_message_id = excluded.source_message_id,
-       by_member_id = excluded.by_member_id`,
+       by_member_id = excluded.by_member_id,
+       error_code = excluded.error_code`,
   ).run(
     payload.id,
     payload.organizationId,
@@ -72,6 +75,7 @@ export function saveRun(db: DbHandle, run: RunState): RunState {
     payload.wakeReason ?? null,
     payload.sourceMessageId ?? null,
     payload.byMemberId ?? null,
+    payload.errorCode ?? null,
   );
 
   return payload;

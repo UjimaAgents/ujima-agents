@@ -1,7 +1,7 @@
 "use client";
 
 import type { AuthSessionResponse } from "@ujima/api-schema";
-import Link from "next/link";
+import { Check, Copy } from "lucide-react";
 import { useState, useTransition } from "react";
 import { Select } from "@/components/ui/select";
 import { clientFetchJson } from "@/lib/client-api";
@@ -16,7 +16,16 @@ export function LoginForm({ organizations }: LoginFormProps) {
   const [organizationId, setOrganizationId] = useState(organizations.length === 1 ? organizations[0]?.id ?? "" : "");
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+  const [copied, setCopied] = useState(false);
   const needsChoice = organizations.length > 1;
+  const resetCommand = `ujima reset-password --email ${email.trim() || "you@example.com"}`;
+
+  const copyResetCommand = () => {
+    void navigator.clipboard?.writeText(resetCommand).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  };
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -124,14 +133,27 @@ export function LoginForm({ organizations }: LoginFormProps) {
         {isPending ? "Signing in..." : "Sign in"}
       </button>
 
-      <div className="mt-4 text-center">
-        <Link
-          href="/onboarding"
-          className="text-sm font-medium text-violet-600 transition hover:text-violet-700 dark:text-violet-300 dark:hover:text-violet-200"
-        >
-          Don&apos;t have an account? Sign up
-        </Link>
-      </div>
+      <details className="group mt-6 text-sm">
+        <summary className="cursor-pointer list-none text-center font-medium text-violet-600 transition hover:text-violet-700 dark:text-violet-300 dark:hover:text-violet-200">
+          Forgot password?
+        </summary>
+        <div className="mt-3 rounded-2xl border border-zinc-200 bg-zinc-50 p-4 dark:border-zinc-800 dark:bg-zinc-900">
+          <p className="text-zinc-700 dark:text-zinc-300">Reset it from the computer running Ujima:</p>
+          <div className="mt-2 flex items-center gap-2">
+            <code className="min-w-0 flex-1 select-all break-all rounded-lg bg-white px-3 py-2 font-mono text-xs text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+              {resetCommand}
+            </code>
+            <button
+              type="button"
+              onClick={copyResetCommand}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-2 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            >
+              {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+              {copied ? "Copied" : "Copy"}
+            </button>
+          </div>
+        </div>
+      </details>
     </form>
   );
 }
