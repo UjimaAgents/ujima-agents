@@ -11,6 +11,7 @@ import {
   defineProvider,
   defineTool,
   migrateAgentTeamConfig,
+  ProviderConfigSchema,
 } from './index.js';
 
 test('empty workspace config has roles but no agents', () => {
@@ -123,6 +124,12 @@ test('AgentTeam normalizes and validates the team config', () => {
   );
   expect(team.getProvider('openai')?.defaultModel).toBe('gpt-5.4');
   expect(team.getChannel('general')?.kind).toBe('general');
+});
+
+test('old configs that still set the removed apiKeyRef field load without it', () => {
+  expect(
+    ProviderConfigSchema.parse({ kind: 'anthropic', apiKeyRef: 'ANTHROPIC_API_KEY' }),
+  ).toEqual({ kind: 'anthropic', models: [] });
 });
 
 test('team config migration preserves existing providers and role tools', () => {
