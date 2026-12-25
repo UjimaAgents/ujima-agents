@@ -386,7 +386,7 @@ describe('buildMcpToolDefinitionsV2 — connecting', () => {
     const f = setup();
     for (const id of ['srv_a', 'srv_b', 'srv_c']) attachServer(f, { id, name: id, tier: 'native' });
     const started: string[] = [];
-    let release = () => {};
+    let release!: () => void;
     const allStarted = new Promise<void>((resolve) => {
       release = resolve;
     });
@@ -407,7 +407,7 @@ describe('buildMcpToolDefinitionsV2 — connecting', () => {
     const f = setup();
     attachServer(f, { id: 'srv_slow', name: 'Slow', tier: 'native', tools: [{ name: 'known', description: '' }] });
     attachServer(f, { id: 'srv_fast', name: 'Fast', tier: 'native' });
-    let answer: (value: McpRuntimeConnection) => void = () => {};
+    let answer!: (value: McpRuntimeConnection) => void;
     const slow = new Promise<McpRuntimeConnection>((resolve) => {
       answer = resolve;
     });
