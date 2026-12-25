@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { applyResolvedApproval } from "./hooks/use-approval-resolution";
 import {
   isAgentOnlyThread,
   mergeConversationUnreadCounts,
@@ -169,6 +170,26 @@ describe("pending approvals", () => {
 
     store.upsertGlobalActiveRun({ id: "run-2", status: "cancelled" } as never);
     expect(ids()).toEqual([]);
+  });
+
+  it("keeps an answer for another conversation out of the open one", () => {
+    const store = useWorkspaceStore.getState();
+    const request = (id: string, status: string) =>
+      ({ ...(approval(id, `run-${id}`, status) as object), reason: "", requestedBy: "ava" }) as never;
+    const card = { id: "here", title: "", description: "", status: "pending" } as const;
+    store.replaceApprovals([card as never]);
+    store.setPendingApprovals([request("here", "pending"), request("elsewhere", "pending")]);
+    const logged = useWorkspaceStore.getState().activity.length;
+
+    applyResolvedApproval(request("elsewhere", "approved"));
+    expect(ids()).toEqual(["here"]);
+    expect(useWorkspaceStore.getState().approvals.map((item) => item.id)).toEqual(["here"]);
+    expect(useWorkspaceStore.getState().activity).toHaveLength(logged);
+
+    applyResolvedApproval(request("here", "approved"));
+    expect(ids()).toEqual([]);
+    expect(useWorkspaceStore.getState().approvals).toMatchObject([{ id: "here", status: "approved" }]);
+    expect(useWorkspaceStore.getState().activity).toHaveLength(logged + 1);
   });
 });
 

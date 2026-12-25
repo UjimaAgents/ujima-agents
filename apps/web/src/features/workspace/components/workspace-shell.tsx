@@ -608,8 +608,7 @@ export function WorkspaceShell(props: {
       const openConversationId = activeConversationRef.current?.id;
       if (approval) {
         if (isOtherMembersDm(threadId, currentMemberId, membersRef.current)) return;
-        const request = { ...approval, threadId };
-        loader.receive({ approval: request });
+        loader.receive({ approval: { ...approval, threadId: threadId ?? approval.threadId } });
         if (event !== SocketEventNames.approvalRequested) return;
         const conversation = approvalConversation(
           { threadId, requestedByMemberId: approval.requestedBy },
