@@ -1,27 +1,25 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Check, ChevronDown, Cpu, Shield } from "lucide-react";
+import { useState } from "react";
+import { ChevronDown, Cpu, Shield } from "lucide-react";
 import type { BootstrapResponse } from "@ujima/api-schema";
 import type { Member } from "@ujima/shared";
 import {
   type MemberShellApprovalMode,
   type ShellApprovalMode,
-  getModelOptionsForProvider,
-  listConfiguredProviderModels,
+  configuredProviderModelValue,
   parseConfiguredProviderModelValue,
   resolveMemberModelSelection,
 } from "@ujima/shared/browser";
+import { TextInput } from "@/components/ui/form-fields";
+import { ModelList, moveBetweenRows, useProviderModels } from "@/components/ui/provider-model-fields";
+import { normalizeProviderKey, providerLabelFromToken } from "@/features/providers/catalog";
+import { modelChoice, modelsForProvider } from "@/features/providers/model-choices";
 import { clientFetchJson } from "@/lib/client-api";
 import { ApprovalModeOptionRow, MEMBER_APPROVAL_OPTIONS } from "./approval-mode-options";
 
-const PROVIDER_LABELS: Record<string, string> = {
-  openai: "OpenAI",
-  "openai-codex": "OpenAI Codex",
-  "anthropic-claude-code": "Claude Code",
-  anthropic: "Anthropic",
-  google: "Google",
-};
+/** API key providers whose agents move to the subscription login when only that one is set up. */
+const SUBSCRIPTION_OF: Record<string, string> = { openai: "openai-codex", anthropic: "anthropic-claude-code" };
 const APPROVAL_OPTIONS = MEMBER_APPROVAL_OPTIONS;
 
 export function AgentChatHeaderControls({
@@ -42,72 +40,31 @@ export function AgentChatHeaderControls({
   const [modelOpen, setModelOpen] = useState(false);
   const [approvalOpen, setApprovalOpen] = useState(false);
 
-  const modelOptions = useMemo(
-    () => {
-      const configured = listConfiguredProviderModels(
-        providers,
-        (provider, model) => `${PROVIDER_LABELS[provider] ?? provider.charAt(0).toUpperCase() + provider.slice(1)} · ${model}`,
-      );
-      const selectedProvider =
-        parseConfiguredProviderModelValue(resolveMemberModelSelection(member))?.provider ??
-        member.llm ??
-        "";
-      if (!selectedProvider || configured.some((option) => option.provider === selectedProvider)) {
-        return configured;
-      }
-      const providerLabel =
-        PROVIDER_LABELS[selectedProvider] ??
-        selectedProvider.charAt(0).toUpperCase() + selectedProvider.slice(1);
-      return [
-        ...configured,
-        ...getModelOptionsForProvider(selectedProvider).map((option) => ({
-          provider: selectedProvider,
-          model: option.value,
-          label: option.label,
-          selectedLabel: `${providerLabel} · ${option.label}`,
-          value: `${selectedProvider}::${option.value}`,
-        })),
-      ];
-    },
-    [member, providers],
-  );
+  const [modelQuery, setModelQuery] = useState("");
 
-  const rawSelectedModelValue = resolveMemberModelSelection(member);
-  const selectedModelValue = useMemo(() => {
-    const parsed = parseConfiguredProviderModelValue(rawSelectedModelValue);
-    if (
-      parsed?.provider === "openai" &&
-      !providers.some((provider) => provider.name === "openai" && provider.hasKey) &&
-      providers.some((provider) => provider.name === "openai-codex" && provider.hasKey)
-    ) {
-      const codexValue = `openai-codex::${parsed.model}`;
-      if (modelOptions.some((option) => option.value === codexValue)) return codexValue;
-    }
-    if (
-      parsed?.provider === "anthropic" &&
-      !providers.some((provider) => provider.name === "anthropic" && provider.hasKey) &&
-      providers.some((provider) => provider.name === "anthropic-claude-code" && provider.hasKey)
-    ) {
-      const claudeCodeValue = `anthropic-claude-code::${parsed.model}`;
-      if (modelOptions.some((option) => option.value === claudeCodeValue)) return claudeCodeValue;
-    }
-    return rawSelectedModelValue;
-  }, [modelOptions, providers, rawSelectedModelValue]);
-  const selectedModelOptions = useMemo(() => {
-    if (!selectedModelValue || modelOptions.some((option) => option.value === selectedModelValue)) {
-      return modelOptions;
-    }
-    const parsed = parseConfiguredProviderModelValue(selectedModelValue);
-    const providerLabel = parsed ? (PROVIDER_LABELS[parsed.provider] ?? parsed.provider.charAt(0).toUpperCase() + parsed.provider.slice(1)) : selectedModelValue;
-    return [
-      {
-        value: selectedModelValue,
-        label: parsed ? `${providerLabel} · ${parsed.model}` : selectedModelValue,
-        selectedLabel: parsed ? `${providerLabel} · ${parsed.model}` : selectedModelValue,
-      },
-      ...modelOptions,
-    ];
-  }, [modelOptions, selectedModelValue]);
+  const isReady = (name: string) => providers.some((provider) => provider.name === name && provider.hasKey);
+  const memberModel = resolveMemberModelSelection(member);
+  const parsedModel = parseConfiguredProviderModelValue(memberModel);
+  const memberProvider = parsedModel?.provider ?? member.llm ?? "";
+  const subscription = SUBSCRIPTION_OF[memberProvider];
+  const selectedProvider = subscription && !isReady(memberProvider) && isReady(subscription) ? subscription : memberProvider;
+  const selectedModel = parsedModel ? configuredProviderModelValue(selectedProvider, parsedModel.model) : memberModel;
+  const selectedLabel = parsedModel
+    ? `${providerLabelFromToken(selectedProvider)} · ${parsedModel.model}`
+    : memberModel || "Select model";
+
+  const providerNames = [
+    ...new Set([selectedProvider, ...providers.filter((provider) => provider.hasKey).map(({ name }) => name)]),
+  ].filter(Boolean);
+  const liveModels = useProviderModels(modelOpen ? orgId : undefined, providerNames);
+  const modelChoices = providerNames.flatMap((provider) => {
+    const live = liveModels[normalizeProviderKey(provider)];
+    return modelsForProvider(provider, typeof live === "string" ? undefined : live).map((model) => ({
+      ...modelChoice(model),
+      value: configuredProviderModelValue(provider, model.id),
+      label: `${providerLabelFromToken(provider)} · ${model.id}`,
+    }));
+  });
 
   const patchPreferences = async (body: {
     shellApprovalMode?: MemberShellApprovalMode;
@@ -135,7 +92,7 @@ export function AgentChatHeaderControls({
 
   return (
     <div className="flex flex-col gap-1.5 text-left">
-      {modelOptions.length > 0 ? (
+      {providerNames.length > 0 ? (
         <div className="flex flex-col">
           <button
             type="button"
@@ -147,34 +104,29 @@ export function AgentChatHeaderControls({
             <Cpu className="h-4 w-4 text-zinc-500 dark:text-zinc-300" />
             <span className="min-w-0 truncate">Model</span>
             <span className="min-w-0 truncate text-right text-xs text-zinc-400">
-              {selectedModelOptions.find((option) => option.value === selectedModelValue)?.selectedLabel ?? "Select model"}
+              {selectedLabel}
             </span>
             <ChevronDown className={`h-3.5 w-3.5 text-zinc-400 transition-transform ${modelOpen ? "rotate-180" : ""}`} />
           </button>
           {modelOpen ? (
-            <div className="mt-0.5 flex max-h-56 flex-col overflow-y-auto animate-in fade-in slide-in-from-top-1 duration-150">
-              {selectedModelOptions.map((option) => {
-                const parsed = parseConfiguredProviderModelValue(option.value);
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    disabled={saving || !parsed}
-                    onClick={() => {
-                      if (!parsed) return;
-                      void patchPreferences({ llm: parsed.provider, model: parsed.model });
-                    }}
-                    className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm font-normal transition disabled:opacity-60 ${
-                      option.value === selectedModelValue
-                        ? "bg-zinc-200 text-zinc-900 dark:bg-zinc-800 dark:text-white"
-                        : "text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white"
-                    }`}
-                  >
-                    <span className="min-w-0 flex-1 truncate">{option.selectedLabel}</span>
-                    {option.value === selectedModelValue ? <Check className="ml-auto h-3.5 w-3.5 text-zinc-900 dark:text-white" /> : null}
-                  </button>
-                );
-              })}
+            <div className="mt-1 animate-in fade-in slide-in-from-top-1 duration-150" onKeyDown={moveBetweenRows}>
+              <TextInput
+                autoFocus
+                value={modelQuery}
+                onChange={(event) => setModelQuery(event.target.value)}
+                placeholder="Search models"
+                aria-label="Search models"
+              />
+              <ModelList
+                choices={modelChoices}
+                query={modelQuery}
+                selected={selectedModel}
+                disabled={saving}
+                onSelect={(value) => {
+                  const choice = parseConfiguredProviderModelValue(value);
+                  if (choice) void patchPreferences({ llm: choice.provider, model: choice.model });
+                }}
+              />
             </div>
           ) : null}
         </div>

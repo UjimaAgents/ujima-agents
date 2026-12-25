@@ -1,4 +1,4 @@
-import { isKeylessProviderKind } from "@ujima/shared/browser";
+import { isKeylessProviderKind, type DiscoveredModel } from "@ujima/shared/browser";
 import { isSubscriptionProvider } from "@/features/providers/catalog";
 import { ONBOARDING_STEPS, type OnboardingDraft, type OnboardingStepId, type TeamProviderDraft } from "./types";
 
@@ -21,7 +21,7 @@ export function providerNeedsApiKey(providerName: string): boolean {
 export type ProviderTestState =
   | { status: "idle" }
   | { status: "testing"; signature: string }
-  | { status: "success"; signature: string; models?: string[] }
+  | { status: "success"; signature: string; models?: DiscoveredModel[] }
   | { status: "error"; signature: string; message: string };
 
 export const IDLE_PROVIDER_TEST: ProviderTestState = { status: "idle" };
@@ -96,11 +96,12 @@ export function resolveResumeStep(savedStep: OnboardingStepId, completion: StepC
  * model is one the provider actually serves (for Ollama: a pulled tag).
  * No-op if the provider changed while the test was running.
  */
-export function applyTestedModels(draft: OnboardingDraft, signature: string, models: string[] | undefined): OnboardingDraft {
+export function applyTestedModels(draft: OnboardingDraft, signature: string, models: DiscoveredModel[] | undefined): OnboardingDraft {
   if (!models?.length || providerSignature(draft.providers[0]) !== signature) return draft;
   const [role, ...rest] = draft.roles;
-  if (!role || models.includes(role.model)) return draft;
-  return { ...draft, roles: [{ ...role, model: models[0] }, ...rest] };
+  if (!role || models.some((model) => model.id === role.model)) return draft;
+  const usable = models.find((model) => model.tools !== false) ?? models[0];
+  return { ...draft, roles: [{ ...role, model: usable.id }, ...rest] };
 }
 
 /** Fill in the instructions of a role picked from the preset list, which carries none. */

@@ -53,12 +53,10 @@ export { formatPathEscapeError, type PathEscapeReason } from "./path-escape.js";
 export { slugifyMemberId } from "./slugify-member-id.js";
 export * from "./shell-approval.js";
 export {
-  listConfiguredProviderModels,
   configuredProviderModelValue,
   parseConfiguredProviderModelValue,
   resolveMemberModelSelection,
 } from "./configured-provider-models.js";
-export type { ConfiguredProviderModelOption } from "./configured-provider-models.js";
 export * from "./goal-schemas.js";
 export * from "./goal-board-labels.js";
 export * from "./workflows.js";

@@ -96,7 +96,7 @@ describe('onboarding recovery routes', () => {
   it('test-provider: reports models from a reachable provider', async () => {
     const res = await post('/api/onboarding/test-provider', { provider: 'ollama', baseUrl: providerStubUrl });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, models: ['qwen2.5:0.5b', 'llama3.1:latest'] });
+    expect(await res.json()).toEqual({ ok: true, models: [{ id: 'qwen2.5:0.5b' }, { id: 'llama3.1:latest' }] });
   });
 
   it('test-provider: flags a model that is not pulled, with the ollama pull hint', async () => {

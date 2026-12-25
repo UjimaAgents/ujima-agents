@@ -180,8 +180,6 @@ export function AgentEditorModal({
             })
           }
           onModelChange={(model) => patchDraft({ model })}
-          providerLabel="LLM provider"
-          modelLabel="Model"
           providerId="agentEditProvider"
           modelId="agentEditModel"
           orgId={orgId}

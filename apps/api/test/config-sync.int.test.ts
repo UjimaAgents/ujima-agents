@@ -320,6 +320,29 @@ describe('team config reconcile', () => {
     }
   });
 
+  it('takes the context length of a model from the list of its provider, and asks for that list once', async () => {
+    const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+    const teamStore = createTeamStore();
+    const { organization } = new ConfigSyncService(repo, teamStore).reconcileTeamConfig({ team: loadAgentTeam(teamConfig()) });
+    const settings = new SettingsService(repo, teamStore);
+    const requests: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      requests.push(url);
+      return Response.json({ data: [{ id: 'small', context_length: 40_000 }, { id: 'unknown' }] });
+    });
+    try {
+      settings.upsertProviders(organization.id, { openai: 'k' }, {}, { openai: 'https://example.test/v1' });
+      const length = (model: string) => settings.discoveredContextLength(organization.id, 'openai', model);
+      expect(length('small')).toBeUndefined();
+      expect(length('small')).toBeUndefined();
+      await vi.waitFor(() => expect(length('small')).toBe(40_000));
+      expect(length('unknown')).toBeUndefined();
+      expect(requests).toEqual(['https://example.test/v1/models']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('keeps the fallback provider that the dashboard set until that provider is removed', () => {
     const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
     const teamStore = createTeamStore();

@@ -2,8 +2,12 @@ import type { AgentTeamHandle } from '@ujima/framework';
 import { AGENT_KIND, isClaude5OrLater, type Member } from '@ujima/shared';
 
 const DEFAULT_CONTEXT_WINDOW = 128_000;
+/** An agent's instructions and tools alone fill a smaller window, and a larger one makes every request expensive. */
+const SMALLEST_WINDOW = 32_000;
+const LARGEST_WINDOW = 1_050_000;
 
-export function modelContextWindowTokens(provider: string, modelId: string): number {
+/** The window by the name of the model, or undefined when the name says nothing. */
+export function modelContextWindowTokens(provider: string, modelId: string): number | undefined {
   const model = modelId.toLowerCase();
   const kind = provider.toLowerCase();
 
@@ -23,13 +27,15 @@ export function modelContextWindowTokens(provider: string, modelId: string): num
   if (model.includes('glm-4.5')) return 128_000;
   if (model.includes('mistral') || model.includes('magistral') || model.includes('devstral')) return 128_000;
   if (kind === 'ollama') return 128_000;
-  return DEFAULT_CONTEXT_WINDOW;
+  return undefined;
 }
 
 export function conversationContextWindowTokens(input: {
   team: AgentTeamHandle | null;
   members: Member[];
   threadMemberIds: string[];
+  /** What the provider itself says, when it is known. */
+  discovered?: (providerName: string, modelId: string) => number | undefined;
 }): number {
   const agents = input.members.filter((member) => member.kind === AGENT_KIND && !member.retiredAt);
   const participants = agents.filter((member) => input.threadMemberIds.includes(member.id));
@@ -39,9 +45,12 @@ export function conversationContextWindowTokens(input: {
     const providerName = member.llm ?? role?.provider;
     const provider = providerName ? input.team?.getProvider(providerName) : undefined;
     const modelId = member.model ?? role?.model ?? provider?.defaultModel;
-    return providerName && modelId
-      ? [modelContextWindowTokens(provider?.kind ?? providerName, modelId)]
-      : [];
+    if (!providerName || !modelId) return [];
+    const kind = provider?.kind ?? providerName;
+    const byName = modelContextWindowTokens(kind, modelId);
+    // OpenRouter serves hundreds of models, and other sizes under well-known names.
+    const listed = kind === 'openrouter' || !byName ? input.discovered?.(providerName, modelId) : undefined;
+    return [listed ? Math.min(Math.max(listed, SMALLEST_WINDOW), LARGEST_WINDOW) : byName ?? DEFAULT_CONTEXT_WINDOW];
   });
   return windows.length > 0 ? Math.min(...windows) : DEFAULT_CONTEXT_WINDOW;
 }

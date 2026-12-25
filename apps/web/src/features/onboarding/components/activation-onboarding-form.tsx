@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 import { AlertCircle, ArrowLeft, ArrowRight, Bot, Check, CheckCircle2, Eye, EyeOff, FolderKanban, Info, Loader2, Search, Server, ShieldCheck } from "lucide-react";
 import { FieldShell, TextInput } from "@/components/ui/form-fields";
+import { ModelField } from "@/components/ui/provider-model-fields";
 import { Select } from "@/components/ui/select";
 import { ProviderCredentialField } from "@/features/providers/provider-credential-field";
 import {
@@ -16,7 +17,6 @@ import {
 } from "@/features/providers/catalog";
 import {
   defaultModelForProvider,
-  getModelOptionsForProvider,
   type OnboardingDraft,
   type OnboardingStep,
   type OnboardingStepId,
@@ -129,13 +129,6 @@ export function ActivationOnboardingForm(props: Props) {
     },
     [providerName, signature, onSubscriptionStatus],
   );
-  const testedModels = providerTest.status === "success" ? providerTest.models : undefined;
-  const modelOptions = testedModels?.length
-    ? testedModels.map((model) => ({ value: model, label: model }))
-    : getModelOptionsForProvider(role?.llm ?? providerName).map((option) => ({ value: option.value, label: option.label }));
-  if (role?.model && !modelOptions.some((option) => option.value === role.model)) {
-    modelOptions.unshift({ value: role.model, label: role.model });
-  }
   const showPasswordNote = props.droppedSecrets.password && !draft.ownerPassword;
   const showApiKeyNote = props.droppedSecrets.apiKey && providerNeedsApiKey(providerName) && !provider?.apiKey;
   const defaultTemplate = {
@@ -379,17 +372,13 @@ export function ActivationOnboardingForm(props: Props) {
                   const agentName = e.target.value;
                   onChange({ ...draft, roles: [{ ...role, agentName }], organizationReports: [{ id: "report-starter", subjectName: agentName, managerName: "@owner" }] });
                 }} /></FieldShell>
-                <FieldShell
-                  label="Model"
-                  htmlFor="agentModel"
-                  hint={testedModels?.length ? `Models available from ${providerLabel}.` : undefined}
-                >
-                  <Select
+                <FieldShell label="Model" htmlFor="agentModel">
+                  <ModelField
                     id="agentModel"
+                    provider={providerName}
                     value={role.model}
-                    placeholder="Choose a model"
-                    options={modelOptions}
-                    onChange={(e) => onChange({ ...draft, roles: [{ ...role, model: e.target.value }, ...draft.roles.slice(1)] })}
+                    onChange={(model) => onChange({ ...draft, roles: [{ ...role, model }, ...draft.roles.slice(1)] })}
+                    live={(providerTest.status === "success" && providerTest.models) || []}
                   />
                 </FieldShell>
               </div>

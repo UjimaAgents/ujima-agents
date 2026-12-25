@@ -11,6 +11,7 @@ import {
   ToolPolicyState,
   WorkspaceConfigSchema,
   PROVIDER_AUTH_MODES,
+  type DiscoveredModel,
 } from '@ujima/shared';
 import { z } from 'zod';
 
@@ -104,8 +105,12 @@ export type ProviderSecretsUpsertResponse = z.infer<typeof ProviderSecretsUpsert
 
 export const DiscoveredModelSchema = z.object({
   id: z.string(),
-});
-export type DiscoveredModel = z.infer<typeof DiscoveredModelSchema>;
+  name: z.string().optional(),
+  contextLength: z.number().optional(),
+  inputPrice: z.number().optional(),
+  outputPrice: z.number().optional(),
+  tools: z.boolean().optional(),
+}) satisfies z.ZodType<DiscoveredModel>;
 
 export const DiscoverModelsResponseSchema = z.object({
   models: z.array(DiscoveredModelSchema),

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { DiscoveredModel } from "@ujima/shared/browser";
 import { buildOnboardingRequest } from "./api-contract";
 import {
   IDLE_PROVIDER_TEST,
@@ -29,7 +30,7 @@ function completeDraft(overrides: Partial<OnboardingDraft> = {}): OnboardingDraf
   };
 }
 
-function passedTest(draft: OnboardingDraft, models?: string[]): ProviderTestState {
+function passedTest(draft: OnboardingDraft, models?: DiscoveredModel[]): ProviderTestState {
   return { status: "success", signature: providerSignature(draft.providers[0]), models };
 }
 
@@ -95,22 +96,25 @@ describe("resolveResumeStep", () => {
 });
 
 describe("applyTestedModels", () => {
-  it("preselects the first served model when the current one is not available", () => {
+  it("preselects the first served model that can use tools when the current one is not available", () => {
     const draft = completeDraft({ providers: [{ id: "p", name: "ollama", apiKey: "", baseUrl: "http://127.0.0.1:11434/v1" }] });
-    const next = applyTestedModels(draft, providerSignature(draft.providers[0]), ["qwen3:8b", "llama3.2:latest"]);
+    const next = applyTestedModels(draft, providerSignature(draft.providers[0]), [
+      { id: "no-tools", tools: false },
+      { id: "qwen3:8b" },
+    ]);
     expect(next.roles[0].model).toBe("qwen3:8b");
   });
 
   it("keeps the current model when the provider serves it", () => {
     const draft = completeDraft();
     const current = draft.roles[0].model;
-    const next = applyTestedModels(draft, providerSignature(draft.providers[0]), ["other", current]);
+    const next = applyTestedModels(draft, providerSignature(draft.providers[0]), [{ id: "other" }, { id: current }]);
     expect(next.roles[0].model).toBe(current);
   });
 
   it("ignores results for a provider the user has since changed", () => {
     const draft = completeDraft();
-    const next = applyTestedModels(draft, "stale-signature", ["something-else"]);
+    const next = applyTestedModels(draft, "stale-signature", [{ id: "something-else" }]);
     expect(next).toBe(draft);
   });
 });

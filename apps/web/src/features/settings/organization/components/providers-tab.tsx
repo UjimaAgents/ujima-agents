@@ -185,6 +185,7 @@ export const ProvidersTab = memo(function ProvidersTab({
 
       <ProviderFormModal
         isOpen={Boolean(editTarget)}
+        orgId={orgId}
         onClose={() => setEditTarget(null)}
         usedProviderNames={usedNames}
         onSave={saveProvider}

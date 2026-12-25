@@ -11,6 +11,7 @@ import {
 } from '@ujima/shared';
 import { z } from 'zod';
 import { SessionAuthStateSchema } from './auth.js';
+import { DiscoveredModelSchema } from './settings.js';
 
 const WorkspaceRootSchema = z.string().trim().min(1);
 
@@ -114,7 +115,7 @@ export type ProviderTestFailureCode = z.infer<typeof ProviderTestFailureCodeSche
 export const OnboardingTestProviderResponseSchema = z.union([
   z.object({
     ok: z.literal(true),
-    models: z.array(z.string()).optional(),
+    models: z.array(DiscoveredModelSchema).optional(),
   }),
   z.object({
     ok: z.literal(false),

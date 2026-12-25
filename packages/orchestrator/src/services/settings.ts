@@ -23,8 +23,8 @@ import {
   resolveChannelMemberIds,
 } from '@ujima/shared';
 import { AgentTeam, createAgent, defineRole, loadAgentTeam, normalizeProviderKey, type RoleConfig } from '@ujima/framework';
-import { getDefaultOpenAiCompatBaseUrl, type ProviderKind } from '@ujima/llm';
-import type { ProviderAuthMode } from '@ujima/shared';
+import type { ProviderKind } from '@ujima/llm';
+import type { DiscoveredModel, ProviderAuthMode } from '@ujima/shared';
 import type { ApiRepository } from './repository-reader.js';
 import type { TeamStore } from './team-store.js';
 import { listProviderStatuses, type ProviderStatus } from './team.js';
@@ -225,6 +225,9 @@ function validateOrganizationChart(
 }
 
 export class SettingsService {
+  /** Tokens by model id, for each organization and provider. */
+  private readonly contextLengths = new Map<string, Map<string, number>>();
+
   constructor(
     private readonly repo: ApiRepository,
     private readonly teamStore: TeamStore,
@@ -402,37 +405,39 @@ export class SettingsService {
     return { provider: providerKey, ...result };
   }
 
-  /**
-   * Discover models from a provider's `/v1/models` endpoint using the
-   * configured baseUrl (or the kind's default) and saved API key. Returns
-   * an empty list rather than throwing for "no baseUrl resolvable" so the
-   * UI can transparently fall back to the static catalog.
-   */
-  async discoverModels(organizationId: string, providerName: string): Promise<{ id: string }[]> {
+  /** The models that a configured provider lists. Empty when the provider has no list. */
+  async discoverModels(organizationId: string, providerName: string): Promise<DiscoveredModel[]> {
     const team = this.loadTeamForOrganization(organizationId);
     requireOrganization(this.repo, organizationId);
-    const normalizedName = normalizeProviderKey(providerName);
-    const provider = team.providers[normalizedName];
+    const name = normalizeProviderKey(providerName);
+    const provider = team.providers[name];
     if (!provider) {
       throw new Error(`No API key configured for ${providerName}. Models from static catalog shown.`);
     }
+    const result = await probeProviderConnection({
+      provider: provider.kind,
+      apiKey: this.repo.getProviderCredential(organizationId, name) ?? undefined,
+      baseUrl: provider.baseUrl,
+    });
+    if (!result.ok) throw new Error(`Discovery failed: ${result.message}`);
+    const models = result.models ?? [];
+    this.contextLengths.set(
+      `${organizationId}:${name}`,
+      new Map(models.flatMap(({ id, contextLength }) => (contextLength ? [[id, contextLength]] : []))),
+    );
+    return models;
+  }
 
-    const baseUrl = provider.baseUrl ?? getDefaultOpenAiCompatBaseUrl(provider.kind as ProviderKind);
-    if (!baseUrl) return [];
-
-    const apiKey = this.repo.getProviderCredential(organizationId, normalizedName);
-    const headers: Record<string, string> = { Accept: 'application/json' };
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-
-    const response = await fetch(`${baseUrl.replace(/\/$/, '')}/models`, { headers });
-    if (!response.ok) {
-      throw new Error(`Discovery failed: HTTP ${response.status} from ${baseUrl}/models`);
+  /** The context length that a provider lists for a model. Reads the list in the background when it is not known yet. */
+  discoveredContextLength(organizationId: string, providerName: string, modelId: string): number | undefined {
+    const key = `${organizationId}:${normalizeProviderKey(providerName)}`;
+    const known = this.contextLengths.get(key);
+    if (!known) {
+      // One attempt per provider: this runs on every message.
+      this.contextLengths.set(key, new Map());
+      this.discoverModels(organizationId, providerName).catch(() => undefined);
     }
-    const body = (await response.json()) as { data?: { id?: unknown }[] };
-    const ids = (body.data ?? [])
-      .map((entry) => (typeof entry?.id === 'string' ? entry.id : ''))
-      .filter((id): id is string => id.length > 0);
-    return ids.map((id) => ({ id }));
+    return known?.get(modelId);
   }
 
   addMember(input: AddMemberInput): Member {

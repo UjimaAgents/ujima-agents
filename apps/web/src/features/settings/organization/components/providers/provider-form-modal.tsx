@@ -5,6 +5,7 @@ import { defaultModelForProvider, isKeylessProviderKind } from "@ujima/shared/br
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { TextInput } from "@/components/ui/form-fields";
+import { ModelField, useProviderModels } from "@/components/ui/provider-model-fields";
 import {
   PROVIDER_OPTIONS,
   normalizeProviderKey,
@@ -20,6 +21,7 @@ import { SettingsPrimaryButton } from "@/features/settings/shared/settings-butto
 
 export function ProviderFormModal(props: {
   isOpen: boolean;
+  orgId?: string;
   onClose: () => void;
   usedProviderNames: Set<string>;
   onSave: (name: string, apiKey: string, authMode: ProviderAuthModeUI, baseUrl: string, fallbackModel: string) => Promise<void>;
@@ -33,6 +35,7 @@ export function ProviderFormModal(props: {
 }
 
 function ProviderFormModalActive({
+  orgId,
   onClose,
   usedProviderNames,
   onSave,
@@ -42,6 +45,7 @@ function ProviderFormModalActive({
   initialFallbackModel = "",
 }: {
   isOpen: boolean;
+  orgId?: string;
   onClose: () => void;
   usedProviderNames: Set<string>;
   onSave: (name: string, apiKey: string, authMode: ProviderAuthModeUI, baseUrl: string, fallbackModel: string) => Promise<void>;
@@ -65,6 +69,7 @@ function ProviderFormModalActive({
   const isUpdate = mode === "update";
 
   const internalToken = resolveInternalProviderToken(uiProvider, authMode);
+  const liveModels = useProviderModels(isUpdate ? orgId : undefined, [internalToken]);
   const isCodexMode = internalToken === "openai-codex";
   const isClaudeCodeMode = internalToken === "anthropic-claude-code";
   const canSave = Boolean(
@@ -188,13 +193,13 @@ function ProviderFormModalActive({
               the fallback.
             </p>
             <div className="mt-2">
-              <TextInput
+              <ModelField
                 id="fallback-model"
+                provider={internalToken}
                 value={fallbackModel}
-                onChange={(e) => setFallbackModel(e.target.value)}
+                onChange={setFallbackModel}
+                live={isUpdate ? liveModels[internalToken] : []}
                 placeholder={defaultModelForProvider(internalToken)}
-                autoComplete="off"
-                spellCheck={false}
               />
             </div>
           </div>

@@ -222,8 +222,6 @@ function CreateAgentModalActive({
               }}
               onModelChange={setSelectedModel}
               orgId={orgId}
-              providerLabel="LLM provider"
-              modelLabel="Model"
               providerId="agentProvider"
               modelId="agentModel"
             />

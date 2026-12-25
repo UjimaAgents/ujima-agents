@@ -980,6 +980,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
         team: context.teamStore.getTeam(organizationId),
         members: context.repo.listMembers(organizationId),
         threadMemberIds: thread?.memberIds ?? [],
+        discovered: (provider, model) => settings.discoveredContextLength(organizationId, provider, model),
       });
     },
   });

@@ -7,7 +7,7 @@ import {
   providerErrorCodeFromStatus,
   type ProviderKind,
 } from '@ujima/llm';
-import { isKeylessProviderKind } from '@ujima/shared';
+import { isKeylessProviderKind, type DiscoveredModel } from '@ujima/shared';
 import { friendlyProviderErrorMessage } from '../utils/error-message.js';
 import { hasCodexAccessToken } from '../utils/codex-auth.js';
 import { hasClaudeCodeLogin } from '../utils/claude-code-auth.js';
@@ -16,7 +16,7 @@ import { hasClaudeCodeLogin } from '../utils/claude-code-auth.js';
 export type ProviderProbeCode = 'auth' | 'unreachable' | 'rate_limited' | 'model_not_found' | 'unknown';
 
 export type ProviderProbeResult =
-  | { ok: true; message: string; models?: string[] }
+  | { ok: true; message: string; models?: DiscoveredModel[] }
   | { ok: false; code: ProviderProbeCode; message: string };
 
 export interface ProviderProbeInput {
@@ -41,8 +41,9 @@ function failure(code: ProviderProbeCode, message: string): ProviderProbeResult 
 
 /**
  * Live connectivity check for a provider: lists models with the given key.
- * Shared by Settings → Providers "Test" (saved credentials) and onboarding
- * (credentials typed into the wizard, before any organization exists).
+ * Shared by the model fields and Settings → Providers "Test" (saved
+ * credentials) and onboarding (credentials typed into the wizard, before any
+ * organization exists).
  * Never throws.
  */
 export async function probeProviderConnection(input: ProviderProbeInput): Promise<ProviderProbeResult> {
@@ -77,7 +78,7 @@ export async function probeProviderConnection(input: ProviderProbeInput): Promis
     headers['x-api-key'] = apiKey;
     headers['anthropic-version'] = '2023-06-01';
   } else if (kind === 'google') {
-    url = 'https://generativelanguage.googleapis.com/v1beta/models';
+    url = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000';
     headers['x-goog-api-key'] = apiKey;
   } else if (baseUrl) {
     url = `${baseUrl}/models`;
@@ -89,7 +90,10 @@ export async function probeProviderConnection(input: ProviderProbeInput): Promis
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), input.timeoutMs ?? 15_000);
   try {
-    const response = await (input.fetchImpl ?? fetch)(url, { headers, signal: controller.signal });
+    const get = (target: string) => (input.fetchImpl ?? fetch)(target, { headers, signal: controller.signal });
+    // OpenRouter lists its models for any key, so ask about the key first.
+    const keyCheck = kind === 'openrouter' && !configuredBaseUrl ? await get(`${baseUrl}/key`) : null;
+    const response = keyCheck && !keyCheck.ok ? keyCheck : await get(url);
     if (!response.ok) {
       const body = await response.text().catch(() => '');
       // A 404 on the model *listing* endpoint means a wrong base URL, not a
@@ -102,9 +106,9 @@ export async function probeProviderConnection(input: ProviderProbeInput): Promis
           `${label} rejected the request (HTTP ${response.status}).`,
       );
     }
-    const models = parseModelIds(await response.json().catch(() => null));
+    const models = parseModels(await response.json().catch(() => null));
     const wanted = input.model?.trim();
-    if (wanted && models.length > 0 && !models.some((id) => id === wanted || id === `${wanted}:latest`)) {
+    if (wanted && models.length > 0 && !models.some(({ id }) => id === wanted || id === `${wanted}:latest`)) {
       return failure('model_not_found', friendlyProviderErrorMessage('model_not_found', { ...context, model: wanted }) ?? `Model "${wanted}" isn't available on ${label}.`);
     }
     return { ok: true, message: 'Provider connection verified', ...(models.length > 0 ? { models } : {}) };
@@ -118,22 +122,45 @@ export async function probeProviderConnection(input: ProviderProbeInput): Promis
   }
 }
 
-/** Model ids from an OpenAI-style `{data:[{id}]}` or Gemini-style `{models:[{name}]}` listing. */
-function parseModelIds(body: unknown): string[] {
-  if (!body || typeof body !== 'object') return [];
-  const record = body as { data?: unknown; models?: unknown };
-  const ids: string[] = [];
-  if (Array.isArray(record.data)) {
-    for (const entry of record.data) {
-      const id = (entry as { id?: unknown })?.id;
-      if (typeof id === 'string') ids.push(id);
-    }
-  }
-  if (Array.isArray(record.models)) {
-    for (const entry of record.models) {
-      const name = (entry as { name?: unknown; model?: unknown })?.name ?? (entry as { model?: unknown })?.model;
-      if (typeof name === 'string') ids.push(name.replace(/^models\//, ''));
-    }
-  }
-  return ids;
+/** Models from an OpenAI-style `{data:[{id}]}` or Gemini-style `{models:[{name}]}` listing. */
+function parseModels(body: unknown): DiscoveredModel[] {
+  const { data, models } = (body ?? {}) as { data?: unknown; models?: unknown };
+  return [data, models].flatMap((list) => (Array.isArray(list) ? list : [])).flatMap((entry: ListedModel | null) => {
+    const id = entry?.id ?? entry?.name ?? entry?.model;
+    if (!entry || typeof id !== 'string') return [];
+    // OpenRouter also lists models that only batch jobs can call.
+    if (entry.endpoints && !entry.endpoints.some((path) => path.endsWith('/chat/completions'))) return [];
+    const contextLength =
+      entry.context_length ?? entry.max_input_tokens ?? entry.max_context_length ?? entry.inputTokenLimit;
+    return [{
+      id: id.replace(/^models\//, ''),
+      name: entry.display_name ?? entry.displayName ?? (entry.id ? entry.name : undefined),
+      contextLength: contextLength || undefined,
+      inputPrice: pricePerMillion(entry.pricing?.prompt),
+      outputPrice: pricePerMillion(entry.pricing?.completion),
+      tools: entry.supported_parameters?.includes('tools'),
+    }];
+  });
+}
+
+/** The fields read from OpenRouter, Anthropic (`max_input_tokens`), Mistral (`max_context_length`) and Google. */
+interface ListedModel {
+  id?: string;
+  name?: string;
+  model?: string;
+  display_name?: string;
+  displayName?: string;
+  context_length?: number;
+  max_input_tokens?: number | null;
+  max_context_length?: number;
+  inputTokenLimit?: number;
+  endpoints?: string[];
+  supported_parameters?: string[];
+  /** USD per token, as text. Negative when the price depends on the request. */
+  pricing?: { prompt?: string; completion?: string };
+}
+
+function pricePerMillion(perToken: string | undefined): number | undefined {
+  const price = Number(perToken ?? NaN) * 1_000_000;
+  return price >= 0 ? Number(price.toPrecision(6)) : undefined;
 }
