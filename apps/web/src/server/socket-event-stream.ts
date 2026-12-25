@@ -22,10 +22,10 @@ export function createSocketEventStream(
 ): Response {
   const encoder = new TextEncoder();
   let socket: ReturnType<typeof io> | null = null;
+  let closed = false;
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      let closed = false;
       const send = (envelope: unknown) => {
         if (!closed) {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(envelope)}\n\n`));
@@ -85,6 +85,8 @@ export function createSocketEventStream(
       });
     },
     cancel() {
+      // Disconnecting answers a pending subscribe with an error; do not send it.
+      closed = true;
       socket?.disconnect();
     },
   });

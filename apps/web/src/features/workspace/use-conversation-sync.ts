@@ -191,7 +191,7 @@ export function useConversationSync(
         loadHistory(transport.organizationId, transport.threadId, signal),
         loadBootstrap(signal),
       ]);
-      if (signal.aborted || currentConversationKey !== conversationKey) return;
+      if (signal.aborted || useWorkspaceStore.getState().conversationKey !== currentConversationKey) return;
       // Opening a conversation does not reload the page, so refresh the sidebar here.
       // The workspace stream keeps the active runs current.
       if (latestBootstrap) {
@@ -240,7 +240,6 @@ export function useConversationSync(
     },
     [
       conversation,
-      conversationKey,
       hydrateMessages,
       replaceApprovals,
       replaceRuns,
@@ -504,6 +503,8 @@ export function useConversationSync(
 
         const controller = new AbortController();
         const currentConversationKey = `${transport.organizationId}:${transport.threadId}`;
+        // A summary takes a while: the person may have opened another conversation.
+        if (useWorkspaceStore.getState().conversationKey !== currentConversationKey) return;
         resetConversationFeed(currentConversationKey);
         await loadConversationState(controller.signal, currentConversationKey);
       } finally {

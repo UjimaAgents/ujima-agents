@@ -55,4 +55,14 @@ describe("createSocketEventStream", () => {
     silent.socket.answer?.(new Error("operation has timed out"));
     expect(await silent.read()).toEqual([{ type: "error", message: "operation has timed out" }]);
   });
+
+  it("sends nothing after the browser closed the stream", async () => {
+    socket.current = new FakeSocket();
+    const response = createSocketEventStream(new Request("http://localhost"), {
+      subscription: { organizationId: "org-1", memberId: "ana" },
+    });
+    socket.current.emit("connect");
+    await response.body?.cancel();
+    expect(() => socket.current.answer?.(new Error("socket has been disconnected"))).not.toThrow();
+  });
 });

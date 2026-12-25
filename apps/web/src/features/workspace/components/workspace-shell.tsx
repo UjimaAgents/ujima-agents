@@ -578,13 +578,21 @@ export function WorkspaceShell(props: {
 
   useEffect(() => {
     if (!organizationId || !currentMemberId) return;
-    const loader = createLiveLoader<{ run?: RunState; approval?: ApprovalRequest }>({
+    const loader = createLiveLoader<{ run?: RunState; approval?: ApprovalRequest; unread?: string }>({
       load: async (signal) => {
         const body = await clientFetchJson<unknown>("/api/bootstrap", { signal });
         applyBootstrap(BootstrapResponseSchema.parse(body));
       },
-      apply: ({ run, approval }) => {
+      apply: ({ run, approval, unread }) => {
         if (approval) trackApproval(approval);
+        // A snapshot loaded meanwhile may be older than this message: keep the badge.
+        if (
+          unread &&
+          unread !== activeConversationRef.current?.id &&
+          !useWorkspaceStore.getState().conversationUnreadCounts[unread]
+        ) {
+          incrementConversationUnreadCount(unread);
+        }
         if (!run) return;
         updateRunActivity(run, membersRef.current, setMemberActivity);
         upsertGlobalActiveRun(run);
@@ -630,6 +638,7 @@ export function WorkspaceShell(props: {
         );
       } else {
         incrementConversationUnreadCount(conversationId);
+        loader.receive({ unread: conversationId });
       }
     });
     return () => {
