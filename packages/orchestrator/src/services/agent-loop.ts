@@ -1,17 +1,13 @@
 import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
-import type {
+import {
   runAgentLoop,
-  AgentLoopChunk,
-  AgentLoopStep,
-  ContextLengthExceededError,
-  HumanPause,
+  type AgentLoopChunk,
+  type AgentLoopStep,
+  type ContextLengthExceededError,
+  type HumanPause,
 } from '@ujima/agent-core';
 import type { McpServerSummary } from './spirit-mcp-helpers.js';
-import {
-  runAgentLoopWithRetry,
-  supportsTemperature,
-  wrapToolFallback,
-} from './loop-host.js';
+import { toLoopModel } from './loop-host.js';
 
 export {
   RUN_TERMINATING_TOOL_NAMES,
@@ -58,38 +54,22 @@ export interface RunAgentExecutionConfig {
 
 export interface RunAgentRetryHooks {
   onContextLengthExceeded?: (error: ContextLengthExceededError) => Promise<ModelMessage[] | null>;
+  /** Returns the model that takes over a step that failed before it produced anything. */
+  onFailedStep?: (error: unknown) => Promise<LanguageModel | null>;
 }
 
-/**
- * Spirit-mode host entry: delegates the shared machinery (tool adapter,
- * temperature decision, retry/compaction policy) to the host in
- * `loop-host.ts`, keeping only the mode-specific message mutation for
- * compaction here.
- */
-export async function runAgentWithRetry(
+/** Runs the loop with what each model needs: see `toLoopModel`. */
+export function runAgentWithRetry(
   config: RunAgentExecutionConfig,
-  hooks?: RunAgentRetryHooks,
-): Promise<Awaited<ReturnType<typeof runAgentLoop>>> {
-  const model = wrapToolFallback(config.model, config.tools, config.abortSignal);
-  const temperature = supportsTemperature(model) ? config.temperature : undefined;
-
-  return runAgentLoopWithRetry(
-    () => ({
-      model,
-      system: config.system,
-      messages: config.messages,
-      tools: config.tools,
-      stopWhen: config.stopWhen,
-      maxOutputTokens: config.maxOutputTokens,
-      temperature,
-      providerOptions: config.providerOptions,
-      toolChoice: config.toolChoice,
-      abortSignal: config.abortSignal,
-      onChunk: config.onChunk,
-      onStepFinish: config.onStepFinish,
-      loadInterruptMessages: config.loadInterruptMessages,
-      detectExternalPause: config.detectExternalPause,
-    }),
-    hooks,
-  );
+  hooks: RunAgentRetryHooks = {},
+): ReturnType<typeof runAgentLoop> {
+  return runAgentLoop({
+    ...config,
+    ...toLoopModel(config.model, config),
+    onContextLengthExceeded: hooks.onContextLengthExceeded,
+    onFailedStep: async (error) => {
+      const model = await hooks.onFailedStep?.(error);
+      return model ? toLoopModel(model, config) : null;
+    },
+  });
 }

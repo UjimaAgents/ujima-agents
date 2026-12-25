@@ -11,7 +11,7 @@ import {
 } from '@ujima/shared/workspace';
 import { DEFAULT_TOOL_CATALOG } from './constants.js';
 import { normalizeAgents, type AgentConfig } from './agents.js';
-import { normalizeProviders } from './providers.js';
+import { normalizeProviderKey, normalizeProviders } from './providers.js';
 import { createOrganizationChart } from './organization-chart.js';
 import { defineRole, listStarterRolePresets, normalizeRoles } from './roles.js';
 import { migrateAgentTeamConfig, TEAM_CONFIG_VERSION } from './team-config-migrations.js';
@@ -228,6 +228,13 @@ export function normalizeAgentTeamConfig(config: unknown): NormalizedAgentTeamCo
   const roles = normalizeRoles(parsed.roles, workspaceRoot);
   const agents = normalizeAgents(parsed.agents, roles);
   const providers = normalizeProviders(parsed.providers);
+  const fallbackProvider = parsed.fallbackProvider && {
+    ...parsed.fallbackProvider,
+    provider: normalizeProviderKey(parsed.fallbackProvider.provider),
+  };
+  if (fallbackProvider && !providers[fallbackProvider.provider]) {
+    throw new Error(`fallbackProvider references unknown provider "${fallbackProvider.provider}"`);
+  }
   const roleScopes =
     Object.keys(parsed.workspace.roleScopes).length > 0
       ? normalizeRoleScopes(parsed.workspace.roleScopes, workspaceRoot)
@@ -247,6 +254,7 @@ export function normalizeAgentTeamConfig(config: unknown): NormalizedAgentTeamCo
     organizationChart,
     agents,
     providers,
+    fallbackProvider,
     roles,
     channels,
     tools,

@@ -17,6 +17,8 @@ import { spiritsOnboardTeam } from './onboarded-team-presets.js';
 
 export interface SpiritFixtureOptions {
   staticModel: LanguageModel;
+  /** Adds a provider `backup` that the workspace falls back to, answered by this model. */
+  fallbackModel?: LanguageModel;
   realToolPipeline?: boolean;
   mcpPool?: SpiritServiceOptions['mcpPool'];
   realtime?: RealtimeService;
@@ -33,10 +35,19 @@ export interface SpiritFixture {
 }
 
 export async function createSpiritTestFixture(opts: SpiritFixtureOptions): Promise<SpiritFixture> {
+  const team = spiritsOnboardTeam(['frontend-alice']);
   const base = await createOnboardedFixture({
     organizationName: 'Phase 2 Org',
     providerKeys: { local: 'sk-test' },
-    team: spiritsOnboardTeam(['frontend-alice']),
+    team: {
+      ...team,
+      ...(opts.fallbackModel
+        ? {
+            providers: { ...team.providers, backup: { kind: 'anthropic' } },
+            fallbackProvider: { provider: 'backup', model: 'mock-backup-v1' },
+          }
+        : {}),
+    },
   });
 
   const conversations = new ConversationService(base.repo, noopRealtime(), {
@@ -75,7 +86,7 @@ export async function createSpiritTestFixture(opts: SpiritFixtureOptions): Promi
   }
 
   const spirits = new SpiritService(base.teamStore, base.repo, opts.realtime ?? noopRealtime(), tools, {
-    modelResolver: () => opts.staticModel,
+    modelResolver: ({ fallback }) => (fallback ? opts.fallbackModel! : opts.staticModel),
     maxIterationsPerRun: 8,
     ...(opts.mcpPool ? { mcpPool: opts.mcpPool } : {}),
     conversations,

@@ -1911,6 +1911,13 @@ const MIGRATIONS: Migration[] = [
         ON messages(organization_id, kind, created_at);
     `,
   },
+  {
+    // Which provider and model took over a run while the member's own was down.
+    id: "069_run_fallback_model",
+    up: (db) => {
+      if (hasTable(db, "runs")) db.exec("ALTER TABLE runs ADD COLUMN fallback_model TEXT");
+    },
+  },
 ];
 
 export interface DbOptions {

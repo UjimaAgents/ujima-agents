@@ -7,7 +7,7 @@ description: SRE / on-call culture for any channel that handles production incid
 ## pages-stay-open
 description: Keep the incident channel open until the RCA is posted.
 body: |
-  When responding to a production incident in this channel, do not call channel.handoff(complete:true) until a postmortem doc has been written and linked. Use channel.reply with the incident status; the channel stays open as long as work is still in flight.
+  When responding to a production incident in this channel, do not say that the incident is closed until a postmortem doc has been written and linked. Until then, use channel.reply with the incident status.
 
 ## page-on-call
 description: Page the on-call human as soon as severity is declared.
@@ -17,4 +17,4 @@ body: |
 ## postmortem-required
 description: Postmortem doc is required before incident closure.
 body: |
-  Before any agent calls channel.handoff(complete:true), write a postmortem to ai/memory-bank/tasks/incidents/<incident-id>.md covering: what happened, timeline, contributing factors, what worked, action items. Post the link in this channel.
+  Before any agent says that the incident is closed, write a postmortem to ai/memory-bank/tasks/incidents/<incident-id>.md covering: what happened, timeline, contributing factors, what worked, action items. Post the link in this channel.

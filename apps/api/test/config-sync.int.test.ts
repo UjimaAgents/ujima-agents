@@ -320,6 +320,33 @@ describe('team config reconcile', () => {
     }
   });
 
+  it('keeps the fallback provider that the dashboard set until that provider is removed', () => {
+    const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+    const teamStore = createTeamStore();
+    const sync = new ConfigSyncService(repo, teamStore);
+    const { organization } = sync.reconcileTeamConfig({ team: loadAgentTeam(teamConfig()) });
+    const settings = new SettingsService(repo, teamStore);
+    const setFallback = (models: Record<string, string>) =>
+      settings.upsertProviders(organization.id, {}, {}, {}, models);
+
+    setFallback({ anthropic: 'claude-sonnet-5' });
+    sync.loadFromStoredConfig(organization.id);
+    expect(teamStore.getTeam(organization.id)?.config.fallbackProvider).toEqual({
+      provider: 'anthropic',
+      model: 'claude-sonnet-5',
+    });
+
+    // Saving another provider without a fallback model leaves the setting alone.
+    const statuses = setFallback({ openai: '' });
+    expect(statuses.map(({ name, fallbackModel }) => [name, fallbackModel])).toEqual([
+      ['openai', undefined],
+      ['anthropic', 'claude-sonnet-5'],
+    ]);
+
+    settings.deleteProvider(organization.id, 'anthropic');
+    expect(teamStore.getTeam(organization.id)?.config.fallbackProvider).toBeUndefined();
+  });
+
   it('preserves provider and model when dashboard overrides an existing config role', async () => {
     const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
     const teamStore = createTeamStore();

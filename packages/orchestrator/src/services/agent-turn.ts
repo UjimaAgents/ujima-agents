@@ -3,7 +3,7 @@ import {
   type RunState,
   type WakeReason,
 } from '@ujima/shared';
-import type { AgentTeamHandle } from '@ujima/framework';
+import type { AgentTeamHandle, FallbackProvider } from '@ujima/framework';
 import type { ConversationService } from './conversation.js';
 import type { RealtimeService } from './context.js';
 import type { AgentTurnStore } from './repository-reader.js';
@@ -47,6 +47,8 @@ export interface RunReplyInput {
   abortSignal: AbortSignal;
   onChunk: (chunk: AgentLoopChunk) => void;
   onStepFinish: (step: AgentLoopStep, steps: AgentLoopStep[]) => Promise<void>;
+  /** The member's own provider is down, and this one takes over. */
+  onProviderFallback: (fallback: FallbackProvider) => void;
 }
 
 export type RunReply = Awaited<ReturnType<typeof runAgentWithRetry>>;
@@ -152,7 +154,7 @@ export class AgentTurn {
       return preCancel;
     }
 
-    const running = this.host.saveRunAndEmit(eventName, {
+    let running = this.host.saveRunAndEmit(eventName, {
       ...run,
       status: 'running',
       step: 'running',
@@ -170,6 +172,7 @@ export class AgentTurn {
     const streamedTrace: StreamedRunTrace = { text: '', reasoning: '' };
     let persistedStepCount = 0;
     let sawTerminatingTool = false;
+    let answeringMember = member;
     const turn = new RunTurnPublisher(
       (message, options) => {
         this.host.conversations?.publishMessage(message, undefined, undefined, options);
@@ -205,6 +208,13 @@ export class AgentTurn {
         systemPromptSuffix,
         additionalToolIds,
         abortSignal: abortController.signal,
+        onProviderFallback: ({ provider, model }) => {
+          answeringMember = { ...member, llm: provider, model };
+          running = this.host.saveRunAndEmit(SocketEventNames.runUpdated, {
+            ...running,
+            fallbackModel: `${provider}/${model}`,
+          });
+        },
         onChunk: (chunk) => {
           if (abortController.signal.aborted) return;
           if (chunk.restart) Object.assign(streamedTrace, { text: '', reasoning: '' });
@@ -501,7 +511,7 @@ export class AgentTurn {
         agentId: run.agentId,
         error: error instanceof Error ? (error.stack ?? error.message) : String(error),
       });
-      const failure = describeRunFailure(error, runFailureContextForMember(team, member));
+      const failure = describeRunFailure(error, runFailureContextForMember(team, answeringMember));
       if (failure.code) {
         console.warn('[agent-turn] provider error detail', {
           runId: run.id,

@@ -38,9 +38,6 @@ describe('createPermissionGatedToolService', () => {
             gate: 'approval',
           };
         },
-        async recordUsage() {
-          return undefined;
-        },
         async recordCompletedCall() {
           return undefined;
         },
@@ -160,9 +157,6 @@ describe('createPermissionGatedToolService', () => {
             gate: 'approval',
           };
         },
-        async recordUsage() {
-          return undefined;
-        },
         async recordCompletedCall() {
           return undefined;
         },
@@ -244,7 +238,6 @@ describe('createPermissionGatedToolService', () => {
             gate: 'approval',
           };
         },
-        async recordUsage() { return undefined; },
         async recordCompletedCall() { return undefined; },
         setSessionOverride() { return undefined; },
         clearSessionOverride() { return undefined; },

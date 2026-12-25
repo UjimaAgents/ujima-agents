@@ -11,6 +11,7 @@ function makeTeam(): AgentTeamHandle {
     ollama: { kind: 'ollama' },
   };
   return {
+    config: {},
     providers,
     getProvider: (name: string) => providers[name as keyof typeof providers],
     roles: [
@@ -25,6 +26,7 @@ function makeCodexTeam(
   roles: { name: string; provider: string }[],
 ): AgentTeamHandle {
   return {
+    config: {},
     providers: {
       ...providers,
     },

@@ -33,5 +33,6 @@ export type {
   AgentLoopResult,
   AgentLoopStep,
   HumanPause,
+  LoopModel,
   NormalizedTokenUsage,
 } from './loop.js';

@@ -128,6 +128,18 @@ test('AgentTeam normalizes and validates the team config', () => {
   expect(team.getChannel('general')?.kind).toBe('general');
 });
 
+test('the fallback provider must be one of the providers', () => {
+  const config = {
+    ...createEmptyWorkspaceTeamConfig({ workspaceRoot: '/tmp/fallback' }),
+    providers: { openai: { kind: 'openai' } },
+  };
+
+  const load = (provider: string) => AgentTeam({ ...config, fallbackProvider: { provider, model: 'gpt-5.4' } });
+
+  expect(load('OpenAI').config.fallbackProvider).toEqual({ provider: 'openai', model: 'gpt-5.4' });
+  expect(() => load('anthropic')).toThrow('fallbackProvider references unknown provider "anthropic"');
+});
+
 test('old configs that still set the removed apiKeyRef field load without it', () => {
   expect(
     ProviderConfigSchema.parse({ kind: 'anthropic', apiKeyRef: 'ANTHROPIC_API_KEY' }),

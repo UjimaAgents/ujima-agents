@@ -30,6 +30,7 @@ export default async function OnboardingPage() {
       description: role.instructions,
       instructions: role.instructions,
       channels: [],
+      workspaceScopes: ["."],
       industry: "general",
       key: role.name,
     }));

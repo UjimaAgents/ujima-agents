@@ -20,6 +20,7 @@ const InlineTeamConfigSchema = z.object({
   roles: z.array(z.unknown()).optional(),
   channels: z.array(z.unknown()).optional(),
   providers: z.record(z.object({ models: z.array(z.unknown()).optional() }).passthrough()).optional(),
+  fallbackProvider: z.unknown().optional(),
   organizationChart: OrganizationChartSchema.optional(),
   policies: z
     .object({

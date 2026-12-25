@@ -1,4 +1,5 @@
 import { stepCountIs, type LanguageModel, type ModelMessage, type ToolSet } from 'ai';
+import { isTransientProviderError, providerDisplayName } from '@ujima/llm';
 import type { McpServerSummary } from './spirit-mcp-helpers.js';
 import {
   SocketEventNames,
@@ -11,13 +12,15 @@ import { type AgentTeamHandle, buildAgentSystemPrompt } from '@ujima/framework';
 import { resolveVisiblePromptChannels } from '../utils/visible-prompt-channels.js';
 import { runAgentWithRetry, stepTerminatesRun } from './agent-loop.js';
 import { requireTeam } from '../utils/require-team.js';
+import { defaultResolveProviderName } from '../utils/to-model-messages.js';
 import { applyDashboardTeamOverrides } from './dashboard-team-overrides.js';
 import {
   listEffectiveAgentToolIds,
 } from '../tools/index.js';
 import type { ApiRepository } from './repository-reader.js';
 import { takeInterruptMessages } from '../utils/interrupt-loader.js';
-import { buildAgentMessage } from './message-factory.js';
+import { buildAgentMessage, buildSystemMessage } from './message-factory.js';
+import type { ModelResolverInput } from './spirit-types.js';
 import { SpiritServiceBase } from './spirit-service-base.js';
 import type { AgentLoopLogger } from '../debug/agent-loop-logger.js';
 import { buildRunContext } from './agent-run-context.js';
@@ -199,6 +202,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     promptMessageIds: ReadonlySet<string>;
     /** Builds the messages again from the stored conversation and run steps. */
     rebuildMessages: () => Promise<ModelMessage[]>;
+    onFailedStep: (error: unknown) => Promise<LanguageModel | null>;
     debugLogger: AgentLoopLogger;
   }): Promise<RunReply> {
     const { debugLogger } = params;
@@ -249,6 +253,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
           });
         return compacted?.summaryMessage ? params.rebuildMessages() : null;
       },
+      onFailedStep: params.onFailedStep,
     });
 
     const { steps, usage } = result;
@@ -287,11 +292,12 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     const sourceMessage = sourceMessageId ? this.repo.getMessage(input.organizationId, sourceMessageId) : null;
     const reasoningEffort = sourceMessage?.metadata?.reasoningEffort as ReasoningEffort | undefined;
 
-    const model = await this.modelResolver({
+    const modelInput = {
       organizationId: input.organizationId,
       memberId: input.agentId,
       reasoningEffort,
-    });
+    };
+    const model = await this.modelResolver(modelInput);
 
     const wakeReason = (runRow?.wakeReason ?? null) as WakeReason | null;
     const { toolDefs, attachedMcpServers, availableConnectors } = await this.paletteBuilder.buildWakeToolPalette({
@@ -364,7 +370,47 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       input,
       promptMessageIds,
       rebuildMessages: async () => (await buildContext()).messages,
+      onFailedStep: (error) => this.takeFallbackModel(input, modelInput, error),
       debugLogger: runCtx.debugLogger,
     });
+  }
+
+  /** The workspace's fallback model, when the member's own provider is down or limits requests. */
+  private async takeFallbackModel(
+    input: RunReplyInput,
+    modelInput: ModelResolverInput,
+    error: unknown,
+  ): Promise<LanguageModel | null> {
+    const { team, member, role } = this.resolveMemberAgentRole(input.organizationId, input.agentId);
+    const fallback = team.config.fallbackProvider;
+    if (!fallback || !isTransientProviderError(error)) return null;
+    const own = defaultResolveProviderName(member, role);
+    if (own === fallback.provider) return null;
+    let model: LanguageModel;
+    try {
+      model = await this.modelResolver({ ...modelInput, fallback });
+    } catch (fallbackError) {
+      console.warn(`[agent-loop] fallback provider "${fallback.provider}" cannot be used`, fallbackError);
+      return null;
+    }
+    if (input.abortSignal.aborted) return null;
+    console.warn(`[agent-loop] provider "${own}" is down, using "${fallback.provider}" for the rest of the run`, error);
+    input.onProviderFallback(fallback);
+    if (input.threadId) {
+      const nameOf = (provider: string) => providerDisplayName(team.getProvider(provider)?.kind ?? provider);
+      this.conversations?.publishMessage(
+        buildSystemMessage({
+          organizationId: input.organizationId,
+          threadId: input.threadId,
+          channelId: this.repo.getThread(input.organizationId, input.threadId)?.channelId,
+          content: `${nameOf(own)} is down or limiting requests, so ${member.name} is using ${nameOf(fallback.provider)} (${fallback.model}) for this reply.`,
+          metadata: { runId: input.runId },
+        }),
+        [],
+        undefined,
+        { wakePolicy: 'never', suppressDmAlerts: true },
+      );
+    }
+    return model;
   }
 }

@@ -1,4 +1,5 @@
 import type { LanguageModel } from 'ai';
+import type { FallbackProvider } from '@ujima/framework';
 import type {
   ApprovalRequest,
   ReasoningEffort,
@@ -15,6 +16,8 @@ export interface ModelResolverInput {
   reasoningEffort?: ReasoningEffort;
   /** Summaries and reviews: prefer a cheap model from the same provider. */
   background?: boolean;
+  /** Use this provider and model instead of the member's own. */
+  fallback?: FallbackProvider;
 }
 
 export type ModelResolver = (input: ModelResolverInput) => LanguageModel | Promise<LanguageModel>;

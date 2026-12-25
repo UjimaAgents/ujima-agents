@@ -26,6 +26,8 @@ export interface ProviderStatus {
   hasKey: boolean;
   authMode?: ProviderAuthMode;
   baseUrl?: string;
+  /** Set on the provider that takes over when another one is down. */
+  fallbackModel?: string;
 }
 
 function providerAuthMode(team: AgentTeamHandle, providerName: string): ProviderAuthMode | undefined {
@@ -49,6 +51,7 @@ export function listProviderStatuses(
   for (const name of Object.keys(team.providers)) {
     const authMode = providerAuthMode(team, name);
     const baseUrl = team.providers[name]?.baseUrl;
+    const fallback = team.config.fallbackProvider;
     providers.push({
       name,
       hasKey: authMode === 'chatgpt'
@@ -58,6 +61,7 @@ export function listProviderStatuses(
           : isKeylessProvider(team, name) || normalizedCredentials.has(normalizeProviderKey(name)),
       authMode,
       ...(baseUrl ? { baseUrl } : {}),
+      ...(fallback?.provider === name ? { fallbackModel: fallback.model } : {}),
     });
   }
 

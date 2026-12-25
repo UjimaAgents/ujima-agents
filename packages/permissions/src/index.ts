@@ -76,7 +76,6 @@ export interface PermissionMiddlewareDeps {
 export interface PermissionMiddleware {
   check(input: PermissionCheckInput): Promise<PermissionDecision>;
   recordCompletedCall(input: PermissionCheckInput): Promise<void>;
-  recordUsage(agentId: string, tokens: number): Promise<void>;
   setSessionOverride(agentId: string, override: SessionOverride): void;
   clearSessionOverride(agentId: string): void;
   setGovernancePolicy(policy: GovernancePolicy | undefined): void;
@@ -333,12 +332,6 @@ export function createPermissionMiddleware(
     async recordCompletedCall(input) {
       if (deps.agentState) {
         await deps.agentState.incrementCalls(input.agent.id);
-      }
-    },
-
-    async recordUsage(agentId, tokens) {
-      if (deps.agentState) {
-        await deps.agentState.incrementTokens(agentId, tokens);
       }
     },
 

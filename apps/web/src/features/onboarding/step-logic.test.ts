@@ -125,6 +125,7 @@ describe("preset instructions", () => {
     const draft = await withPresetInstructions(pickedPreset(), async (name) => `Full text for ${name}`);
     expect(buildOnboardingRequest(draft).team.roles?.[0]).toMatchObject({
       instructions: "Full text for frontend-engineer",
+      workspaceScopes: ["."],
     });
   });
 

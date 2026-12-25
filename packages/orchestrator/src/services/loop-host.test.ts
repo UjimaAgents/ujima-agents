@@ -4,7 +4,7 @@ import type { LanguageModelV3StreamPart } from '@ai-sdk/provider';
 import { tool, type ModelMessage, type ToolSet } from 'ai';
 import { z } from 'zod';
 import { ContextLengthExceededError } from '@ujima/agent-core';
-import { runAgentLoopWithRetry } from './loop-host';
+import { runAgentWithRetry, type RunAgentExecutionConfig } from './agent-loop';
 
 function successParts(text: string): LanguageModelV3StreamPart[] {
   return [
@@ -50,14 +50,17 @@ function makeCompactingModel(
   });
 }
 
-function baseArgs(model: ReturnType<typeof makeModel>, messages: ModelMessage[]) {
-  return () => ({
+function baseArgs(model: ReturnType<typeof makeModel>, messages: ModelMessage[]): RunAgentExecutionConfig {
+  return {
     model,
     system: 'sys',
     messages,
     tools: {} as ToolSet,
+    attachedMcpServers: [],
     stopWhen: () => false,
-  });
+    logLabel: 'test',
+    memberLabel: 'test',
+  };
 }
 
 function flattenContent(m: ModelMessage): string {
@@ -73,12 +76,12 @@ function promptHasText(prompt: ModelMessage[], text: string): boolean {
   );
 }
 
-describe('runAgentLoopWithRetry', () => {
+describe('runAgentWithRetry', () => {
   test('passes through a clean run without invoking the compaction hook', async () => {
     const model = makeModel(() => successParts('done'));
     const hook = { onContextLengthExceeded: () => { throw new Error('hook must not run'); } };
 
-    const result = await runAgentLoopWithRetry(
+    const result = await runAgentWithRetry(
       baseArgs(model, [{ role: 'user', content: 'hi' }]),
       hook,
     );
@@ -98,8 +101,8 @@ describe('runAgentLoopWithRetry', () => {
     let hookRuns = 0;
     let messages: ModelMessage[] = [{ role: 'user', content: '[zone-2 context]' }];
 
-    const result = await runAgentLoopWithRetry(
-      () => ({ model, system: 'sys', messages, tools: {} as ToolSet, stopWhen: () => false }),
+    const result = await runAgentWithRetry(
+      baseArgs(model, messages),
       {
         onContextLengthExceeded: async () => {
           hookRuns++;
@@ -127,7 +130,7 @@ describe('runAgentLoopWithRetry', () => {
     const model = makeCompactingModel(new ContextLengthExceededError('still too long'), () => true);
 
     await expect(
-      runAgentLoopWithRetry(baseArgs(model, [{ role: 'user', content: 'hi' }]), {
+      runAgentWithRetry(baseArgs(model, [{ role: 'user', content: 'hi' }]), {
         onContextLengthExceeded: async () => {
           hookRuns++;
           return [{ role: 'user', content: 'shorter' }];
@@ -151,7 +154,7 @@ describe('runAgentLoopWithRetry', () => {
 
     let hookError: unknown;
     await expect(
-      runAgentLoopWithRetry(baseArgs(model, [{ role: 'user', content: 'hi' }]), {
+      runAgentWithRetry(baseArgs(model, [{ role: 'user', content: 'hi' }]), {
         onContextLengthExceeded: async (error) => {
           hookRuns++;
           hookError = error;
@@ -191,7 +194,7 @@ describe('runAgentLoopWithRetry', () => {
     const tools = { list: tool({ inputSchema: z.object({}), execute: async () => 'ok' }) };
 
     await expect(
-      runAgentLoopWithRetry(() => ({ ...baseArgs(model, [{ role: 'user', content: 'hi' }])(), tools })),
+      runAgentWithRetry({ ...baseArgs(model, [{ role: 'user', content: 'hi' }]), tools }),
     ).rejects.toBe(error);
 
     expect(model.doStreamCalls).toHaveLength(calls);

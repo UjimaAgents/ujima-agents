@@ -328,6 +328,12 @@ export async function resolveSpiritModel(params: {
     throw new LLMError('not_configured', `Provider not resolved for member "${params.memberId}"`);
   }
 
+  // The dashboard offers every provider for an agent. One that needs no key
+  // works without being added first.
+  const providerConfig = (name: string): ProviderConfig | undefined =>
+    params.team.getProvider(name) ??
+    (isKeylessProviderKind(name) ? { kind: name as ProviderConfig['kind'], models: [] } : undefined);
+
   // Build a (model, modelId) for one provider, or null if it isn't
   // configured / has no usable key / can't resolve a model id. A
   // fallback uses the provider's own default model — the member/role
@@ -337,7 +343,7 @@ export async function resolveSpiritModel(params: {
     providerName: string,
     isFallback: boolean,
   ): { model: LanguageModel; modelId: string } | null => {
-    const provider = params.team.getProvider(providerName);
+    const provider = providerConfig(providerName);
     if (!provider) return null;
     const resolveAccessToken = providerName === 'anthropic-claude-code'
       ? resolveAnthropicAccessToken
@@ -453,10 +459,11 @@ export async function resolveSpiritModel(params: {
     triedButUnhealthy.length > 0
       ? ` Tried but unreachable: ${triedButUnhealthy.join(', ')}.`
       : '';
+  const missing = isKeylessProviderKind(providerConfig(preferredProviderName)?.kind ?? '') ? 'model' : 'API key';
   throw new LLMError(
-    'not_configured',
+    missing === 'model' ? 'model_not_found' : 'not_configured',
     `No usable provider for member "${params.memberId}": preferred "${preferredProviderName}" ` +
-      `has no API key and no fallback provider passed a live health check.${triedNote}`,
+      `has no ${missing} and no fallback provider passed a live health check.${triedNote}`,
   );
 }
 

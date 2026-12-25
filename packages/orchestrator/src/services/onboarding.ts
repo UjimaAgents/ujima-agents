@@ -43,6 +43,7 @@ export interface OnboardingInlineTeam {
   roles?: unknown[];
   channels?: unknown[];
   providers?: Record<string, unknown>;
+  fallbackProvider?: unknown;
   organizationChart?: { reportsTo: Record<string, string> };
   policies?: unknown;
 }
@@ -265,6 +266,7 @@ export class OnboardingService {
       roles: teamInput.roles ?? [],
       channels: teamInput.channels ?? [],
       providers: teamInput.providers ?? {},
+      fallbackProvider: teamInput.fallbackProvider,
       organizationChart: { reportsTo: agentOnlyReports },
       policies: teamInput.policies,
     } as Record<string, unknown>);

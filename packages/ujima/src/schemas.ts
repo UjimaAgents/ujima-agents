@@ -25,6 +25,14 @@ export const ProviderConfigSchema = z.object({
 });
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
 
+/** Takes over a run whose own provider is down or limits requests. */
+export const FallbackProviderSchema = z.object({
+  /** Name of an entry in `providers`. */
+  provider: z.string().min(1),
+  model: z.string().min(1),
+});
+export type FallbackProvider = z.infer<typeof FallbackProviderSchema>;
+
 const PolicySchemaBase = z.object({
   requireApprovalForWrites: z.boolean().default(false),
   requireApprovalForShell: z.boolean().optional(),
@@ -96,6 +104,7 @@ export const AgentTeamConfigSchema = z.object({
   configVersion: z.number().int().positive().default(1),
   agents: z.array(AgentConfigSchema).default([]),
   providers: z.record(ProviderConfigSchema).default({}),
+  fallbackProvider: FallbackProviderSchema.optional(),
   roles: z.array(RoleConfigSchema).min(1),
   channels: z.array(ChannelConfigSchema).default([]),
   tools: z.record(ToolCapabilitySchema).default({}),

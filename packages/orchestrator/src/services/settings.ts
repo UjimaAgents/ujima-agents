@@ -264,6 +264,8 @@ export class SettingsService {
     providerKeys: Record<string, string>,
     providerAuthModes: Record<string, ProviderAuthMode> = {},
     providerBaseUrls: Record<string, string> = {},
+    /** A model makes the provider the fallback; an empty one stops that. */
+    providerFallbackModels: Record<string, string> = {},
   ): ProviderStatus[] {
     const team = this.loadTeamForOrganization(organizationId);
     requireOrganization(this.repo, organizationId);
@@ -276,6 +278,9 @@ export class SettingsService {
     const normalizedProviderBaseUrls = Object.fromEntries(
       Object.entries(providerBaseUrls).map(([name, baseUrl]) => [normalizeProviderKey(name), baseUrl.trim()]),
     );
+    const normalizedFallbackModels = Object.fromEntries(
+      Object.entries(providerFallbackModels).map(([name, model]) => [normalizeProviderKey(name), model.trim()]),
+    );
 
     const knownProviderSet = new Set(PROVIDER_KINDS);
 
@@ -285,6 +290,7 @@ export class SettingsService {
       ...Object.keys(normalizedProviderKeys),
       ...Object.keys(normalizedProviderAuthModes),
       ...Object.keys(normalizedProviderBaseUrls),
+      ...Object.keys(normalizedFallbackModels),
     ])) {
       if (!team.providers[providerName]) {
         if (knownProviderSet.has(providerName as typeof PROVIDER_KINDS[number])) {
@@ -298,48 +304,25 @@ export class SettingsService {
       throw new Error(`Unknown provider keys: ${unknownProviders.join(', ')}`);
     }
 
-    const hasBaseUrlChanges = Object.keys(normalizedProviderBaseUrls).length > 0;
-    if (needsRegistration.length > 0 || hasBaseUrlChanges) {
+    const settings = [normalizedProviderAuthModes, normalizedProviderBaseUrls, normalizedFallbackModels];
+    if (needsRegistration.length > 0 || settings.some((entries) => Object.keys(entries).length > 0)) {
       const config = team.toJSON();
-      for (const name of needsRegistration) {
-        config.providers[name] = { kind: name as typeof PROVIDER_KINDS[number], models: [] };
-      }
+      const providerConfig = (name: string) =>
+        (config.providers[name] ??= { kind: name as typeof PROVIDER_KINDS[number], models: [] });
+      needsRegistration.forEach(providerConfig);
       for (const [name, authMode] of Object.entries(normalizedProviderAuthModes)) {
-        config.providers[name] = {
-          ...(config.providers[name] ?? { kind: name as typeof PROVIDER_KINDS[number], models: [] }),
-          authMode,
-        };
+        providerConfig(name).authMode = authMode;
       }
       for (const [name, baseUrl] of Object.entries(normalizedProviderBaseUrls)) {
-        const provider = config.providers[name] ?? { kind: name as typeof PROVIDER_KINDS[number], models: [] };
-        if (baseUrl) {
-          provider.baseUrl = baseUrl;
-        } else {
-          delete provider.baseUrl;
-        }
-        config.providers[name] = provider;
+        providerConfig(name).baseUrl = baseUrl || undefined;
+      }
+      for (const [provider, model] of Object.entries(normalizedFallbackModels)) {
+        if (model) config.fallbackProvider = { provider, model };
+        else if (config.fallbackProvider?.provider === provider) config.fallbackProvider = undefined;
       }
       const updated = AgentTeam(config);
       this.teamStore.setTeam(updated, organizationId);
       persistTeamConfig(this.repo, organizationId, updated);
-    } else if (Object.keys(normalizedProviderAuthModes).length > 0) {
-      const config = team.toJSON();
-      let changed = false;
-      for (const [name, authMode] of Object.entries(normalizedProviderAuthModes)) {
-        const provider = config.providers[name] ?? { kind: name as typeof PROVIDER_KINDS[number], models: [] };
-        if (authMode === 'chatgpt' || authMode === 'claude-code') {
-          provider.authMode = authMode;
-        } else {
-          delete provider.authMode;
-        }
-        config.providers[name] = provider;
-        changed = true;
-      }
-      if (changed) {
-        const updated = AgentTeam(config);
-        this.teamStore.setTeam(updated, organizationId);
-        persistTeamConfig(this.repo, organizationId, updated);
-      }
     }
 
     for (const [providerName, authMode] of Object.entries(normalizedProviderAuthModes)) {
@@ -367,6 +350,7 @@ export class SettingsService {
     if (config.providers[normalizedName]) {
       const { [normalizedName]: _removed, ...restProviders } = config.providers;
       config.providers = restProviders;
+      if (config.fallbackProvider?.provider === normalizedName) config.fallbackProvider = undefined;
       const updated = AgentTeam(config);
       this.teamStore.setTeam(updated, organizationId);
       persistTeamConfig(this.repo, organizationId, updated);

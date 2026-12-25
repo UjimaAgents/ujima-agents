@@ -52,6 +52,7 @@ describe('OnboardingService.onboard — empty team seeds the starter agent', () 
       provider: 'anthropic',
       model: 'claude-sonnet-4-6',
       channels: ['general'],
+      workspaceScopes: [workspaceRoot],
     });
     expect(team?.getProvider('anthropic')?.kind).toBe('anthropic');
     expect(repo.getProviderCredential(result.organization.id, 'anthropic')).toBe('sk-ant-test');

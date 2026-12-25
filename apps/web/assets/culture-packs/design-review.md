@@ -7,7 +7,7 @@ description: Defaults for any channel where design proposals get critiqued befor
 ## check-dev-specs
 description: Never approve a design without checking dev specs.
 body: |
-  Before posting any approval (channel.reply or channel.handoff) on a design proposal, read the linked dev spec file and confirm the proposal covers each item. If any spec field is unaddressed, call channel.reply asking the designer to address it — do not approve.
+  Before posting any approval (channel.reply) on a design proposal, read the linked dev spec file and confirm the proposal covers each item. If any spec field is unaddressed, call channel.reply asking the designer to address it — do not approve.
 
 ## cite-design-tokens
 description: Reference design tokens by name, not by inline hex.
