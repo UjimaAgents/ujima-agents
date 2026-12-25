@@ -19,7 +19,7 @@ export function connectionAfterStreamError(readyState: number): StreamConnection
  * Messages are POSTed directly and are not queued while offline, so the
  * composer blocks sending instead of promising a delivery it can't make.
  */
-export const OFFLINE_SEND_BLOCKED = "Offline — reconnect to send";
+export const OFFLINE_SEND_BLOCKED = "Ujima does not answer. Connect again to send.";
 
 export function sendBlockedReason(connection: StreamConnection): string | undefined {
   return connection === "offline" ? OFFLINE_SEND_BLOCKED : undefined;
@@ -42,8 +42,8 @@ export function connectionNotice(connection: StreamConnection): ConnectionNotice
   if (connection === "offline") {
     return {
       variant: "error",
-      title: OFFLINE_SEND_BLOCKED,
-      body: "Lost the connection to Ujima. Your draft is kept. Check that Ujima is running, then reconnect.",
+      title: "Ujima does not answer",
+      body: "Your draft is safe. Check that Ujima runs on this computer.",
     };
   }
   return undefined;

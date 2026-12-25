@@ -62,9 +62,6 @@ declare global {
   }
 }
 
-export const WORKSPACE_MAIN_GRID_TRANSITION =
-  "transition-[grid-template-columns] duration-300 ease-out motion-reduce:transition-none motion-reduce:duration-0";
-
 type WorkspaceChannel = BootstrapResponse["channels"][number];
 type WorkspaceMember = BootstrapResponse["members"][number];
 interface WorkspaceTeamRole {

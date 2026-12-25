@@ -72,7 +72,6 @@ function truncateBody(text: string): string {
 }
 
 export function FilesystemToolPane({
-  className = "",
   action,
   resourcePath,
   meta,
@@ -80,7 +79,6 @@ export function FilesystemToolPane({
   bodyTone = "default",
   storageKey,
 }: {
-  className?: string;
   /** Stable identity — keeps expand/collapse state across virtualized unmounts. */
   storageKey?: string;
   action: "read" | "write";
@@ -95,7 +93,6 @@ export function FilesystemToolPane({
 
   return (
     <ToolPane
-      className={className}
       storageKey={storageKey}
       tone={bodyTone}
       title={resourcePath}

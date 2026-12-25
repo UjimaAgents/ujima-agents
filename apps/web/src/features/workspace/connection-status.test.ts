@@ -26,8 +26,8 @@ describe("connection status", () => {
   });
 
   it("blocks sends when offline because messages are not queued", () => {
-    expect(connectionNotice("offline")).toMatchObject({ variant: "error", title: OFFLINE_SEND_BLOCKED });
-    expect(sendBlockedReason("offline")).toBe("Offline — reconnect to send");
+    expect(connectionNotice("offline")).toMatchObject({ variant: "error", title: "Ujima does not answer" });
+    expect(sendBlockedReason("offline")).toBe(OFFLINE_SEND_BLOCKED);
     expect(connectionStatusOverride("offline")).toEqual({ variant: "error", label: "Offline" });
   });
 });

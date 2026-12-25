@@ -54,7 +54,6 @@ export interface ActiveAgentChat {
 export type CreateModalKind = "agent" | "channel";
 
 export interface WorkspaceState {
-  sidebarWidth: number;
   showDetails: boolean;
   detailsAutoOpenDismissed: boolean;
   detailsWidth: number;
@@ -82,7 +81,6 @@ export interface WorkspaceState {
   conversationKey?: string;
   chatFontSize: ChatFontSize;
   hydrateClientPersisted(): void;
-  setSidebarWidth(width: number): void;
   setChatFontSize(size: ChatFontSize): void;
   setShowDetails(show: boolean, options?: { userIntent?: boolean }): void;
   openDetailsForAgentMessage(): void;
@@ -144,7 +142,6 @@ const MAX_ACTIVITY_EVENTS = 1500;
 // SSR-safe defaults. Persisted values from localStorage are applied post-mount
 // via hydrateClientPersisted() to avoid a Next.js hydration mismatch.
 const EMPTY_ACTIVITY = {
-  sidebarWidth: 18,
   showDetails: false,
   detailsAutoOpenDismissed: false,
   detailsWidth: 40,
@@ -558,8 +555,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       }
       return { chatFontSize, detailsAutoOpenDismissed, composerReasoningEffortByThread };
     }),
-  setSidebarWidth: (sidebarWidth) =>
-    set((state) => (state.sidebarWidth === sidebarWidth ? state : { sidebarWidth })),
   setChatFontSize: (chatFontSize) =>
     set((state) => {
       writeChatFontSize(chatFontSize);

@@ -24,7 +24,6 @@ export function ProviderCredentialField({
   onAuthModeChange,
   onCodexConnectionChange,
   onClaudeCodeConnectionChange,
-  className,
 }: {
   provider: string;
   apiKey: string;
@@ -33,7 +32,6 @@ export function ProviderCredentialField({
   onAuthModeChange?: (mode: ProviderAuthModeUI) => void;
   onCodexConnectionChange?: (connected: boolean) => void;
   onClaudeCodeConnectionChange?: (connected: boolean) => void;
-  className?: string;
 }) {
   const isOpenAI = isOpenAIProvider(provider);
   const isAnthropic = isAnthropicProvider(provider);
@@ -200,14 +198,14 @@ export function ProviderCredentialField({
   );
 
   if (!isOpenAI && !isAnthropic) {
-    return keyInput(provider ? `${providerLabelFromToken(provider)} API key` : "Provider API key", className ?? "min-w-0 flex-1");
+    return keyInput(provider ? `${providerLabelFromToken(provider)} API key` : "Provider API key", "min-w-0 flex-1");
   }
 
   const subscriptionMode = isOpenAI ? "codex" : "claude-code";
   const recheck = () => setClaudeCodeRefresh((value) => value + 1);
 
   return (
-    <div className={className ?? "min-w-0 flex-1 space-y-3"}>
+    <div className="min-w-0 flex-1 space-y-3">
       {onAuthModeChange ? (
         <Segmented
           label="Sign-in method"

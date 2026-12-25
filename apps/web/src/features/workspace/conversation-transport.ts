@@ -18,7 +18,7 @@ export interface ConversationMessageMetadata {
   reasoningEffort?: ReasoningEffort;
   /**
    * Trace-only messages carry an agent's reasoning for a silent
-   * (channel.pass) turn with empty `content`. They feed the reasoning
+   * turn without a reply, with empty `content`. They feed the reasoning
    * trace but must NOT render as (blank) bubbles in the channel timeline.
    */
   traceOnly?: boolean;

@@ -1,12 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { MoreHorizontal } from "lucide-react";
 import type { BootstrapResponse } from "@ujima/api-schema";
-import { Button, IconButton } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Card, PageHeader } from "@/components/ui/frame";
-import { Menu, MenuItem } from "@/components/ui/menu";
+import { MenuItem, MoreMenu } from "@/components/ui/menu";
 import { Notice } from "@/components/ui/notice";
 import { Loading, SearchField, Segmented } from "@/components/ui/parts";
 import { Select } from "@/components/ui/select";
@@ -15,7 +14,6 @@ import { HistoryButtons } from "../history-buttons";
 import { GoalTaskBoard, SupervisorFace, goalProgress, useGoalBoard, type ViewMode } from "./goal-task-board";
 
 interface WorkspaceTasksViewProps {
-  channelId?: string;
   members: BootstrapResponse["members"];
   selfMemberId?: string;
 }
@@ -26,8 +24,8 @@ const VIEWS = [
   { value: "agents", label: "By agent" },
 ] as const;
 
-export function WorkspaceTasksView({ channelId, members, selfMemberId }: WorkspaceTasksViewProps) {
-  const board = useGoalBoard(channelId, members);
+export function WorkspaceTasksView({ members, selfMemberId }: WorkspaceTasksViewProps) {
+  const board = useGoalBoard(undefined, members);
   const [view, setView] = useState<ViewMode>("board");
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
@@ -66,15 +64,7 @@ export function WorkspaceTasksView({ channelId, members, selfMemberId }: Workspa
       />
     ) : null;
   const more = (
-    <Menu
-      label="More for tasks"
-      panelClassName="w-64"
-      trigger={(props) => (
-        <IconButton label="More for tasks" {...props}>
-          <MoreHorizontal />
-        </IconButton>
-      )}
-    >
+    <MoreMenu name="tasks">
       {view !== "list" ? (
         <MenuItem selected={searching} onClick={() => setSearching((value) => !value)}>
           Find a task
@@ -89,7 +79,7 @@ export function WorkspaceTasksView({ channelId, members, selfMemberId }: Workspa
         </MenuItem>
       ) : null}
       {planning ? <MenuItem onClick={() => void board.implement(planning)}>Start goal</MenuItem> : null}
-    </Menu>
+    </MoreMenu>
   );
 
   return (

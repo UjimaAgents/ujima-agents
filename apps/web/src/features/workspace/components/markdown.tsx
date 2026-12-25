@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ASSET_REF_PATTERN, decodeAssetReference } from "@ujima/shared";
 import { marked } from "marked";
 
@@ -255,33 +255,16 @@ export function Markdown({
   content,
   mentionNames = EMPTY_MENTION_NAMES,
   className = "",
-  onFileRefClick,
 }: {
   content: string;
   mentionNames?: string[];
   className?: string;
-  onFileRefClick?: (kind: string, path: string) => void;
 }) {
   const [render] = useState(createStreamingMarkdownRenderer);
   const html = useMemo(() => render(content, mentionNames), [content, mentionNames, render]);
 
-  const handleClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-    const target = event.target as HTMLElement;
-    const chip = target.closest('[data-file-ref]') as HTMLElement | null;
-    if (chip?.dataset.fileRef && onFileRefClick) {
-      const colonPos = chip.dataset.fileRef.indexOf(':');
-      if (colonPos > 0) {
-        onFileRefClick(
-          chip.dataset.fileRef.slice(0, colonPos),
-          chip.dataset.fileRef.slice(colonPos + 1),
-        );
-      }
-    }
-  }, [onFileRefClick]);
-
   return (
     <div
-      onClick={handleClick}
       className={`min-w-0 break-words text-sm leading-6 [overflow-wrap:anywhere]
         [&_p]:my-2 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0
         [&_h1]:mt-4 [&_h1]:mb-2 [&_h1]:text-section

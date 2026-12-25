@@ -51,7 +51,7 @@ export function OnboardingStage({ step, draft, providerTest }: { step: Onboardin
       {step === "organization" ? (
         <>
           <div className="max-md:hidden">
-            <div aria-hidden="true" className="h-8.5 w-32 rounded-t-2xl bg-accent/25" />
+            <div aria-hidden="true" className="h-8.5 w-32 rounded-t-field bg-accent/25" />
             <div className="flex min-w-75 flex-col items-center gap-4 rounded-panel rounded-tl-none bg-card p-6 shadow-card">
               <FaceRow size={52} />
               <p className="max-w-64 font-mono text-sub break-all">{draft.workspaceRoot || "your project folder"}</p>

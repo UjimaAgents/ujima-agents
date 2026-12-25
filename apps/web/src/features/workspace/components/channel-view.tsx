@@ -66,7 +66,7 @@ const EMPTY_ACTIVITY_EVENTS = [] as ReturnType<typeof useConversationSync>["acti
 const EMPTY_RUNS = [] as RunState[];
 
 /** The side panel next to the conversation. Run details has its own state in the store. */
-type Panel = "people" | "work" | "files" | "activity";
+type Panel = "people" | "work" | "files" | "activity" | "terminals";
 
 interface ChannelViewProps {
   bootstrap: BootstrapResponse;
@@ -129,7 +129,6 @@ export function ChannelView({
   const bottomRef = useRef<HTMLDivElement>(null);
   const feed = useConversationSync(bootstrap, conversation);
   const [panel, setPanel] = useState<Panel | null>(null);
-  const [terminalsOpen, setTerminalsOpen] = useState(false);
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [commandError, setCommandError] = useState<string | undefined>();
   const faceState = useFaceState();
@@ -243,6 +242,7 @@ export function ChannelView({
   }, [currentChannel?.memberIds]);
 
   const globalActiveRuns = useWorkspaceStore((state) => state.globalActiveRuns);
+  const pendingApprovals = useWorkspaceStore((state) => state.pendingApprovals);
   const activeTerminals = useActiveTerminalJobs(globalActiveRuns, organizationId, live);
   const composerReasoningEffort =
     useWorkspaceStore((state) =>
@@ -268,10 +268,14 @@ export function ChannelView({
     const byId = new Map<string, RunState>();
     for (const run of [...feed.runs, ...globalActiveRuns]) {
       if (!run.threadId || run.threadId !== currentThreadId || !isLiveRun(run)) continue;
-      byId.set(run.id, run);
+      // The daemon says "waiting for approval" until the allowed command has ended. With nothing left
+      // to approve, the run works.
+      const allowed =
+        run.status === "waiting_for_approval" && !pendingApprovals.some((approval) => approval.runId === run.id);
+      byId.set(run.id, allowed ? { ...run, status: "running" } : run);
     }
     return [...byId.values()];
-  }, [currentThreadId, feed.runs, globalActiveRuns]);
+  }, [currentThreadId, feed.runs, globalActiveRuns, pendingApprovals]);
   // The panel, the working line and the steps of each answer all read this trace.
   const hasRunMessages = useMemo(() => feed.messages.some((message) => message.streamRunId), [feed.messages]);
   const traceNeeded = reasoningTraceVisible || liveThreadRuns.length > 0 || hasRunMessages;
@@ -646,6 +650,7 @@ export function ChannelView({
     conversationType: conversation.type,
     members: traceMembers,
     liveSteps: traceSteps,
+    endedRuns: feed.runs.filter((run) => !isLiveRun(run)).map((run) => run.id).join(),
   });
   // A run that works now shows its steps in the working line, not on its messages.
   const workingRunIds = typingRuns.filter((run) => run.status === "running").map((run) => run.id).join(",");
@@ -803,7 +808,7 @@ export function ChannelView({
                 }
                 onActivity={() => showPanel("activity")}
                 onRunDetails={openRunDetails}
-                onTerminals={() => setTerminalsOpen(true)}
+                onTerminals={() => showPanel("terminals")}
                 onSummarize={isReadOnly ? undefined : () => void runMenuCommand("summarize")}
                 onClear={
                   isReadOnly
@@ -909,7 +914,7 @@ export function ChannelView({
               </Button>
             ) : null}
             {activeTerminals.length > 0 ? (
-              <Button kind="soft" size="xs" onClick={() => setTerminalsOpen(true)}>
+              <Button kind="soft" size="xs" onClick={() => showPanel("terminals")}>
                 <Terminal aria-hidden="true" />
                 {activeTerminals.length === 1 ? "1 command running" : `${activeTerminals.length} commands running`}
               </Button>
@@ -926,12 +931,8 @@ export function ChannelView({
               <Notice
                 className="w-full"
                 icon={WifiOff}
-                title={feed.connection === "offline" ? "Ujima does not answer" : connectionCopy.title}
-                body={
-                  feed.connection === "offline"
-                    ? "Your draft is safe. Check that Ujima runs on this computer."
-                    : connectionCopy.body
-                }
+                title={connectionCopy.title}
+                body={connectionCopy.body}
                 actions={
                   feed.connection === "offline" ? (
                     <Button size="sm" onClick={feed.reconnect}>
@@ -1094,7 +1095,7 @@ export function ChannelView({
             value={detailsTab}
             onChange={setDetailsTab}
           />
-          {/* The trace scrolls its grandparent: the body of the panel. */}
+          {/* The trace scrolls the parent of this element: the body of the panel. */}
           <div data-chat-font-size={chatFontSize} className="shrink-0">
             {detailsTab === "Thinking trace" ? (
               <ReasoningTracePanel
@@ -1116,8 +1117,8 @@ export function ChannelView({
       ) : null}
 
       <TerminalDrawer
-        isOpen={terminalsOpen}
-        onClose={() => setTerminalsOpen(false)}
+        isOpen={openPanel === "terminals"}
+        onClose={closePanel}
         jobs={activeTerminals}
         organizationId={organizationId ?? ""}
       />

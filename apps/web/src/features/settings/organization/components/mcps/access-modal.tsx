@@ -32,7 +32,9 @@ export function AccessModal({
   onClose: () => void;
 }) {
   const isAgent = kind === "agents";
-  const base = `/api/settings/${kind}/${encodeURIComponent(id)}/mcps`;
+  const base = isAgent
+    ? `/api/settings/agents/${encodeURIComponent(id)}/mcps`
+    : `/api/settings/channels/${encodeURIComponent(id)}/mcps`;
   const org = `?organizationId=${encodeURIComponent(orgId)}`;
   const [attachments, setAttachments] = useState<Attachment[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);

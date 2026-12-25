@@ -7,7 +7,7 @@ import { buildHistoricalTraceSteps } from "../reasoning-trace";
 import type { TraceStepData } from "../components/chat/trace-types";
 
 /**
- * The steps of each run, by run id: the saved ones, loaded once per conversation, and the ones seen since.
+ * The steps of each run, by run id: the saved ones, loaded again when a run ends, and the ones seen since.
  * ponytail: one page, the 20 newest runs (the server maximum). Older messages have no steps line.
  */
 export function useRunSteps({
@@ -17,6 +17,7 @@ export function useRunSteps({
   conversationType,
   members,
   liveSteps,
+  endedRuns,
 }: {
   organizationId?: string;
   threadId?: string;
@@ -24,6 +25,8 @@ export function useRunSteps({
   conversationType: "channel" | "agent";
   members: { id: string; name: string; kind?: string }[];
   liveSteps: TraceStepData[];
+  /** Changes when a run ends: the saved steps are then complete. */
+  endedRuns: string;
 }) {
   const [history, setHistory] = useState<{ threadId: string; entries: RunTraceEntry[] }>();
 
@@ -43,7 +46,7 @@ export function useRunSteps({
       // The chat works without the steps lines; Run details shows the error.
       .catch(() => undefined);
     return () => controller.abort();
-  }, [organizationId, threadId]);
+  }, [endedRuns, organizationId, threadId]);
 
   const saved = useMemo(
     () =>
@@ -68,7 +71,11 @@ export function useRunSteps({
     for (const step of [...saved, ...liveSteps]) {
       if (!step.runId) continue;
       const steps = byRun.get(step.runId) ?? new Map<string, TraceStepData>();
-      byRun.set(step.runId, steps.set(step.id, step));
+      // A tool step's id ends in its event ids, which differ between saved and live: match on the call.
+      // A finished saved step wins: after a reload, live events can lack the call and show "Used tool".
+      const key = step.id.startsWith("tool:") ? step.id.split(":")[1] : step.id;
+      if ((steps.get(key)?.status ?? "running") === "running") steps.set(key, step);
+      byRun.set(step.runId, steps);
     }
     return new Map([...byRun].map(([runId, steps]) => [runId, [...steps.values()]]));
   }, [saved, liveSteps]);

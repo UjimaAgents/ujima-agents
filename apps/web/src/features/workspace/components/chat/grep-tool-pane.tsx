@@ -7,30 +7,24 @@ export interface GrepMatchRow {
 }
 
 export function GrepToolPane({
-  className = "",
   query,
   path,
   count,
   limit,
   truncated,
   matches,
-  storageKey,
 }: {
-  className?: string;
   query: string;
   path: string;
   count: number;
   limit: number;
   truncated?: boolean;
   matches: GrepMatchRow[];
-  storageKey?: string;
 }) {
   const found = count === 0 ? "No matches" : `${count} ${count === 1 ? "match" : "matches"}`;
 
   return (
     <ToolPane
-      className={className}
-      storageKey={storageKey}
       title={`Searched for "${query}"`}
       meta={`${path}, ${found}${truncated ? `, limit ${limit}` : ""}`}
     >

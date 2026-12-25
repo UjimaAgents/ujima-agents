@@ -1,7 +1,6 @@
 import { ToolPane } from "./primitives";
 
 export function TerminalPane({
-  className = "",
   cwd,
   commandLine,
   output,
@@ -9,7 +8,6 @@ export function TerminalPane({
   outputTone = "default",
   storageKey,
 }: {
-  className?: string;
   /** Stable identity — keeps expand/collapse state across virtualized unmounts. */
   storageKey?: string;
   cwd: string;
@@ -25,7 +23,6 @@ export function TerminalPane({
 
   return (
     <ToolPane
-      className={className}
       storageKey={storageKey}
       tone={outputTone}
       meta={cwd}

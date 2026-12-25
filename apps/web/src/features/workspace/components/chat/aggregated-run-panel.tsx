@@ -7,7 +7,7 @@ import { SkillReadPane } from "./skill-read-pane";
 import { UnifiedDiffView } from "./unified-diff-view";
 import { ExpandableOutput } from "./expandable-output";
 import { Chevron, ExpandableRow, ToolPane } from "./primitives";
-import { isTestCommand, MESSAGE_TITLES, summarizeSteps } from "./step-words";
+import { isTestCommand, messageTitle, summarizeSteps } from "./step-words";
 import { TRACE_ITEM_GAP, TraceConnector, TraceMarker, TraceRow } from "./trace-layout";
 
 function DiffStat({ additions, deletions }: { additions: number; deletions: number }) {
@@ -352,7 +352,6 @@ const TARGET_LABELS: Record<string, string> = {
   "channel.dm": "Recipient",
   "channel.post": "Channel",
   "channel.reply": "Reply",
-  "channel.close": "Reason",
   "memory.recall": "Query",
 };
 
@@ -385,7 +384,7 @@ function messageStep(op: AggregatedOperation): Step {
   const label = TARGET_LABELS[tool] ?? (isMemory ? "Key" : "Target");
 
   return {
-    title: MESSAGE_TITLES[tool] ?? (tool || "Tool"),
+    title: messageTitle(op) ?? (tool || "Tool"),
     trailing: op.status === "success" ? null : statusChip(op.status),
     body:
       target || text || recall ? (

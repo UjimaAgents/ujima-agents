@@ -1,14 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { ChevronDown, MoreHorizontal } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import type { Goal, GoalTask, GoalTaskStatus, InteractiveQuestion } from "@ujima/shared/browser";
 import { MAX_TASK_NUDGES } from "@ujima/shared/browser";
 import type { BootstrapResponse } from "@ujima/api-schema";
 import { MemberFace, agentIndex, AgentFace } from "@/components/ui/agent-face";
-import { Button, IconButton } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { FieldShell, TextArea, TextInput } from "@/components/ui/form-fields";
-import { Menu, MenuItem } from "@/components/ui/menu";
+import { MenuItem, MoreMenu } from "@/components/ui/menu";
 import { Modal } from "@/components/ui/modal";
 import { Notice } from "@/components/ui/notice";
 import { Chip, Group, Row } from "@/components/ui/parts";
@@ -653,22 +653,14 @@ export function GoalTaskBoard({
                         <span className="max-sm:hidden">
                           <Chip tone={status.tone}>{status.label}</Chip>
                         </span>
-                        <Menu
-                          label={`More for ${task.title}`}
-                          panelClassName="w-56"
-                          trigger={(props) => (
-                            <IconButton label={`More for ${task.title}`} {...props}>
-                              <MoreHorizontal />
-                            </IconButton>
-                          )}
-                        >
+                        <MoreMenu name={task.title}>
                           <MenuItem onClick={() => board.openTask(task)}>Edit task</MenuItem>
                           {COLUMNS.filter((column) => column.id !== status.column).map((column) => (
                             <MenuItem key={column.id} onClick={() => board.moveTo(task, column.id)}>
                               Move to {column.label.toLowerCase()}
                             </MenuItem>
                           ))}
-                        </Menu>
+                        </MoreMenu>
                       </>
                     }
                   />

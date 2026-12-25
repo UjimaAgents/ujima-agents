@@ -136,7 +136,7 @@ export function UnifiedDiffView({ text }: { text: string }) {
   );
 
   return (
-    <div className="trace-step-text-sm min-w-0 overflow-hidden rounded-[14px] border border-line bg-card py-1.5 font-mono text-label leading-5">
+    <div className="trace-step-text-sm min-w-0 overflow-hidden rounded-[14px] border border-line bg-card py-1.5 font-mono text-label leading-[1.54]">
       {displayRows.map((row, i) => {
         const sign = row.kind === "add" ? "+" : row.kind === "del" ? "−" : "";
         const code = sign || row.text.startsWith(" ") ? row.text.slice(1) : row.text;

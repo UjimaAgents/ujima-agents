@@ -11,26 +11,22 @@ export interface WebSearchResultRow {
 }
 
 export function WebSearchToolPane({
-  className = "",
   query,
   site,
   status,
   source,
   results,
-  storageKey,
 }: {
-  className?: string;
   query: string;
   site?: string;
   status: "streaming" | "completed";
   source: string;
   results: WebSearchResultRow[];
-  storageKey?: string;
 }) {
   const meta = [site && `site:${site}`, source, status === "streaming" && "Searching…"].filter(Boolean).join(", ");
 
   return (
-    <ToolPane className={className} storageKey={storageKey} title={query} meta={meta}>
+    <ToolPane title={query} meta={meta}>
       {results.length === 0 ? (
         <span className="text-faint">{status === "streaming" ? "Searching…" : "No results"}</span>
       ) : (

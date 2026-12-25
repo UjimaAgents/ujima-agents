@@ -96,7 +96,7 @@ export const TraceStep = memo(function TraceStep({
       }}
     />
   ) : step.detail.trim() ? (
-    <TraceMarkdown content={step.detail} tone="text-ink" />
+    <TraceMarkdown content={step.detail} tone="text-ink/75" />
   ) : null;
 
   return (
@@ -126,7 +126,7 @@ export const TraceStep = memo(function TraceStep({
                 <summary className="cursor-pointer list-none text-label leading-snug text-faint">
                   Thinking
                 </summary>
-                <TraceMarkdown content={step.reasoning} tone="text-mute" />
+                <TraceMarkdown content={step.reasoning} tone="text-ink/60" />
               </details>
             ) : null}
             {body ? <div className="mt-2">{body}</div> : null}

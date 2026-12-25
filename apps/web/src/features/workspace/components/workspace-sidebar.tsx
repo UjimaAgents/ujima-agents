@@ -332,7 +332,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         align="start"
         panelClassName="w-full"
         trigger={(props) => (
-          <button type="button" {...props} className="flex w-full items-center gap-2.5 rounded-2xl px-2 py-1 text-left font-bold hover:bg-fill-strong">
+          <button type="button" {...props} className="flex w-full items-center gap-2.5 rounded-field px-2 py-1 text-left font-bold hover:bg-fill-strong">
             <Logo />
             <span className="min-w-0 flex-1 truncate">{bootstrap.organization?.name || "Ujima Agents"}</span>
             <ChevronDown className="size-4 shrink-0" aria-hidden="true" />
@@ -498,7 +498,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         className="mt-auto"
         panelClassName="w-full"
         trigger={(props) => (
-          <button type="button" {...props} className="flex w-full items-center gap-2.5 rounded-2xl px-2 py-1 text-left hover:bg-fill-strong">
+          <button type="button" {...props} className="flex w-full items-center gap-2.5 rounded-field px-2 py-1 text-left hover:bg-fill-strong">
             <span aria-hidden="true">
               <PersonFace name={memberName} size={34} />
             </span>

@@ -235,10 +235,10 @@ describe("reasoning-trace ordering", () => {
 
     expect(steps.map((step) => step.title)).toEqual([
       "Run · Running",
-      "Quinn Mason · reasoning",
+      "Quinn Mason thought about it",
       "Quinn Mason · shell",
     ]);
-    expect(steps.find((step) => step.title === "Quinn Mason · reasoning")?.detail).toBe(
+    expect(steps.find((step) => step.title === "Quinn Mason thought about it")?.detail).toBe(
       "Thinking. Still thinking.",
     );
   });
@@ -390,12 +390,12 @@ describe("reasoning-trace ordering", () => {
 
     expect(steps.map((step) => step.title)).toEqual([
       "Run · Running",
-      "Quinn Mason · reasoning",
+      "Quinn Mason thought about it",
       "Quinn Mason · shell",
-      "Quinn Mason · reasoning",
-      "Quinn Mason · text",
+      "Quinn Mason thought about it",
+      "Quinn Mason wrote",
     ]);
-    const reasoningSteps = steps.filter((step) => step.title === "Quinn Mason · reasoning");
+    const reasoningSteps = steps.filter((step) => step.title === "Quinn Mason thought about it");
     expect(reasoningSteps.map((step) => step.detail)).toEqual([
       "Thinking first. Still thinking. More thinking.",
       " Thinking after tool call.",

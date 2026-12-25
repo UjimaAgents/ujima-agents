@@ -28,11 +28,11 @@ function apiCalls(file: string): { path: string; method?: string; at: string }[]
         : "";
     if (text.startsWith("/api/")) {
       const call = ts.findAncestor(node, ts.isCallExpression);
-      const options = call?.arguments.find(ts.isObjectLiteralExpression)?.getText() ?? "";
-      const isPlainFetch = /fetch/i.test(call?.expression.getText() ?? "") && !/\bmethod\b/.test(options);
-      const method = isPlainFetch ? "GET" : /method: "([A-Z]+)"/.exec(options)?.[1];
+      const options = call?.arguments.map((argument) => argument.getText()).join() ?? "";
+      const method = /(?:method: |jsonRequest\()"([A-Z]+)"/.exec(options)?.[1];
+      const isPlainFetch = /fetch/i.test(call?.expression.getText() ?? "") && !/\bmethod\b|jsonRequest/.test(options);
       const { line } = source.getLineAndCharacterOfPosition(node.getStart());
-      calls.push({ path: text.split("?")[0], method, at: `${relative(SRC, file)}:${line + 1}` });
+      calls.push({ path: text.split("?")[0], method: isPlainFetch ? "GET" : method, at: `${relative(SRC, file)}:${line + 1}` });
     }
     ts.forEachChild(node, visit);
   };

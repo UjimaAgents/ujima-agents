@@ -1,12 +1,12 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MoreHorizontal, Plus } from "lucide-react";
-import { Button, IconButton } from "@/components/ui/button";
+import { Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FieldShell, TextArea, TextInput } from "@/components/ui/form-fields";
-import { Menu, MenuItem } from "@/components/ui/menu";
+import { MenuItem, MoreMenu } from "@/components/ui/menu";
 import { Modal } from "@/components/ui/modal";
 import { Notice } from "@/components/ui/notice";
 import { Chip, Group, Loading, Row, Toggle } from "@/components/ui/parts";
@@ -232,20 +232,12 @@ export const CultureTab = memo(function CultureTab({ organizationId, channelId, 
     `Changed by ${memberNames.get(item.updatedBy) ?? "Unknown member"}, ${formatDate(item.updatedAt)}, version ${item.version}`;
   const enforcedChip = (item: ProcedureSummary) => (item.enforced ? <Chip tone="you">Enforced</Chip> : null);
   const moreMenu = (item: ProcedureSummary, withEdit: boolean) => (
-    <Menu
-      label={`More for ${ruleTitle(item.name)}`}
-      panelClassName="w-44"
-      trigger={(props) => (
-        <IconButton label={`More for ${ruleTitle(item.name)}`} {...props}>
-          <MoreHorizontal />
-        </IconButton>
-      )}
-    >
+    <MoreMenu name={ruleTitle(item.name)}>
       {withEdit ? <MenuItem onClick={() => void beginEdit(item.name)}>Edit</MenuItem> : null}
       <MenuItem danger onClick={() => setPendingRemove(item.name)}>
         Delete
       </MenuItem>
-    </Menu>
+    </MoreMenu>
   );
   const addButton = (
     <Button kind={isOrg ? "main" : "soft"} onClick={beginAdd}>

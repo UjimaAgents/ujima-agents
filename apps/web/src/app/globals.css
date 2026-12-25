@@ -66,9 +66,6 @@
   --color-good-ink: var(--good-ink);
   --color-bad: var(--bad);
   --color-bad-ink: var(--bad-ink);
-  /* Old names, used by screens that are not redesigned yet. */
-  --color-background: var(--card);
-  --color-foreground: var(--ink);
 
   --font-sans: "Nunito Variable", "Avenir Next", "Helvetica Neue", sans-serif;
   --font-mono: "DM Mono", Menlo, monospace;
@@ -183,28 +180,6 @@ body {
   opacity: 1;
 }
 
-.live-activity-shimmer {
-  background: linear-gradient(90deg, rgba(16, 185, 129, 0.55), rgba(255, 255, 255, 0.95), rgba(34, 211, 238, 0.65));
-  background-size: 220% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: live-activity-shimmer 1.8s linear infinite;
-}
-
-.dark .live-activity-shimmer {
-  background-image: linear-gradient(90deg, rgba(52, 211, 153, 0.65), rgba(244, 244, 245, 0.95), rgba(125, 211, 252, 0.75));
-}
-
-@keyframes live-activity-shimmer {
-  from {
-    background-position: 110% 0;
-  }
-  to {
-    background-position: -110% 0;
-  }
-}
-
 body,
 section,
 article,
@@ -305,6 +280,11 @@ label:disabled {
 /* Reasoning/trace panel font scaling */
 [data-chat-font-size] .trace-step-text {
   font-size: calc(0.9375rem * var(--chat-font-scale, 1));
+}
+
+/* Written text keeps its line height in proportion, so that large sizes do not overlap. */
+[data-chat-font-size] .trace-step-text.leading-6 {
+  line-height: 1.6;
 }
 
 [data-chat-font-size] .trace-step-text-sm {

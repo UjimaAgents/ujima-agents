@@ -84,7 +84,7 @@ export function MemberFace({
 export function Logo({ size = 32 }: { size?: number }) {
   return (
     <svg role="img" aria-label="Ujima" width={size} height={size} viewBox="0 0 30 30" className="shrink-0">
-      <rect width="30" height="30" rx="10" fill="#7f22fe" />
+      <rect width="30" height="30" rx="10" className="fill-accent" />
       <path d="M9 8.5V15a6 6 0 0 0 12 0V8.5" stroke="#fff" strokeWidth="4" fill="none" strokeLinecap="round" />
     </svg>
   );

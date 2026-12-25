@@ -6,8 +6,8 @@ const MAX_ACTIVITY_LOOKBACK = 160;
 const TOOL_NAME_LABELS: Record<string, string> = {
   view: "Reading file",
   ls: "Listing directory",
-  glob: "Searching files",
-  grep: "Searching code",
+  glob: "Finding files",
+  grep: "Searching files",
   write: "Writing file",
   edit: "Editing file",
   multiedit: "Editing files",

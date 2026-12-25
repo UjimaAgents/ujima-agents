@@ -38,7 +38,7 @@ function scrollContainerToBottom(container: HTMLElement) {
 }
 
 function getTraceScrollContainer(root: HTMLDivElement | null) {
-  return root?.parentElement?.parentElement ?? null;
+  return root?.closest("[data-chat-font-size]")?.parentElement ?? null;
 }
 
 function TraceEmpty({ label, detail }: { label: string; detail?: string }) {
