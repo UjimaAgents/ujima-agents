@@ -143,7 +143,8 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
   const chan = channelId ? repo.getChannel(organizationId, channelId) : undefined;
 
   const threadStateBlock = buildThreadStateBlock({
-    messages: threadMessages,
+    // A summary can already have replaced the source message of a run that waited.
+    messages: sourceMessage ? [sourceMessage, ...threadMessages.filter((m) => m.id !== sourceMessage.id)] : threadMessages,
     currentMember: { id: agentId, name: repo.getMember(organizationId, agentId)?.name },
     sourceMessageId: sourceMessage?.id,
     threadId,

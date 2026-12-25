@@ -132,6 +132,7 @@ import {
   countMessagesSince as readMessageCountSince,
   countUncompactedMessageChars as readUncompactedMessageChars,
   listMessages as readMessages,
+  listUncompactedMessages as readUncompactedMessages,
   listChannelMessages as readChannelMessages,
   saveMessage as writeMessage,
   searchChannelMessages as searchMessagesByChannel,
@@ -555,6 +556,10 @@ export class Repository {
     threadId: string,
     input?: { since?: string; excludeSenderId?: string },
   ): number => readMessageCountSince(this.db, organizationId, threadId, input);
+  listUncompactedMessages = (
+    organizationId: string,
+    scope: { threadId: string } | { channelId: string },
+  ): Message[] => readUncompactedMessages(this.db, organizationId, scope);
   countUncompactedMessageChars = (organizationId: string, threadId: string): number =>
     readUncompactedMessageChars(this.db, organizationId, threadId);
   listChannelMessages = (

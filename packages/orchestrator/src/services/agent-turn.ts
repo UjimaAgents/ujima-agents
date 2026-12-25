@@ -19,7 +19,6 @@ import type {
   RunStore,
 } from './repository-reader.js';
 import { resolveVisiblePromptChannels } from '../utils/visible-prompt-channels.js';
-import { collectCursorPages } from '../utils/cursor-pages.js';
 import { selectPromptContextMessages } from '../utils/prompt-context.js';
 import { createMessageCursor } from '../utils/interrupt-loader.js';
 import { buildRunContext } from './agent-run-context.js';
@@ -291,12 +290,9 @@ export class AgentTurn {
       }),
     );
 
-    const threadMessages = collectCursorPages((cursor) =>
-      this.host.repo.listChannelMessages(input.organizationId, session.channelId, {
-        cursor,
-        limit: 600,
-      }),
-    );
+    const threadMessages = this.host.repo.listUncompactedMessages(input.organizationId, {
+      channelId: session.channelId,
+    });
     const recent = selectPromptContextMessages(threadMessages);
     const interruptCursor = createMessageCursor(recent);
     const spirit = this.host.spawn({

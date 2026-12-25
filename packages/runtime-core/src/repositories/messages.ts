@@ -306,6 +306,23 @@ export function countMessagesSince(
   return typeof row?.count === 'number' ? row.count : 0;
 }
 
+/** The messages of a thread or channel that no summary has replaced, oldest first. */
+export function listUncompactedMessages(
+  db: DbHandle,
+  organizationId: string,
+  scope: { threadId: string } | { channelId: string },
+): Message[] {
+  const [column, id] = 'threadId' in scope ? ['thread_id', scope.threadId] : ['channel_id', scope.channelId];
+  const rows = db.prepare(
+    `SELECT * FROM messages
+     WHERE organization_id = ?
+       AND ${column} = ?
+       AND json_extract(metadata, '$.compactedInto') IS NULL
+     ORDER BY created_at ASC, id ASC`,
+  ).all(organizationId, id) as Row[];
+  return messagePage(db, rows, rows.length).data;
+}
+
 export function countUncompactedMessageChars(
   db: DbHandle,
   organizationId: string,

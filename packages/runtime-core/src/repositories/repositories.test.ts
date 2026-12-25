@@ -530,3 +530,53 @@ test('revokeAuthSessionsForMember revokes only that member\'s active sessions', 
   expect(revokedAtOf('s4')).toBeUndefined();
   expect(revokedAtOf('s5')).toBeUndefined();
 });
+
+test('listUncompactedMessages leaves out the messages a summary replaced', () => {
+  const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+  const orgId = randomUUID();
+  const now = '2026-05-04T19:07:00.000Z';
+  repo.saveOrganization(
+    OrganizationSchema.parse({ id: orgId, name: 'Org', workspace: { root: '/tmp/uncompacted', roleScopes: {} } }),
+  );
+  repo.saveChannel({
+    id: 'general',
+    organizationId: orgId,
+    name: 'general',
+    kind: 'general',
+    topic: '',
+    memberIds: [],
+    createdAt: now,
+  });
+  repo.ensureThread({
+    id: 'general',
+    organizationId: orgId,
+    channelId: 'general',
+    title: 'general',
+    memberIds: [],
+    createdAt: now,
+  });
+  const save = (id: string, second: number, compactedInto?: string) =>
+    repo.saveMessage(
+      MessageSchema.parse({
+        id,
+        organizationId: orgId,
+        threadId: 'general',
+        channelId: 'general',
+        senderId: 'human-1',
+        senderKind: 'human',
+        kind: 'human',
+        content: id,
+        ...(compactedInto ? { metadata: { compactedInto } } : {}),
+        createdAt: `2026-05-04T19:07:0${second}.000Z`,
+      }),
+    );
+  save('old', 1, 'summary');
+  save('recent', 2);
+  save('summary', 3);
+
+  const ids = (scope: { threadId: string } | { channelId: string }) =>
+    repo.listUncompactedMessages(orgId, scope).map((message) => message.id);
+  expect(ids({ threadId: 'general' })).toEqual(['recent', 'summary']);
+  expect(ids({ channelId: 'general' })).toEqual(['recent', 'summary']);
+  expect(ids({ threadId: 'other' })).toEqual([]);
+});
