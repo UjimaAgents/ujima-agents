@@ -20,7 +20,6 @@
     "@ujima/context-store": "workspace:*",
     "@ujima/event-bus": "workspace:*",
     "@ujima/framework": "workspace:*",
-    "@ujima/llm": "workspace:*",
     "@ujima/mcp-client": "workspace:*",
     "@ujima/orchestrator": "workspace:*",
     "@ujima/permissions": "workspace:*",
