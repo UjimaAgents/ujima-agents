@@ -3,52 +3,54 @@
 import { Button, IconButton } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
+import { MenuItem, MoreMenu } from "@/components/ui/menu";
 import { Notice } from "@/components/ui/notice";
-import { Chip, Group, Row, Section, Tile } from "@/components/ui/parts";
-import { ChevronDown, ChevronRight, Lightbulb, Plug, Plus, Trash2, Upload } from "lucide-react";
+import { Chip, Group, Row, Section, Segmented, Tile } from "@/components/ui/parts";
+import { LogOut, Plug, Plus, Trash2, Upload, Wrench } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, memo } from "react";
-import type {
-  AgentMcpAttachmentsResponse,
-  McpServerListResponse,
-  StartConnectorSignInResponse,
-  TestMcpResponse,
-} from "@ujima/api-schema";
-import type { AgentMcpAttachment, McpServerPublic, Member } from "@ujima/shared";
-import { Select } from "@/components/ui/select";
+import type { McpServerListResponse, StartConnectorSignInResponse, TestMcpResponse } from "@ujima/api-schema";
+import type { McpServerPublic, Member } from "@ujima/shared";
 import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
 import { useSettingsPage } from "@/features/settings/shared/settings-workspace-context";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
-import {
-  INACTIVE_ATTACHMENT_NOTE,
-  attachServerToAgent,
-  isInactiveAttachment,
-} from "./mcps/agent-attachments";
-import { McpAttachModal } from "./mcps/mcp-attach-modal";
-import { serverLabel } from "./mcps/mcp-form-types";
+import { AccessSubtab } from "./mcps/access-subtab";
+import { GovernanceDefaultsPanel } from "./mcps/governance-defaults-panel";
 import { McpImportModal } from "./mcps/mcp-import-modal";
 import { McpServerFormModal } from "./mcps/mcp-server-form-modal";
-import { GovernanceDefaultsPanel } from "./mcps/governance-defaults-panel";
 import { ToolsSubtab } from "./mcps/tools-subtab";
-import { AgentsSubtab } from "./mcps/agents-subtab";
-import { ChannelsSubtab } from "./mcps/channels-subtab";
 import { useMcpCatalog } from "./mcps/use-mcp-catalog";
 import { useWorkspaceSuggestions } from "../hooks/useWorkspaceSuggestions";
 
-type Subtab = "tools" | "servers" | "agents" | "channels" | "defaults";
+const SUBTABS = [
+  { value: "connectors", label: "Connectors" },
+  { value: "tools", label: "Tools" },
+  { value: "access", label: "Access" },
+  { value: "defaults", label: "Defaults" },
+] as const;
 
-const SUBTABS: { key: Subtab; label: string }[] = [
-  { key: "tools", label: "Tools" },
-  { key: "servers", label: "Servers" },
-  { key: "agents", label: "Agents" },
-  { key: "channels", label: "Channels" },
-  { key: "defaults", label: "Defaults" },
-];
+type Importable = { name: string; command?: string | null; args?: string[]; url?: string | null };
 
-function statusVariant(status: string) {
-  if (status === "active") return "good" as const;
-  if (status === "error") return "bad" as const;
-  return "neutral" as const;
+/** The text that the import dialog starts with for suggested connectors. */
+function buildImportJson(list: Importable[]): string {
+  const configs = Object.fromEntries(
+    list.map((server) => [
+      server.name,
+      {
+        ...(server.command ? { command: server.command, args: server.args ?? [] } : {}),
+        ...(server.url ? { url: server.url } : {}),
+      },
+    ]),
+  );
+  return JSON.stringify({ mcpServers: configs }, null, 2);
+}
+
+/** The one word about a connector. */
+function stateChip(server: McpServerPublic, toolCount: number) {
+  if (server.status === "disabled") return <Chip>Off</Chip>;
+  if (server.signIn === "needed") return <Chip tone="bad">Needs sign-in</Chip>;
+  if (server.status === "error") return <Chip tone="bad">Not working</Chip>;
+  return toolCount > 0 ? <Chip tone="good">Works</Chip> : <Chip>Not tested</Chip>;
 }
 
 export const McpsTab = memo(function McpsTab({
@@ -68,7 +70,7 @@ export const McpsTab = memo(function McpsTab({
   const catalog = useMcpCatalog(orgId);
   // Set when the owner comes back from the sign-in page of a connector.
   const signInOutcome = useSearchParams().get("signIn");
-  const [subtab, setSubtab] = useState<Subtab>(signInOutcome ? "servers" : "tools");
+  const [subtab, setSubtab] = useState<(typeof SUBTABS)[number]["value"]>("connectors");
   const [error, setError] = useState<string | null>(
     signInOutcome === "failed" ? "Sign-in did not finish. Start it again from the connector." : null,
   );
@@ -77,19 +79,14 @@ export const McpsTab = memo(function McpsTab({
     if (signInOutcome) window.history.replaceState(null, "", "?tab=mcps");
   }, [signInOutcome]);
 
-  // Servers-subtab local state — kept inline so the existing lifecycle
-  // ops (test/delete/edit/import/attach/detach) work unchanged.
   const [formServer, setFormServer] = useState<McpServerPublic | null | "new">(null);
-  const [showImport, setShowImport] = useState(false);
-  const [showAttach, setShowAttach] = useState(false);
+  // The text that the import dialog opens with. Null while it is closed.
+  const [importJson, setImportJson] = useState<string | null>(null);
   const [importResult, setImportResult] = useState<string | null>(null);
   const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
   const [toolCounts, setToolCounts] = useState<Record<string, number>>({});
   const [toolsByServer, setToolsByServer] = useState<Record<string, TestMcpResponse["tools"]>>({});
   const [expandedToolsId, setExpandedToolsId] = useState<string | null>(null);
-  const [attachAgentId, setAttachAgentId] = useState("");
-  const activeAgentId = attachAgentId || agents[0]?.id || "";
-  const [attachments, setAttachments] = useState<AgentMcpAttachment[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
 
@@ -107,74 +104,14 @@ export const McpsTab = memo(function McpsTab({
     [suggestionWorkspaces, currentServerNames],
   );
 
-  const [suggestionImportJson, setSuggestionImportJson] = useState<string | null>(null);
-  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
-
-  function buildImportJson(server: { name: string; command?: string | null; args?: string[]; url?: string | null }): string {
-    const config: Record<string, unknown> = {};
-    if (server.command) {
-      config.command = server.command;
-      config.args = server.args ?? [];
-    }
-    if (server.url) {
-      config.url = server.url;
-    }
-    return JSON.stringify({ mcpServers: { [server.name]: config } }, null, 2);
-  }
-
-  function buildBulkImportJson(servers: { name: string; command?: string | null; args?: string[]; url?: string | null }[]): string {
-    const configs: Record<string, unknown> = {};
-    for (const server of servers) {
-      const config: Record<string, unknown> = {};
-      if (server.command) {
-        config.command = server.command;
-        config.args = server.args ?? [];
-      }
-      if (server.url) {
-        config.url = server.url;
-      }
-      configs[server.name] = config;
-    }
-    return JSON.stringify({ mcpServers: configs }, null, 2);
-  }
-
   const refreshServers = useCallback(async () => {
     const data = await settingsFetch<McpServerListResponse>(
       `/api/settings/mcps?organizationId=${encodeURIComponent(orgId)}`,
       undefined,
-      "Failed to refresh MCP servers.",
+      "Failed to load the connectors.",
     );
     setMcpServers(data.servers);
   }, [orgId, setMcpServers]);
-
-  const loadAttachments = useCallback(
-    async (agentId: string) => {
-      if (!agentId) {
-        setAttachments([]);
-        return;
-      }
-      const data = await settingsFetch<AgentMcpAttachmentsResponse>(
-        `/api/settings/agents/${encodeURIComponent(agentId)}/mcps?organizationId=${encodeURIComponent(orgId)}`,
-        undefined,
-        "Failed to load attachments.",
-      );
-      setAttachments(data.attachments);
-    },
-    [orgId],
-  );
-
-  useEffect(() => {
-    if (!orgId || !activeAgentId) return;
-    let ignore = false;
-    queueMicrotask(() => {
-      void loadAttachments(activeAgentId).catch((err) => {
-        if (!ignore) setError(err instanceof Error ? err.message : "Failed to load attachments.");
-      });
-    });
-    return () => {
-      ignore = true;
-    };
-  }, [orgId, activeAgentId, loadAttachments]);
 
   const deleteServer = useCallback(async (serverId: string) => {
     setError(null);
@@ -183,18 +120,17 @@ export const McpsTab = memo(function McpsTab({
       await settingsFetchVoid(
         `/api/settings/mcps/${encodeURIComponent(serverId)}?organizationId=${encodeURIComponent(orgId)}`,
         { method: "DELETE" },
-        "Failed to delete MCP server.",
+        "Failed to delete the connector.",
       );
       setMcpServers(servers.filter((s) => s.id !== serverId));
-      if (activeAgentId) await loadAttachments(activeAgentId);
       await catalog.refresh();
       setDeleteTarget(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete MCP server.");
+      setError(err instanceof Error ? err.message : "Failed to delete the connector.");
     } finally {
       setBusy(null);
     }
-  }, [orgId, servers, setMcpServers, activeAgentId, loadAttachments, catalog]);
+  }, [orgId, servers, setMcpServers, catalog]);
 
   const testServer = useCallback(async (serverId: string) => {
     setError(null);
@@ -203,21 +139,21 @@ export const McpsTab = memo(function McpsTab({
       const result = await settingsFetch<TestMcpResponse>(
         `/api/settings/mcps/${encodeURIComponent(serverId)}/test?organizationId=${encodeURIComponent(orgId)}`,
         { method: "POST" },
-        "MCP test failed.",
+        "The test failed.",
       );
-      if (!result.ok) throw new Error(result.error ?? "MCP test failed.");
+      if (!result.ok) throw new Error(result.error ?? "The test failed.");
       setToolCounts((prev) => ({ ...prev, [serverId]: result.tools.length }));
       setToolsByServer((prev) => ({ ...prev, [serverId]: result.tools }));
       setExpandedToolsId(serverId);
       setRecoveryNotice(
         result.recovery
-          ? `Test succeeded after retrying with an isolated npm cache at ${result.recovery.cacheDir}. Your host npm cache looks corrupted — run \`npm cache verify\` (or \`npm cache clean --force\`) on this machine to clear it.`
+          ? `The test worked with a separate npm cache in ${result.recovery.cacheDir}. The npm cache of this computer looks broken. Run "npm cache verify" or "npm cache clean --force" to repair it.`
           : null,
       );
       await refreshServers();
       await catalog.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "MCP test failed.");
+      setError(err instanceof Error ? err.message : "The test failed.");
       // The test may have found that the connector needs sign-in.
       await refreshServers().catch(() => undefined);
     } finally {
@@ -262,367 +198,198 @@ export const McpsTab = memo(function McpsTab({
     }
   };
 
-  const reattachServer = async (mcpServerId: string) => {
+  const turnOn = async (serverId: string) => {
     setError(null);
-    setBusy(`attach:${mcpServerId}`);
+    setBusy(`on:${serverId}`);
     try {
-      await attachServerToAgent(orgId, activeAgentId, mcpServerId);
-      await loadAttachments(activeAgentId);
+      const data = await settingsFetch<{ server: McpServerPublic }>(
+        `/api/settings/mcps/${encodeURIComponent(serverId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ organizationId: orgId, status: "active" }),
+        },
+        "Failed to turn the connector on.",
+      );
+      setMcpServers(servers.map((s) => (s.id === serverId ? data.server : s)));
       await catalog.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to attach.");
+      setError(err instanceof Error ? err.message : "Failed to turn the connector on.");
     } finally {
       setBusy(null);
     }
   };
 
-  const detachServer = useCallback(async (mcpServerId: string) => {
-    if (!activeAgentId) return;
-    setBusy(`detach:${mcpServerId}`);
-    try {
-      await settingsFetchVoid(
-        `/api/settings/agents/${encodeURIComponent(activeAgentId)}/mcps/${encodeURIComponent(mcpServerId)}?organizationId=${encodeURIComponent(orgId)}`,
-        { method: "DELETE" },
-        "Failed to detach MCP server.",
-      );
-      await loadAttachments(activeAgentId);
-      await catalog.refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to detach.");
-    } finally {
-      setBusy(null);
-    }
-  }, [activeAgentId, orgId, loadAttachments, catalog]);
+  /** "12 tools. Kofi uses it." */
+  const usage = (serverId: string, toolCount: number) => {
+    if (!toolCount) return null;
+    const ids = new Set(catalog.catalogByServer[serverId]?.tools.flatMap((tool) => tool.attachedAgents));
+    const names = agents.filter((agent) => ids.has(agent.id)).map((agent) => agent.name);
+    const tools = toolCount === 1 ? "1 tool" : `${toolCount} tools`;
+    const users = names.length ? new Intl.ListFormat("en-GB").format(names) : "No agent";
+    return `${tools}. ${users} ${names.length > 1 ? "use" : "uses"} it.`;
+  };
+
+  const onImported = (message: string) => {
+    setImportResult(message);
+    void refreshServers().catch((err) => setError(err instanceof Error ? err.message : "Refresh failed."));
+    void catalog.refresh();
+  };
+
+  const addButton = (
+    <Button onClick={() => setFormServer("new")}>
+      <Plus />
+      <span>
+        Add<span className="max-sm:sr-only"> connector</span>
+      </span>
+    </Button>
+  );
 
   return (
     <>
-      {subtab === "servers" ? (
-        <SettingsTabActions>
-          <Button kind="soft" size="sm" onClick={() => setShowImport(true)}>
-            <Upload className="h-3.5 w-3.5" />
-            Import
-          </Button>
-          <Button onClick={() => setFormServer("new")}>
-            <Plus className="h-4 w-4" />
-            Add
-          </Button>
-        </SettingsTabActions>
-      ) : null}
+      <SettingsTabActions>
+        {/* A phone has no room for the word beside the page title. */}
+        <IconButton label="Import" kind="soft" className="sm:hidden" onClick={() => setImportJson("")}>
+          <Upload />
+        </IconButton>
+        <Button kind="soft" className="max-sm:hidden" onClick={() => setImportJson("")}>
+          Import
+        </Button>
+        {addButton}
+      </SettingsTabActions>
 
-      {error || catalog.error ? (
-        <Notice kind="bad" title={error ?? catalog.error ?? ""} />
-      ) : null}
-      {recoveryNotice ? (
-        <p className="text-sm text-amber-600 dark:text-amber-400">{recoveryNotice}</p>
-      ) : null}
-      {importResult ? (
-        <p className="text-sm text-emerald-600 dark:text-emerald-400">{importResult}</p>
-      ) : null}
+      <Segmented label="Connector views" value={subtab} options={SUBTABS} onChange={setSubtab} className="self-start" />
 
-      <div className="flex flex-wrap items-center gap-1 border-b border-zinc-200 dark:border-zinc-800">
-        {SUBTABS.map(({ key, label }) => {
-          const active = subtab === key;
-          return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setSubtab(key)}
-              className={`relative -mb-px border-b-2 px-3 py-2 text-sm font-medium transition ${
-                active
-                  ? "border-violet-600 text-violet-700 dark:border-violet-400 dark:text-violet-300"
-                  : "border-transparent text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-              }`}
-            >
-              {label}
-            </button>
-          );
-        })}
-      </div>
+      {error || catalog.error ? <Notice kind="bad" title={error ?? catalog.error ?? ""} /> : null}
+      {recoveryNotice ? <Notice title={recoveryNotice} onDismiss={() => setRecoveryNotice(null)} /> : null}
+      {importResult ? <Notice title={importResult} onDismiss={() => setImportResult(null)} /> : null}
 
-      {subtab === "tools" ? (
-        <Section
-          title="Tools"
-          description="Every MCP tool across all servers, filterable by class, server, or agent. Click any row to assign it to agents."
-        >
-          <ToolsSubtab orgId={orgId} agents={agents} catalog={catalog} />
-        </Section>
-      ) : null}
-
-      {subtab === "agents" ? (
-        <Section
-          title="Agents"
-          description="What tools each agent can actually call. Grant individual tools to keep the prompt palette small."
-        >
-          <AgentsSubtab orgId={orgId} agents={agents} catalog={catalog} />
-        </Section>
-      ) : null}
-
-      {subtab === "channels" ? (
-        <Section
-          title="Channels"
-          description="MCPs attached at the channel level. Every agent in the channel inherits these via the §17.5.3 union step at spawn time. Per-agent attachments still win on conflict."
-        >
-          <ChannelsSubtab orgId={orgId} catalog={catalog} />
-        </Section>
-      ) : null}
-
+      {subtab === "tools" ? <ToolsSubtab agents={agents} catalog={catalog} /> : null}
+      {subtab === "access" ? <AccessSubtab orgId={orgId} agents={agents} servers={servers} catalog={catalog} /> : null}
       {subtab === "defaults" ? (
-        <Section
-          title="Org-wide defaults"
-          description="What happens by default when a tool of each risk class is called and no explicit rule matches."
-        >
-          <GovernanceDefaultsPanel
-            value={catalog.riskDefaults}
-            onSave={catalog.saveRiskDefaults}
-          />
-        </Section>
+        <GovernanceDefaultsPanel value={catalog.riskDefaults} onSave={catalog.saveRiskDefaults} />
       ) : null}
 
-      {subtab === "servers" ? (
+      {subtab === "connectors" ? (
         <>
-          <Section
-            title="MCP servers"
-            description="Add or import Model Context Protocol servers for your organization."
-          >
-            {servers.length === 0 ? (
-              <EmptyState
-                icon={Plug}
-                title="No MCP servers"
-                description="Add or import servers to get started."
-                action={
-                  <Button onClick={() => setFormServer("new")}>
-                    <Plus className="h-4 w-4" />
-                    Add server
-                  </Button>
-                }
-              />
-            ) : (
-              <Group>
-                {servers.map((server) => {
-                  const tools = toolsByServer[server.id];
-                  const expanded = expandedToolsId === server.id;
-                  return (
-                    <div key={server.id} className="space-y-1">
-                      <Row
-                        leading={<Tile icon={Plug} />}
-                        primary={server.name}
-                        secondary={
-                          <span className="flex flex-wrap items-center gap-1.5">
-                            <Chip tone={statusVariant(server.status)}>{server.status}</Chip>
-                            <Chip>{server.transport}</Chip>
-                            {server.signIn === "needed" ? (
-                              <Chip>Needs sign-in</Chip>
-                            ) : null}
-                            {server.signIn === "signed_in" ? (
-                              <Chip tone="good">Signed in</Chip>
-                            ) : null}
-                            <span>
-                              {(catalog.catalogByServer[server.id]?.toolCount ?? toolCounts[server.id]) != null
-                                ? `${catalog.catalogByServer[server.id]?.toolCount ?? toolCounts[server.id]} tools`
-                                : "Not tested"}
-                            </span>
-                          </span>
-                        }
-                        actions={
-                          <>
-                            {tools?.length ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setExpandedToolsId(expanded ? null : server.id)
-                                }
-                                className="rounded-lg p-2 text-zinc-400 transition hover:bg-zinc-100 dark:hover:bg-zinc-900"
-                                title="Toggle tools"
-                              >
-                                {expanded ? (
-                                  <ChevronDown className="h-4 w-4" />
-                                ) : (
-                                  <ChevronRight className="h-4 w-4" />
-                                )}
-                              </button>
-                            ) : null}
-                            {server.signIn ? (
-                              <Button kind="soft" size="sm"
-                                disabled={busy === `sign-in:${server.id}`}
-                                onClick={() =>
-                                  void (server.signIn === "needed" ? signIn(server.id) : signOut(server.id))
-                                }
-                              >
-                                {server.signIn === "needed" ? "Sign in" : "Sign out"}
-                              </Button>
-                            ) : null}
-                            <Button kind="soft" size="sm" onClick={() => setFormServer(server)}>
-                              Edit
-                            </Button>
-                            <Button kind="soft" size="sm"
-                              disabled={busy === `test:${server.id}`}
-                              onClick={() => void testServer(server.id)}
+          {servers.length === 0 ? (
+            <EmptyState
+              icon={Plug}
+              title="No connectors"
+              description="Add a connector to give your agents more tools."
+              action={addButton}
+            />
+          ) : (
+            <Group label="Connectors">
+              {servers.map((server) => {
+                const tools = toolsByServer[server.id];
+                const expanded = expandedToolsId === server.id;
+                const toolCount = catalog.catalogByServer[server.id]?.toolCount ?? toolCounts[server.id] ?? 0;
+                return (
+                  <Row
+                    key={server.id}
+                    leading={<Tile icon={Plug} />}
+                    primary={server.name}
+                    badge={stateChip(server, toolCount)}
+                    secondary={
+                      <>
+                        <p>{server.description || server.url || [server.command, ...server.args].join(" ")}</p>
+                        <p>{usage(server.id, toolCount)}</p>
+                        {server.signIn === "signed_in" ? <p>Signed in</p> : null}
+                        {server.signIn === "needed" ? <p>{server.lastTestError}</p> : null}
+                        {expanded && tools?.length ? (
+                          <ul className="mt-1.5">
+                            {tools.map((tool) => (
+                              <li key={tool.name}>
+                                <strong>{tool.name}</strong> {tool.description}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </>
+                    }
+                    actions={
+                      <>
+                        {server.signIn === "needed" ? (
+                          <Button kind="soft" size="sm"
+                            busy={busy === `sign-in:${server.id}`}
+                            onClick={() => void signIn(server.id)}
+                          >
+                            Sign in
+                          </Button>
+                        ) : null}
+                        {server.status === "disabled" ? (
+                          <Button kind="soft" size="sm" busy={busy === `on:${server.id}`} onClick={() => void turnOn(server.id)}>
+                            Turn on
+                          </Button>
+                        ) : null}
+                        <Button kind="soft" size="sm"
+                          busy={busy === `test:${server.id}`}
+                          onClick={() => void testServer(server.id)}
+                        >
+                          Test
+                        </Button>
+                        <Button kind="soft" size="sm" onClick={() => setFormServer(server)}>
+                          Edit
+                        </Button>
+                        <MoreMenu name={server.name}>
+                          {tools?.length ? (
+                            <MenuItem icon={<Wrench />} onClick={() => setExpandedToolsId(expanded ? null : server.id)}>
+                              {expanded ? "Hide tools" : "Show tools"}
+                            </MenuItem>
+                          ) : null}
+                          {server.signIn === "signed_in" ? (
+                            <MenuItem
+                              icon={<LogOut />}
+                              disabled={busy === `sign-in:${server.id}`}
+                              onClick={() => void signOut(server.id)}
                             >
-                              {busy === `test:${server.id}` ? "…" : "Test"}
-                            </Button>
-                            <IconButton
-                              label="Delete server"
-                              disabled={busy === `delete:${server.id}`}
-                              onClick={() => setDeleteTarget(server.id)}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </IconButton>
-                          </>
-                        }
-                      />
-                      {server.signIn === "needed" ? (
-                        <p className="ml-4 pb-1 pl-4 text-xs text-zinc-600 dark:text-zinc-300">{server.lastTestError}</p>
-                      ) : null}
-                      {expanded && tools?.length ? (
-                        <ul className="ml-4 space-y-1 border-l border-zinc-200 py-1 pl-4 text-xs text-zinc-600 dark:border-zinc-800 dark:text-zinc-300">
-                          {tools.map((tool) => (
-                            <li key={tool.name}>
-                              <span className="font-medium">{tool.name}</span>
-                              {tool.description ? ` — ${tool.description}` : ""}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </Group>
-            )}
-          </Section>
-
-          <Section
-            title="Agent attachments"
-            description="Coarse-grained: attach a whole MCP server to an agent. For finer control use the Tools or Agents tab."
-            className="border-t border-zinc-200 pt-8 dark:border-zinc-800"
-            actions={
-              activeAgentId && servers.length > 0 ? (
-                <Button onClick={() => setShowAttach(true)}>
-                  <Plus className="h-4 w-4" />
-                  Attach
-                </Button>
-              ) : null
-            }
-          >
-            {agents.length === 0 ? (
-              <p className="text-sm text-zinc-500 dark:text-zinc-400">No agents yet.</p>
-            ) : (
-              <>
-                <div className="mb-4 max-w-xs">
-                  <label className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Agent</label>
-                  <div className="mt-2">
-                    <Select
-                      value={activeAgentId}
-                      onChange={(e) => setAttachAgentId(e.target.value)}
-                      options={agents.map((a) => ({ value: a.id, label: a.name }))}
-                    />
-                  </div>
-                </div>
-
-                {attachments.length === 0 ? (
-                  <p className="text-sm text-zinc-500 dark:text-zinc-400">No servers attached.</p>
-                ) : (
-                  <Group>
-                    {attachments.map((attachment) => {
-                      const server = servers.find((s) => s.id === attachment.mcpServerId);
-                      const inactive = isInactiveAttachment(
-                        attachment.scope,
-                        catalog.catalogByServer[attachment.mcpServerId]?.allowlistAgents.includes(
-                          activeAgentId,
-                        ),
-                      );
-                      return (
-                        <Row
-                          key={attachment.id}
-                          primary={server ? serverLabel(server) : attachment.mcpServerId}
-                          secondary={inactive ? INACTIVE_ATTACHMENT_NOTE : undefined}
-                          badge={inactive ? <Chip>Inactive</Chip> : undefined}
-                          actions={
-                            <>
-                              {inactive ? (
-                                <Button kind="soft" size="sm"
-                                  disabled={busy === `attach:${attachment.mcpServerId}`}
-                                  onClick={() => void reattachServer(attachment.mcpServerId)}
-                                >
-                                  Re-attach
-                                </Button>
-                              ) : null}
-                              <Button kind="soft" size="sm"
-                                disabled={busy === `detach:${attachment.mcpServerId}`}
-                                onClick={() => void detachServer(attachment.mcpServerId)}
-                              >
-                                Detach
-                              </Button>
-                            </>
-                          }
-                        />
-                      );
-                    })}
-                  </Group>
-                )}
-              </>
-            )}
-          </Section>
+                              Sign out
+                            </MenuItem>
+                          ) : null}
+                          <MenuItem
+                            danger
+                            icon={<Trash2 />}
+                            disabled={busy === `delete:${server.id}`}
+                            onClick={() => setDeleteTarget(server.id)}
+                          >
+                            Delete connector
+                          </MenuItem>
+                        </MoreMenu>
+                      </>
+                    }
+                  />
+                );
+              })}
+            </Group>
+          )}
 
           {!fetchingSuggestions && suggestedMcpWorkspaces.length > 0 ? (
-            <Section
-              title="Suggestions from other workspaces"
-              description="MCP servers found in other workspaces that haven't been added here."
-              className="border-t border-zinc-200 pt-8 dark:border-zinc-800"
-            >
-              <button
-                type="button"
-                onClick={() => setSuggestionsOpen((v) => !v)}
-                className="mb-3 flex items-center gap-2 text-sm font-medium text-zinc-700 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100"
-              >
-                <Lightbulb className="h-4 w-4 text-amber-500" />
-                {suggestionsOpen ? "Hide suggestions" : `Show ${suggestedMcpWorkspaces.reduce((sum, ws) => sum + ws.mcps.length, 0)} suggestions`}
-                {suggestionsOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-              </button>
-              {suggestionsOpen ? (
-                <div className="space-y-4">
-                  {suggestedMcpWorkspaces.map((ws) => (
-                    <div key={ws.id} className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-800">
-                      <div className="mb-2 flex items-center justify-between">
-                        <span className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">
-                          {ws.name}
-                        </span>
-                        <Button kind="soft" size="sm"
-                          onClick={() => {
-                            setSuggestionImportJson(buildBulkImportJson(ws.mcps));
-                          }}
-                        >
-                          <Upload className="h-3.5 w-3.5" />
-                          Sync all
-                        </Button>
-                      </div>
-                      <Group>
-                        {ws.mcps.map((mcp) => (
-                          <Row
-                            key={mcp.id}
-                            leading={<Tile icon={Plug} />}
-                            primary={mcp.name}
-                            secondary={
-                              <span className="flex flex-wrap items-center gap-1.5">
-                                <Chip>{mcp.transport}</Chip>
-                                {mcp.category ? <Chip>{mcp.category}</Chip> : null}
-                              </span>
-                            }
-                            actions={
-                              <Button kind="soft" size="sm"
-                                onClick={() => {
-                                  setSuggestionImportJson(buildImportJson(mcp));
-                                }}
-                              >
-                                Import
-                              </Button>
-                            }
-                          />
-                        ))}
-                      </Group>
-                    </div>
-                  ))}
+            <Section title="Suggested from other workspaces">
+              {suggestedMcpWorkspaces.map((ws) => (
+                <div key={ws.id} className="flex flex-col items-start gap-2">
+                  <Group label={`Connectors in ${ws.name}`} className="self-stretch">
+                    {ws.mcps.map((mcp) => (
+                      <Row
+                        key={mcp.id}
+                        leading={<Tile icon={Plug} />}
+                        primary={mcp.name}
+                        secondary={`In ${ws.name}`}
+                        actions={
+                          <Button kind="soft" size="sm" onClick={() => setImportJson(buildImportJson([mcp]))}>
+                            Add
+                          </Button>
+                        }
+                      />
+                    ))}
+                  </Group>
+                  {ws.mcps.length > 1 ? (
+                    <Button kind="ghost" size="sm" onClick={() => setImportJson(buildImportJson(ws.mcps))}>
+                      Add all from {ws.name}
+                    </Button>
+                  ) : null}
                 </div>
-              ) : null}
+              ))}
             </Section>
           ) : null}
         </>
@@ -645,56 +412,22 @@ export const McpsTab = memo(function McpsTab({
       />
 
       <McpImportModal
-        key={showImport ? "import-open" : "import-closed"}
-        isOpen={showImport}
-        onClose={() => setShowImport(false)}
+        key={importJson ?? "closed"}
+        isOpen={importJson !== null}
+        onClose={() => setImportJson(null)}
         orgId={orgId}
         createdBy={createdBy}
-        onImported={(msg) => {
-          setImportResult(msg);
-          void refreshServers().catch((err) =>
-            setError(err instanceof Error ? err.message : "Refresh failed."),
-          );
-          void catalog.refresh();
-        }}
+        prefillJson={importJson ?? undefined}
+        onImported={onImported}
       />
 
-      <McpImportModal
-        key={suggestionImportJson ?? "suggestion-closed"}
-        isOpen={suggestionImportJson !== null}
-        onClose={() => setSuggestionImportJson(null)}
-        orgId={orgId}
-        createdBy={createdBy}
-        prefillJson={suggestionImportJson ?? undefined}
-        onImported={(msg) => {
-          setImportResult(msg);
-          setSuggestionImportJson(null);
-          void refreshServers().catch((err) =>
-            setError(err instanceof Error ? err.message : "Refresh failed."),
-          );
-          void catalog.refresh();
-        }}
-      />
-
-      {activeAgentId ? (
-        <McpAttachModal
-          isOpen={showAttach}
-          onClose={() => setShowAttach(false)}
-          orgId={orgId}
-          agentId={activeAgentId}
-          servers={servers}
-          onAttached={() => {
-            void loadAttachments(activeAgentId);
-            void catalog.refresh();
-          }}
-        />
-      ) : null}
       <ConfirmDialog
         isOpen={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}
-        title="Delete MCP server"
-        message={`Delete "${servers.find((s) => s.id === deleteTarget)?.name ?? "this server"}"? This cannot be undone.`}
+        title="Delete connector"
+        message={`Delete ${servers.find((s) => s.id === deleteTarget)?.name ?? "this connector"}. You cannot undo this.`}
         confirmLabel="Delete"
+        danger
         busy={deleteTarget ? busy === `delete:${deleteTarget}` : false}
         onConfirm={() => {
           if (deleteTarget) void deleteServer(deleteTarget);

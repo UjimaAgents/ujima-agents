@@ -1,305 +1,151 @@
 "use client";
 
-import { AlertTriangle, Search } from "lucide-react";
+import { Wrench } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import type { McpCatalogServer, McpCatalogTool } from "@ujima/api-schema";
-import type { Member, ToolRiskClass } from "@ujima/shared";
+import type { McpCatalogServer } from "@ujima/api-schema";
+import type { Member } from "@ujima/shared";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Notice } from "@/components/ui/notice";
+import { Chip, SearchField } from "@/components/ui/parts";
 import { Select } from "@/components/ui/select";
-import { McpEffectiveChip } from "./mcp-effective-chip";
 import { ToolDetailDrawer } from "./tool-detail-drawer";
-import { ToolPolicyToggle } from "./tool-policy-toggle";
+import { EFFECT, PermissionSelect } from "./tool-words";
 import type { UseMcpCatalog } from "./use-mcp-catalog";
 
-interface Props {
-  orgId: string;
-  agents: Member[];
-  catalog: UseMcpCatalog;
-}
+const COLUMNS = ["Tool", "Connector", "Effect", "Permission", "Agents"];
 
-type RiskFilter = "all" | "read" | "write" | "destructive" | "needs_review";
-
-interface ToolRow {
-  tool: McpCatalogTool;
-  serverId: string;
-  serverName: string;
-}
-
-const RISK_DOT: Record<ToolRiskClass, string> = {
-  read: "bg-emerald-500",
-  write: "bg-amber-500",
-  destructive: "bg-rose-500",
-};
-
-const RISK_LABEL: Record<ToolRiskClass, string> = {
-  read: "read",
-  write: "write",
-  destructive: "destructive",
-};
-
-export function ToolsSubtab({ agents, catalog }: Props) {
+export function ToolsSubtab({ agents, catalog }: { agents: Member[]; catalog: UseMcpCatalog }) {
   const { catalogByServer } = catalog;
-
-  // The Tools tab covers every agent, so drop the one-agent snapshot
-  // that the Agents tab may have left behind.
+  // This list covers every agent, so drop the one-agent view that the access dialog may have left behind.
   useEffect(() => {
-    if (catalog.agentViewId !== undefined) {
-      void catalog.refresh();
-    }
+    if (catalog.agentViewId !== undefined) void catalog.refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const allRows: ToolRow[] = useMemo(() => {
-    const out: ToolRow[] = [];
-    for (const server of Object.values(catalogByServer)) {
-      if (!server) continue;
-      for (const tool of server.tools) {
-        out.push({ tool, serverId: server.id, serverName: server.name });
-      }
-    }
-    return out;
-  }, [catalogByServer]);
-
-  const [query, setQuery] = useState("");
-  const [riskFilter, setRiskFilter] = useState<RiskFilter>("all");
-  const [serverFilter, setServerFilter] = useState<string>("all");
-  const [agentFilter, setAgentFilter] = useState<string>("all");
-  const [selectedRow, setSelectedRow] = useState<ToolRow | null>(null);
-
-  const counts = useMemo(() => {
-    const c: Record<RiskFilter, number> = {
-      all: allRows.length,
-      read: 0,
-      write: 0,
-      destructive: 0,
-      needs_review: 0,
-    };
-    for (const row of allRows) {
-      c[row.tool.risk] += 1;
-      if (row.tool.needsReview) c.needs_review += 1;
-    }
-    return c;
-  }, [allRows]);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return allRows.filter(({ tool, serverId, serverName }) => {
-      if (riskFilter === "needs_review" && !tool.needsReview) return false;
-      if (
-        riskFilter !== "all" &&
-        riskFilter !== "needs_review" &&
-        tool.risk !== riskFilter
-      ) {
-        return false;
-      }
-      if (serverFilter !== "all" && serverId !== serverFilter) return false;
-      if (agentFilter !== "all") {
-        // Per-(agent, server) exposure: if the agent is in allowlist
-        // mode for THIS server, the tool only shows when explicitly
-        // granted; otherwise it shows whenever the MCP is attached.
-        // Driven by server.allowlistAgents so a grant on a peer tool
-        // doesn't hide unrelated tools from the same agent.
-        const server = catalogByServer[serverId];
-        const inAllowlistMode =
-          server?.allowlistAgents.includes(agentFilter) ?? false;
-        const exposed = inAllowlistMode
-          ? tool.grantedAgents.includes(agentFilter)
-          : tool.attachedAgents.includes(agentFilter);
-        if (!exposed) return false;
-      }
-      if (q) {
-        const hay = `${tool.name} ${tool.description ?? ""} ${serverName}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [allRows, query, riskFilter, serverFilter, agentFilter, catalogByServer]);
-
   const servers = useMemo(
-    () =>
-      Object.values(catalogByServer).filter(
-        (s): s is McpCatalogServer => s !== undefined,
-      ),
+    () => Object.values(catalogByServer).filter((s): s is McpCatalogServer => s !== undefined),
     [catalogByServer],
   );
+  const allRows = useMemo(
+    () => servers.flatMap((server) => server.tools.map((tool) => ({ tool, server }))),
+    [servers],
+  );
 
-  const needsReviewCount = counts.needs_review;
-  const selectedCatalogTool = useMemo(() => {
-    if (!selectedRow) return null;
-    const server = catalogByServer[selectedRow.serverId];
-    return server?.tools.find((t) => t.name === selectedRow.tool.name) ?? null;
-  }, [selectedRow, catalogByServer]);
+  const [query, setQuery] = useState("");
+  const [riskFilter, setRiskFilter] = useState("all");
+  const [serverFilter, setServerFilter] = useState("all");
+  const [agentFilter, setAgentFilter] = useState("all");
+  const [selected, setSelected] = useState<{ serverId: string; name: string } | null>(null);
+
+  const needsReview = allRows.filter((row) => row.tool.needsReview).length;
+  const search = query.trim().toLowerCase();
+  const filtered = allRows.filter(({ tool, server }) => {
+    if (riskFilter === "needs_review" ? !tool.needsReview : riskFilter !== "all" && tool.risk !== riskFilter) {
+      return false;
+    }
+    if (serverFilter !== "all" && server.id !== serverFilter) return false;
+    if (agentFilter !== "all") {
+      // An agent with a grant on this server sees only granted tools there. Otherwise attaching shows all of them.
+      const agentsOfTool = server.allowlistAgents.includes(agentFilter) ? tool.grantedAgents : tool.attachedAgents;
+      if (!agentsOfTool.includes(agentFilter)) return false;
+    }
+    return !search || `${tool.name} ${tool.description ?? ""} ${server.name}`.toLowerCase().includes(search);
+  });
+
+  const selectedServer = selected ? catalogByServer[selected.serverId] : undefined;
+  const selectedTool = selectedServer?.tools.find((t) => t.name === selected?.name);
+  const agentNames = (ids: string[]) =>
+    ids.map((id) => agents.find((agent) => agent.id === id)?.name).filter(Boolean).join(", ");
 
   if (allRows.length === 0) {
-    return (
-      <div className="rounded-lg border border-dashed border-zinc-200 p-8 text-center text-sm text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
-        No tools yet. Add an MCP server and run Test to populate the catalog.
-      </div>
-    );
+    return <EmptyState icon={Wrench} title="No tools" description="Add a connector and test it to see its tools." />;
   }
 
   return (
-    <div className="space-y-3">
-      {needsReviewCount > 0 ? (
-        <button
-          type="button"
-          onClick={() => setRiskFilter("needs_review")}
-          className="flex w-full items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-left text-xs text-amber-800 transition hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
-        >
-          <span className="inline-flex items-center gap-2">
-            <AlertTriangle className="h-3.5 w-3.5" />
-            {needsReviewCount} {needsReviewCount === 1 ? "tool" : "tools"} need
-            review. The classifier wasn&rsquo;t confident.
-          </span>
-          <span>Review them &rarr;</span>
-        </button>
+    <>
+      {needsReview > 0 && riskFilter !== "needs_review" ? (
+        <Notice
+          title={needsReview === 1 ? "1 tool needs a review" : `${needsReview} tools need a review`}
+          body="Ujima is not sure what they do."
+          actions={
+            <Button kind="card" size="sm" onClick={() => setRiskFilter("needs_review")}>
+              Show
+            </Button>
+          }
+        />
       ) : null}
 
-      <div className="space-y-2">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search tools, descriptions, or server names"
-            className="w-full rounded-md border border-zinc-200 bg-white py-1.5 pl-8 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-violet-500 focus:outline-none focus:ring-1 focus:ring-violet-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+      <div className="flex flex-wrap items-center gap-2.5">
+        <SearchField value={query} onChange={setQuery} placeholder="Find a tool" className="flex-[1_1_240px]" />
+        <Select
+          ariaLabel="Connector"
+          value={serverFilter}
+          onChange={(e) => setServerFilter(e.target.value)}
+          options={[{ value: "all", label: "All connectors" }, ...servers.map((s) => ({ value: s.id, label: s.name }))]}
+          className="w-48 max-sm:w-full"
+        />
+        <Select
+          ariaLabel="Effect"
+          value={riskFilter}
+          onChange={(e) => setRiskFilter(e.target.value)}
+          options={[
+            { value: "all", label: "All effects" },
+            ...Object.entries(EFFECT).map(([value, label]) => ({ value, label })),
+            { value: "needs_review", label: "Needs review" },
+          ]}
+          className="w-40 max-sm:w-full"
+        />
+        {agents.length > 0 ? (
+          <Select
+            ariaLabel="Agent"
+            value={agentFilter}
+            onChange={(e) => setAgentFilter(e.target.value)}
+            options={[{ value: "all", label: "Any agent" }, ...agents.map((a) => ({ value: a.id, label: a.name }))]}
+            className="w-40 max-sm:w-full"
           />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          {(
-            [
-              { key: "all", label: "All" },
-              { key: "read", label: "Read" },
-              { key: "write", label: "Write" },
-              { key: "destructive", label: "Destructive" },
-              { key: "needs_review", label: "Needs review" },
-            ] as const
-          ).map(({ key, label }) => {
-            const active = key === riskFilter;
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setRiskFilter(key)}
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 transition ${
-                  active
-                    ? "border-violet-500 bg-violet-50 text-violet-700 dark:border-violet-400 dark:bg-violet-950/40 dark:text-violet-200"
-                    : "border-zinc-200 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-900"
-                }`}
-              >
-                <span>{label}</span>
-                <span className="rounded-full bg-zinc-100 px-1.5 text-[10px] text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
-                  {counts[key]}
-                </span>
-              </button>
-            );
-          })}
-          <div className="ml-auto flex items-center gap-2">
-            <Select
-              value={serverFilter}
-              onChange={(e) => setServerFilter(e.target.value)}
-              options={[
-                { value: "all", label: "All servers" },
-                ...servers.map((s) => ({ value: s.id, label: s.name })),
-              ]}
-              className="min-w-[140px]"
-            />
-            {agents.length > 0 ? (
-              <Select
-                value={agentFilter}
-                onChange={(e) => setAgentFilter(e.target.value)}
-                options={[
-                  { value: "all", label: "Any agent" },
-                  ...agents.map((a) => ({ value: a.id, label: a.name })),
-                ]}
-                className="min-w-[140px]"
-              />
-            ) : null}
-          </div>
-        </div>
+        ) : null}
       </div>
 
-      <div className="overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800">
-        <table className="w-full text-left text-xs">
-          <thead className="border-b border-zinc-200 bg-zinc-50 text-[11px] uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400">
+      <div className="overflow-x-auto rounded-group border border-line">
+        <table className="w-full min-w-140 border-separate border-spacing-0 text-left text-sub">
+          <thead>
             <tr>
-              <th className="px-3 py-2 font-medium">Tool</th>
-              <th className="px-3 py-2 font-medium">Risk</th>
-              <th className="px-3 py-2 font-medium">Server</th>
-              <th className="px-3 py-2 font-medium">Policy</th>
-              <th className="px-3 py-2 font-medium">Agents</th>
+              {COLUMNS.map((column) => (
+                <th key={column} scope="col" className="bg-soft px-4 py-2.25 text-small font-medium text-faint">
+                  {column}
+                </th>
+              ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-zinc-100 dark:divide-zinc-900">
-            {filtered.map(({ tool, serverId, serverName }) => {
-              const grantedCount = tool.grantedAgents.length;
-              const totalConsumers =
-                grantedCount > 0 ? grantedCount : tool.attachedAgents.length;
+          <tbody className="[&_td]:border-t [&_td]:border-line [&_td]:px-4 [&_td]:py-2.75 [&_th]:border-t [&_th]:border-line [&_th]:px-4 [&_th]:py-2.75">
+            {filtered.map(({ tool, server }) => {
+              const open = () => setSelected({ serverId: server.id, name: tool.name });
+              const names = agentNames(tool.grantedAgents.length > 0 ? tool.grantedAgents : tool.attachedAgents);
               return (
-                <tr
-                  key={`${serverId}:${tool.name}`}
-                  onClick={() =>
-                    setSelectedRow({ tool, serverId, serverName })
-                  }
-                  className="cursor-pointer transition hover:bg-zinc-50 dark:hover:bg-zinc-950/50"
-                >
-                  <td className="px-3 py-2 align-top">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-medium text-zinc-900 dark:text-zinc-100">
-                        {tool.name}
+                <tr key={`${server.id}:${tool.name}`} onClick={open} className="cursor-pointer hover:bg-soft">
+                  <th scope="row" className="font-bold">
+                    <button type="button" className="text-left break-all">
+                      {tool.name}
+                    </button>
+                    {tool.needsReview ? (
+                      <span className="ml-2">
+                        <Chip>Needs review</Chip>
                       </span>
-                      {tool.needsReview ? (
-                        <AlertTriangle className="h-3 w-3 text-amber-500" />
-                      ) : null}
-                    </div>
-                    {tool.description ? (
-                      <p className="mt-0.5 max-w-md truncate text-[11px] text-zinc-500 dark:text-zinc-400">
-                        {tool.description}
-                      </p>
                     ) : null}
+                  </th>
+                  <td>{server.name}</td>
+                  <td className="whitespace-nowrap">{EFFECT[tool.risk]}</td>
+                  <td>
+                    <PermissionSelect tool={tool} onChange={(next) => catalog.setToolRule(server.id, tool.name, next)} />
                   </td>
-                  <td className="px-3 py-2 align-top">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-600 dark:text-zinc-300">
-                      <span className={`h-1.5 w-1.5 rounded-full ${RISK_DOT[tool.risk]}`} />
-                      {RISK_LABEL[tool.risk]}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2 align-top text-[11px] text-zinc-600 dark:text-zinc-300">
-                    {serverName}
-                  </td>
-                  <td className="px-3 py-2 align-top">
-                    <div className="flex flex-col items-start gap-1.5">
-                      <ToolPolicyToggle
-                        effective={tool.effective}
-                        onChange={(state) =>
-                          catalog.setToolRule(serverId, tool.name, state)
-                        }
-                      />
-                      <McpEffectiveChip effective={tool.effective} />
-                    </div>
-                  </td>
-                  <td className="px-3 py-2 align-top text-[11px] text-zinc-600 dark:text-zinc-300">
-                    {totalConsumers === 0 ? (
-                      <span className="text-zinc-400">—</span>
-                    ) : grantedCount > 0 ? (
-                      <span className="inline-flex items-center gap-1">
-                        <span className="rounded-full bg-violet-50 px-1.5 py-0.5 text-violet-700 dark:bg-violet-950/40 dark:text-violet-300">
-                          {grantedCount} granted
-                        </span>
-                      </span>
-                    ) : (
-                      <span className="text-zinc-500">
-                        {tool.attachedAgents.length} via MCP
-                      </span>
-                    )}
-                  </td>
+                  <td className="font-bold text-accent-ink">{names || <span className="text-mute">Nobody</span>}</td>
                 </tr>
               );
             })}
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-3 py-6 text-center text-[11px] text-zinc-500">
-                  No tools match these filters.
+                <td colSpan={COLUMNS.length} className="text-center text-mute">
+                  No tools match.
                 </td>
               </tr>
             ) : null}
@@ -307,19 +153,15 @@ export function ToolsSubtab({ agents, catalog }: Props) {
         </table>
       </div>
 
-      {selectedCatalogTool && selectedRow ? (
+      {selectedServer && selectedTool ? (
         <ToolDetailDrawer
-          tool={selectedCatalogTool}
-          serverId={selectedRow.serverId}
-          serverName={selectedRow.serverName}
-          allowlistAgents={
-            catalogByServer[selectedRow.serverId]?.allowlistAgents ?? []
-          }
+          tool={selectedTool}
+          server={selectedServer}
           agents={agents}
           catalog={catalog}
-          onClose={() => setSelectedRow(null)}
+          onClose={() => setSelected(null)}
         />
       ) : null}
-    </div>
+    </>
   );
 }

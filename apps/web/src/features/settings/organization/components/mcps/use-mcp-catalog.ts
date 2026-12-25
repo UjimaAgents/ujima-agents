@@ -91,7 +91,7 @@ export function useMcpCatalog(orgId: string): UseMcpCatalog {
         const data = await settingsFetch<McpCatalogResponse>(
           buildCatalogUrl({ orgId, agentId }),
           undefined,
-          "Failed to load tool catalog.",
+          "Failed to load the tools.",
         );
         const byServer: Record<string, McpCatalogServer> = {};
         for (const s of data.servers) byServer[s.id] = s;
@@ -122,7 +122,7 @@ export function useMcpCatalog(orgId: string): UseMcpCatalog {
       void settingsFetch<GovernancePolicyResponse>(
         `/api/settings/governance/policy?organizationId=${encodeURIComponent(orgId)}`,
         undefined,
-        "Failed to load governance policy.",
+        "Failed to load the defaults.",
       )
         .then((d) => {
           if (!ignore) setRiskDefaults(d.policy.risk_defaults);
@@ -160,7 +160,7 @@ export function useMcpCatalog(orgId: string): UseMcpCatalog {
       patchGovernancePolicy(
         `/api/settings/governance/policy/risk-defaults`,
         { riskDefaults: patch },
-        "Failed to save risk defaults.",
+        "Failed to save the defaults.",
       ),
     [patchGovernancePolicy],
   );
@@ -174,7 +174,7 @@ export function useMcpCatalog(orgId: string): UseMcpCatalog {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ organizationId: orgId, risk }),
         },
-        "Failed to update classification.",
+        "Failed to change the effect.",
       );
       // Classification edits also shift the effective decision per
       // agent (risk_defaults route through risk class) so the agent
@@ -195,7 +195,7 @@ export function useMcpCatalog(orgId: string): UseMcpCatalog {
       patchGovernancePolicy(
         `/api/settings/governance/policy/tool-rule`,
         { mcpId: serverId, toolName, state },
-        "Failed to update tool rule.",
+        "Failed to change the permission.",
       ),
     [patchGovernancePolicy],
   );
@@ -211,7 +211,7 @@ export function useMcpCatalog(orgId: string): UseMcpCatalog {
           // scope, and an old supervisor scope would leave the grant unused.
           body: JSON.stringify({ organizationId: orgId, scope: "worker" }),
         },
-        "Failed to grant tool.",
+        "Failed to give the tool.",
       );
       await refresh(viewIdRef.current);
     },
@@ -223,7 +223,7 @@ export function useMcpCatalog(orgId: string): UseMcpCatalog {
       await settingsFetchVoid(
         `/api/settings/agents/${encodeURIComponent(agentId)}/tools/${encodeURIComponent(serverId)}/${encodeURIComponent(toolName)}?organizationId=${encodeURIComponent(orgId)}`,
         { method: "DELETE" },
-        "Failed to revoke tool.",
+        "Failed to remove the tool.",
       );
       await refresh(viewIdRef.current);
     },
@@ -239,7 +239,7 @@ export function useMcpCatalog(orgId: string): UseMcpCatalog {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ organizationId: orgId, tier }),
         },
-        "Failed to update connector tier.",
+        "Failed to change how the tools load.",
       );
       await refresh(viewIdRef.current);
     },

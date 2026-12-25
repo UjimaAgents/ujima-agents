@@ -19,12 +19,6 @@ export type ServerFormState = {
   headersTouched: boolean;
 };
 
-export const TRANSPORT_OPTIONS: { value: McpTransport; label: string }[] = [
-  { value: "stdio", label: "stdio" },
-  { value: "sse", label: "sse" },
-  { value: "http-streamable", label: "http-streamable" },
-];
-
 export function emptyForm(): ServerFormState {
   return {
     name: "",
@@ -63,8 +57,4 @@ export function formFromServer(server: McpServerPublic): ServerFormState {
     envTouched: false,
     headersTouched: false,
   };
-}
-
-export function serverLabel(server: McpServerPublic): string {
-  return `${server.name} (${server.transport})`;
 }

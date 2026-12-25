@@ -4,7 +4,8 @@ import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import type { ImportMcpServersResponse } from "@ujima/api-schema";
 import { Modal } from "@/components/ui/modal";
-import { TextArea } from "@/components/ui/form-fields";
+import { FieldShell, TextArea } from "@/components/ui/form-fields";
+import { Notice } from "@/components/ui/notice";
 import { settingsFetch } from "@/features/settings/shared/settings-api";
 
 export function McpImportModal({
@@ -35,7 +36,7 @@ export function McpImportModal({
   const importServers = async () => {
     if (!orgId || !importJson.trim()) return;
     if (!createdBy) {
-      setError("Session member is required to import MCP servers.");
+      setError("Sign in again to import connectors.");
       return;
     }
     setBusy(true);
@@ -54,7 +55,8 @@ export function McpImportModal({
         },
         "Import failed.",
       );
-      const parts = [`Imported ${data.imported.length} server(s).`];
+      const count = data.imported.length;
+      const parts = [count === 1 ? "Imported 1 connector." : `Imported ${count} connectors.`];
       if (data.warnings.length) parts.push(`Warnings: ${data.warnings.join("; ")}`);
       if (data.skipped.length) {
         parts.push(
@@ -71,29 +73,32 @@ export function McpImportModal({
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={handleClose} title="Import MCP servers" contentClassName="max-w-lg">
-      <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
-        Paste a Claude Desktop config, a servers object, or a keyed map.
-      </p>
-      <TextArea
-        rows={8}
-        value={importJson}
-        onChange={(e) => setImportJson(e.target.value)}
-        placeholder='{ "mcpServers": { "filesystem": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/path"] } } }'
-      />
-      {error ? <p className="mt-3 text-xs text-red-600 dark:text-red-400">{error}</p> : null}
-      <div className="mt-6 flex justify-end gap-3">
-        <button
-          type="button"
-          onClick={handleClose}
-          className="rounded-xl px-4 py-2 text-sm font-semibold text-zinc-600 transition hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-900"
-        >
-          Cancel
-        </button>
-        <Button disabled={busy || !importJson.trim()} onClick={() => void importServers()}>
-          {busy ? "Importing…" : "Import"}
-        </Button>
-      </div>
+    <Modal
+      isOpen={isOpen}
+      onClose={handleClose}
+      title="Import connectors"
+      footer={
+        <>
+          <Button kind="soft" onClick={handleClose}>
+            Cancel
+          </Button>
+          <Button busy={busy} disabled={!importJson.trim()} onClick={() => void importServers()}>
+            Import
+          </Button>
+        </>
+      }
+    >
+      <FieldShell label="Configuration" htmlFor="import-json" hint="JSON, for example from Claude Desktop.">
+        <TextArea
+          id="import-json"
+          rows={8}
+          className="font-mono text-small"
+          value={importJson}
+          onChange={(e) => setImportJson(e.target.value)}
+          placeholder='{ "mcpServers": { "filesystem": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/path"] } } }'
+        />
+      </FieldShell>
+      {error ? <Notice kind="bad" title={error} className="mt-4" /> : null}
     </Modal>
   );
 }

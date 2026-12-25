@@ -5,7 +5,8 @@ import { useState } from "react";
 import { defaultModelForProvider, isKeylessProviderKind } from "@ujima/shared/browser";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
-import { TextInput } from "@/components/ui/form-fields";
+import { FieldShell, TextInput } from "@/components/ui/form-fields";
+import { Notice } from "@/components/ui/notice";
 import { ModelField, useProviderModels } from "@/components/ui/provider-model-fields";
 import {
   PROVIDER_OPTIONS,
@@ -19,7 +20,7 @@ import {
 } from "@/features/providers/catalog";
 import { ProviderCredentialField } from "@/features/providers/provider-credential-field";
 
-export function ProviderFormModal(props: {
+type Props = {
   isOpen: boolean;
   orgId?: string;
   onClose: () => void;
@@ -29,7 +30,9 @@ export function ProviderFormModal(props: {
   initialName?: string;
   initialBaseUrl?: string;
   initialFallbackModel?: string;
-}) {
+};
+
+export function ProviderFormModal(props: Props) {
   if (!props.isOpen) return null;
   return <ProviderFormModalActive {...props} />;
 }
@@ -43,17 +46,7 @@ function ProviderFormModalActive({
   initialName = "",
   initialBaseUrl = "",
   initialFallbackModel = "",
-}: {
-  isOpen: boolean;
-  orgId?: string;
-  onClose: () => void;
-  usedProviderNames: Set<string>;
-  onSave: (name: string, apiKey: string, authMode: ProviderAuthModeUI, baseUrl: string, fallbackModel: string) => Promise<void>;
-  mode?: "add" | "update";
-  initialName?: string;
-  initialBaseUrl?: string;
-  initialFallbackModel?: string;
-}) {
+}: Props) {
   const [uiProvider, setUiProvider] = useState(resolveUiProviderToken(initialName));
   const [authMode, setAuthMode] = useState<ProviderAuthModeUI>(
     resolveAuthMode(initialName) ?? "apikey",
@@ -76,15 +69,13 @@ function ProviderFormModalActive({
     internalToken && (apiKey.trim() || isKeylessProviderKind(internalToken) || (isCodexMode && codexConnected) || (isClaudeCodeMode && claudeCodeConnected) || (isUpdate && (baseUrl.trim() !== initialBaseUrl.trim() || fallbackModel.trim() !== initialFallbackModel))),
   );
 
-  const handleClose = () => onClose();
-
   const handleSave = async () => {
     if (!canSave) return;
     setSaving(true);
     setError(null);
     try {
       await onSave(internalToken, apiKey.trim(), authMode, baseUrl.trim(), fallbackModel.trim());
-      handleClose();
+      onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save.");
     } finally {
@@ -121,104 +112,81 @@ function ProviderFormModalActive({
   return (
     <Modal
       isOpen
-      onClose={handleClose}
-      title={isUpdate ? providerLabelFromToken(normalizeProviderKey(initialName)) : "Add provider"}
+      onClose={onClose}
+      title={isUpdate ? `Edit ${providerLabelFromToken(normalizeProviderKey(initialName))}` : "Add provider"}
+      footer={
+        <>
+          <Button kind="soft" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button disabled={!canSave} busy={saving} onClick={() => void handleSave()}>
+            {isUpdate ? "Save provider" : "Add provider"}
+          </Button>
+        </>
+      }
     >
       <div className="space-y-4">
-        <div>
-          <label className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Provider</label>
-          <div className="mt-2">
-            {isUpdate ? (
-              <p className="text-sm text-zinc-700 dark:text-zinc-300">
-                {providerLabelFromToken(normalizeProviderKey(initialName))}
-              </p>
-            ) : (
-              <Select
-                value={uiProvider}
-                onChange={(e) => handleProviderChange(e.target.value)}
-                placeholder="Select provider"
-                options={availableOptions.map((opt) => ({ value: opt.token, label: opt.label }))}
-              />
-            )}
-          </div>
-        </div>
+        {isUpdate ? null : (
+          <FieldShell label="Provider" htmlFor="provider">
+            <Select
+              id="provider"
+              value={uiProvider}
+              onChange={(e) => handleProviderChange(e.target.value)}
+              placeholder="Choose a provider"
+              options={availableOptions.map((opt) => ({ value: opt.token, label: opt.label }))}
+            />
+          </FieldShell>
+        )}
 
         {uiProvider ? (
           <div>
-            <label className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              {isOpenAIProvider(uiProvider) || isClaudeCodeMode ? "Connection" : "API key"}
-            </label>
-            <div className="mt-2">
-              <ProviderCredentialField
-                provider={uiProvider}
-                apiKey={apiKey}
-                onApiKeyChange={setApiKey}
-                authMode={authMode}
-                onAuthModeChange={handleAuthModeChange}
-                onCodexConnectionChange={setCodexConnected}
-                onClaudeCodeConnectionChange={setClaudeCodeConnected}
-              />
-            </div>
+            <p className="mb-1.5 ml-1 font-bold">
+              {isOpenAIProvider(uiProvider) || isClaudeCodeMode ? "Sign-in method" : "API key"}
+            </p>
+            <ProviderCredentialField
+              provider={uiProvider}
+              apiKey={apiKey}
+              onApiKeyChange={setApiKey}
+              authMode={authMode}
+              onAuthModeChange={handleAuthModeChange}
+              onCodexConnectionChange={setCodexConnected}
+              onClaudeCodeConnectionChange={setClaudeCodeConnected}
+            />
           </div>
         ) : null}
 
         {uiProvider && !isCodexMode ? (
-          <div>
-            <label className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              Base URL <span className="font-normal text-zinc-500 dark:text-zinc-400">(optional)</span>
-            </label>
-            <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-              Custom endpoint. Leave blank for default.
-            </p>
-            <div className="mt-2">
-              <TextInput
-                type="url"
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="https://example.com/v1"
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </div>
-          </div>
+          <FieldShell label="Address" htmlFor="base-url" hint="Leave empty to use the usual address.">
+            <TextInput
+              id="base-url"
+              type="url"
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+              placeholder="https://example.com/v1"
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </FieldShell>
         ) : null}
 
         {uiProvider ? (
-          <div>
-            <label htmlFor="fallback-model" className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              Fallback model <span className="font-normal text-zinc-500 dark:text-zinc-400">(optional)</span>
-            </label>
-            <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-              Agents use this model when their own provider is down or limiting requests. Only one provider can be
-              the fallback.
-            </p>
-            <div className="mt-2">
-              <ModelField
-                id="fallback-model"
-                provider={internalToken}
-                value={fallbackModel}
-                onChange={setFallbackModel}
-                live={isUpdate ? liveModels[internalToken] : []}
-                placeholder={defaultModelForProvider(internalToken)}
-              />
-            </div>
-          </div>
+          <FieldShell
+            label="Fallback model"
+            htmlFor="fallback-model"
+            hint="Agents use it when their own provider does not answer. Only one provider can be the fallback."
+          >
+            <ModelField
+              id="fallback-model"
+              provider={internalToken}
+              value={fallbackModel}
+              onChange={setFallbackModel}
+              live={isUpdate ? liveModels[internalToken] : []}
+              placeholder={defaultModelForProvider(internalToken)}
+            />
+          </FieldShell>
         ) : null}
 
-        {error ? <p className="text-xs text-red-600 dark:text-red-400">{error}</p> : null}
-
-        <div className="flex justify-end gap-3 pt-2">
-          <button
-            type="button"
-            onClick={handleClose}
-            className="rounded-xl px-4 py-2 text-sm font-semibold text-zinc-600 transition hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-900"
-          >
-            Cancel
-          </button>
-          <Button disabled={saving || !canSave} onClick={() => void handleSave()}>
-            {saving ? "Saving…" : "Save"}
-          </Button>
-        </div>
+        {error ? <Notice kind="bad" title={error} /> : null}
       </div>
     </Modal>
   );
