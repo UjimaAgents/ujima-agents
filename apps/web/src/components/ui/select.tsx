@@ -91,10 +91,27 @@ export function Select({
       });
     }
 
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setIsOpen(false);
+        triggerRef.current?.focus();
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const items = [...(menuRef.current?.querySelectorAll<HTMLElement>("[role=option]:enabled") ?? [])];
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        const from = items.indexOf(document.activeElement as HTMLElement);
+        items.at(from < 0 && step < 0 ? -1 : (from + step) % items.length)?.focus();
+      }
+    }
+
     updateMenuPosition();
+    document.addEventListener("keydown", handleKeyDown, true);
     window.addEventListener("resize", updateMenuPosition);
     window.addEventListener("scroll", updateMenuPosition, true);
     return () => {
+      document.removeEventListener("keydown", handleKeyDown, true);
       window.removeEventListener("resize", updateMenuPosition);
       window.removeEventListener("scroll", updateMenuPosition, true);
     };

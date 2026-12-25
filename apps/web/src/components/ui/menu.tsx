@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { Check } from "lucide-react";
+import { Check, Ellipsis } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { IconButton } from "./button";
 
 const CloseMenu = createContext<() => void>(() => undefined);
 
@@ -62,6 +63,24 @@ export function Menu({
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** The "⋯" at the end of a row. */
+export function MoreMenu({ name, disabled, children }: { name: string; disabled?: boolean; children: ReactNode }) {
+  const label = `More for ${name}`;
+  return (
+    <Menu
+      label={label}
+      panelClassName="w-56"
+      trigger={(props) => (
+        <IconButton {...props} label={label} disabled={disabled}>
+          <Ellipsis />
+        </IconButton>
+      )}
+    >
+      {children}
+    </Menu>
   );
 }
 

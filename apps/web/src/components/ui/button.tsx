@@ -23,12 +23,12 @@ const SIZES = {
 const BASE =
   "inline-flex shrink-0 items-center justify-center rounded-full font-semibold whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50";
 
-type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "aria-label"> & {
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   /** Renders a link with the same look. */
   href?: string;
 };
 
-function Pressable({ href, disabled, className, children, title, ...props }: ButtonProps & { "aria-label"?: string }) {
+function Pressable({ href, disabled, className, children, title, ...props }: ButtonProps) {
   if (href !== undefined) {
     return (
       <Link href={href} title={title} aria-label={props["aria-label"]} aria-disabled={disabled} className={className}>

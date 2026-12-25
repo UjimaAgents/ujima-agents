@@ -70,7 +70,7 @@ export function PageHeader({
           <ChevronLeft />
         </IconButton>
       ) : null}
-      <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3">
+      <div className="flex min-w-0 flex-1 basis-32 flex-wrap items-baseline gap-x-3">
         <h1 className="max-w-full truncate text-title">{title}</h1>
         {description ? <p className="min-w-0 truncate text-sub text-mute max-md:hidden">{description}</p> : null}
       </div>

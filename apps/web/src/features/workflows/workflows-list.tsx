@@ -3,14 +3,14 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { MoreHorizontal, Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { normalizeWorkflowGraph, type WorkflowDefinition } from "@ujima/shared";
 import { AgentFace, PersonFace } from "@/components/ui/agent-face";
 import { Button, IconButton } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Card, PageHeader } from "@/components/ui/frame";
-import { Menu, MenuItem } from "@/components/ui/menu";
+import { MenuItem, MoreMenu } from "@/components/ui/menu";
 import { Notice } from "@/components/ui/notice";
 import { Chip, Loading, SearchField, Segmented } from "@/components/ui/parts";
 import { HistoryButtons } from "@/features/workspace/components/history-buttons";
@@ -172,19 +172,11 @@ export function WorkflowsList() {
                 <Button kind="soft" href={`/workflows/${wf.id}`}>
                   Edit
                 </Button>
-                <Menu
-                  label={`More for ${wf.name}`}
-                  panelClassName="w-52"
-                  trigger={(props) => (
-                    <IconButton label={`More for ${wf.name}`} disabled={deletingId === wf.id} {...props}>
-                      <MoreHorizontal />
-                    </IconButton>
-                  )}
-                >
+                <MoreMenu name={wf.name} disabled={deletingId === wf.id}>
                   <MenuItem icon={<Trash2 aria-hidden="true" />} danger onClick={() => setTargetDeleteId(wf.id)}>
                     Delete
                   </MenuItem>
-                </Menu>
+                </MoreMenu>
               </div>
             </article>
           );
