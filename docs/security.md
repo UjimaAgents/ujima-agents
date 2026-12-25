@@ -41,7 +41,7 @@ You can override the setting for one agent. While goal mode is on in a conversat
 
 ## Connectors
 
-A connector that runs on your computer is a program with the full access of your user. Its tool arguments, including file paths, go to it unchanged, so workspace scopes do not limit it. Approve its calls with care, and limit its folders in its own settings where it has them.
+A connector that runs on your computer is a program with the full access of your user. Its tool arguments, including file paths, go to it unchanged, so workspace scopes do not limit it. Ujima does not check them, because it cannot know which arguments are paths or what else the program opens. Approve its calls with care, and limit its folders in its own settings where it has them.
 
 ## Approval choices
 

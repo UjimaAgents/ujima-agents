@@ -46,6 +46,7 @@ import { useComposerVoiceInput } from "./use-composer-voice-input";
 import { VoiceInputWaves } from "./voice-input-waves";
 import type { ConversationMessageMetadata } from "../../conversation-transport";
 import { clientFetchJson } from "@/lib/client-api";
+import { useIsHydrated } from "@/lib/use-is-hydrated";
 
 
 
@@ -76,7 +77,7 @@ interface UploadedAttachment {
 const COMPOSER_DRAFT_PREFIX = "ujima.composerDraft.";
 
 function readComposerDraft(key: string | undefined): { content: string; attachments: UploadedAttachment[] } {
-  if (!key || typeof window === "undefined") return { content: "", attachments: [] };
+  if (!key) return { content: "", attachments: [] };
   try {
     const value = JSON.parse(window.sessionStorage.getItem(`${COMPOSER_DRAFT_PREFIX}${key}`) ?? "null") as {
       content?: unknown;
@@ -552,8 +553,7 @@ function ChatInputComponent({
 }) {
   const goalMode = goalModeProp ?? false;
   const scheduleMode = scheduleModeProp ?? false;
-  const [initialDraft] = useState(() => readComposerDraft(draftKey));
-  const [content, setContent] = useState(initialDraft.content);
+  const [content, setContent] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
   const [isCommanding, setIsCommanding] = useState(false);
@@ -564,7 +564,15 @@ function ChatInputComponent({
   const [slashMenuDismissed, setSlashMenuDismissed] = useState(false);
   const [clearConfirmation, setClearConfirmation] = useState(false);
   const [selection, setSelection] = useState({ start: 0, end: 0 });
-  const [attachments, setAttachments] = useState<UploadedAttachment[]>(initialDraft.attachments);
+  const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);
+  const isHydrated = useIsHydrated();
+  const [draftRestored, setDraftRestored] = useState(false);
+  if (isHydrated && !draftRestored) {
+    const draft = readComposerDraft(draftKey);
+    setDraftRestored(true);
+    setContent(draft.content);
+    setAttachments(draft.attachments);
+  }
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
@@ -699,7 +707,7 @@ function ChatInputComponent({
     attachmentsRef.current = attachments;
   }, [attachments]);
   useEffect(() => {
-    if (!draftKey || typeof window === "undefined") return;
+    if (!draftKey || !draftRestored) return;
     const persistedAttachments = attachments
       .filter((attachment) => !attachment.uploading)
       .map((attachment) => {
@@ -712,7 +720,7 @@ function ChatInputComponent({
       return;
     }
     window.sessionStorage.setItem(`${COMPOSER_DRAFT_PREFIX}${draftKey}`, JSON.stringify({ content, attachments: persistedAttachments }));
-  }, [attachments, content, draftKey]);
+  }, [attachments, content, draftKey, draftRestored]);
   const cleanupUploads = useCallback(() => {
     mountedRef.current = false;
     for (const controller of uploadControllersRef.current.values()) controller.abort();

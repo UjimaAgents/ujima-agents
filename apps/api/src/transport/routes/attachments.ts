@@ -234,7 +234,7 @@ function resolveHomeDir(): string {
   return join(homedir(), '.ujima');
 }
 
-function resolveAttachmentPath(storagePath: string): string {
+export function resolveAttachmentPath(storagePath: string): string {
   return join(resolveHomeDir(), 'attachments', storagePath);
 }
 

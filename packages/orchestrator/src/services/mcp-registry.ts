@@ -285,7 +285,7 @@ export class McpRegistryService {
     }
     // The tokens belong to the old address, and own headers take their place.
     if (updated.url !== existing.url || updated.headersKeyRef) deleteSignIn(this.repo, updated.id);
-    if (updated.status !== 'active') this.pool?.closeOne?.(updated.id);
+    if (updated.status !== 'active') this.stop(updated.id);
     return this.toPublic(updated);
   }
 
@@ -295,6 +295,11 @@ export class McpRegistryService {
     if (existing.headersKeyRef) this.repo.deleteSecret(existing.headersKeyRef);
     deleteSignIn(this.repo, serverId);
     this.repo.deleteMcpServer(organizationId, serverId);
+    this.stop(serverId);
+  }
+
+  /** Ends the connector's processes and connections, for a connector that is already deleted. */
+  stop(serverId: string): void {
     this.pool?.closeOne?.(serverId);
   }
 

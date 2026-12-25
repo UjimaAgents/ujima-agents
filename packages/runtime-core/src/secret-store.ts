@@ -17,6 +17,9 @@ export interface SecretStore {
   delete(keyRef: string): void;
 }
 
+/** Where the tokens of a connector sign-in are stored. */
+export const connectorSignInKeyRef = (mcpServerId: string): string => `connector-sign-in-${mcpServerId}`;
+
 export interface FileSecretStoreOptions {
   homeDir: string;
   subDir?: string;

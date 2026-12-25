@@ -246,7 +246,11 @@ export function AgentEditorModal({
           <FieldShell
             label="Workspace scopes"
             htmlFor="agentWorkspaceScopes"
-            hint="Comma-separated paths"
+            hint={
+              draft.workspaceScopes.length > 0
+                ? "Comma-separated folders in the project. A dot is the whole project."
+                : "No folder: this role cannot use files or the shell. Enter a dot for the whole project."
+            }
           >
             <TextInput
               id="agentWorkspaceScopes"

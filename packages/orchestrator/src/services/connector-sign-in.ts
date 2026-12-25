@@ -10,6 +10,7 @@ import {
   type ConnectorSignIn,
   type PendingSignIn,
 } from '@ujima/mcp-client';
+import { connectorSignInKeyRef } from '@ujima/runtime-core';
 import type { McpServer, McpServerPublic } from '@ujima/shared';
 import { errorMessage } from '../utils/error-message.js';
 import type { ApiRepository } from './repository-reader.js';
@@ -22,12 +23,8 @@ const EXPIRY_MARGIN_MS = 30_000;
 
 type StoredSignIn = ConnectorSignIn & { signedInAt: string };
 
-function keyRefOf(serverId: string): string {
-  return `connector-sign-in-${serverId}`;
-}
-
 function readSignIn(repo: ApiRepository, server: McpServer): StoredSignIn | null {
-  const raw = repo.readSecret(keyRefOf(server.id));
+  const raw = repo.readSecret(connectorSignInKeyRef(server.id));
   if (!raw) return null;
   try {
     const signIn = JSON.parse(raw) as StoredSignIn;
@@ -39,7 +36,7 @@ function readSignIn(repo: ApiRepository, server: McpServer): StoredSignIn | null
 }
 
 export function deleteSignIn(repo: ApiRepository, serverId: string): void {
-  repo.deleteSecret(keyRefOf(serverId));
+  repo.deleteSecret(connectorSignInKeyRef(serverId));
 }
 
 /** Own headers, such as an access token the owner pasted, take the place of a sign-in. */
@@ -97,7 +94,7 @@ function renew(repo: ApiRepository, server: McpServer, signIn: StoredSignIn): Pr
         markSignInNeeded(repo, server);
         return undefined;
       }
-      repo.writeSecret(JSON.stringify({ ...renewed, signedInAt: signIn.signedInAt }), keyRefOf(server.id));
+      repo.writeSecret(JSON.stringify({ ...renewed, signedInAt: signIn.signedInAt }), connectorSignInKeyRef(server.id));
       return renewed.accessToken;
     })
     .catch((error: unknown) => {
@@ -190,7 +187,7 @@ export class ConnectorSignIns {
       throw new SignInError('The connector changed during the sign-in. Start it again.');
     }
     const signedInAt = new Date().toISOString();
-    this.repo.writeSecret(JSON.stringify({ ...signIn, signedInAt }), keyRefOf(serverId));
+    this.repo.writeSecret(JSON.stringify({ ...signIn, signedInAt }), connectorSignInKeyRef(serverId));
     // Loads the tools, and clears the note that sign-in is needed.
     await this.test(organizationId, serverId);
   }

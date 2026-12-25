@@ -24,6 +24,7 @@ export {
 } from './config';
 
 export {
+  connectorSignInKeyRef,
   createFileSecretStore,
   createInMemorySecretStore,
 } from './secret-store';

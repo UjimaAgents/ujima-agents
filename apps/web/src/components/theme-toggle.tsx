@@ -1,12 +1,8 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
 import { Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
-
-function subscribe() {
-  return () => undefined;
-}
+import { useIsHydrated } from "@/lib/use-is-hydrated";
 
 export function ThemeToggle({
   compact = false,
@@ -18,7 +14,7 @@ export function ThemeToggle({
   variant?: "default" | "ghost";
 } = {}) {
   const { resolvedTheme, setTheme } = useTheme();
-  const mounted = useSyncExternalStore(subscribe, () => true, () => false);
+  const mounted = useIsHydrated();
   const isDark = resolvedTheme === "dark";
   const classes =
     variant === "ghost"

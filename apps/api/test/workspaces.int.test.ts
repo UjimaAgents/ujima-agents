@@ -1,10 +1,17 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, normalize, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { createBufferLogger, createRuntimeHost, Repository, type RuntimeHost } from '@ujima/runtime-core';
-import { OrganizationSchema } from '@ujima/shared';
+import {
+  connectorSignInKeyRef,
+  createBufferLogger,
+  createRuntimeHost,
+  Repository,
+  type RuntimeHost,
+} from '@ujima/runtime-core';
+import { McpServerSchema, OrganizationSchema } from '@ujima/shared';
 import {
   AuthService,
   BootstrapService,
@@ -370,6 +377,35 @@ describe('workspace routes', () => {
       const created = (await createResponse.json()) as { id: string };
       const createdOrgId = created.id.replace(/^ws_/, '');
 
+      // What the workspace leaves behind in the database, the secret store, and the home folder.
+      const now = new Date().toISOString();
+      repo.saveProviderCredential(createdOrgId, 'openai', 'secret-key');
+      const envKeyRef = repo.writeSecret('{"TOKEN":"secret"}');
+      repo.saveMcpServer(McpServerSchema.parse({
+        id: 'connector-1', organizationId: createdOrgId, name: 'files', transport: 'stdio', command: 'x', args: [],
+        envKeyRef, status: 'active', createdBy: 'owner', createdAt: now, updatedAt: now,
+      }));
+      const signInKeyRef = repo.writeSecret('{"accessToken":"secret"}', connectorSignInKeyRef('connector-1'));
+      repo.saveWorkflowDefinition({
+        id: 'flow', organizationId: createdOrgId, name: 'Flow', description: '', nodes: [], edges: [],
+        version: 1, createdBy: 'owner', createdAt: now, updatedAt: now,
+      });
+      repo.saveWorkflowRun({
+        id: 'flow-run', organizationId: createdOrgId, name: 'Flow', graphSnapshot: '{}', graphSha256: '', status: 'running',
+        initiatedBy: 'owner', channelId: 'general', threadId: 'general', createdAt: now, updatedAt: now,
+      });
+      repo.saveWorkflowNodeRun({ id: 'node-run', workflowRunId: 'flow-run', nodeId: 'a', attempt: 1, kind: 'agent', status: 'running' });
+      const rowsLeft = () =>
+        (host.db.raw.prepare(
+          "SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'organization_id'",
+        ).all() as { name: string }[])
+          .map(({ name }) => name)
+          .filter((name) => host.db.raw.prepare(`SELECT 1 FROM ${name} WHERE organization_id = ?`).get(createdOrgId));
+      expect(rowsLeft()).toEqual(expect.arrayContaining(['mcp_servers', 'provider_credentials', 'workflow_definitions']));
+      vi.stubEnv('UJIMA_HOME', homeDir);
+      const folders = [createdOrgId, join('agent-generated', createdOrgId)].map((name) => join(homeDir, 'attachments', name));
+      for (const folder of folders) await mkdir(folder, { recursive: true });
+
       const deleteResponse = await fetch(
         `${baseUrl}/api/workspaces/${encodeURIComponent(created.id)}`,
         {
@@ -382,6 +418,9 @@ describe('workspace routes', () => {
       );
       expect(deleteResponse.status).toBe(200);
       expect(repo.getOrganization(createdOrgId)).toBeNull();
+      expect(rowsLeft()).toEqual([]);
+      expect([envKeyRef, signInKeyRef].map((keyRef) => repo.readSecret(keyRef))).toEqual([null, null]);
+      expect(folders.filter((folder) => existsSync(folder))).toEqual([]);
 
       const recreateResponse = await fetch(`${baseUrl}/api/workspaces`, {
         method: 'POST',
@@ -402,6 +441,7 @@ describe('workspace routes', () => {
       const recreatedOrgId = recreated.id.replace(/^ws_/, '');
       expect(repo.getProviderCredential(recreatedOrgId, 'openai')).toBeNull();
     } finally {
+      vi.unstubAllEnvs();
       await rm(recreateHome, { recursive: true, force: true });
     }
   });

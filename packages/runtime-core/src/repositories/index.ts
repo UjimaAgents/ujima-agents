@@ -1,6 +1,6 @@
 import type { SqliteDbHandle as DbHandle } from '@ujima/context-store';
 import type { ApprovalRequest } from '@ujima/shared';
-import { createInMemorySecretStore, type SecretStore } from '../secret-store.js';
+import { connectorSignInKeyRef, createInMemorySecretStore, type SecretStore } from '../secret-store.js';
 import {
   deleteAgentAttachment, findAgentAttachmentByToolCall, getAgentAttachment,
   listExpiredUnpinnedAgentAttachments, pinAgentAttachmentToMessage,
@@ -72,7 +72,7 @@ import {
   saveNotificationChannel,
 } from './notification-channels.js';
 import {
-  deleteOrganizationData, deleteWorkspaceSetting, findOrganizationIdByWorkspaceSetting,
+  deleteOrganizationData as removeOrganizationData, deleteWorkspaceSetting, findOrganizationIdByWorkspaceSetting,
   getLatestOrganization, getOrganization, getWorkspaceSetting, listOrganizations,
   listOrganizationsForUser, listOrganizationsWithSignIn, listProviderCredentials,
   organizationHasAuthUsers, saveOrganization, saveWorkspaceSetting,
@@ -188,7 +188,7 @@ const databaseFunctions = {
   deleteNotificationChannel, getNotificationChannel, listNotificationChannels,
   saveNotificationChannel,
   // organization
-  deleteOrganizationData, deleteWorkspaceSetting, findOrganizationIdByWorkspaceSetting,
+  deleteWorkspaceSetting, findOrganizationIdByWorkspaceSetting,
   getLatestOrganization, getOrganization, getWorkspaceSetting, listOrganizations,
   listOrganizationsForUser, listOrganizationsWithSignIn, listProviderCredentials,
   organizationHasAuthUsers, saveOrganization, saveWorkspaceSetting,
@@ -271,6 +271,20 @@ export class Repository extends DatabaseMethods {
     const existing = readProviderCredential(this.db, organizationId, providerName);
     removeProviderCredential(this.db, organizationId, providerName);
     if (existing) this.secrets.delete(existing);
+  };
+  deleteOrganizationData = (organizationId: string): void => {
+    const keyRefs = [
+      ...Object.keys(listProviderCredentials(this.db, organizationId)).map((provider) =>
+        readProviderCredential(this.db, organizationId, provider),
+      ),
+      ...listMcpServers(this.db, organizationId).flatMap((server) => [
+        server.envKeyRef,
+        server.headersKeyRef,
+        connectorSignInKeyRef(server.id),
+      ]),
+    ];
+    removeOrganizationData(this.db, organizationId);
+    for (const keyRef of keyRefs) if (keyRef) this.secrets.delete(keyRef);
   };
   getProviderCredential = (organizationId: string, providerName: string): string | null => {
     const keyRef = readProviderCredential(this.db, organizationId, providerName);

@@ -255,7 +255,7 @@ export const WorkspacesTab = memo(function WorkspacesTab({
         isOpen={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         title="Delete workspace"
-        message={`Delete "${deleteTarget?.label ?? deleteTarget?.id}"?`}
+        message={`Delete "${deleteTarget?.label ?? deleteTarget?.id}" with its messages, uploaded files, and stored keys? Your project folder stays. This cannot be undone.`}
         confirmLabel="Delete"
         busy={Boolean(deletingId)}
         onConfirm={() => {

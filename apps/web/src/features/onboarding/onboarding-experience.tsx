@@ -2,12 +2,13 @@
 
 import { normalizeOrgShellApprovalMode } from "@ujima/shared";
 import type { OnboardingTestProviderResponse } from "@ujima/api-schema";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Home, Sparkles } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { loadPresetInstructions } from "@/features/team/role-instructions";
 import { ClientApiError, clientFetchJson } from "@/lib/client-api";
+import { useIsHydrated } from "@/lib/use-is-hydrated";
 import { buildOnboardingRequest, normalizeProviderName } from "./api-contract";
 import { ActivationOnboardingForm, type OnboardingSubmitError } from "./components/activation-onboarding-form";
 import { OnboardingStepper, OnboardingStepProgress } from "./components/onboarding-stepper";
@@ -41,10 +42,6 @@ interface PersistedOnboardingState {
   activeStep: OnboardingStepId;
   activeTeamTab: TeamTabId;
   draft: OnboardingDraft;
-}
-
-function subscribe() {
-  return () => undefined;
 }
 
 function isStepId(value: unknown): value is OnboardingStepId {
@@ -261,7 +258,7 @@ export function OnboardingExperience({
   starterDraft?: OnboardingDraft;
   roleTemplates?: RolePresetTemplate[];
 }) {
-  const isHydrated = useSyncExternalStore(subscribe, () => true, () => false);
+  const isHydrated = useIsHydrated();
   const [initial] = useState(() => initialSessionState(starterDraft));
   const [session, setSession] = useState<PersistedOnboardingState>(initial.session);
   const [isSubmitting, setIsSubmitting] = useState(false);

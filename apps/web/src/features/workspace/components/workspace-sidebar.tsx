@@ -811,7 +811,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         isOpen={Boolean(pendingDelete)}
         onClose={() => setPendingDelete(null)}
         title="Delete workspace"
-        message={`Delete "${pendingDelete?.name}"? This cannot be undone.`}
+        message={`Delete "${pendingDelete?.name}" with its messages, uploaded files, and stored keys? Your project folder stays. This cannot be undone.`}
         confirmLabel="Delete"
         busy={deletingWorkspace}
         onConfirm={handleDeleteWorkspace}

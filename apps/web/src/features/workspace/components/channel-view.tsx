@@ -57,6 +57,7 @@ import { useApprovalResolution } from "../hooks/use-approval-resolution";
 import { useThreadQuestions } from "../hooks/use-thread-questions";
 import { useActiveTerminalJobs } from "../hooks/use-active-terminal-jobs";
 import { clientFetchJson } from "@/lib/client-api";
+import { useIsHydrated } from "@/lib/use-is-hydrated";
 import { runToActivity } from "../activity-events";
 import { pendingApprovalVisibleInChannelView, queueApprovals } from "../approval-thread-filter";
 import { summarizeFileChanges } from "../change-summary";
@@ -220,7 +221,6 @@ interface ChannelViewProps {
 }
 
 function readReplyDraft(key: string): ChatMessageData | null {
-  if (typeof window === "undefined") return null;
   try {
     const value = JSON.parse(window.sessionStorage.getItem(`ujima.replyDraft.${key}`) ?? "null") as Partial<ChatMessageData> | null;
     return value && typeof value.id === "string" && typeof value.name === "string" && typeof value.content === "string"
@@ -252,7 +252,13 @@ export function ChannelView({
   const [questionErrors, setQuestionErrors] = useState<Record<string, string>>({});
   const [stoppingRunId, setStoppingRunId] = useState<string | undefined>();
   const replyDraftKey = `${bootstrap.organization?.id ?? ""}:${conversation.type}:${conversation.id}`;
-  const [replyTo, setReplyTo] = useState<ChatMessageData | null>(() => readReplyDraft(replyDraftKey));
+  const [replyTo, setReplyTo] = useState<ChatMessageData | null>(null);
+  const isHydrated = useIsHydrated();
+  const [replyRestored, setReplyRestored] = useState(false);
+  if (isHydrated && !replyRestored) {
+    setReplyRestored(true);
+    setReplyTo(readReplyDraft(replyDraftKey));
+  }
   const [scheduleMode, setScheduleMode] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -264,7 +270,7 @@ export function ChannelView({
   const chatFontSize = useWorkspaceStore((state) => state.chatFontSize);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (!replyRestored) return;
     const key = `ujima.replyDraft.${replyDraftKey}`;
     if (!replyTo) {
       window.sessionStorage.removeItem(key);
@@ -278,7 +284,7 @@ export function ChannelView({
       time: replyTo.time,
       kind: replyTo.kind,
     }));
-  }, [replyDraftKey, replyTo]);
+  }, [replyDraftKey, replyRestored, replyTo]);
 
   const {
     setActiveTab,

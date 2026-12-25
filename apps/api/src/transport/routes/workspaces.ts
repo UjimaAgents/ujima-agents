@@ -1,4 +1,5 @@
 import { readdirSync, statSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
@@ -22,9 +23,11 @@ import {
 } from '@ujima/orchestrator';
 import {
   isSensitiveWorkspacePath,
+  organizationIdFromWorkspaceId,
   shouldSkipWorkspaceTreeDirectory,
 } from '@ujima/shared';
 import { readSessionToken } from '../session-token.js';
+import { resolveAttachmentPath } from './attachments.js';
 import { apiError, errorMessage } from './route-errors.js';
 
 const workspaceAuthResponses = {
@@ -349,7 +352,13 @@ export function registerWorkspaceRoutes(
 
     try {
       const { workspaceId } = req.params;
+      const organizationId = organizationIdFromWorkspaceId(workspaceId) ?? '';
+      const connectors = repo?.listMcpServers(organizationId) ?? [];
       workspaces.deleteWorkspace(readSessionToken(req), workspaceId);
+      for (const { id } of connectors) mcpRegistry?.stop(id);
+      for (const folder of [organizationId, join('agent-generated', organizationId)]) {
+        await rm(resolveAttachmentPath(folder), { recursive: true, force: true });
+      }
       return { success: true } as const;
     } catch (err) {
       const message = errorMessage(err);
