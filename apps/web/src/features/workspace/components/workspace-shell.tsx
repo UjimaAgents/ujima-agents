@@ -5,6 +5,7 @@ import { GripVertical, MessageSquare } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   getDirectMessageThreadId,
+  isOtherMembersDm,
   SocketEventNames,
   type ApprovalRequest,
   type RunState,
@@ -43,7 +44,7 @@ import {
   useWorkspaceLiveStream,
 } from "../live-events";
 import { createLiveLoader } from "../live-loader";
-import { threadConversationId, unreadConversationId } from "../notification-events";
+import { approvalConversation, unreadConversationId } from "../notification-events";
 import { clientFetchJson, clientFetchVoid } from "@/lib/client-api";
 
 import { useShallow } from "zustand/react/shallow";
@@ -129,6 +130,8 @@ export function WorkspaceShell(props: {
     incrementConversationUnreadCount,
     setMemberActivity,
     upsertGlobalActiveRun,
+    setPendingApprovals,
+    trackApproval,
     hydrateClientPersisted,
   } = useWorkspaceStore(
     useShallow((state) => ({
@@ -143,6 +146,8 @@ export function WorkspaceShell(props: {
       incrementConversationUnreadCount: state.incrementConversationUnreadCount,
       setMemberActivity: state.setMemberActivity,
       upsertGlobalActiveRun: state.upsertGlobalActiveRun,
+      setPendingApprovals: state.setPendingApprovals,
+      trackApproval: state.trackApproval,
       hydrateClientPersisted: state.hydrateClientPersisted,
     }))
   );
@@ -534,6 +539,7 @@ export function WorkspaceShell(props: {
         selectedConversation: activeConversationRef.current,
         globalActiveRuns: snapshot.activeRuns,
       });
+      setPendingApprovals(snapshot.pendingApprovals);
       const openId = activeConversationRef.current?.id;
       replaceConversationUnreadCounts({
         ...snapshot.conversationUnreadCounts,
@@ -545,7 +551,7 @@ export function WorkspaceShell(props: {
         if (activity) setMemberActivity(run.agentId, activity);
       }
     },
-    [replaceConversationUnreadCounts, setMemberActivity, syncWorkspace],
+    [replaceConversationUnreadCounts, setMemberActivity, setPendingApprovals, syncWorkspace],
   );
 
   useEffect(() => {
@@ -568,19 +574,21 @@ export function WorkspaceShell(props: {
 
   useEffect(() => {
     if (!organizationId || !currentMemberId) return;
-    const runs = createLiveLoader<RunState>({
+    const loader = createLiveLoader<{ run?: RunState; approval?: ApprovalRequest }>({
       load: async (signal) => {
         const body = await clientFetchJson<unknown>("/api/bootstrap", { signal });
         applyBootstrap(BootstrapResponseSchema.parse(body));
       },
-      apply: (run) => {
+      apply: ({ run, approval }) => {
+        if (approval) trackApproval(approval);
+        if (!run) return;
         updateRunActivity(run, membersRef.current, setMemberActivity);
         upsertGlobalActiveRun(run);
       },
       // The page keeps its last known state; the next connection loads again.
       onError: () => undefined,
     });
-    const stopReady = subscribeWorkspaceReady(runs.load);
+    const stopReady = subscribeWorkspaceReady(loader.load);
     const stopEvents = subscribeWorkspaceLiveEvents(({ event, payload }) => {
       const { run, approval, threadId } = payload as {
         run?: RunState;
@@ -588,14 +596,22 @@ export function WorkspaceShell(props: {
         threadId?: string;
       };
       if (isRunEvent(event) && run) {
-        runs.receive(run);
+        loader.receive({ run });
         return;
       }
 
       const openConversationId = activeConversationRef.current?.id;
-      if (event === SocketEventNames.approvalRequested && approval) {
-        const conversationId = threadConversationId(threadId, currentMemberId, channelsRef.current);
-        if (!conversationId || conversationId === openConversationId) return;
+      if (approval) {
+        if (isOtherMembersDm(threadId, currentMemberId, membersRef.current)) return;
+        const request = { ...approval, threadId };
+        loader.receive({ approval: request });
+        if (event !== SocketEventNames.approvalRequested) return;
+        const conversation = approvalConversation(
+          { threadId, requestedByMemberId: approval.requestedBy },
+          currentMemberId,
+          { channels: channelsRef.current, members: membersRef.current },
+        );
+        if (conversation?.id === openConversationId) return;
         if (seenApprovalNotifications.current.has(approval.id)) return;
         seenApprovalNotifications.current.add(approval.id);
         playApprovalSound();
@@ -617,7 +633,7 @@ export function WorkspaceShell(props: {
     return () => {
       stopReady();
       stopEvents();
-      runs.stop();
+      loader.stop();
     };
   }, [
     applyBootstrap,
@@ -626,6 +642,7 @@ export function WorkspaceShell(props: {
     incrementConversationUnreadCount,
     organizationId,
     setMemberActivity,
+    trackApproval,
     upsertGlobalActiveRun,
   ]);
 
@@ -778,7 +795,13 @@ export function WorkspaceShell(props: {
         open={searchPaletteOpen}
         onOpenChange={setSearchPaletteOpen}
       />
-      {organizationId ? <GlobalApprovalIndicator organizationId={organizationId} /> : null}
+      {organizationId && currentMemberId ? (
+        <GlobalApprovalIndicator
+          organizationId={organizationId}
+          currentMemberId={currentMemberId}
+          onOpenConversation={handleSelect}
+        />
+      ) : null}
       {organizationId ? <WorkflowRunsIndicator /> : null}
       <WorkflowRunDrawer
         runId={workflowRunDrawerId}

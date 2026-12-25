@@ -6,6 +6,15 @@ import {
   type SocketEventName,
 } from "@ujima/shared/browser";
 
+import type { ApprovalCardData } from "./components/chat";
+import type { SelectedConversation } from "./types";
+import {
+  agentOnlyThreadName,
+  isAgentOnlyThread,
+  type WorkspaceChannel,
+  type WorkspaceMember,
+} from "./workspace-store";
+
 interface EventBody {
   threadId?: string;
   message?: Partial<Message>;
@@ -21,6 +30,23 @@ export function threadConversationId(
   if (!threadId) return undefined;
   if (isDirectMessageThread(threadId)) return resolveDmPeerMemberId(threadId, currentMemberId);
   return channels.some((channel) => channel.id === threadId) ? threadId : undefined;
+}
+
+/** Where a person can read and answer an approval. */
+export function approvalConversation(
+  approval: Pick<ApprovalCardData, "threadId" | "requestedByMemberId">,
+  currentMemberId: string,
+  workspace: { channels: WorkspaceChannel[]; members: WorkspaceMember[] },
+): SelectedConversation | undefined {
+  const { threadId, requestedByMemberId } = approval;
+  if (threadId && isAgentOnlyThread(threadId, workspace)) {
+    return { type: "channel", id: threadId, name: agentOnlyThreadName(threadId, workspace) ?? "Agent chat" };
+  }
+  const id = threadConversationId(threadId, currentMemberId, workspace.channels) ?? requestedByMemberId;
+  const channel = workspace.channels.find((item) => item.id === id);
+  if (channel) return { type: "channel", id: channel.id, name: channel.name };
+  const agent = workspace.members.find((item) => item.id === id && item.kind === "agent");
+  return agent && { type: "agent", id: agent.id, name: agent.name };
 }
 
 /**

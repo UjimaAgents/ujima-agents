@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SocketEventNames } from "@ujima/shared/browser";
-import { unreadConversationId } from "./notification-events";
+import { approvalConversation, unreadConversationId } from "./notification-events";
 
 const CHANNELS = [{ id: "channel-general" }];
 const unread = (event: Parameters<typeof unreadConversationId>[0], payload: unknown) =>
@@ -48,5 +48,29 @@ describe("unreadConversationId", () => {
     expect(
       unread(SocketEventNames.dmMessage, { message: message({ threadId: "dm:agent-1:someone-else" }) }),
     ).toBeUndefined();
+  });
+});
+
+describe("approvalConversation", () => {
+  const workspace = {
+    channels: [{ id: "channel-general", name: "general", memberIds: ["owner", "ana"] }],
+    members: [
+      { id: "owner", name: "Owner", kind: "human" },
+      { id: "ana", name: "Ana", kind: "agent" },
+      { id: "ben", name: "Ben", kind: "agent" },
+    ],
+  } as never;
+  const open = (threadId?: string) =>
+    approvalConversation({ threadId, requestedByMemberId: "ana" }, "owner", workspace);
+
+  it("opens the channel, the direct message or the chat between agents that asked", () => {
+    expect(open("channel-general")).toEqual({ type: "channel", id: "channel-general", name: "general" });
+    expect(open("dm:ana:owner")).toEqual({ type: "agent", id: "ana", name: "Ana" });
+    expect(open("dm:ana:ben")).toEqual({ type: "channel", id: "dm:ana:ben", name: "Ana & Ben" });
+  });
+
+  it("falls back to the agent's direct message, which also shows its task approvals", () => {
+    expect(open("delegate:task-1")).toEqual({ type: "agent", id: "ana", name: "Ana" });
+    expect(open(undefined)).toEqual({ type: "agent", id: "ana", name: "Ana" });
   });
 });

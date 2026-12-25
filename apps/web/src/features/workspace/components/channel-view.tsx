@@ -137,10 +137,10 @@ function FloatingStatusRail({
   onOpenChat,
   onOpenTerminal,
 }: FloatingStatusRailProps) {
-  const { globalActiveRuns, approvals, activity } = useWorkspaceStore(
+  const { globalActiveRuns, pendingApprovals, activity } = useWorkspaceStore(
     useShallow((state) => ({
       globalActiveRuns: state.globalActiveRuns,
-      approvals: state.approvals,
+      pendingApprovals: state.pendingApprovals,
       activity: state.activity,
     })),
   );
@@ -149,10 +149,10 @@ function FloatingStatusRail({
       channels,
       members,
       globalActiveRuns,
-      approvals,
+      pendingApprovals,
       activity,
     }, currentThreadId),
-    [activity, approvals, channels, currentThreadId, globalActiveRuns, members],
+    [activity, channels, currentThreadId, globalActiveRuns, members, pendingApprovals],
   );
 
   if (activeAgentChats.length === 0 && activeTerminals.length === 0) return null;

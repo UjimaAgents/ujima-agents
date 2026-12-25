@@ -152,6 +152,26 @@ describe("workspace-store helpers", () => {
 
 });
 
+describe("pending approvals", () => {
+  const approval = (id: string, runId: string, status = "pending") =>
+    ({ id, runId, status, organizationId: "org" }) as never;
+  const ids = () => useWorkspaceStore.getState().pendingApprovals.map((item) => item.id);
+
+  it("follows requests, answers and finished runs in every conversation", () => {
+    const store = useWorkspaceStore.getState();
+    store.setPendingApprovals([approval("a", "run-1"), approval("b", "run-2")]);
+    store.trackApproval(approval("c", "run-2"));
+    store.trackApproval(approval("c", "run-2"));
+    expect(ids()).toEqual(["a", "b", "c"]);
+
+    store.trackApproval(approval("a", "run-1", "approved"));
+    expect(ids()).toEqual(["b", "c"]);
+
+    store.upsertGlobalActiveRun({ id: "run-2", status: "cancelled" } as never);
+    expect(ids()).toEqual([]);
+  });
+});
+
 describe("create modal state", () => {
   it("opens and closes the shared create-agent / create-channel modal", () => {
     const store = useWorkspaceStore;

@@ -206,7 +206,7 @@ export function useConversationSync(
       );
       const workspace = useWorkspaceStore.getState();
       const activeRuns = latestBootstrap?.activeRuns ?? workspace.globalActiveRuns;
-      const pendingApprovals = latestBootstrap?.pendingApprovals ?? bootstrap.pendingApprovals;
+      const pendingApprovals = latestBootstrap?.pendingApprovals ?? workspace.pendingApprovals;
       const latestMembers = latestBootstrap?.members ?? workspace.members;
       const threadRuns = activeRuns.filter((run) => run.threadId === transport.threadId);
       const visibleApprovals = pendingApprovals.filter((approval) =>
@@ -240,7 +240,6 @@ export function useConversationSync(
       setLoading(false);
     },
     [
-      bootstrap.pendingApprovals,
       conversation,
       conversationKey,
       hydrateMessages,
