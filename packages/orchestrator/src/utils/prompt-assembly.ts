@@ -1,5 +1,6 @@
 import type { ModelMessage } from 'ai';
 import type { Message, RunStep } from '@ujima/shared';
+import { isCompactionSummarySystemMessage } from '../services/conversation-summary.js';
 import { sortByCreatedAt } from './message-sort.js';
 import { toModelMessages } from './to-model-messages.js';
 import { completedRunSteps, extractToolCallIdsFromMessages, runStepsToModelMessages } from './run-transcript.js';
@@ -18,7 +19,8 @@ export function buildPromptMessages(input: {
   const knownToolCallIds = extractToolCallIdsFromMessages(input.historyMessages);
   const timeline = [
     ...input.historyMessages.map((message) => ({
-      createdAt: message.createdAt,
+      // A summary covers what came before every message that is still here.
+      createdAt: isCompactionSummarySystemMessage(message) ? '' : message.createdAt,
       id: message.id,
       messages: toModelMessages([message], currentMemberId, { includeReasoning, speakerNames }),
     })),

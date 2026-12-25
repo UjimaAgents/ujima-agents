@@ -5,7 +5,11 @@ import {
   CONVERSATION_COMPACTED_MARKER,
   CONVERSATION_SUMMARY_MARKER,
 } from './conversation-summary.js';
+import { buildPromptMessages } from '../utils/prompt-assembly.js';
+import { selectPromptContextMessages } from '../utils/prompt-context.js';
 import {
+  archiveConversation,
+  type CompactionContext,
   estimatePromptReplayTokens,
   listActiveCompactionSummaries,
   listUncompactedConversationMessages,
@@ -236,4 +240,86 @@ describe('conversation-compact selection', () => {
     expect(estimate).toBe(1_055);
   });
 
+});
+
+describe('prompt history after a compaction', () => {
+  function compactedThread(): { rows: Map<string, Message>; ctx: CompactionContext } {
+    const rows = new Map<string, Message>();
+    for (let turn = 1; turn <= 4; turn += 1) {
+      const at = (second: number) => `2026-05-08T09:4${turn}:0${second}.000Z`;
+      rows.set(`ask-${turn}`, makeMessage(`ask-${turn}`, { id: `ask-${turn}`, createdAt: at(1) }));
+      rows.set(
+        `answer-${turn}`,
+        makeMessage(`answer-${turn}`, {
+          id: `answer-${turn}`,
+          senderId: 'agent-1',
+          senderKind: 'agent',
+          kind: 'agent',
+          createdAt: at(2),
+        }),
+      );
+    }
+    const page = () => ({ data: [...rows.values()], hasMore: false });
+    const save = (message: Message) => {
+      rows.set(message.id, message);
+      return message;
+    };
+    return {
+      rows,
+      ctx: {
+        repo: {
+          getThread: () => null,
+          getChannel: () => null,
+          listChannelMessages: page,
+          listMessages: page,
+          saveMessage: save,
+          updateMessage: save,
+        },
+        publishMessage: save,
+        summarizeConversation: async (_messages, mode) =>
+          `${mode === 'archive' ? CONVERSATION_ARCHIVE_MARKER : CONVERSATION_SUMMARY_MARKER} earlier work`,
+        contextWindowTokens: () => 1_000,
+      },
+    };
+  }
+
+  it('keeps the two most recent turns after the summary', async () => {
+    const { rows, ctx } = compactedThread();
+    const { summaryMessage } = await archiveConversation(ctx, 'org-1', 'thread-1', 'agent-1', 'summarize');
+
+    const history = selectPromptContextMessages([...rows.values()]);
+
+    expect(history.map((message) => message.id)).toEqual([
+      summaryMessage?.id,
+      'ask-3',
+      'answer-3',
+      'ask-4',
+      'answer-4',
+    ]);
+    const prompt = buildPromptMessages({ historyMessages: history, currentMemberId: 'agent-1' });
+    expect(prompt).toHaveLength(5);
+    expect(JSON.stringify(prompt[0])).toContain('earlier work');
+    expect(JSON.stringify(prompt[1])).toContain('ask-3');
+  });
+
+  it('keeps two whole turns when a person triggers the compaction', async () => {
+    const { rows, ctx } = compactedThread();
+    await archiveConversation(ctx, 'org-1', 'thread-1', 'human-1', 'summarize');
+
+    expect(selectPromptContextMessages([...rows.values()]).slice(1).map((message) => message.id)).toEqual([
+      'ask-3',
+      'answer-3',
+      'ask-4',
+      'answer-4',
+    ]);
+  });
+
+  it('brings nothing back after the conversation is cleared', async () => {
+    const { rows, ctx } = compactedThread();
+    const { summaryMessage } = await archiveConversation(ctx, 'org-1', 'thread-1', 'agent-1', 'clear');
+
+    const history = selectPromptContextMessages([...rows.values()]);
+
+    expect(history.map((message) => message.id)).toEqual([summaryMessage?.id]);
+  });
 });

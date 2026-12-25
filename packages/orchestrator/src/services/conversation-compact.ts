@@ -315,7 +315,7 @@ export function listUncompactedConversationMessages(
  * Find the message index of the start of the "tail" — the most recent
  * N user-triggered turns that should be preserved intact during compaction.
  * Returns the index (from the full `messages` array) where the tail begins,
- * or 0 if all messages should be compacted.
+ * or -1 when there are fewer turns than that and everything can be compacted.
  */
 export function tailStartIndex(
   messages: Message[],
@@ -323,7 +323,7 @@ export function tailStartIndex(
   tailTurns: number,
   selfMemberId?: string,
 ): number {
-  if (tailTurns <= 0 || messages.length === 0) return 0;
+  if (tailTurns <= 0) return -1;
   let found = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];
@@ -336,7 +336,7 @@ export function tailStartIndex(
       if (found >= tailTurns) return i;
     }
   }
-  return 0;
+  return -1;
 }
 
 export function selectCompactionBatch(input: {
@@ -355,16 +355,8 @@ export function selectCompactionBatch(input: {
   const excludeMarkers = uncompactedExclusionMarkers(input);
   const tailIdx = tailStartIndex(input.messages, excludeMarkers, effectiveTailTurns, input.selfMemberId);
 
-  let compactable: Message[];
-  if (tailIdx > 0) {
-    // Only compact messages before the tail
-    const beforeTailIds = new Set(
-      input.messages.slice(0, tailIdx).map((m) => m.id),
-    );
-    compactable = uncompacted.filter((m) => beforeTailIds.has(m.id)).slice(0, input.batchSize);
-  } else {
-    compactable = uncompacted.slice(0, input.batchSize);
-  }
+  const tail = new Set(tailIdx < 0 ? [] : input.messages.slice(tailIdx));
+  const compactable = uncompacted.filter((message) => !tail.has(message)).slice(0, input.batchSize);
   return { activeSummaries, compactable };
 }
 
@@ -390,7 +382,8 @@ async function compactThreadMessages(
     batchSize: input.batchSize,
     mode: input.mode ?? 'summary',
     tailTurns: input.tailTurns,
-    selfMemberId: input.senderId,
+    // A person can trigger the compaction too, but a turn starts with a message the agent received.
+    selfMemberId: input.messages.filter((message) => message.senderKind === 'agent').at(-1)?.senderId ?? input.senderId,
   });
   if (compactable.length === 0) {
     return { summaryMessage: null, compactedMessageIds: [] };
@@ -475,38 +468,4 @@ function listAllThreadMessages(
     const byTime = left.createdAt.localeCompare(right.createdAt);
     return byTime !== 0 ? byTime : left.id.localeCompare(right.id);
   });
-}
-
-export async function emergencyCompactThread(
-  ctx: CompactionContext,
-  organizationId: string,
-  threadId: string,
-  senderId: string,
-): Promise<boolean> {
-  const messages = listAllThreadMessages(ctx.repo, organizationId, threadId);
-  const uncompacted = listUncompactedConversationMessages(messages, {
-    summaryMarker: CONVERSATION_ARCHIVE_MARKER,
-    compactedMarker: CONVERSATION_ARCHIVE_MARKER,
-    mode: 'archive',
-  });
-  if (uncompacted.length === 0) return false;
-
-  console.warn('[conversation-compact] emergency archiving thread', {
-    threadId,
-    uncompactedCount: uncompacted.length,
-    totalMessages: messages.length,
-  });
-
-  await compactThreadMessages(ctx, {
-    organizationId,
-    threadId,
-    senderId,
-    messages,
-    summaryMarker: CONVERSATION_ARCHIVE_MARKER,
-    compactedMarker: CONVERSATION_ARCHIVE_MARKER,
-    batchSize: uncompacted.length,
-    mode: 'archive',
-  });
-
-  return true;
 }
