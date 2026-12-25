@@ -1,11 +1,7 @@
-import type {AgentDef} from "./types";
-
 /**
  * Shared agent prompt building blocks.
  *
- * Consumed by:
- *   - `@ujima/framework` → `prompts.ts` (conversational / spirit execution)
- *   - `@ujima/agent-runtime` → `hydrate.ts` (task-based tool-loop execution)
+ * Consumed by `@ujima/framework` → `prompts.ts`.
  *
  * Keep this file free of framework- or runtime-specific imports so it stays
  * in `@ujima/shared` without pulling in heavy deps.
@@ -103,8 +99,6 @@ export function buildSharedAgentSystemPrompt(
  * block so the system prompt stays cache-stable across wakes. They are
  * emitted separately as per-wake user messages via
  * {@link buildEnvironmentTimezone} and {@link buildEnvironmentTimestamp}.
- *
- * Both prompt systems call this so the grounding is identical.
  */
 export function buildEnvironmentContext(): string {
   const lines = [
@@ -148,9 +142,8 @@ export function buildEnvironmentTimestamp(): string {
 // ---------------------------------------------------------------------------
 
 /**
- * Inter-agent collaboration protocol. Injected into both the conversational
- * (spirit) and task-based (hydrate) system prompts so agents know the social
- * protocol, not just the technical interface.
+ * Inter-agent collaboration protocol. Injected into the system prompt so
+ * agents know the social protocol, not just the technical interface.
  */
 const COLLABORATION_PROTOCOL_HEADER = "## Collaboration Protocols";
 
@@ -202,66 +195,3 @@ export function buildCollaborationProtocol(
 
 /** Default channel collaboration protocol. */
 export const COLLABORATION_PROTOCOL = buildCollaborationProtocol("channel");
-
-// ---------------------------------------------------------------------------
-// Team hierarchy — org chart awareness for the task path
-// ---------------------------------------------------------------------------
-
-function truncate(s: string, n: number): string {
-  return s.length > n ? `${s.slice(0, n)}…` : s;
-}
-
-/**
- * Build a team section with org-chart hierarchy from AgentDef fields.
- * Used by the task-path prompt builder so agents see not just flat
- * teammate lists but the reporting structure.
- */
-export function buildTeamHierarchySection(teammates: AgentDef[]): string {
-  if (teammates.length === 0) return "";
-
-  const lines = [
-    `\n## Team (${teammates.length} teammate${teammates.length === 1 ? "" : "s"})`,
-  ];
-  const byId = new Map(teammates.map((t) => [t.id, t]));
-  const children = new Map<string, AgentDef[]>();
-  for (const teammate of teammates) {
-    if (!teammate.reports_to || !byId.has(teammate.reports_to)) continue;
-    const list = children.get(teammate.reports_to) ?? [];
-    list.push(teammate);
-    children.set(teammate.reports_to, list);
-  }
-
-  const visited = new Set<string>();
-
-  function render(teammate: AgentDef, depth: number): void {
-    if (visited.has(teammate.id)) return;
-    visited.add(teammate.id);
-
-    const indent = "  ".repeat(depth);
-    const suffix = teammate.seniority ? ` (${teammate.seniority})` : "";
-    lines.push(
-      `${indent}- **${teammate.name}** (${teammate.id})${suffix}: ${truncate(teammate.persona, 100)}`
-    );
-
-    for (const child of children.get(teammate.id) ?? []) {
-      render(child, depth + 1);
-    }
-  }
-
-  const roots = teammates.filter(
-    (t) => !t.reports_to || !byId.has(t.reports_to)
-  );
-  for (const root of roots) {
-    render(root, 0);
-  }
-
-  const unrendered = teammates.filter((t) => !visited.has(t.id));
-  if (unrendered.length > 0) {
-    lines.push("_Unlinked teammates:_");
-    for (const teammate of unrendered) {
-      render(teammate, 0);
-    }
-  }
-
-  return lines.join("\n");
-}

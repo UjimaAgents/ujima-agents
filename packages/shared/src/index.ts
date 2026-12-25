@@ -1,7 +1,6 @@
 export const UJIMA_VERSION = "0.0.71";
 export * from "./provider-kinds.js";
 export * from "./types.js";
-export * from "./messages.js";
 export * from "./conversation-markers.js";
 export {
   EMPTY_ACTIVITY_FILTER,
@@ -12,7 +11,6 @@ export {
   uniqueTypes,
 } from "./activity-stream.js";
 export type {ActivityEvent, ActivityFilter} from "./activity-stream.js";
-export * from "./personas.js";
 export * from "./governance.js";
 export * from "./governance-policy.js";
 export * from "./classify-tool.js";
@@ -84,6 +82,5 @@ export {
   COLLABORATION_PROTOCOL,
   buildCollaborationProtocol,
   buildSharedAgentSystemPrompt,
-  buildTeamHierarchySection,
   type ConversationKind,
 } from "./agent-prompt.js";

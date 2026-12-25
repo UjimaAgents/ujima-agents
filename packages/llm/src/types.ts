@@ -1,7 +1,4 @@
-// New (AI SDK) LLM surface.
-//
-// Consumers should only import from this entrypoint. The old hand-rolled
-// clients live behind `@ujima/llm/legacy` and are on a deletion schedule.
+// AI SDK LLM surface. Consumers should only import from this entrypoint.
 
 export { PROVIDER_KINDS } from "@ujima/shared";
 export type { ProviderKind } from "@ujima/shared";

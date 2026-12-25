@@ -69,48 +69,6 @@ export const MCPDef = z.object({
 });
 export type MCPDef = z.infer<typeof MCPDef>;
 
-export const ExecutionMode = z.enum(['concurrent', 'slim']);
-export type ExecutionMode = z.infer<typeof ExecutionMode>;
-
-export const OrchestratorMode = z.enum(['manual', 'auto']);
-export type OrchestratorMode = z.infer<typeof OrchestratorMode>;
-
-export const ApprovalMode = z.enum(['human_all', 'senior_auto', 'hybrid']);
-export type ApprovalMode = z.infer<typeof ApprovalMode>;
-
-export const TeamDef = z.object({
-  team_id: z.string(),
-  name: z.string(),
-  agents: z.array(z.string()),
-  orchestrator: z
-    .object({
-      model: z.string(),
-      max_task_duration_hours: z.number().positive().default(4),
-      human_review_required_before: z.array(z.string()).default([]),
-    })
-    .optional(),
-});
-export type TeamDef = z.infer<typeof TeamDef>;
-
-export const TaskDef = z.object({
-  task_id: z.string(),
-  prompt: z.string(),
-  team_id: z.string().optional(),
-  orchestrator_mode: OrchestratorMode.default('manual'),
-  execution_mode: ExecutionMode.default('concurrent'),
-});
-export type TaskDef = z.infer<typeof TaskDef>;
-
-export interface UjimaEvent<T = unknown> {
-  event_id: string;
-  type: string;
-  publisher: string;
-  timestamp: string;
-  payload: T;
-  task_id?: string;
-  session_id?: string;
-}
-
 export const AuditRecord = z.object({
   event_id: z.string(),
   event_type: z.enum([

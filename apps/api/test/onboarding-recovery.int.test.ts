@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createBufferLogger, createRuntimeHost, Repository, type RuntimeHost } from '@ujima/runtime-core';
 import { AuthService, BootstrapService, OnboardingService, createTeamStore } from '@ujima/orchestrator';
-import type { LanguageModel } from 'ai';
 import { createTransport, type Transport } from '../src/transport/server';
 
 const TOKEN = 'c'.repeat(64);
@@ -58,19 +57,7 @@ describe('onboarding recovery routes', () => {
     await new Promise<void>((resolve) => probe.close(() => resolve()));
 
     homeDir = await mkdtemp(join(tmpdir(), 'ujima-recovery-'));
-    host = await createRuntimeHost(
-      {
-        homeDir,
-        logger: createBufferLogger(),
-        loadAgent: async () => undefined,
-        loadTeam: async () => undefined,
-        resolveMCPDef: async (_w, id) => {
-          throw new Error(`no mcp ${id}`);
-        },
-        getModel: () => ({}) as unknown as LanguageModel,
-      },
-      {},
-    );
+    host = await createRuntimeHost({ homeDir, logger: createBufferLogger() });
     const repo = new Repository(host.db.raw);
     const teamStore = createTeamStore();
     const auth = new AuthService(repo);
@@ -101,7 +88,7 @@ describe('onboarding recovery routes', () => {
 
   afterAll(async () => {
     await transport.close();
-    await host.shutdown({ drainMs: 500 });
+    await host.shutdown();
     await new Promise<void>((resolve) => providerStub.close(() => resolve()));
     await rm(homeDir, { recursive: true, force: true });
   });

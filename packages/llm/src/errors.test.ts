@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { classifyProviderError, providerDisplayName, providerErrorCodeFromStatus } from './errors.js';
 import { LLMError } from './types.js';
-import { LLMError as LegacyLLMError } from './legacy/types.js';
-import { createAnthropicProvider } from './legacy/anthropic.js';
-import { createOllamaProvider } from './legacy/ollama.js';
-import { createOpenAICompatProvider } from './legacy/openai-compat.js';
 import { claudeCodeAssistantError } from './claude-code-sdk.js';
 
 function apiCallError(statusCode: number, responseBody: string, url = 'https://api.openai.com/v1/responses') {
@@ -18,12 +14,6 @@ function apiCallError(statusCode: number, responseBody: string, url = 'https://a
 
 function fetchFailed(code: string) {
   return new TypeError('fetch failed', { cause: Object.assign(new Error(`connect ${code} 127.0.0.1:11434`), { code }) });
-}
-
-async function drain(iterable: AsyncIterable<unknown>): Promise<void> {
-  for await (const _ of iterable) {
-    // consume
-  }
 }
 
 describe('providerErrorCodeFromStatus', () => {
@@ -41,9 +31,9 @@ describe('providerErrorCodeFromStatus', () => {
 });
 
 describe('classifyProviderError', () => {
-  it('reads explicit LLMError codes (new and legacy surfaces)', () => {
+  it('reads explicit LLMError codes', () => {
     expect(classifyProviderError(new LLMError('not_configured', 'x')).code).toBe('not_configured');
-    expect(classifyProviderError(new LegacyLLMError('auth', 'x', { status: 401 }))).toMatchObject({
+    expect(classifyProviderError(new LLMError('auth', 'x', { status: 401 }))).toMatchObject({
       code: 'auth',
       status: 401,
     });
@@ -97,41 +87,6 @@ describe('classifyProviderError', () => {
     expect(classifyProviderError(new Error('wrapped', { cause: claudeCodeAssistantError('rate_limit') })).code).toBe(
       'rate_limited',
     );
-  });
-});
-
-describe('legacy adapters classify HTTP and network failures', () => {
-  const input = { messages: [{ role: 'user' as const, content: 'hi' }], model: 'm' };
-
-  it('anthropic 401 → auth', async () => {
-    const provider = createAnthropicProvider({
-      apiKey: 'k',
-      fetchImpl: (async () => new Response('{"error":"bad key"}', { status: 401 })) as unknown as typeof fetch,
-    });
-    await expect(drain(provider.stream(input))).rejects.toMatchObject({ code: 'auth', status: 401 });
-  });
-
-  it('openai-compat 429 → rate_limited', async () => {
-    const provider = createOpenAICompatProvider({
-      apiKey: 'k',
-      fetchImpl: (async () => new Response('slow down', { status: 429 })) as unknown as typeof fetch,
-    });
-    await expect(drain(provider.stream(input))).rejects.toMatchObject({ code: 'rate_limited' });
-  });
-
-  it('ollama 404 → model_not_found, connection refused → unreachable', async () => {
-    const missing = createOllamaProvider({
-      fetchImpl: (async () =>
-        new Response('{"error":"model \\"m\\" not found, try pulling it first"}', { status: 404 })) as unknown as typeof fetch,
-    });
-    await expect(drain(missing.stream(input))).rejects.toMatchObject({ code: 'model_not_found' });
-
-    const down = createOllamaProvider({
-      fetchImpl: (async () => {
-        throw fetchFailed('ECONNREFUSED');
-      }) as unknown as typeof fetch,
-    });
-    await expect(drain(down.stream(input))).rejects.toMatchObject({ code: 'unreachable' });
   });
 });
 

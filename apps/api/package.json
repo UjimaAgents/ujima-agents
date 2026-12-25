@@ -23,13 +23,9 @@
     "@fastify/multipart": "8.x",
     "@fastify/swagger": "^8.14.0",
     "@fastify/swagger-ui": "^1.10.0",
-    "@ujima/agent-runtime": "workspace:*",
     "@ujima/api-schema": "workspace:*",
-    "@ujima/client-sdk": "workspace:*",
     "@ujima/context-store": "workspace:*",
-    "@ujima/event-bus": "workspace:*",
     "@ujima/framework": "workspace:*",
-    "@ujima/llm": "workspace:*",
     "@ujima/mcp-client": "workspace:*",
     "@ujima/orchestrator": "workspace:*",
     "@ujima/permissions": "workspace:*",
@@ -46,6 +42,7 @@
     "@ai-sdk/provider": "^3.0.8",
     "@types/node": "^20.14.0",
     "ai": "^6.0.168",
+    "socket.io-client": "^4.7.5",
     "typescript": "^5.5.0",
     "vitest": "^1.6.0"
   }

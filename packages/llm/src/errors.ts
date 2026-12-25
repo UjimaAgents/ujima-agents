@@ -1,5 +1,5 @@
 // Provider-error classification shared by every adapter (AI SDK, the
-// hand-rolled legacy clients, the Codex/Claude Code transports).
+// Codex/Claude Code transports).
 //
 // Adapters surface failures in different shapes — `LLMError` with a code,
 // AI SDK `APICallError` with a `statusCode`, `RetryError` wrapping the last

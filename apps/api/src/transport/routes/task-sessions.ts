@@ -18,11 +18,6 @@ import { apiError, errorMessage } from './route-errors.js';
 
 // Routes for the unified task shell (Phase 1). Mounted under `/api`
 // in server.ts, so the public paths are `/api/task-sessions/*`.
-//
-// The path namespace is intentionally NOT `/api/tasks` — that's still
-// owned by the legacy host (`apps/api/src/transport/routes/tasks.ts`,
-// which proxies `host.startTask`). When Phase 4 retires the legacy
-// host these routes can move to `/api/tasks` cleanly.
 
 export interface TaskSessionRoutesOptions {
   taskSessions: TaskSessionService;

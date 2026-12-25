@@ -69,7 +69,7 @@ const NudgeCountdown = memo(function NudgeCountdown({
   lastNudgedAtIso,
 }: {
   lastNudgedAtIso: string;
-}): JSX.Element | null {
+}) {
   const lastMs = useMemo(() => Date.parse(lastNudgedAtIso), [lastNudgedAtIso]);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {

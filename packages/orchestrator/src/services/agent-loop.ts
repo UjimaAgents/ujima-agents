@@ -11,7 +11,7 @@ import {
   runAgentLoopWithRetry,
   supportsTemperature,
   wrapToolFallback,
-} from '@ujima/agent-runtime';
+} from './loop-host.js';
 
 export {
   RUN_TERMINATING_TOOL_NAMES,
@@ -36,8 +36,6 @@ export type {
   AgentLoopStep,
   HumanPause,
 } from '@ujima/agent-core';
-
-export type { LoopRetryHooks as RunAgentLoopRetryHooks } from '@ujima/agent-runtime';
 
 export interface RunAgentExecutionConfig {
   model: LanguageModel;
@@ -65,8 +63,8 @@ export interface RunAgentRetryHooks {
 
 /**
  * Spirit-mode host entry: delegates the shared machinery (tool adapter,
- * temperature decision, retry/compaction policy) to the consolidated host in
- * `@ujima/agent-runtime`, keeping only the mode-specific message mutation for
+ * temperature decision, retry/compaction policy) to the host in
+ * `loop-host.ts`, keeping only the mode-specific message mutation for
  * compaction here.
  */
 export async function runAgentWithRetry(
@@ -111,6 +109,3 @@ export async function runAgentWithRetry(
     },
   );
 }
-
-export { runAgentLoopWithRetry, supportsTemperature } from '@ujima/agent-runtime';
-export type { LoopRetryHooks } from '@ujima/agent-runtime';
