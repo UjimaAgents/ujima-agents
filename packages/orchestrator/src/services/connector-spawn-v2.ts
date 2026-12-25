@@ -167,6 +167,68 @@ function seedClassificationsFor(
   }
 }
 
+/** How long a turn waits for a server before it uses the tools that server had last time. */
+const REFRESH_WAIT_MS = 3_000;
+/** A server without a known tool list may still be installing, and has nothing to fall back on. */
+const FIRST_CONNECT_WAIT_MS = 30_000;
+
+/**
+ * The tools of one server, asked live so that a server change needs no Test in the settings.
+ * A server that fails or is slow falls back to the last known list. A late answer still
+ * updates that list for the next turn.
+ */
+async function listServerTools(
+  services: ConnectorSpawnV2Services,
+  ctx: ConnectorSpawnV2Ctx,
+  server: McpServer,
+): Promise<McpToolDescriptor[]> {
+  const known = services.repo.getMcpToolCache(ctx.organizationId, server.id)?.tools ?? [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tooSlow = new Promise<McpToolDescriptor[]>((resolve) => {
+    timer = setTimeout(() => resolve(known), known.length > 0 ? REFRESH_WAIT_MS : FIRST_CONNECT_WAIT_MS);
+  });
+  try {
+    return await Promise.race([refreshServerTools(services, ctx, server).catch(() => known), tooSlow]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function refreshServerTools(
+  services: ConnectorSpawnV2Services,
+  ctx: ConnectorSpawnV2Ctx,
+  server: McpServer,
+): Promise<McpToolDescriptor[]> {
+  const connection = await services.mcpPool.get(materializeMcpDef(services.repo, server), {
+    agentId: ctx.memberId,
+    // The child runs in the workspace, so file outputs land where the agent expects.
+    cwd: services.repo.getOrganization(ctx.organizationId)?.workspace?.root,
+  });
+  const tools = (await connection.listTools()).map((t) => ({
+    name: t.name,
+    description: t.description ?? '',
+    inputSchema:
+      t.inputSchema && typeof t.inputSchema === 'object' && !Array.isArray(t.inputSchema)
+        ? (t.inputSchema as Record<string, unknown>)
+        : undefined,
+    // Kept so that classifyTool honours the server's own intent before its verb heuristics.
+    ...(typeof t.destructive === 'boolean' ? { destructive: t.destructive } : {}),
+  }));
+  if (tools.length > 0) {
+    try {
+      services.repo.saveMcpToolCache({
+        mcpServerId: server.id,
+        organizationId: ctx.organizationId,
+        tools,
+        fetchedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.warn(`[connector-spawn-v2] cache write failed for "${server.id}":`, err);
+    }
+  }
+  return tools;
+}
+
 export async function buildMcpToolDefinitionsV2(
   services: ConnectorSpawnV2Services,
   ctx: ConnectorSpawnV2Ctx,
@@ -202,74 +264,15 @@ export async function buildMcpToolDefinitionsV2(
   const nativeEntries: NativeEntry[] = [];
   const usedToolIds = new Set<string>();
 
-  for (const { server } of resolved.nativeAttachments) {
-    const def = materializeMcpDef(services.repo, server);
-    let toolList = services.repo.getMcpToolCache(
-      ctx.organizationId,
-      server.id,
-    )?.tools ?? [];
-
-    // Best-effort live refresh — mirrors the legacy spawn path's
-    // listTools call so a settings-UI Test isn't required after every
-    // server change. Failures fall back to the cached inventory so an
-    // unreachable MCP doesn't strand the agent. Preserve the
-    // server-declared `destructive` annotation so the post-fetch
-    // classifyTool() call honours the MCP's own intent before falling
-    // back to verb heuristics.
-    //
-    // Cache write + classification seed run AFTER the refresh
-    // try/catch using whatever toolList is available. Putting them
-    // inside the refresh try would skip seeding on transient MCP
-    // failures — exactly the regression the bot caught. Legacy runs
-    // both regardless (spirit-agent-run.ts:824-879).
-    let refreshed = false;
-    try {
-      // Use the org's workspace_root as the child cwd so file
-      // outputs land where the agent expects.
-      const orgForCwd = services.repo.getOrganization(ctx.organizationId);
-      const connection = await services.mcpPool.get(def, {
-        agentId: ctx.memberId,
-        cwd: orgForCwd?.workspace?.root,
-      });
-      const liveTools = await connection.listTools();
-      toolList = liveTools.map((t) => {
-        const declared =
-          typeof (t as { destructive?: boolean }).destructive === 'boolean'
-            ? (t as { destructive?: boolean }).destructive
-            : undefined;
-        return {
-          name: t.name,
-          description: t.description ?? '',
-          inputSchema:
-            t.inputSchema && typeof t.inputSchema === 'object' && !Array.isArray(t.inputSchema)
-              ? (t.inputSchema as Record<string, unknown>)
-              : undefined,
-          ...(declared !== undefined ? { destructive: declared } : {}),
-        };
-      });
-      refreshed = true;
-    } catch {
-      // Live refresh failed → cache fallback above. Same shape as the
-      // legacy path's behaviour.
-    }
-
+  const nativeServers = await Promise.all(
+    resolved.nativeAttachments.map(async ({ server }) => ({
+      server,
+      tools: await listServerTools(services, ctx, server),
+    })),
+  );
+  for (const { server, tools } of nativeServers) {
+    let toolList = tools;
     if (toolList.length === 0) continue;
-
-    if (refreshed) {
-      try {
-        services.repo.saveMcpToolCache({
-          mcpServerId: server.id,
-          organizationId: ctx.organizationId,
-          tools: toolList,
-          fetchedAt: new Date().toISOString(),
-        });
-      } catch (err) {
-        console.warn(
-          `[connector-spawn-v2] cache write failed for "${server.id}":`,
-          err,
-        );
-      }
-    }
 
     // Always seed — refresh success OR cache fallback. Without this
     // a cached-only path leaves the classification row absent, and
