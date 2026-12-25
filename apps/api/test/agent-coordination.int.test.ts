@@ -190,6 +190,28 @@ describe('waking agents from a channel post', () => {
 describe('agent.delegate', () => {
   const task = 'Count the TODO comments';
 
+  it('returns at once in non_blocking mode and reports the reply when the delegate is done', async () => {
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => (finish = resolve));
+    const team = await createTeam(['ava', 'ben'], async () => {
+      await gate;
+      return 'Seven TODOs.';
+    });
+    const parent = team.startParentRun('ava');
+
+    const started = await team.delegate(parent, { action: 'start', target: 'ben', task, execution: 'non_blocking' });
+    expect(started.status).toBe('dispatched');
+    expect((await team.delegate(parent, { action: 'status', task_id: started.task_id })).status).toBe('dispatched');
+
+    finish();
+    const joined = await team.delegate(parent, { action: 'join', task_id: started.task_id, timeout_ms: 5_000 });
+    expect(joined.results).toMatchObject([{ status: 'completed', reply_content: 'Seven TODOs.' }]);
+    expect(await team.delegate(parent, { action: 'status', task_id: started.task_id })).toMatchObject({
+      status: 'completed',
+      reply_content: 'Seven TODOs.',
+    });
+  });
+
   it('reports a finished delegate and keeps follow-ups in its channel thread', async () => {
     const team = await createTeam(['ava', 'ben'], () => 'Done.');
     const parent = team.startParentRun('ava');
@@ -204,5 +226,63 @@ describe('agent.delegate', () => {
     const followUp = team.repo.getMessage(team.organizationId, String(sent.messageId));
     expect(followUp?.threadId).toBe(started.thread_id);
     expect(followUp?.channelId).toBe('general');
+  });
+
+  it('runs a delegate that shares the DM thread with the agent waiting for it', async () => {
+    const team = await createTeam(['ava', 'ben'], () => 'Done.');
+    const { threadId } = team.services.conversations.sendDirectMessage({
+      organizationId: team.organizationId,
+      senderId: 'ben',
+      recipientId: 'ava',
+      content: 'hello',
+      ignore: true,
+    });
+    const parent = team.startParentRun('ava', threadId);
+    const result = await team.delegate(parent, { action: 'start', target: 'ben', task, timeout_ms: 5_000 });
+    expect(result).toMatchObject({ status: 'completed', reply_content: 'Done.' });
+  });
+
+  it('does not fail or retire a delegate that waits for a person', async () => {
+    const team = await createTeam(['ava', 'ben'], () => ({
+      tool: 'question_ask',
+      args: { question_text: 'Which folder?', options: ['apps (Recommended)', 'packages'] },
+    }));
+    const ben = team.repo.getMember(team.organizationId, 'ben')!;
+    team.repo.saveMember({ ...ben, name: 'delegate:worker:ben' });
+    const parent = team.startParentRun('ava');
+    const result = await team.delegate(parent, { action: 'start', target: 'ben', task, timeout_ms: 5_000 });
+
+    expect(result).toMatchObject({ status: 'waiting_for_input' });
+    const message = team.repo.getMessage(team.organizationId, String(result.task_id));
+    expect(message?.metadata?.delegate?.status).toBe('waiting_for_input');
+    expect(team.repo.getMember(team.organizationId, 'ben')?.retiredAt).toBeFalsy();
+  });
+
+  it('hands a result back when the delegating run ends without collecting it', async () => {
+    const team: Awaited<ReturnType<typeof createTeam>> = await createTeam(['ava', 'ben'], async (request) => {
+      const text = lastText(request);
+      if (text.includes('Delegate result from')) return 'Ben counted seven.';
+      if (text.includes('<delegate_turn>')) return 'Seven TODOs.';
+      if (request.messages.at(-1)?.role !== 'tool') {
+        return { tool: 'agent_delegate', args: { action: 'start', target: 'ben', task, execution: 'non_blocking' } };
+      }
+      // Ava is still working when Ben finishes.
+      await vi.waitFor(() => expect(team.repo.listActiveRuns(team.organizationId)).toHaveLength(1), 5_000);
+      return 'I asked Ben.';
+    });
+    team.services.conversations.postToChannel({
+      organizationId: team.organizationId,
+      senderId: team.ownerId,
+      channelId: 'general',
+      body: '@ava how many TODOs?',
+    });
+    await vi.waitFor(
+      () =>
+        expect(team.runs().map((run) => [run.agentId, run.wakeReason, run.status])).toEqual([
+          ['ava', 'delegate_complete', 'completed'],
+          ['ava', 'mention', 'completed'],
+        ]),
+      8_000,
+    );
   });
 });

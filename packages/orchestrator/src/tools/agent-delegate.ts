@@ -90,6 +90,7 @@ function summarizeDelegateResult(result: AgentDelegateResult) {
 
 function summarizeBatchStatus(results: AgentDelegateResult[]): string {
   if (results.every((result) => result.status === 'completed')) return 'completed';
+  if (results.every((result) => result.status === 'dispatched')) return 'dispatched';
   if (results.some((result) => result.status === 'waiting_for_approval' || result.status === 'waiting_for_input')) {
     return 'waiting';
   }

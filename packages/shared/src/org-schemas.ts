@@ -339,6 +339,8 @@ export const MessageMetadataSchema = z
         parentChannelId: IdSchema.optional(),
         /** Guards the in-channel completion marker so it fires exactly once. */
         markerPosted: z.boolean().optional(),
+        /** The agent that delegated has the result, so it is not handed back again. */
+        returned: z.boolean().optional(),
         kind: z.enum(["worker", "explorer"]).optional(),
         index: z.number().int().nonnegative().optional(),
         status: z
@@ -355,6 +357,8 @@ export const MessageMetadataSchema = z
             "cancelled",
           ])
           .optional(),
+        /** Why the delegate could not be started. */
+        error: z.string().optional(),
       })
       .optional(),
     /**
