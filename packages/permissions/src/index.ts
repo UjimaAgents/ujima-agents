@@ -35,6 +35,8 @@ export interface PermissionCheckInput {
   mcp: Pick<MCPDef, 'id'> & Partial<Pick<MCPDef, 'name'>>;
   toolName: string;
   args: unknown;
+  /** The tool only stores or sends its input, so command patterns in it are harmless text. */
+  textOnly?: boolean;
   taskId: string;
   sessionId: string;
 }
@@ -245,7 +247,7 @@ export function createPermissionMiddleware(
         return decision;
       }
 
-      if (matchesDestructivePattern(input.args)) {
+      if (!input.textOnly && matchesDestructivePattern(input.args)) {
         const decision: PermissionDecision = {
           allowed: false,
           reason: `Input matches a destructive pattern and requires explicit approval`,

@@ -164,8 +164,8 @@ function buildGenericToolApprovalScope(input: ToolInvocationInput): string {
   if (input.toolId === 'download') {
     return `download:${JSON.stringify({ resourcePath: input.resourcePath, url: input.input.url, timeout: input.input.timeout })}`;
   }
-  if (input.toolId === 'job_kill') {
-    return `job_kill:${JSON.stringify({ job_id: input.input.job_id })}`;
+  if (input.toolId === 'agent.manage') {
+    return `agent.manage:${input.input.action}:${input.input.agent_id ?? input.input.source ?? ''}`;
   }
   return `${input.toolId}:${input.action}:${input.resourcePath ?? ''}`;
 }
@@ -315,7 +315,7 @@ export function createPermissionGatedToolService(
           toolCallId: input.toolCallId,
           requestedBy: input.memberId,
           resourceType: input.resourceType,
-          resourcePath: input.resourcePath ?? '',
+          resourcePath: input.resourcePath || approvalScope,
           action: input.action,
           reason: `Tool action requires approval;scope=${encodeURIComponent(displayScope)};note=${decision.reason}`,
           approvalScope,

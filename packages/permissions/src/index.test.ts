@@ -78,6 +78,12 @@ describe('permission middleware', () => {
     }
   });
 
+  it('does not read text that no tool will execute as a command', async () => {
+    const args = { content: 'The migration runs DROP TABLE users, then git push --force.' };
+    const d = await mw.check({ agent: agent(), ...ctx, toolName: 'channel.reply', args, textOnly: true });
+    expect(d.allowed).toBe(true);
+  });
+
   it('MCP policy blocks tool even if agent allows', async () => {
     const mw2 = createPermissionMiddleware({
       audit: db.audit,

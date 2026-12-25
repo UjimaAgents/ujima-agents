@@ -240,7 +240,7 @@ export const agentManageTool: OrchestratorTool<typeof AgentManageSchema> = {
   id: 'agent.manage',
   schema: AgentManageSchema,
   toInvocation: (args) => ({
-    action: 'execute',
+    action: ['search_catalog', 'list', 'inspect'].includes(args.action) ? 'read' : 'execute',
     resourceType: 'mcp',
     input: args as unknown as Record<string, unknown>,
   }),

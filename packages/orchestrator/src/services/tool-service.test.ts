@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { loadAgentTeam } from '@ujima/framework';
+import { ApprovalRequestSchema } from '@ujima/shared';
+import { agentManageTool } from '../tools/agent-manage.js';
 import { ToolServiceImpl } from './tool-service-impl.js';
 import { createPermissionGatedToolService, type ToolService } from './tool-service.js';
 import { createTeamStore } from './team-store.js';
@@ -328,6 +330,7 @@ function engineerService(options: {
       saveAuditEvent: () => undefined,
       listRunSteps: () => [],
       saveRunStep: () => undefined,
+      listMembers: () => [],
     } as never,
     {
       requestApproval: (input) => {
@@ -362,6 +365,32 @@ function engineerService(options: {
     call({ toolId: 'shell', action: 'execute', resourceType: 'shell', resourcePath: root, input: { command, cwd: root } });
   return { service, call, shell, requested, reviewed };
 }
+
+describe('agent.manage approvals', () => {
+  const manage = (input: Record<string, unknown>) => ({
+    toolId: 'agent.manage',
+    ...agentManageTool.toInvocation(input as never),
+  });
+
+  it('lets an agent look up agents without approval', async () => {
+    const { call, requested } = engineerService({});
+    for (const action of ['search_catalog', 'list']) {
+      expect((await call(manage({ action }))).ok).toBe(true);
+    }
+    expect(requested).toEqual([]);
+  });
+
+  it('asks before it stops an agent, with a request that can be stored and covers only that agent', async () => {
+    const { call, requested } = engineerService({});
+    await call(manage({ action: 'kill', agent_id: 'a' }));
+    await call(manage({ action: 'kill', agent_id: 'b' }));
+    await call(manage({ action: 'retire', agent_id: 'a' }));
+    for (const request of requested) {
+      expect(ApprovalRequestSchema.shape.resourcePath.safeParse(request.resourcePath).success).toBe(true);
+    }
+    expect(new Set(requested.map((request) => request.approvalScope)).size).toBe(3);
+  });
+});
 
 describe('ToolServiceImpl goal mode', () => {
   it('keeps human review when the workspace asks for it', async () => {

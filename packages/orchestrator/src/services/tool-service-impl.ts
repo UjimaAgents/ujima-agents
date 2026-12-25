@@ -841,7 +841,7 @@ export class ToolServiceImpl implements ToolService {
       toolCallId: preparedInvocation.toolCallId,
       requestedBy: preparedInvocation.memberId,
       resourceType: preparedInvocation.resourceType,
-      resourcePath: preparedInvocation.resourcePath ?? "",
+      resourcePath: preparedInvocation.resourcePath || approvalScope,
       action: preparedInvocation.action,
       reason: `Tool action requires approval;scope=${encodeURIComponent(displayScope)}`,
       approvalScope,
