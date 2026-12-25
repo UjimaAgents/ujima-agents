@@ -2,8 +2,8 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import { createDeepSeek } from '@ai-sdk/deepseek';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
-import type { LanguageModelV3 } from '@ai-sdk/provider';
-import { defaultSettingsMiddleware, wrapLanguageModel, type LanguageModel } from 'ai';
+import type { LanguageModelV3, SharedV3ProviderOptions } from '@ai-sdk/provider';
+import { defaultSettingsMiddleware, wrapLanguageModel, type LanguageModel, type LanguageModelMiddleware } from 'ai';
 import type { ReasoningEffort } from '@ujima/shared';
 import { clampReasoningEffortForProvider } from '@ujima/shared';
 import { createCodexResponsesModel } from './codex-responses.js';
@@ -100,6 +100,45 @@ function withReasoning(
   }) as LanguageModel;
 }
 
+/**
+ * Put this in the `providerOptions` of the last message that the next request
+ * will repeat unchanged. Only Anthropic models read it.
+ */
+export const PROMPT_CACHE_BOUNDARY = {
+  anthropic: { cacheControl: { type: 'ephemeral' } },
+} satisfies SharedV3ProviderOptions;
+
+function markCacheBoundary<T extends { providerOptions?: SharedV3ProviderOptions }>(item: T): T {
+  return {
+    ...item,
+    providerOptions: {
+      ...item.providerOptions,
+      anthropic: { ...item.providerOptions?.anthropic, ...PROMPT_CACHE_BOUNDARY.anthropic },
+    },
+  };
+}
+
+/**
+ * Marks the tools, the system prompt and the latest message of every agent
+ * step. With the caller's own marker at the end of the history that makes
+ * four, which is the most Anthropic accepts. A call without tools runs once,
+ * so a cache write would only cost more.
+ */
+const cacheAgentPrompt: LanguageModelMiddleware = {
+  specificationVersion: 'v3',
+  transformParams: async ({ params }) => {
+    const lastTool = params.tools?.at(-1);
+    if (!params.tools || lastTool?.type !== 'function') return params;
+    const lastIndex = params.prompt.length - 1;
+    return {
+      ...params,
+      tools: [...params.tools.slice(0, -1), markCacheBoundary(lastTool)],
+      prompt: params.prompt.map((message, index) =>
+        index === lastIndex || (index === 0 && message.role === 'system') ? markCacheBoundary(message) : message),
+    };
+  },
+};
+
 export interface SelectLanguageModelInput {
   /** Provider kind. See {@link ProviderKind}. */
   kind: ProviderKind;
@@ -134,7 +173,10 @@ export function selectLanguageModel(input: SelectLanguageModelInput): LanguageMo
   if (input.kind === 'anthropic') {
     if (!input.apiKey) throw new LLMError('not_configured', 'anthropic provider requires apiKey');
     return withReasoning(
-      createAnthropic({ apiKey: input.apiKey }).messages(input.modelId),
+      wrapLanguageModel({
+        model: createAnthropic({ apiKey: input.apiKey }).messages(input.modelId),
+        middleware: cacheAgentPrompt,
+      }),
       input.kind,
       input.reasoningEffort,
       input.modelId,

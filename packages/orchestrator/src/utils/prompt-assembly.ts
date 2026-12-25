@@ -1,4 +1,5 @@
 import type { ModelMessage } from 'ai';
+import { PROMPT_CACHE_BOUNDARY } from '@ujima/llm';
 import type { Message, RunStep } from '@ujima/shared';
 import { isCompactionSummarySystemMessage } from '../services/conversation-summary.js';
 import { sortByCreatedAt } from './message-sort.js';
@@ -38,8 +39,10 @@ export function buildPromptMessages(input: {
   });
 
   const out = timeline.flatMap((entry) => entry.messages);
-  // Ephemeral runtime context belongs after the stable transcript prefix and
-  // before the fresh source request.
+  // The next turn sends the history again, but not the runtime context that
+  // follows it. So the context comes after the marker and before the request.
+  const lastHistoryMessage = out.at(-1);
+  if (lastHistoryMessage) out[out.length - 1] = { ...lastHistoryMessage, providerOptions: PROMPT_CACHE_BOUNDARY };
   if (input.contextMessages?.length) out.push(...input.contextMessages);
   if (input.currentRequestMessage) {
     out.push(...toModelMessages([input.currentRequestMessage], currentMemberId, { speakerNames }));

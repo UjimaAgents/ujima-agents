@@ -15,6 +15,7 @@ export {
 } from './errors.js';
 export {
   selectLanguageModel,
+  PROMPT_CACHE_BOUNDARY,
   getDefaultOpenAiCompatBaseUrl,
   type SelectLanguageModelInput,
 } from './select.js';

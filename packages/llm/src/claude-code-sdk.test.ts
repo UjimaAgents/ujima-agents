@@ -23,7 +23,7 @@ describe('Claude Code SDK model', () => {
             type: 'result',
             is_error: false,
             result: 'pong',
-            usage: { input_tokens: 3, output_tokens: 2 },
+            usage: { input_tokens: 3, cache_read_input_tokens: 100, cache_creation_input_tokens: 20, output_tokens: 2 },
           };
         })();
       }),
@@ -32,7 +32,7 @@ describe('Claude Code SDK model', () => {
     const result = await generateText({ model, system: 'Be concise.', prompt: 'ping' });
 
     expect(result.text).toBe('pong');
-    expect(result.usage.totalTokens).toBe(5);
+    expect(result.usage).toMatchObject({ inputTokens: 123, cachedInputTokens: 100, totalTokens: 125 });
     expect(request?.prompt).toContain('USER:\nping');
     expect(request?.options?.systemPrompt).toBe('Be concise.');
   });
