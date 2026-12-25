@@ -1,7 +1,12 @@
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { MCPDef } from '@ujima/shared';
 import { createMCPPool, type MCPPool } from './pool.js';
 
@@ -85,6 +90,39 @@ describe('createMCPPool', () => {
     expect(readFileSync(log, 'utf8')).toBe('sent\n');
     expect(await call('tag')).toBe('one');
     expect(readFileSync(log, 'utf8')).toBe('sent\n');
+  });
+
+  it('connects again when an HTTP server restarted and lost the session', async () => {
+    let sessions = new Map<string, StreamableHTTPServerTransport>();
+    const http = createServer(async (request, response) => {
+      const known = sessions.get(String(request.headers['mcp-session-id']));
+      if (known) return known.handleRequest(request, response);
+      if (request.headers['mcp-session-id']) {
+        return void response.writeHead(404).end('{"error":{"message":"Session not found"}}');
+      }
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: randomUUID,
+        onsessioninitialized: (id) => void sessions.set(id, transport),
+      });
+      const server = new McpServer({ name: 'http', version: '0' });
+      server.tool('tag', async () => ({ content: [{ type: 'text', text: 'http' }] }));
+      await server.connect(transport);
+      await transport.handleRequest(request, response);
+    });
+    await new Promise<void>((done) => http.listen(0, '127.0.0.1', done));
+    const remote = def({
+      transport: 'http-streamable',
+      url: `http://127.0.0.1:${(http.address() as AddressInfo).port}/`,
+    });
+
+    expect(await call('tag', remote)).toBe('http');
+    sessions = new Map();
+    await expect(call('tag', remote)).rejects.toThrow('Session not found');
+    expect(await call('tag', remote)).toBe('http');
+
+    await pool.closeAll();
+    http.closeAllConnections();
+    http.close();
   });
 
   it('uses new settings on the next call and lets a running call finish', async () => {
