@@ -1595,12 +1595,9 @@ function toolCallIdFromPayload(
 }
 
 export function buildReasoningTraceSteps(input: ReasoningTraceInput): TraceStepData[] {
-  const runIdsForThread = collectRunIdsForThread({
-    ...input,
-    activity: collapseRunChunkActivities(input.activity),
-  });
   const { threadId, agentIdFilter } = input;
   const activity = collapseRunChunkActivities(input.activity);
+  const runIdsForThread = collectRunIdsForThread({ ...input, activity });
 
   const filtered = activity.filter((event) => {
     if (!TRACE_ACTIVITY_TYPES.has(event.type)) return false;

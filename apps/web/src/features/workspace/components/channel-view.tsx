@@ -384,39 +384,47 @@ export function ChannelView({
     [members],
   );
   const reasoningTraceVisible = showDetails;
-  const liveTraceActivity = useMemo(
-    () => (reasoningTraceVisible ? feed.activity : []),
-    [feed.activity, reasoningTraceVisible],
-  );
-  const liveTraceRuns = useMemo(
-    () => (reasoningTraceVisible ? feed.runs : []),
-    [feed.runs, reasoningTraceVisible],
-  );
-  const deferredTraceActivity = useDeferredValue(liveTraceActivity);
-  const deferredTraceRuns = useDeferredValue(liveTraceRuns);
-  const reasoningTraceSteps = useMemo(() => {
-    if (!currentThreadId || !reasoningTraceVisible) return [];
+  const liveThreadRuns = useMemo(() => {
+    if (!currentThreadId) return EMPTY_RUNS;
+    const byId = new Map<string, RunState>();
+    for (const run of [...feed.runs, ...globalActiveRuns]) {
+      if (!run.threadId || run.threadId !== currentThreadId || !isLiveRun(run)) continue;
+      byId.set(run.id, run);
+    }
+    return [...byId.values()];
+  }, [currentThreadId, feed.runs, globalActiveRuns]);
+  // The panel and the "responding" line both read this trace.
+  const traceNeeded = reasoningTraceVisible || liveThreadRuns.length > 0;
+  const traceActivity = useDeferredValue(traceNeeded ? feed.activity : EMPTY_ACTIVITY_EVENTS);
+  const traceRuns = useDeferredValue(traceNeeded ? feed.runs : EMPTY_RUNS);
+  const traceSteps = useMemo(() => {
+    if (!currentThreadId || !traceNeeded) return [];
     return buildReasoningTraceSteps({
       threadId: currentThreadId,
       agentIdFilter: conversation.type === "agent" ? conversation.id : undefined,
       conversationName: conversation.name,
       conversationType: conversation.type,
       members: traceMembers,
-      activity: deferredTraceActivity,
-      runs: deferredTraceRuns,
+      activity: traceActivity,
+      runs: traceRuns,
       organizationId,
     });
   }, [
     currentThreadId,
-    reasoningTraceVisible,
+    traceNeeded,
     conversation.id,
     conversation.name,
     conversation.type,
     traceMembers,
-    deferredTraceActivity,
-    deferredTraceRuns,
+    traceActivity,
+    traceRuns,
     organizationId,
   ]);
+  const hasLiveRuns = liveThreadRuns.length > 0;
+  const liveChangeSummary = useMemo(
+    () => (hasLiveRuns ? summarizeFileChanges(traceSteps) : undefined),
+    [hasLiveRuns, traceSteps],
+  );
 
   const approvalsSource = activeTab === "conversation" || activeTab === "approvals" ? feed.approvals : null;
   const visibleApprovals = useMemo(
@@ -495,38 +503,6 @@ export function ChannelView({
     virtualizerTotalSize: messageVirtualizer.getTotalSize(),
   });
 
-  const liveThreadRuns = useMemo(() => {
-    if (!currentThreadId) return EMPTY_RUNS;
-    const byId = new Map<string, RunState>();
-    for (const run of [...feed.runs, ...globalActiveRuns]) {
-      if (!run.threadId || run.threadId !== currentThreadId || !isLiveRun(run)) continue;
-      byId.set(run.id, run);
-    }
-    return [...byId.values()];
-  }, [currentThreadId, feed.runs, globalActiveRuns]);
-  const liveTraceSteps = useMemo(() => {
-    if (!currentThreadId || liveThreadRuns.length === 0) return [];
-    return buildReasoningTraceSteps({
-      threadId: currentThreadId,
-      agentIdFilter: conversation.type === "agent" ? conversation.id : undefined,
-      conversationName: conversation.name,
-      conversationType: conversation.type,
-      members: traceMembers,
-      activity: feed.activity,
-      runs: liveThreadRuns,
-      organizationId: bootstrap.organization?.id,
-    });
-  }, [
-    bootstrap.organization?.id,
-    conversation.id,
-    conversation.name,
-    conversation.type,
-    currentThreadId,
-    feed.activity,
-    liveThreadRuns,
-    traceMembers,
-  ]);
-  const liveChangeSummary = useMemo(() => summarizeFileChanges(liveTraceSteps), [liveTraceSteps]);
   const waitingInputRunIds = useMemo(
     () => liveThreadRuns.filter((run) => run.status === "waiting_for_input").map((run) => run.id),
     [liveThreadRuns],
@@ -1343,12 +1319,12 @@ export function ChannelView({
                 conversationName={conversation.name}
                 conversationType={conversation.type}
                 members={traceMembers}
-                liveSteps={reasoningTraceSteps}
+                liveSteps={traceSteps}
                 autoScroll={traceAutoScroll}
                 startedAt={traceStartedAt}
               />
             ) : (
-              <ChangesTab steps={reasoningTraceSteps} />
+              <ChangesTab steps={traceSteps} />
             )}
           </DetailsSidebar>
         </div>
