@@ -37,7 +37,7 @@ describe("origin check of the setup routes", () => {
   it("refuses a host name it was not started with, and says what to do", async () => {
     const refusal = refuseOtherSite(sent({ origin: "http://evil.test:3452", host: "evil.test:3452", "sec-fetch-site": "same-origin" }));
     expect(refusal?.status).toBe(403);
-    expect((await refusal?.json()).message).toMatch(/"evil\.test".*localhost or the IP address.*WEB_HOST/);
+    expect((await refusal?.json()).message).toMatch(/"evil\.test".*localhost or the IP address/);
   });
 
   it("guards every setup route", async () => {

@@ -20,7 +20,7 @@ export function refuseOtherSite(request: Request): NextResponse | null {
   if (sameHost && (!site || site === "same-origin")) {
     if (sent.hostname === "localhost" || isIP(sent.hostname.replace(/^\[|\]$/g, ""))) return null;
     return refuse(
-      `Setup does not accept the host name "${sent.hostname}". Open this page with localhost or the IP address of the server, or set WEB_HOST to that name and restart Ujima.`,
+      `Setup does not accept the host name "${sent.hostname}". Open this page with localhost or the IP address of the server instead.`,
     );
   }
   return refuse("Requests from another site are not allowed.");
