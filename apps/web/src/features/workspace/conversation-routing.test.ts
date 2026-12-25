@@ -50,6 +50,6 @@ describe("workspaceSearch", () => {
       .toBe("?onboarding=complete&agentId=agent-1");
     expect(workspaceSearch(current, { type: "channel", id: "a&b", name: "x" }))
       .toBe("?onboarding=complete&channelId=a%26b");
-    expect(workspaceSearch(current, "workflows")).toBe("?onboarding=complete&view=workflows");
+    expect(workspaceSearch(current, "questions")).toBe("?onboarding=complete&view=questions");
   });
 });

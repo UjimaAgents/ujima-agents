@@ -102,7 +102,7 @@ const LOCATION_PARAMS = ["view", "agent", "agentId", "channel", "channelId"];
 /** Query string that opens `target`, keeping parameters that do not pick a view. */
 export function workspaceSearch(
   currentSearch: string,
-  target: SelectedConversation | "tasks" | "workflows",
+  target: SelectedConversation | "tasks" | "questions",
 ): string {
   const params = new URLSearchParams(currentSearch);
   for (const key of LOCATION_PARAMS) params.delete(key);

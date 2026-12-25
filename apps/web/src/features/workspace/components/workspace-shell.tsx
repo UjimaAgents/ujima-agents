@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { GripVertical, MessageSquare } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Hash } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   getDirectMessageThreadId,
@@ -9,18 +9,21 @@ import {
   type ApprovalRequest,
   type RunState,
 } from "@ujima/shared/browser";
-import { WorkspaceSidebar } from "./workspace-sidebar";
+import { WorkspaceSidebar, type WorkspaceView } from "./workspace-sidebar";
 import { normalizeOrgShellApprovalMode, type ShellApprovalMode } from "@ujima/shared/browser";
 import { ChannelView } from "./channel-view";
-import { ChannelGoalsBoard } from "./channel-goals-board";
 import { WorkspaceTasksView } from "./tasks/workspace-tasks-view";
-import { WorkflowsList } from "@/features/workflows/workflows-list";
-import { WorkspaceTabBar, type WorkspaceTabItem } from "./workspace-tab-bar";
-import { GlobalApprovalIndicator } from "./global-approval-indicator";
-import { WorkflowRunsIndicator } from "@/features/workflows/workflow-runs-indicator";
+import { WorkspaceHistory, HistoryButtons } from "./history-buttons";
+import { QuestionsView, useQuestionAlerts, useQuestions } from "./questions-view";
 import { WorkflowRunDrawer } from "@/features/workflows/workflow-run-drawer";
 import { useWorkflowApprovalsLive } from "../use-workflow-approvals";
 import { CommandPalette, type SearchResult } from "@/components/ui/command-palette";
+import { AgentFace, MemberFace, agentIndex } from "@/components/ui/agent-face";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { AppFrame, Card, PageHeader } from "@/components/ui/frame";
+import { Notice } from "@/components/ui/notice";
+import { Tile } from "@/components/ui/parts";
 import {
   BootstrapResponseSchema,
   MessageSearchResponseSchema,
@@ -51,6 +54,13 @@ import { approvalConversation, threadConversation, unreadConversationId } from "
 import { clientFetchJson, clientFetchVoid } from "@/lib/client-api";
 
 import { useShallow } from "zustand/react/shallow";
+
+declare global {
+  interface Window {
+    /** Not in every browser, and not in this TypeScript version. */
+    navigation?: EventTarget & { canGoBack: boolean; canGoForward: boolean };
+  }
+}
 
 export const WORKSPACE_MAIN_GRID_TRANSITION =
   "transition-[grid-template-columns] duration-300 ease-out motion-reduce:transition-none motion-reduce:duration-0";
@@ -91,7 +101,8 @@ export function WorkspaceShell(props: {
   children: React.ReactNode;
 }) {
   const { bootstrap } = props;
-  const onWorkspaceRoute = usePathname() === "/workspace";
+  const pathname = usePathname();
+  const onWorkspaceRoute = pathname === "/workspace";
   const organizationId = bootstrap.organization?.id;
   useWorkflowApprovalsLive();
   const workflowRunDrawerId = useWorkspaceStore((s) => s.workflowRunDrawerId);
@@ -110,24 +121,17 @@ export function WorkspaceShell(props: {
     setTeamSettings(props.teamSettings);
     setOrgShellApprovalMode(normalizeOrgShellApprovalMode(props.teamSettings?.policies ?? {}));
   }
-  /** The text the search palette opens with, or null while it is closed. */
-  const [paletteQuery, setPaletteQuery] = useState<string | null>(null);
-  const sidebarWidth = useWorkspaceStore((state) => state.sidebarWidth);
-  const showDetails = useWorkspaceStore((state) => state.showDetails);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  /** Null until the owner drags the handle. */
+  const [navPercent, setNavPercent] = useState<number | null>(null);
+  /** On a phone: the list is shown instead of the page. */
+  const [navOpen, setNavOpen] = useState(false);
   const selected = useWorkspaceStore((state) => state.selectedConversation);
   const channels = useWorkspaceStore((state) => state.channels);
   const members = useWorkspaceStore((state) => state.members);
   const openCreateModal = useWorkspaceStore((state) => state.openCreateModal);
-  const agentColorIndexById = useMemo(
-    () => new Map(members.filter((member) => member.kind === "agent").map((member, index) => [member.id, index])),
-    [members],
-  );
-  const memberActivity = useWorkspaceStore((state) => state.memberActivity);
-  const globalActiveRuns = useWorkspaceStore((state) => state.globalActiveRuns);
   const conversationUnreadCounts = useWorkspaceStore((state) => state.conversationUnreadCounts);
   const {
-    setSidebarWidth,
-    setShowDetails,
     syncWorkspace,
     replaceConversationUnreadCounts,
     setSelectedConversation,
@@ -142,8 +146,6 @@ export function WorkspaceShell(props: {
     hydrateClientPersisted,
   } = useWorkspaceStore(
     useShallow((state) => ({
-      setSidebarWidth: state.setSidebarWidth,
-      setShowDetails: state.setShowDetails,
       syncWorkspace: state.syncWorkspace,
       replaceConversationUnreadCounts: state.replaceConversationUnreadCounts,
       setSelectedConversation: state.setSelectedConversation,
@@ -180,8 +182,17 @@ export function WorkspaceShell(props: {
     channelsRef.current = liveChannels;
   }, [liveChannels]);
 
-  const workspaceTasksActive = searchParams.get("view") === "tasks";
-  const workspaceWorkflowsActive = searchParams.get("view") === "workflows";
+  const requestedView = onWorkspaceRoute ? searchParams.get("view") : null;
+  const view: WorkspaceView | undefined =
+    pathname.startsWith("/workflows") || requestedView === "workflows"
+      ? "workflows"
+      : requestedView === "tasks" || requestedView === "questions"
+        ? requestedView
+        : undefined;
+  // Old links open the workflows page.
+  useEffect(() => {
+    if (requestedView === "workflows") router.replace("/workflows");
+  }, [requestedView, router]);
   // A URL that names no conversation always shows the one this page opened with,
   // so Back returns to it.
   const [openedWith] = useState(selected);
@@ -201,53 +212,14 @@ export function WorkspaceShell(props: {
         : undefined,
     [resolvedType, resolvedId, resolvedName],
   );
-  const activeConversation =
-    workspaceTasksActive || workspaceWorkflowsActive || !onWorkspaceRoute ? undefined : resolvedSelected;
+  const activeConversation = view || !onWorkspaceRoute ? undefined : resolvedSelected;
   useEffect(() => {
     activeConversationRef.current = activeConversation;
     // Back, Forward and deep links change the URL without a click.
     if (activeConversation) setSelectedConversation(activeConversation);
   }, [activeConversation, setSelectedConversation]);
 
-  // ---------- Notion Top Tab Bar state ----------
-  const [openTabs, setOpenTabs] = useState<WorkspaceTabItem[]>(() => {
-    const list: WorkspaceTabItem[] = [];
-    if (workspaceWorkflowsActive) {
-      list.push({ id: "view:workflows", type: "workflows", title: "Workflows", targetId: "workflows" });
-    }
-    if (workspaceTasksActive) {
-      list.push({ id: "view:tasks", type: "tasks", title: "Tasks", targetId: "tasks" });
-    }
-    if (resolvedSelected) {
-      list.push({
-        id: `${resolvedSelected.type}:${resolvedSelected.id}`,
-        type: resolvedSelected.type === "channel" ? "channel" : "agent",
-        title: resolvedSelected.name,
-        targetId: resolvedSelected.id,
-        conversation: resolvedSelected,
-      });
-    }
-    if (list.length === 0) {
-      list.push({ id: "view:tasks", type: "tasks", title: "Tasks", targetId: "tasks" });
-    }
-    return list;
-  });
-
-  const activeTabId = useMemo(() => {
-    if (workspaceWorkflowsActive) return "view:workflows";
-    if (workspaceTasksActive) return "view:tasks";
-    if (activeConversation) return `${activeConversation.type}:${activeConversation.id}`;
-    return openTabs[0]?.id ?? "view:tasks";
-  }, [workspaceWorkflowsActive, workspaceTasksActive, activeConversation, openTabs]);
-
-  // Native-history navigation counters for < > buttons
-  const [navPast, setNavPast] = useState(0);
-  const [navFuture, setNavFuture] = useState(0);
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-
-  const navigateTo = useCallback((target: SelectedConversation | "tasks" | "workflows") => {
-    setNavPast((p) => p + 1);
-    setNavFuture(0);
+  const navigateTo = useCallback((target: SelectedConversation | "tasks" | "questions") => {
     // Native history, not router.push: the page's server work must not run again
     // for a switch the client can already show. Next.js keeps useSearchParams in sync.
     const search = workspaceSearch(window.location.search, target);
@@ -255,138 +227,25 @@ export function WorkspaceShell(props: {
     else router.push(`/workspace${search}`);
   }, [onWorkspaceRoute, router]);
 
-  // Persist the open-tab working set across reloads (per organization)
-  const tabsStorageKey = `workspaceTabs:v1:${bootstrap.organization?.id ?? "none"}`;
-  const tabsHydratedRef = useRef(false);
-  useEffect(() => {
-    let raf = 0;
-    // Restore after hydration commit (pre-paint) so server HTML and first
-    // client render stay identical — persisted tabs merge in right after.
-    raf = requestAnimationFrame(() => {
-      try {
-        const raw = window.localStorage.getItem(tabsStorageKey);
-        if (raw) {
-          const parsed = JSON.parse(raw) as WorkspaceTabItem[];
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setOpenTabs((prev) => {
-              const merged = [...prev];
-              for (const tab of parsed) {
-                if (!merged.some((t) => t.id === tab.id)) merged.push(tab);
-              }
-              return merged;
-            });
-          }
-        }
-      } catch {
-        /* ignore malformed persisted state */
-      }
-      tabsHydratedRef.current = true;
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [tabsStorageKey]);
-  useEffect(() => {
-    if (!tabsHydratedRef.current) return;
-    try {
-      window.localStorage.setItem(tabsStorageKey, JSON.stringify(openTabs));
-    } catch {
-      /* ignore quota errors */
-    }
-  }, [openTabs, tabsStorageKey]);
-
   const handleSelect = useCallback(
     (conversation: SelectedConversation) => {
       setSelectedConversation(conversation);
-      setMobileSidebarOpen(false);
-      const tabId = `${conversation.type}:${conversation.id}`;
-
-      setOpenTabs((prev) => {
-        if (prev.some((t) => t.id === tabId)) {
-          return prev.map((t) => (t.id === tabId ? { ...t, title: conversation.name, conversation } : t));
-        }
-        return [
-          ...prev,
-          {
-            id: tabId,
-            type: conversation.type === "channel" ? "channel" : "agent",
-            title: conversation.name,
-            targetId: conversation.id,
-            conversation,
-          },
-        ];
-      });
-
+      setNavOpen(false);
       navigateTo(conversation);
     },
-    [navigateTo, setSelectedConversation]
+    [navigateTo, setSelectedConversation],
   );
 
-  const handleOpenTasks = useCallback(() => {
-    const tabId = "view:tasks";
-    setOpenTabs((prev) => {
-      if (prev.some((t) => t.id === tabId)) return prev;
-      return [...prev, { id: tabId, type: "tasks", title: "Tasks", targetId: "tasks" }];
-    });
-
-    navigateTo("tasks");
-  }, [navigateTo]);
-
-  const handleOpenWorkflows = useCallback(() => {
-    const tabId = "view:workflows";
-    setOpenTabs((prev) => {
-      if (prev.some((t) => t.id === tabId)) return prev;
-      return [...prev, { id: tabId, type: "workflows", title: "Workflows", targetId: "workflows" }];
-    });
-
-    navigateTo("workflows");
-  }, [navigateTo]);
-
-  const handleNavigateBack = useCallback(() => {
-    if (navPast <= 0) return;
-    setNavPast((p) => p - 1);
-    setNavFuture((f) => f + 1);
-    router.back();
-  }, [navPast, router]);
-
-  const handleNavigateForward = useCallback(() => {
-    if (navFuture <= 0) return;
-    setNavFuture((f) => f - 1);
-    setNavPast((p) => p + 1);
-    router.forward();
-  }, [navFuture, router]);
-
-  const handleSelectTabItem = useCallback(
-    (tab: WorkspaceTabItem) => {
-      if (tab.type === "workflows") {
-        handleOpenWorkflows();
-      } else if (tab.type === "tasks") {
-        handleOpenTasks();
-      } else if (tab.conversation) {
-        handleSelect(tab.conversation);
-      } else if (tab.targetId && tab.type === "channel") {
-        const ch = channels.find((c) => c.id === tab.targetId);
-        if (ch) handleSelect({ type: "channel", id: ch.id, name: ch.name });
-      } else if (tab.targetId && tab.type === "agent") {
-        const ag = members.find((m) => m.id === tab.targetId);
-        if (ag) handleSelect({ type: "agent", id: ag.id, name: ag.name });
-      }
+  const handleOpenView = useCallback(
+    (target: WorkspaceView) => {
+      setNavOpen(false);
+      if (target === "workflows") router.push("/workflows");
+      else navigateTo(target);
     },
-    [channels, handleOpenTasks, handleOpenWorkflows, handleSelect, members]
+    [navigateTo, router],
   );
-
-  const handleCloseTabItem = useCallback(
-    (tabId: string) => {
-      setOpenTabs((prev) => {
-        if (prev.length <= 1) return prev;
-        const next = prev.filter((t) => t.id !== tabId);
-        if (tabId === activeTabId && next.length > 0) {
-          const fallback = next[next.length - 1];
-          setTimeout(() => handleSelectTabItem(fallback), 0);
-        }
-        return next;
-      });
-    },
-    [activeTabId, handleSelectTabItem]
-  );
+  const openSearch = useCallback(() => setPaletteOpen(true), []);
+  const handleAgentEditorHandled = useCallback(() => setAgentEditorTargetId(null), []);
 
   const goalModeKey = useMemo(
     () =>
@@ -528,15 +387,13 @@ export function WorkspaceShell(props: {
   );
 
   useLayoutEffect(() => {
-    const conversationName = workspaceWorkflowsActive
-      ? "Workflows"
-      : workspaceTasksActive
-      ? "Tasks"
+    const conversationName = view
+      ? { tasks: "Tasks", workflows: "Workflows", questions: "Questions" }[view]
       : activeConversation?.name?.trim();
     document.title = conversationName
       ? `Ujima Agents - ${conversationName}`
       : "Ujima Agents";
-  }, [activeConversation?.id, activeConversation?.name, activeConversation?.type, workspaceTasksActive, workspaceWorkflowsActive]);
+  }, [activeConversation?.id, activeConversation?.name, activeConversation?.type, view]);
 
   const applyBootstrap = useCallback(
     (snapshot: BootstrapResponse) => {
@@ -567,7 +424,7 @@ export function WorkspaceShell(props: {
     const handler = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
-        setPaletteQuery((query) => (query === null ? "" : null));
+        setPaletteOpen((open) => !open);
       }
     };
     document.addEventListener("keydown", handler);
@@ -677,8 +534,9 @@ export function WorkspaceShell(props: {
       results.push({
         id: `channel:${ch.id}`,
         type: "channel",
-        label: ch.name,
-        subtitle: `${ch.memberIds?.length ?? 0} members`,
+        label: `#${ch.name}`,
+        subtitle: [ch.topic, `${ch.memberIds?.length ?? 0} members`].filter(Boolean).join(", "),
+        leading: <Tile icon={Hash} />,
         onSelect: () => handleSelect({ type: "channel", id: ch.id, name: ch.name }),
       });
     }
@@ -688,13 +546,14 @@ export function WorkspaceShell(props: {
           id: `agent:${m.id}`,
           type: "agent",
           label: m.name,
-          subtitle: m.roleName ?? "Agent",
+          subtitle: teamSettings?.roles.find((role) => role.name === m.roleName)?.title ?? m.roleName,
+          leading: <AgentFace name={m.name} index={agentIndex(members, m.id)} />,
           onSelect: () => handleSelect({ type: "agent", id: m.id, name: m.name }),
         });
       }
     }
     return results;
-  }, [channels, members, handleSelect]);
+  }, [channels, members, teamSettings, handleSelect]);
 
   const searchMessages = useCallback(
     async (query: string, signal: AbortSignal) => {
@@ -704,12 +563,13 @@ export function WorkspaceShell(props: {
       return MessageSearchResponseSchema.parse(body).messages.flatMap((message): SearchResult[] => {
         const conversation = threadConversation(message.threadId, currentMemberId, { channels, members });
         if (!conversation) return [];
-        const sender = members.find((member) => member.id === message.senderId)?.name ?? message.senderId;
+        const sender = members.find((member) => member.id === message.senderId);
         return [{
           id: `message:${message.id}`,
           type: "message",
           label: message.snippet,
-          subtitle: `${sender} in ${conversation.name}, ${new Date(message.createdAt).toLocaleDateString()}`,
+          subtitle: `${sender?.name ?? message.senderId} in ${conversation.type === "channel" ? "#" : ""}${conversation.name}, ${new Date(message.createdAt).toLocaleDateString()}`,
+          leading: sender ? <MemberFace member={sender} members={members} size={40} /> : undefined,
           onSelect: () => handleSelect(conversation),
         }];
       });
@@ -717,142 +577,114 @@ export function WorkspaceShell(props: {
     [channels, currentMemberId, handleSelect, members, organizationId],
   );
 
+  const questions = useQuestions();
+  useQuestionAlerts(questions, currentMemberId, handleSelect);
+  const canGoBack = useSyncExternalStore(subscribeHistory, () => window.navigation?.canGoBack ?? true, () => false);
+  const canGoForward = useSyncExternalStore(subscribeHistory, () => window.navigation?.canGoForward ?? true, () => false);
+  const unreadElsewhere = Object.entries(conversationUnreadCounts)
+    .reduce((sum, [id, count]) => (id === activeConversation?.id ? sum : sum + count), 0);
+  const waiting = unreadElsewhere + (view === "questions" ? 0 : questions.length);
+  const history = useMemo(
+    () => ({
+      canGoBack,
+      canGoForward,
+      goBack: () => router.back(),
+      goForward: () => router.forward(),
+      openNav: () => setNavOpen(true),
+      waiting,
+    }),
+    [canGoBack, canGoForward, router, waiting],
+  );
+
   return (
-    <div className="relative flex h-full min-h-0">
-      <div
-        className={`shrink-0 flex-col overflow-hidden border-r border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950 ${
-          mobileSidebarOpen
-            ? "absolute inset-y-0 left-0 z-40 flex w-[85vw] max-w-xs shadow-2xl"
-            : "hidden"
-        } md:relative md:z-auto md:flex md:h-full md:max-w-none md:shadow-none md:w-[var(--sidebar-w)]`}
-        style={{ "--sidebar-w": `${sidebarWidth}%` } as React.CSSProperties}
+    <WorkspaceHistory.Provider value={history}>
+      <AppFrame
+        navLabel="Workspace"
+        navWidth={navPercent === null ? undefined : `${navPercent}%`}
+        phoneView={navOpen ? "nav" : "page"}
+        handle={<DragHandle onResize={setNavPercent} />}
+        nav={
+          <WorkspaceSidebar
+            bootstrap={bootstrap}
+            rolePresets={props.rolePresets}
+            teamSettings={teamSettings}
+            selected={activeConversation}
+            view={view}
+            questions={questions}
+            agentEditorTargetId={agentEditorTargetId}
+            onSelect={handleSelect}
+            onOpenView={handleOpenView}
+            onSearch={openSearch}
+            onCreateChannel={handleCreateChannel}
+            onCreateAgent={handleCreateAgent}
+            onUpdateAgent={handleUpdateAgent}
+            onAgentEditorHandled={handleAgentEditorHandled}
+          />
+        }
       >
-        <WorkspaceSidebar
-          bootstrap={bootstrap}
-          rolePresets={props.rolePresets}
-          teamSettings={teamSettings}
-          goalMode={goalMode}
-          channels={channels}
-          members={members}
-          memberActivity={memberActivity}
-          globalActiveRuns={globalActiveRuns}
-          selected={activeConversation}
-          tasksActive={workspaceTasksActive}
-          workflowsActive={workspaceWorkflowsActive}
-          agentEditorTargetId={agentEditorTargetId}
-          conversationUnreadCounts={conversationUnreadCounts}
-          onSelect={handleSelect}
-          onOpenTasks={handleOpenTasks}
-          onOpenWorkflows={handleOpenWorkflows}
-          onSearchMessages={setPaletteQuery}
-          onCreateChannel={handleCreateChannel}
-          onCreateAgent={handleCreateAgent}
-          onUpdateAgent={handleUpdateAgent}
-          onAgentEditorHandled={() => setAgentEditorTargetId(null)}
-        />
-      </div>
-      {mobileSidebarOpen ? (
-        <div
-          className="absolute inset-0 z-30 bg-zinc-950/40 backdrop-blur-sm md:hidden"
-          onClick={() => setMobileSidebarOpen(false)}
-          aria-hidden="true"
-        />
-      ) : null}
-      <DragHandle onResize={setSidebarWidth} />
-      <main className="flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-white dark:bg-[#09090b]">
-        {/* Notion/Ramp HQ Top Workspace Tab Bar */}
-        <WorkspaceTabBar
-          openTabs={openTabs}
-          activeTabId={activeTabId}
-          onSelectTab={handleSelectTabItem}
-          onCloseTab={handleCloseTabItem}
-          onNewTab={() => setPaletteQuery("")}
-          onNavigateBack={handleNavigateBack}
-          onNavigateForward={handleNavigateForward}
-          canNavigateBack={navPast > 0}
-          canNavigateForward={navFuture > 0}
-          showDetails={showDetails}
-          onToggleDetails={
-            activeConversation
-              ? () => setShowDetails(!showDetails, { userIntent: true })
-              : undefined
-          }
-          onToggleSidebar={() => setMobileSidebarOpen(true)}
-          agentColorIndexById={agentColorIndexById}
-        />
-
-        {liveProblem ? (
-          <div
-            className="absolute left-1/2 top-14 z-30 -translate-x-1/2 rounded-md bg-amber-100 px-3 py-2 text-xs text-amber-900 shadow dark:bg-amber-950 dark:text-amber-100"
-            role="status"
-          >
-            {liveProblem}
+        <div className="flex min-w-0 flex-1 flex-col gap-3">
+          {/* In the flow, so it covers no control. */}
+          {liveProblem ? <Notice title={liveProblem} className="shrink-0 max-md:m-2" /> : null}
+          <div className="flex min-h-0 flex-1 gap-3">
+            {!onWorkspaceRoute ? (
+              props.children
+            ) : view === "workflows" ? null : view === "tasks" ? (
+              <WorkspaceTasksView key="workspace-goals" members={members} selfMemberId={bootstrap.auth.member?.id} />
+            ) : view === "questions" ? (
+              <QuestionsView
+                questions={questions}
+                organizationId={organizationId}
+                currentMemberId={currentMemberId ?? ""}
+                onOpenConversation={handleSelect}
+              />
+            ) : activeConversation ? (
+              <ChannelView
+                key={`${activeConversation.type}:${activeConversation.id}`}
+                bootstrap={bootstrap}
+                conversation={activeConversation}
+                channels={liveChannels}
+                members={members}
+                roles={teamSettings?.roles}
+                live={!liveProblem}
+                orgShellApprovalMode={orgShellApprovalMode}
+                goalMode={goalMode}
+                onGoalModeChange={setGoalMode}
+                onSelectConversation={handleSelect}
+                onMemberUpdated={appendMember}
+                onOrgShellApprovalModeChange={handleOrgShellApprovalModeChange}
+                onOpenAgentEditor={() => {
+                  if (activeConversation.type === "agent") {
+                    setAgentEditorTargetId(activeConversation.id);
+                  }
+                }}
+              />
+            ) : (
+              <NoConversationSelected
+                workspaceEmpty={isWorkspaceEmpty(channels, members)}
+                onAddAgent={() => openCreateModal("agent")}
+                onCreateChannel={() => openCreateModal("channel")}
+              />
+            )}
           </div>
-        ) : null}
-
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden relative">
-          {!onWorkspaceRoute ? (
-            props.children
-          ) : workspaceWorkflowsActive ? (
-            <div className="h-full overflow-y-auto bg-white dark:bg-zinc-950">
-              <div className="mx-auto max-w-5xl p-6">
-                <WorkflowsList />
-              </div>
-            </div>
-          ) : workspaceTasksActive ? (
-            <WorkspaceTasksView key="workspace-goals" members={members} selfMemberId={bootstrap.auth.member?.id} />
-          ) : activeConversation ? (
-            <ChannelView
-              key={`${activeConversation.type}:${activeConversation.id}`}
-              bootstrap={bootstrap}
-              conversation={activeConversation}
-              channels={liveChannels}
-              members={members}
-              roles={teamSettings?.roles}
-              live={!liveProblem}
-              orgShellApprovalMode={orgShellApprovalMode}
-              goalMode={goalMode}
-              onGoalModeChange={setGoalMode}
-              onSelectConversation={handleSelect}
-              onMemberUpdated={appendMember}
-              onOrgShellApprovalModeChange={handleOrgShellApprovalModeChange}
-              onOpenAgentEditor={() => {
-                if (activeConversation.type === "agent") {
-                  setAgentEditorTargetId(activeConversation.id);
-                }
-              }}
-            />
-          ) : (
-            <NoConversationSelected
-              workspaceEmpty={isWorkspaceEmpty(channels, members)}
-              onAddAgent={() => openCreateModal("agent")}
-              onCreateChannel={() => openCreateModal("channel")}
-            />
-          )}
         </div>
-      </main>
-      {paletteQuery === null ? null : (
-        <CommandPalette
-          results={searchResults}
-          searchMessages={searchMessages}
-          initialQuery={paletteQuery}
-          onClose={() => setPaletteQuery(null)}
-        />
-      )}
-      {organizationId && currentMemberId ? (
-        <GlobalApprovalIndicator
-          organizationId={organizationId}
-          currentMemberId={currentMemberId}
-          onOpenConversation={handleSelect}
-        />
+      </AppFrame>
+      {paletteOpen ? (
+        <CommandPalette results={searchResults} searchMessages={searchMessages} onClose={() => setPaletteOpen(false)} />
       ) : null}
-      {organizationId ? <WorkflowRunsIndicator /> : null}
       <WorkflowRunDrawer
         runId={workflowRunDrawerId}
         onClose={closeWorkflowRunDrawer}
       />
-    </div>
+    </WorkspaceHistory.Provider>
   );
+}
+
+/** Where the browser can say whether there is a page to go to; elsewhere both buttons stay on. */
+function subscribeHistory(notify: () => void) {
+  // Next.js changes the URL inside an effect that may not update state at once.
+  const later = () => queueMicrotask(notify);
+  window.navigation?.addEventListener("currententrychange", later);
+  return () => window.navigation?.removeEventListener("currententrychange", later);
 }
 
 export function DragHandle({
@@ -927,12 +759,11 @@ export function DragHandle({
 
   return (
     <div
-      className="relative hidden w-1 shrink-0 cursor-col-resize touch-none bg-transparent transition-colors hover:bg-violet-500/20 group md:block"
+      className="relative z-10 -mx-0.5 hidden w-1 shrink-0 cursor-col-resize touch-none transition-colors hover:bg-tint-strong active:bg-tint-strong md:block"
       data-side={side}
       onPointerDown={onPointerDown}
     >
       <div className="absolute inset-y-0 -left-1 -right-1" />
-      <GripVertical className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-5 w-5 text-zinc-300 opacity-0 group-hover:opacity-100 transition-opacity dark:text-zinc-600" />
     </div>
   );
 }
@@ -998,36 +829,23 @@ function NoConversationSelected({
   onCreateChannel: () => void;
 }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-      <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900">
-        <MessageSquare className="h-7 w-7 text-zinc-400" />
-      </div>
-      <h3 className="mt-4 text-sm font-semibold text-zinc-900 dark:text-white">
-        {workspaceEmpty ? "Add your first agent" : "No conversation selected"}
-      </h3>
-      <p className="mt-1 max-w-sm text-xs text-zinc-500">
-        {workspaceEmpty
-          ? "Agents reply when you message or @mention them."
-          : "Pick a channel or agent on the left."}
-      </p>
-      {workspaceEmpty ? (
-        <div className="mt-5 flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onAddAgent}
-            className="inline-flex h-8 items-center rounded-lg bg-violet-600 px-3 text-xs font-semibold text-white transition hover:bg-violet-700"
-          >
-            Add agent
-          </button>
-          <button
-            type="button"
-            onClick={onCreateChannel}
-            className="inline-flex h-8 items-center rounded-lg border border-zinc-200 px-3 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-900"
-          >
-            Create channel
-          </button>
-        </div>
-      ) : null}
-    </div>
+    <Card>
+      <PageHeader leading={<HistoryButtons />} title="Team" />
+      <EmptyState
+        picture={<AgentFace name="Agent" index={0} size={96} />}
+        title={workspaceEmpty ? "Add your first agent" : "No conversation selected"}
+        description={workspaceEmpty ? "Agents reply when you message or @mention them." : "Pick a channel or an agent on the left."}
+        action={
+          workspaceEmpty ? (
+            <>
+              <Button onClick={onAddAgent}>Add an agent</Button>
+              <Button kind="soft" onClick={onCreateChannel}>
+                Create a channel
+              </Button>
+            </>
+          ) : undefined
+        }
+      />
+    </Card>
   );
 }

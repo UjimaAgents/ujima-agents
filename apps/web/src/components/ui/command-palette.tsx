@@ -1,23 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, Hash, MessageSquare, Search, User } from "lucide-react";
-import {
-  listItemChevronIdle,
-  listItemChevronSelected,
-  listItemIconIdle,
-  listItemIconSelected,
-  listItemIdle,
-  listItemSelected,
-  listItemSubtitleIdle,
-  listItemSubtitleSelected,
-} from "@/lib/list-item-styles";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { MessageSquare, Search } from "lucide-react";
+import { Tile } from "./parts";
 
 export interface SearchResult {
   id: string;
   type: "channel" | "agent" | "message";
   label: string;
   subtitle?: string;
+  /** A face or an icon. */
+  leading?: ReactNode;
   onSelect: () => void;
 }
 
@@ -25,20 +18,33 @@ interface CommandPaletteProps {
   results: SearchResult[];
   /** Finds messages for the typed text. Runs when the typing pauses. */
   searchMessages: (query: string, signal: AbortSignal) => Promise<SearchResult[]>;
-  initialQuery?: string;
   onClose: () => void;
 }
 
-const typeIcon: Record<SearchResult["type"], typeof Hash> = {
-  channel: Hash,
-  agent: User,
-  message: MessageSquare,
-};
+const GROUPS: [SearchResult["type"], string][] = [
+  ["message", "Messages"],
+  ["channel", "Channels"],
+  ["agent", "Agents"],
+];
 
-export function CommandPalette({ results, searchMessages, initialQuery = "", onClose }: CommandPaletteProps) {
+/** Underlines the typed words. */
+function marked(text: string, query: string): ReactNode {
+  const at = query ? text.toLowerCase().indexOf(query.toLowerCase()) : -1;
+  if (at < 0) return text;
+  const end = at + query.length;
+  return (
+    <>
+      {text.slice(0, at)}
+      <mark className="bg-transparent text-inherit underline decoration-2">{text.slice(at, end)}</mark>
+      {text.slice(end)}
+    </>
+  );
+}
+
+export function CommandPalette({ results, searchMessages, onClose }: CommandPaletteProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const [query, setQuery] = useState(initialQuery);
+  const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
 
   const [messages, setMessages] = useState<{ query: string; results: SearchResult[]; error?: string }>({
@@ -67,16 +73,15 @@ export function CommandPalette({ results, searchMessages, initialQuery = "", onC
   }, [messageQuery, searchMessages]);
 
   const filtered = useMemo(() => {
-    if (!messageQuery) return results;
     const q = messageQuery.toLowerCase();
-    return [
-      ...results.filter(
-        (r) =>
-          r.label.toLowerCase().includes(q) ||
-          (r.subtitle && r.subtitle.toLowerCase().includes(q)),
-      ),
-      ...(searching ? [] : messages.results),
-    ];
+    const found = !q
+      ? results
+      : [
+          ...results.filter((r) => r.label.toLowerCase().includes(q) || r.subtitle?.toLowerCase().includes(q)),
+          ...(searching ? [] : messages.results),
+        ];
+    // The order on screen is the order of the arrow keys.
+    return GROUPS.flatMap(([type]) => found.filter((result) => result.type === type));
   }, [results, messageQuery, messages, searching]);
 
   const activeIndex =
@@ -87,8 +92,7 @@ export function CommandPalette({ results, searchMessages, initialQuery = "", onC
   }, []);
 
   useEffect(() => {
-    const el = listRef.current?.children[activeIndex] as HTMLElement | undefined;
-    el?.scrollIntoView({ block: "nearest" });
+    listRef.current?.querySelector("[data-active]")?.scrollIntoView({ block: "nearest" });
   }, [activeIndex]);
 
   const handleKeyDown = useCallback(
@@ -118,18 +122,15 @@ export function CommandPalette({ results, searchMessages, initialQuery = "", onC
 
   return (
     <div
-      className="fixed inset-0 z-[9998] flex items-start justify-center pt-[15vh]"
+      className="fixed inset-0 z-[9998] flex items-start justify-center px-3 pt-[12vh] text-ink"
       role="dialog"
       aria-modal="true"
       aria-label="Search"
     >
-      <div
-        className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-        onClick={() => onClose()}
-      />
-      <div className="relative w-full max-w-lg rounded-xl border border-zinc-200 bg-white shadow-2xl dark:border-zinc-700 dark:bg-zinc-900">
-        <div className="flex items-center gap-3 border-b border-zinc-100 px-4 dark:border-zinc-800">
-          <Search className="h-4 w-4 shrink-0 text-zinc-400" />
+      <div className="absolute inset-0 bg-zinc-950/40" onClick={() => onClose()} />
+      <div className="relative flex max-h-[76vh] w-full max-w-160 flex-col gap-3.5 rounded-panel bg-card p-3 shadow-2xl">
+        <div className="flex h-13 shrink-0 items-center gap-3 border-b border-line px-3.5 text-faint">
+          <Search className="size-5 shrink-0" aria-hidden="true" />
           <input
             ref={inputRef}
             type="text"
@@ -139,66 +140,54 @@ export function CommandPalette({ results, searchMessages, initialQuery = "", onC
               setSelectedIndex(0);
             }}
             onKeyDown={handleKeyDown}
-            placeholder="Search channels, agents and messages..."
+            placeholder="Search channels, agents and messages"
             aria-label="Search channels, agents and messages"
-            className="h-12 w-full bg-transparent text-sm text-zinc-900 outline-none placeholder:text-zinc-400 dark:text-zinc-100"
+            className="min-w-0 flex-1 bg-transparent text-lg text-ink outline-none focus-visible:outline-0!"
           />
+          <kbd className="font-sans text-small">Esc</kbd>
         </div>
         {messages.error && !searching ? (
-          <p role="alert" className="px-4 pt-2 text-xs text-red-700 dark:text-red-300">
+          <p role="alert" className="px-3 text-small text-bad-ink">
             {messages.error}
           </p>
         ) : null}
-        <div ref={listRef} className="max-h-72 overflow-y-auto px-1.5 py-2">
+        <div ref={listRef} className="min-h-0 overflow-y-auto">
           {filtered.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 py-8 text-center">
-              <Search className="h-5 w-5 text-zinc-300 dark:text-zinc-600" />
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                {searching ? "Searching messages..." : messageQuery ? "No results found." : "Start typing to search."}
-              </p>
-            </div>
+            <p className="py-8 text-center text-mute">
+              {searching ? "Searching messages..." : messageQuery ? "No results found." : "Start typing to search."}
+            </p>
           ) : (
-            <div className="space-y-0.5">
-              {filtered.map((result, index) => {
-                const Icon = typeIcon[result.type];
-                const selected = index === activeIndex;
-                return (
+            filtered.map((result, index) => {
+              const selected = index === activeIndex;
+              return (
+                <Fragment key={result.id}>
+                  {result.type !== filtered[index - 1]?.type ? (
+                    <h3 className="px-3 pt-2 pb-1 text-label text-mute first:pt-0">
+                      {GROUPS.find(([type]) => type === result.type)?.[1]}
+                    </h3>
+                  ) : null}
                   <button
-                    key={result.id}
                     type="button"
+                    data-active={selected || undefined}
                     onMouseEnter={() => setSelectedIndex(index)}
                     onClick={() => {
                       result.onSelect();
                       onClose();
                     }}
-                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition ${
-                      selected ? listItemSelected : listItemIdle
-                    }`}
+                    className={`flex w-full items-center gap-3 rounded-[18px] px-3 py-2 text-left ${selected ? "bg-tint-strong" : ""}`}
                   >
-                    <Icon
-                      className={`h-4 w-4 shrink-0 ${selected ? listItemIconSelected : listItemIconIdle}`}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium">{result.label}</p>
-                      {result.subtitle && (
-                        <p
-                          className={`truncate text-xs ${
-                            selected ? listItemSubtitleSelected : listItemSubtitleIdle
-                          }`}
-                        >
-                          {result.subtitle}
-                        </p>
-                      )}
-                    </div>
-                    <ArrowRight
-                      className={`h-3.5 w-3.5 shrink-0 ${
-                        selected ? listItemChevronSelected : listItemChevronIdle
-                      }`}
-                    />
+                    {result.leading ?? <Tile icon={MessageSquare} />}
+                    <span className="min-w-0 flex-1 leading-5">
+                      <strong className="block truncate">{marked(result.label, messageQuery)}</strong>
+                      {result.subtitle ? (
+                        <span className="block truncate text-small text-mute">{marked(result.subtitle, messageQuery)}</span>
+                      ) : null}
+                    </span>
+                    {selected ? <span className="text-sub text-mute max-md:hidden">Enter</span> : null}
                   </button>
-                );
-              })}
-            </div>
+                </Fragment>
+              );
+            })
           )}
         </div>
       </div>
