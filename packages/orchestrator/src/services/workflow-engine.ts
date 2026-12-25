@@ -320,7 +320,7 @@ export class WorkflowValidationError extends Error {
   }
 }
 
-const ACTIVE_NODE_STATUSES = new Set(['pending', 'running', 'awaiting_approval']);
+const IN_PROGRESS_NODE_STATUSES = new Set(['pending', 'running']);
 const TERMINAL_DONE_STATUSES = new Set(['completed', 'skipped']);
 const FINISHED_RUN_STATUSES = new Set(['completed', 'failed']);
 
@@ -461,7 +461,7 @@ export class WorkflowEngineService {
       if (!fresh || fresh.status !== 'running') return; // an approval paused the run
     }
 
-    await this.maybeComplete(organizationId, workflowRunId);
+    await this.settleRun(organizationId, workflowRunId);
   }
 
   /**
@@ -1135,18 +1135,35 @@ export class WorkflowEngineService {
     return undefined;
   }
 
-  private async maybeComplete(organizationId: string, workflowRunId: string): Promise<void> {
+  /** When nothing is in progress any more, move a `running` run to the state it is really in. */
+  private async settleRun(organizationId: string, workflowRunId: string): Promise<void> {
     const run = this.store.getWorkflowRun(organizationId, workflowRunId);
     if (!run || run.status !== 'running') return;
     const graph = this.parseGraph(run);
     const latest = latestNodeRuns(this.store.listWorkflowNodeRuns(workflowRunId));
     const mainNodes = graph.nodes.filter((n) => MAIN_FLOW_KINDS.includes(n.kind));
-    const anyActive = [...latest.values()].some((nr) => ACTIVE_NODE_STATUSES.has(nr.status));
+    const nodeRuns = [...latest.values()];
+    if (nodeRuns.some((nr) => IN_PROGRESS_NODE_STATUSES.has(nr.status))) return;
+
+    // Another branch can still need a person after the one they retried has passed.
+    const failed = this.latestFailed(latest);
+    if (failed) {
+      this.setRunStatus(organizationId, workflowRunId, 'paused');
+      await this.publishState(organizationId, workflowRunId);
+      await this.notify(organizationId, workflowRunId, `Step "${failed.nodeId}" still needs attention`, failed.nodeId);
+      return;
+    }
+    if (nodeRuns.some((nr) => nr.status === 'awaiting_approval')) {
+      this.setRunStatus(organizationId, workflowRunId, 'awaiting_approval');
+      await this.publishState(organizationId, workflowRunId);
+      return;
+    }
+
     const allTerminal = mainNodes.every((n) => {
       const nr = latest.get(n.id);
       return nr ? TERMINAL_DONE_STATUSES.has(nr.status) : false;
     });
-    if (allTerminal && !anyActive) {
+    if (allTerminal) {
       this.setRunStatus(organizationId, workflowRunId, 'completed');
       await this.publishState(organizationId, workflowRunId);
       await this.effects.postRunUpdate({

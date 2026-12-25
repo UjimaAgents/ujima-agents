@@ -744,4 +744,42 @@ describe('WorkflowEngineService', () => {
       expect(result.error).toMatch(/no approval gate/i);
     });
   });
+
+  it('pauses again when one of two failed branches is retried and passes', async () => {
+    const {effects, spawns, notifications} = makeEffects();
+    const engine = new WorkflowEngineService(store, effects);
+    const g = graph([trigger, agent('a'), agent('b')], [edge('t', 'a'), edge('t', 'b')]);
+    const {workflowRunId} = await engine.startRun({...START, inlineGraph: g, name: 'parallel'});
+    const fail = (i: number) => engine.onNodeComplete({organizationId: 'org1', workflowRunId, nodeRunId: spawns[i]!.nodeRunId, failed: true});
+    await fail(0);
+    await fail(1);
+    const act = (action: 'retry', key: string) => engine.transition({organizationId: 'org1', workflowRunId, action, idempotencyKey: key, caller: PERSON});
+    const status = () => store.getWorkflowRun('org1', workflowRunId)!.status;
+
+    await act('retry', 'r1');
+    expect(status()).toBe('running');
+    const before = notifications.length;
+    await engine.onNodeComplete({organizationId: 'org1', workflowRunId, nodeRunId: spawns[2]!.nodeRunId, summary: 'ok'});
+    expect(status()).toBe('paused');
+    expect(notifications.length).toBe(before + 1);
+
+    await act('retry', 'r2');
+    await engine.onNodeComplete({organizationId: 'org1', workflowRunId, nodeRunId: spawns[3]!.nodeRunId, summary: 'ok'});
+    expect(status()).toBe('completed');
+  });
+
+  it('returns to a waiting gate after a failed parallel branch is retried', async () => {
+    const {effects, spawns} = makeEffects();
+    const engine = new WorkflowEngineService(store, effects);
+    const g = graph([trigger, agent('a'), agent('b'), gate('gate')], [edge('t', 'a'), edge('t', 'b'), edge('b', 'gate')]);
+    const {workflowRunId} = await engine.startRun({...START, inlineGraph: g, name: 'parallel'});
+    const status = () => store.getWorkflowRun('org1', workflowRunId)!.status;
+    await engine.onNodeComplete({organizationId: 'org1', workflowRunId, nodeRunId: spawns[1]!.nodeRunId, summary: 'ok'});
+    await engine.onNodeComplete({organizationId: 'org1', workflowRunId, nodeRunId: spawns[0]!.nodeRunId, failed: true});
+    expect(status()).toBe('paused');
+
+    await engine.transition({organizationId: 'org1', workflowRunId, action: 'retry', idempotencyKey: 'r', caller: PERSON});
+    await engine.onNodeComplete({organizationId: 'org1', workflowRunId, nodeRunId: spawns[2]!.nodeRunId, summary: 'ok'});
+    expect(status()).toBe('awaiting_approval');
+  });
 });
