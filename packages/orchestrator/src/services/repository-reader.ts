@@ -267,9 +267,9 @@ export interface ConversationRepository extends RepositoryReader {
   ): PaginatedMessages;
   searchChannelMessages(
     organizationId: string,
-    channelId: string,
+    scope: string | { threadIds: readonly string[] },
     query: string,
-    options?: { cursor?: string; since?: string; limit?: number; ranked?: boolean },
+    options?: { cursor?: string; since?: string; limit?: number; ranked?: boolean; prefix?: boolean },
   ): PaginatedMessages;
   getAttachment(organizationId: string, attachmentId: string): Attachment | null;
   listMessageAttachments(messageId: string): Attachment[];

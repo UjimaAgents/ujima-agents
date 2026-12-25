@@ -4,6 +4,7 @@ import type {
   Message,
   MessageMention,
 } from '@ujima/shared';
+import type { MessageSearchOptions, MessageSearchScope } from './messages.js';
 
 export interface PaginatedMessages {
   data: Message[];
@@ -42,9 +43,9 @@ export interface MessageStore {
   ): PaginatedMessages;
   searchChannelMessages(
     organizationId: string,
-    channelId: string,
+    scope: MessageSearchScope,
     query: string,
-    options?: { cursor?: string; since?: string; limit?: number; ranked?: boolean },
+    options?: MessageSearchOptions,
   ): PaginatedMessages;
   countMessagesSince(
     organizationId: string,

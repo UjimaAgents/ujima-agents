@@ -136,6 +136,8 @@ import {
   saveMessage as writeMessage,
   searchChannelMessages as searchMessagesByChannel,
   updateMessage as writeMessageUpdate,
+  type MessageSearchOptions,
+  type MessageSearchScope,
   type PaginatedMessages,
 } from './messages.js';
 import type { SecretStore } from '../secret-store.js';
@@ -564,10 +566,10 @@ export class Repository {
   ): PaginatedMessages => readChannelMessages(this.db, organizationId, channelId, options);
   searchChannelMessages = (
     organizationId: string,
-    channelId: string,
+    scope: MessageSearchScope,
     query: string,
-    options?: { cursor?: string; since?: string; limit?: number; ranked?: boolean },
-  ): PaginatedMessages => searchMessagesByChannel(this.db, organizationId, channelId, query, options);
+    options?: MessageSearchOptions,
+  ): PaginatedMessages => searchMessagesByChannel(this.db, organizationId, scope, query, options);
   replaceMessageMentions = (
     messageId: string,
     mentions: MessageMention[],

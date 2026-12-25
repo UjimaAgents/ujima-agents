@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, Hash, Search, User } from "lucide-react";
+import { ArrowRight, Hash, MessageSquare, Search, User } from "lucide-react";
 import {
   listItemChevronIdle,
   listItemChevronSelected,
@@ -15,7 +15,7 @@ import {
 
 export interface SearchResult {
   id: string;
-  type: "channel" | "agent";
+  type: "channel" | "agent" | "message";
   label: string;
   subtitle?: string;
   onSelect: () => void;
@@ -23,38 +23,61 @@ export interface SearchResult {
 
 interface CommandPaletteProps {
   results: SearchResult[];
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  /** Finds messages for the typed text. Runs when the typing pauses. */
+  searchMessages: (query: string, signal: AbortSignal) => Promise<SearchResult[]>;
+  initialQuery?: string;
+  onClose: () => void;
 }
 
 const typeIcon: Record<SearchResult["type"], typeof Hash> = {
   channel: Hash,
   agent: User,
+  message: MessageSquare,
 };
 
-export function CommandPalette({ results, open, onOpenChange }: CommandPaletteProps) {
-  if (!open) return null;
-  return <CommandPalettePanel results={results} onOpenChange={onOpenChange} />;
-}
-
-function CommandPalettePanel({
-  results,
-  onOpenChange,
-}: Omit<CommandPaletteProps, "open">) {
+export function CommandPalette({ results, searchMessages, initialQuery = "", onClose }: CommandPaletteProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [selectedIndex, setSelectedIndex] = useState(0);
 
+  const [messages, setMessages] = useState<{ query: string; results: SearchResult[]; error?: string }>({
+    query: "",
+    results: [],
+  });
+  const messageQuery = query.trim();
+  const searching = messages.query !== messageQuery;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      let found: SearchResult[] = [];
+      let error: string | undefined;
+      try {
+        if (messageQuery) found = await searchMessages(messageQuery, controller.signal);
+      } catch (err) {
+        error = err instanceof Error ? err.message : "Unable to search messages.";
+      }
+      if (!controller.signal.aborted) setMessages({ query: messageQuery, results: found, error });
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [messageQuery, searchMessages]);
+
   const filtered = useMemo(() => {
-    if (!query.trim()) return results;
-    const q = query.toLowerCase();
-    return results.filter(
-      (r) =>
-        r.label.toLowerCase().includes(q) ||
-        (r.subtitle && r.subtitle.toLowerCase().includes(q)),
-    );
-  }, [results, query]);
+    if (!messageQuery) return results;
+    const q = messageQuery.toLowerCase();
+    return [
+      ...results.filter(
+        (r) =>
+          r.label.toLowerCase().includes(q) ||
+          (r.subtitle && r.subtitle.toLowerCase().includes(q)),
+      ),
+      ...(searching ? [] : messages.results),
+    ];
+  }, [results, messageQuery, messages, searching]);
 
   const activeIndex =
     filtered.length === 0 ? 0 : Math.min(selectedIndex, filtered.length - 1);
@@ -71,7 +94,7 @@ function CommandPalettePanel({
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       if (e.key === "Escape") {
-        onOpenChange(false);
+        onClose();
         return;
       }
       if (e.key === "ArrowDown") {
@@ -87,10 +110,10 @@ function CommandPalettePanel({
       if (e.key === "Enter" && filtered[activeIndex]) {
         e.preventDefault();
         filtered[activeIndex].onSelect();
-        onOpenChange(false);
+        onClose();
       }
     },
-    [activeIndex, filtered, onOpenChange],
+    [activeIndex, filtered, onClose],
   );
 
   return (
@@ -102,7 +125,7 @@ function CommandPalettePanel({
     >
       <div
         className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-        onClick={() => onOpenChange(false)}
+        onClick={() => onClose()}
       />
       <div className="relative w-full max-w-lg rounded-xl border border-zinc-200 bg-white shadow-2xl dark:border-zinc-700 dark:bg-zinc-900">
         <div className="flex items-center gap-3 border-b border-zinc-100 px-4 dark:border-zinc-800">
@@ -116,16 +139,22 @@ function CommandPalettePanel({
               setSelectedIndex(0);
             }}
             onKeyDown={handleKeyDown}
-            placeholder="Search channels and agents..."
+            placeholder="Search channels, agents and messages..."
+            aria-label="Search channels, agents and messages"
             className="h-12 w-full bg-transparent text-sm text-zinc-900 outline-none placeholder:text-zinc-400 dark:text-zinc-100"
           />
         </div>
+        {messages.error && !searching ? (
+          <p role="alert" className="px-4 pt-2 text-xs text-red-700 dark:text-red-300">
+            {messages.error}
+          </p>
+        ) : null}
         <div ref={listRef} className="max-h-72 overflow-y-auto px-1.5 py-2">
           {filtered.length === 0 ? (
             <div className="flex flex-col items-center gap-2 py-8 text-center">
               <Search className="h-5 w-5 text-zinc-300 dark:text-zinc-600" />
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                {query.trim() ? "No results found." : "Start typing to search."}
+                {searching ? "Searching messages..." : messageQuery ? "No results found." : "Start typing to search."}
               </p>
             </div>
           ) : (
@@ -140,7 +169,7 @@ function CommandPalettePanel({
                     onMouseEnter={() => setSelectedIndex(index)}
                     onClick={() => {
                       result.onSelect();
-                      onOpenChange(false);
+                      onClose();
                     }}
                     className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition ${
                       selected ? listItemSelected : listItemIdle

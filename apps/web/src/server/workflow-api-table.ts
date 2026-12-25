@@ -34,6 +34,12 @@ export interface WorkflowApiMatch {
 export const WORKFLOW_API_ROUTES: readonly WorkflowApiRouteSpec[] = [
   {
     method: "GET",
+    pattern: ["messages", "search"],
+    daemonPath: "/api/messages/search",
+    fallbackMessage: "Unable to search messages.",
+  },
+  {
+    method: "GET",
     pattern: ["roles", "presets", "{name}"],
     daemonPath: "/api/roles/presets/{name}",
     fallbackMessage: "Unable to load the role.",

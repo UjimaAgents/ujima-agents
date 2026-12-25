@@ -197,6 +197,24 @@ describe('transport (in-process)', () => {
     expect(list.current_workspace_id).toBeTruthy();
   });
 
+  it('searches messages only for a signed-in member of the organization', async () => {
+    const search = (organizationId: string, headers: Record<string, string> = {}) =>
+      fetch(`${baseUrl}/api/messages/search?${new URLSearchParams({ organizationId, query: '"50% (*' })}`, {
+        headers: { authorization: `Bearer ${TOKEN}`, ...headers },
+      });
+    const session = { 'x-ujima-session': sessionToken };
+    const bootstrap = await fetch(`${baseUrl}/api/bootstrap`, {
+      headers: { authorization: `Bearer ${TOKEN}`, ...session },
+    });
+    const { organization } = (await bootstrap.json()) as { organization: { id: string } };
+
+    expect((await search(organization.id)).status).toBe(401);
+    expect((await search('another-org', session)).status).toBe(403);
+    const found = await search(organization.id, session);
+    expect(found.status).toBe(200);
+    expect(await found.json()).toEqual({ messages: [] });
+  });
+
   it('returns 409 ERR_NO_WORKSPACE_ROOT when starting a task on an unready workspace', async () => {
     const client = createClient({ baseUrl, token: TOKEN });
     try {

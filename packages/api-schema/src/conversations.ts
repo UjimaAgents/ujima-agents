@@ -45,6 +45,25 @@ const DirectMessageCreateSchema = z.object({
 export const MessageCreateSchema = z.union([ThreadMessageCreateSchema, DirectMessageCreateSchema]);
 export type MessageCreate = z.infer<typeof MessageCreateSchema>;
 
+export const MessageSearchQuerySchema = z.object({
+  organizationId: IdSchema,
+  query: z.string().trim().min(1).max(200),
+});
+
+export const MessageSearchResponseSchema = z.object({
+  messages: z.array(
+    z.object({
+      id: IdSchema,
+      threadId: IdSchema,
+      senderId: IdSchema,
+      createdAt: z.string(),
+      /** Plain text around the first match. */
+      snippet: z.string(),
+    }),
+  ),
+});
+export type MessageSearchHit = z.infer<typeof MessageSearchResponseSchema>['messages'][number];
+
 export const SocketSubscribeSchema = z.object({
   organizationId: IdSchema,
   channelIds: z.array(IdSchema).default([]),

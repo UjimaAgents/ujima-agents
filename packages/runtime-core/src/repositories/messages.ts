@@ -360,28 +360,42 @@ export function listChannelMessages(
   return messagePage(db, rows, limit);
 }
 
+/** One channel with all its threads, or a set of threads. */
+export type MessageSearchScope = string | { threadIds: readonly string[] };
+
+export interface MessageSearchOptions {
+  cursor?: string;
+  since?: string;
+  limit?: number;
+  ranked?: boolean;
+  /** Also match words that only start with a search term. */
+  prefix?: boolean;
+}
+
+function searchScopeClause(scope: MessageSearchScope): { sql: string; param: string } {
+  return typeof scope === 'string'
+    ? { sql: 'channel_id = ?', param: scope }
+    : { sql: 'thread_id IN (SELECT value FROM json_each(?))', param: JSON.stringify(scope.threadIds) };
+}
+
 export function searchChannelMessages(
   db: DbHandle,
   organizationId: string,
-  channelId: string,
+  scope: MessageSearchScope,
   queryText: string,
-  options: {
-    cursor?: string;
-    since?: string;
-    limit?: number;
-    ranked?: boolean;
-  } = {},
+  options: MessageSearchOptions = {},
 ): PaginatedMessages {
   const limit = options.limit ?? 50;
   const terms = normalizeSearchTerms(queryText);
-  const safeFtsQuery = buildSafeFtsQuery(terms);
-  const params: (string | number)[] = [organizationId, channelId, safeFtsQuery];
+  const safeFtsQuery = buildSafeFtsQuery(terms, options.prefix);
+  const scopeClause = searchScopeClause(scope);
+  const params: (string | number)[] = [organizationId, scopeClause.param, safeFtsQuery];
   let innerQuery = `
     SELECT m.*, bm25(messages_fts) AS search_rank
       FROM messages_fts f
       JOIN messages m ON m.rowid = f.rowid
      WHERE m.organization_id = ?
-       AND m.channel_id = ?
+       AND m.${scopeClause.sql}
        AND messages_fts MATCH ?
   `;
 
@@ -432,7 +446,7 @@ export function searchChannelMessages(
   } catch {
     // User-entered search text can contain broken FTS syntax like unmatched
     // quotes. Fall back to substring search instead of surfacing an SQL error.
-    return searchChannelMessagesBySubstring(db, organizationId, channelId, terms, options);
+    return searchChannelMessagesBySubstring(db, organizationId, scope, terms, options);
   }
 }
 
@@ -544,24 +558,21 @@ function normalizeSearchTerms(queryText: string): string[] {
   return terms.length > 0 ? terms : [queryText.trim()];
 }
 
-function buildSafeFtsQuery(terms: string[]): string {
-  return terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(' AND ');
+function buildSafeFtsQuery(terms: string[], prefix = false): string {
+  return terms.map((term) => `"${term.replaceAll('"', '""')}"${prefix ? '*' : ''}`).join(' AND ');
 }
 
 function searchChannelMessagesBySubstring(
   db: DbHandle,
   organizationId: string,
-  channelId: string,
+  scope: MessageSearchScope,
   terms: string[],
-  options: {
-    cursor?: string;
-    since?: string;
-    limit?: number;
-  },
+  options: MessageSearchOptions,
 ): PaginatedMessages {
   const limit = options.limit ?? 50;
-  const params: (string | number)[] = [organizationId, channelId];
-  let innerQuery = 'SELECT * FROM messages WHERE organization_id = ? AND channel_id = ?';
+  const scopeClause = searchScopeClause(scope);
+  const params: (string | number)[] = [organizationId, scopeClause.param];
+  let innerQuery = `SELECT * FROM messages WHERE organization_id = ? AND ${scopeClause.sql}`;
 
   for (const term of terms) {
     innerQuery += " AND lower(content) LIKE ? ESCAPE '\\'";

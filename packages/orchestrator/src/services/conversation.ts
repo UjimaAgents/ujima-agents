@@ -49,6 +49,8 @@ export { stripMentionSuffix, buildMemberMentionEntries } from './mention-resolve
 const ATTACHMENT_FILE_LIMIT_BYTES = 25 * 1024 * 1024;
 const ATTACHMENT_MESSAGE_LIMIT_BYTES = 100 * 1024 * 1024;
 
+const MESSAGE_SEARCH_LIMIT = 20;
+
 type ConversationMessageMetadata = NonNullable<Message['metadata']>;
 
 import type { PublishMessageOptions, MemberAlertInput } from './conversation-types.js';
@@ -358,6 +360,39 @@ export class ConversationService {
         })
       : { data: [], hasMore: false, nextCursor: undefined };
     return this.decorateMessages(mergePaginatedMessages(live, archived, input.limit ?? 50), input.organizationId, channel);
+  }
+
+  /** Newest messages with the given words, from every conversation the member can open. */
+  searchMessages(input: { organizationId: string; memberId: string; query: string }) {
+    requireOrganization(this.repo, input.organizationId);
+    const terms = input.query.toLowerCase().split(/\s+/).filter(Boolean);
+    if (terms.length === 0) return [];
+    const { organizationId, memberId } = input;
+    // The main thread of a channel or direct message has the id of its channel.
+    const threadIds = this.repo
+      .listAllChannels(organizationId)
+      .filter(
+        (channel) =>
+          !channel.archivedAt &&
+          (this.canMemberAccessChannel(channel, memberId) ||
+            (channel.kind === 'dm' && this.canObserverReadThread(organizationId, channel.id, memberId))),
+      )
+      .map((channel) => channel.id);
+    // Hidden messages are removed after the query, so ask for more than is shown.
+    const found = this.repo.searchChannelMessages(organizationId, { threadIds }, terms.join(' '), {
+      prefix: true,
+      limit: MESSAGE_SEARCH_LIMIT * 3,
+    });
+    return this.decorateMessages(found, organizationId, null)
+      .data.slice(-MESSAGE_SEARCH_LIMIT)
+      .reverse()
+      .map(({ id, threadId, senderId, createdAt, content }) => ({
+        id,
+        threadId,
+        senderId,
+        createdAt,
+        snippet: searchSnippet(content, terms),
+      }));
   }
 
   publishMessage(
@@ -1335,6 +1370,16 @@ export class ConversationService {
       channels,
     );
   }
+}
+
+/** The text around the first match, short enough for a result list. */
+function searchSnippet(content: string, terms: string[]): string {
+  const text = content.replace(/\s+/g, ' ').trim();
+  const lower = text.toLowerCase();
+  const matches = terms.map((term) => lower.indexOf(term)).filter((index) => index >= 0);
+  const from = matches.length > 0 ? Math.max(0, Math.min(...matches) - 30) : 0;
+  const end = from + 200;
+  return `${from > 0 ? '…' : ''}${text.slice(from, end)}${end < text.length ? '…' : ''}`;
 }
 
 function mergePaginatedMessages(

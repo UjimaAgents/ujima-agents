@@ -32,20 +32,38 @@ export function threadConversationId(
   return channels.some((channel) => channel.id === threadId) ? threadId : undefined;
 }
 
+interface WorkspaceLists {
+  channels: WorkspaceChannel[];
+  members: WorkspaceMember[];
+}
+
+/** The conversation to open for a thread. */
+export function threadConversation(
+  threadId: string | undefined,
+  currentMemberId: string,
+  workspace: WorkspaceLists,
+): SelectedConversation | undefined {
+  if (threadId && isAgentOnlyThread(threadId, workspace)) {
+    return { type: "channel", id: threadId, name: agentOnlyThreadName(threadId, workspace) ?? "Agent chat" };
+  }
+  const id = threadConversationId(threadId, currentMemberId, workspace.channels);
+  const channel = workspace.channels.find((item) => item.id === id);
+  if (channel) return { type: "channel", id: channel.id, name: channel.name };
+  const member = workspace.members.find((item) => item.id === id);
+  return member && { type: "agent", id: member.id, name: member.name };
+}
+
 /** Where a person can read and answer an approval. */
 export function approvalConversation(
   approval: Pick<ApprovalCardData, "threadId" | "requestedByMemberId">,
   currentMemberId: string,
-  workspace: { channels: WorkspaceChannel[]; members: WorkspaceMember[] },
+  workspace: WorkspaceLists,
 ): SelectedConversation | undefined {
-  const { threadId, requestedByMemberId } = approval;
-  if (threadId && isAgentOnlyThread(threadId, workspace)) {
-    return { type: "channel", id: threadId, name: agentOnlyThreadName(threadId, workspace) ?? "Agent chat" };
-  }
-  const id = threadConversationId(threadId, currentMemberId, workspace.channels) ?? requestedByMemberId;
-  const channel = workspace.channels.find((item) => item.id === id);
-  if (channel) return { type: "channel", id: channel.id, name: channel.name };
-  const agent = workspace.members.find((item) => item.id === id && item.kind === "agent");
+  const asked = threadConversation(approval.threadId, currentMemberId, workspace);
+  if (asked) return asked;
+  const agent = workspace.members.find(
+    (item) => item.id === approval.requestedByMemberId && item.kind === "agent",
+  );
   return agent && { type: "agent", id: agent.id, name: agent.name };
 }
 

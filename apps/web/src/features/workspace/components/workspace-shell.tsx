@@ -22,7 +22,11 @@ import { WorkflowRunsIndicator } from "@/features/workflows/workflow-runs-indica
 import { WorkflowRunDrawer } from "@/features/workflows/workflow-run-drawer";
 import { useWorkflowApprovalsLive } from "../use-workflow-approvals";
 import { CommandPalette, type SearchResult } from "@/components/ui/command-palette";
-import { BootstrapResponseSchema, type BootstrapResponse } from "@ujima/api-schema";
+import {
+  BootstrapResponseSchema,
+  MessageSearchResponseSchema,
+  type BootstrapResponse,
+} from "@ujima/api-schema";
 import {
   resolveSelectedConversationFromSearchParams,
   workspaceSearch,
@@ -44,7 +48,7 @@ import {
   useWorkspaceLiveStream,
 } from "../live-events";
 import { createLiveLoader } from "../live-loader";
-import { approvalConversation, unreadConversationId } from "../notification-events";
+import { approvalConversation, threadConversation, unreadConversationId } from "../notification-events";
 import { clientFetchJson, clientFetchVoid } from "@/lib/client-api";
 
 import { useShallow } from "zustand/react/shallow";
@@ -104,7 +108,8 @@ export function WorkspaceShell(props: {
     setTeamSettings(props.teamSettings);
     setOrgShellApprovalMode(normalizeOrgShellApprovalMode(props.teamSettings?.policies ?? {}));
   }
-  const [searchPaletteOpen, setSearchPaletteOpen] = useState(false);
+  /** The text the search palette opens with, or null while it is closed. */
+  const [paletteQuery, setPaletteQuery] = useState<string | null>(null);
   const sidebarWidth = useWorkspaceStore((state) => state.sidebarWidth);
   const showDetails = useWorkspaceStore((state) => state.showDetails);
   const selected = useWorkspaceStore((state) => state.selectedConversation);
@@ -558,7 +563,7 @@ export function WorkspaceShell(props: {
     const handler = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
-        setSearchPaletteOpen((open) => !open);
+        setPaletteQuery((query) => (query === null ? "" : null));
       }
     };
     document.addEventListener("keydown", handler);
@@ -680,6 +685,27 @@ export function WorkspaceShell(props: {
     return results;
   }, [channels, members, handleSelect]);
 
+  const searchMessages = useCallback(
+    async (query: string, signal: AbortSignal) => {
+      if (!organizationId || !currentMemberId) return [];
+      const params = new URLSearchParams({ organizationId, query });
+      const body = await clientFetchJson<unknown>(`/api/messages/search?${params}`, { signal }, "Unable to search messages.");
+      return MessageSearchResponseSchema.parse(body).messages.flatMap((message): SearchResult[] => {
+        const conversation = threadConversation(message.threadId, currentMemberId, { channels, members });
+        if (!conversation) return [];
+        const sender = members.find((member) => member.id === message.senderId)?.name ?? message.senderId;
+        return [{
+          id: `message:${message.id}`,
+          type: "message",
+          label: message.snippet,
+          subtitle: `${sender} in ${conversation.name}, ${new Date(message.createdAt).toLocaleDateString()}`,
+          onSelect: () => handleSelect(conversation),
+        }];
+      });
+    },
+    [channels, currentMemberId, handleSelect, members, organizationId],
+  );
+
   return (
     <div className="relative flex h-full min-h-0">
       <div
@@ -707,6 +733,7 @@ export function WorkspaceShell(props: {
           onSelect={handleSelect}
           onOpenTasks={handleOpenTasks}
           onOpenWorkflows={handleOpenWorkflows}
+          onSearchMessages={setPaletteQuery}
           onCreateChannel={handleCreateChannel}
           onCreateAgent={handleCreateAgent}
           onUpdateAgent={handleUpdateAgent}
@@ -728,7 +755,7 @@ export function WorkspaceShell(props: {
           activeTabId={activeTabId}
           onSelectTab={handleSelectTabItem}
           onCloseTab={handleCloseTabItem}
-          onNewTab={() => setSearchPaletteOpen(true)}
+          onNewTab={() => setPaletteQuery("")}
           onNavigateBack={handleNavigateBack}
           onNavigateForward={handleNavigateForward}
           canNavigateBack={navPast > 0}
@@ -790,11 +817,14 @@ export function WorkspaceShell(props: {
           )}
         </div>
       </main>
-      <CommandPalette
-        results={searchResults}
-        open={searchPaletteOpen}
-        onOpenChange={setSearchPaletteOpen}
-      />
+      {paletteQuery === null ? null : (
+        <CommandPalette
+          results={searchResults}
+          searchMessages={searchMessages}
+          initialQuery={paletteQuery}
+          onClose={() => setPaletteQuery(null)}
+        />
+      )}
       {organizationId && currentMemberId ? (
         <GlobalApprovalIndicator
           organizationId={organizationId}
