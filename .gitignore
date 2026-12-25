@@ -106,3 +106,10 @@ screenshots/test.png
 .claude/
 ujima_selfhost_runbook.pdf
 workflows_plan.md
+
+# Test and tool output
+/diff.txt
+.tmp-vitest-junit.xml
+playwright-report/
+test-results/
+*.timestamp-*.mjs
