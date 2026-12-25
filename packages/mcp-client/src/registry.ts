@@ -20,9 +20,8 @@ export interface RegistryEntry {
   // nature without forcing settings code to inspect the nested MCPDef.
   transportKind?: RegistryTransportKind;
   // What auth scheme the vendor ships. 'oauth' entries authorize via
-  // the OAuth 2.1 + PKCE flow in ./oauth.ts (token stored through the
-  // secret-backed headersKeyRef); 'pat' uses the existing secret-backed
-  // headers/env map; 'none' is the no-auth case (Context7, the
+  // the OAuth 2.1 + PKCE flow in ./oauth.ts, started from the settings
+  // UI; 'pat' uses the existing secret-backed headers/env map; 'none' is the no-auth case (Context7, the
   // reference stdio servers).
   authMode?: RegistryAuthMode;
   // Vendor doc URL where the user fetches the PAT (or learns about
@@ -417,9 +416,7 @@ export const CURATED_REGISTRY: RegistryEntry[] = [
 
   // ─────────────────────────────────────────────────────────────────────
   // Track A — remote OAuth-only entries.
-  // Authorize via the OAuth 2.1 + PKCE flow in ./oauth.ts; the bearer
-  // token is stored through the secret-backed headersKeyRef so
-  // `materializeMcpDef` attaches it at connection time.
+  // Authorize via the OAuth 2.1 + PKCE flow in ./oauth.ts.
   // ─────────────────────────────────────────────────────────────────────
 
   {
@@ -652,11 +649,9 @@ export function instantiateFromRegistry(
 
   if (entry.authMode === 'oauth') {
     // OAuth entries instantiate like any other remote connector: the
-    // MCPDef carries the resource URL, and the bearer token rides the
-    // secret-backed headersKeyRef (populated by runConnectorOAuthFlow
-    // in ./oauth.js). Without a stored token the connection fails with
-    // a 401 at first use — surfaces as "connector needs authorization"
-    // in the settings UI rather than a hard instantiation error.
+    // MCPDef carries the resource URL only. Until the owner signs in, the
+    // connection fails with a 401, which the settings UI shows as "Needs
+    // sign-in" rather than a hard instantiation error.
     return {
       ...entry.defaults,
       id: options.overrideId ?? entry.id,

@@ -1,6 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LanguageModel } from 'ai';
+import { McpRegistryService } from '@ujima/orchestrator';
 import { CONVERSATION_SUMMARY_MARKER, SocketEventNames, type Message, type RunChunkEvent, type RunState } from '@ujima/shared';
 import { createSpiritTestFixture, type SpiritFixture, type SpiritFixtureOptions } from './helpers/spirit-test-fixture.js';
 import { makeScriptedModel, textParts, toolCallParts } from './helpers/mock-language-models.js';
@@ -249,5 +250,37 @@ describe('direct run loop', () => {
       ['Looking for the channel.', true],
       ['There is no such channel.', false],
     ]);
+  });
+
+  it('offers the tools of the attached connectors under unique names', async () => {
+    let toolNames: string[] = [];
+    const { model } = makeScriptedModel([
+      ({ tools }) => {
+        toolNames = (tools ?? []).map((tool) => tool.name);
+        return textParts('done');
+      },
+    ]);
+    const fixture = await setup({
+      staticModel: model,
+      mcpPool: {
+        get: async () => ({
+          listTools: async () => [{ name: 'search', description: 'Search' }],
+          callTool: async () => ({ content: { ok: true } }),
+        }),
+      },
+    });
+    const connectors = new McpRegistryService(fixture.repo);
+    // Both names become "git_hub".
+    for (const name of ['Git Hub', 'Git@Hub']) {
+      const { id } = connectors.create({
+        organizationId: fixture.organizationId, createdBy: fixture.ownerId, name, transport: 'stdio', command: 'mcp',
+      });
+      connectors.attach({ organizationId: fixture.organizationId, memberId: AGENT, mcpServerId: id, scope: 'worker' });
+    }
+
+    await startRun(fixture, ask(fixture, '@frontend-alice search'));
+
+    const connectorTools = toolNames.filter((name) => /^mcp__git_hub_.*__search$/.test(name));
+    expect(new Set(connectorTools).size).toBe(2);
   });
 });

@@ -972,15 +972,10 @@ export type McpAttachmentScope = z.infer<typeof McpAttachmentScopeSchema>;
 
 // Connector dispatch tier (mcp_connector_dispatch_plan.md §7.1, §17.5).
 // 'native'   — full typed schemas injected into the model's tool palette
-//              at spawn. Best ergonomics; what every existing attachment
-//              currently behaves like.
+//              at spawn. Best ergonomics; the default for an agent.
 // 'dispatch' — catalog entry only; reached at runtime through the
 //              invoke_connector_tool meta-tool. Zero per-tool palette
 //              cost. The lossless overflow valve.
-//
-// The flag UJIMA_MCP_DISPATCH gates whether the V2 spawn path reads
-// `tier` at all. Legacy spawn is tier-blind by design; default 'native'
-// means flag-off and tier='dispatch' rows still behave exactly as today.
 export const McpAttachmentTierSchema = z.enum(["native", "dispatch"]);
 export type McpAttachmentTier = z.infer<typeof McpAttachmentTierSchema>;
 
@@ -1037,6 +1032,8 @@ export const McpServerPublicSchema = z.object({
   hasHeaders: z.boolean(),
   envKeys: z.array(z.string()),
   headerKeys: z.array(z.string()),
+  /** Absent for a connector that never asked for sign-in. */
+  signIn: z.enum(["needed", "signed_in"]).optional(),
   lastTestedAt: TimestampSchema.optional(),
   lastTestError: z.string().optional(),
   createdBy: IdSchema,

@@ -22,10 +22,12 @@ import {
   connectMCPWithCacheRecovery,
   parseMCPConfigJSON,
   type CacheRecovery,
+  type ConnectOptions,
   type ConnectResult,
   type MCPConnection,
 } from '@ujima/mcp-client';
 import type { MCPDef } from '@ujima/shared';
+import { ConnectorSignIns, connectorAuth, deleteSignIn, signInStatus } from './connector-sign-in.js';
 import { materializeMcpDef } from './mcp-runtime.js';
 import type { ApiRepository } from './repository-reader.js';
 import { createConnectorAuditWriter } from './connector-audit.js';
@@ -33,7 +35,7 @@ import { errorMessage } from '../utils/error-message.js';
 import { writeSecretMap, readSecretMap, deleteSecretIfPresent } from '../utils/mcp-secrets.js';
 import { validateMcpConnectivity } from '../utils/mcp-validation.js';
 
-type McpConnector = (def: MCPDef) => Promise<ConnectResult>;
+type McpConnector = (def: MCPDef, options?: ConnectOptions) => Promise<ConnectResult>;
 
 // ---------------------------------------------------------------------
 // McpRegistryService — Phase 3 of the MCP integration.
@@ -176,10 +178,14 @@ export interface CatalogResult {
 }
 
 export class McpRegistryService {
+  readonly signIns: ConnectorSignIns;
+
   constructor(
     private readonly repo: ApiRepository,
     private readonly connect: McpConnector = connectMCPWithCacheRecovery,
-  ) {}
+  ) {
+    this.signIns = new ConnectorSignIns(repo, (organizationId, serverId) => this.test(organizationId, serverId));
+  }
 
   // ----------------- CRUD -----------------------------------------------
 
@@ -277,6 +283,8 @@ export class McpRegistryService {
     if (input.headers !== undefined && existing.headersKeyRef !== headersKeyRef) {
       deleteSecretIfPresent(this.repo, existing.headersKeyRef);
     }
+    // The tokens belong to the old address, and own headers take their place.
+    if (updated.url !== existing.url || updated.headersKeyRef) deleteSignIn(this.repo, updated.id);
     return this.toPublic(updated);
   }
 
@@ -284,6 +292,7 @@ export class McpRegistryService {
     const existing = this.requireServer(organizationId, serverId);
     if (existing.envKeyRef) this.repo.deleteSecret(existing.envKeyRef);
     if (existing.headersKeyRef) this.repo.deleteSecret(existing.headersKeyRef);
+    deleteSignIn(this.repo, serverId);
     this.repo.deleteMcpServer(organizationId, serverId);
   }
 
@@ -401,11 +410,11 @@ export class McpRegistryService {
     // the catch and rewrote the cache with `existingCache?.tools ?? []`
     // — turning a successful listTools result into an empty inventory
     // on first-ever test of a server. The split mirrors the wake-run
-    // path in spirit-agent-run.ts.
+    // path in connector-spawn-v2.ts.
     let descriptors: McpToolDescriptor[];
     let recovery: CacheRecovery | undefined;
     try {
-      const result = await this.connect(def);
+      const result = await this.connect(def, { auth: connectorAuth(this.repo, server) });
       connection = result.connection;
       recovery = result.recovery;
       const tools = await connection.listTools();
@@ -431,7 +440,7 @@ export class McpRegistryService {
     } catch (err) {
       const message = errorMessage(err);
       // Live fetch genuinely failed — preserve the previous cache
-      // (this is the legacy "transient outage" behaviour).
+      // through a transient outage.
       const existingCache = this.repo.getMcpToolCache(organizationId, server.id);
       this.repo.saveMcpToolCache({
         mcpServerId: server.id,
@@ -848,9 +857,8 @@ export class McpRegistryService {
           memberId: input.memberId,
           mcpServerId: input.mcpServerId,
           scope,
-          // Legacy attachment-creation path. 'native' preserves the pre-V2
-          // behavior exactly (full schemas in palette at spawn). Dispatch-tier
-          // attachments arrive via the V2 paths landing in later PRs.
+          // An operator picked this connector for this agent, so its tools go
+          // straight into the palette. The tier toggle moves it to dispatch.
           tier: 'native',
           createdAt: now,
           updatedAt: now,
@@ -1004,7 +1012,7 @@ export class McpRegistryService {
         memberId: input.memberId,
         mcpServerId: input.mcpServerId,
         scope,
-        // Legacy attachment-creation path; see grantToolToAgent comment above.
+        // See grantToolToAgent comment above.
         tier: existing?.tier ?? 'native',
         createdAt: now,
         updatedAt: now,
@@ -1040,9 +1048,7 @@ export class McpRegistryService {
 
   /**
    * Flip the tier of an existing (member, server) attachment row.
-   * Mirrors the §13.3 rollback contract: tier='dispatch' rows are
-   * harmless metadata when the V2 spawn flag is off (the legacy path
-   * is tier-blind). Wraps PR 1's `repo.updateAttachmentTier`.
+   * Wraps PR 1's `repo.updateAttachmentTier`.
    *
    * Validates org + server + member up front so a missing row, a
    * disabled server, or a retired agent throws cleanly instead of
@@ -1127,11 +1133,8 @@ export class McpRegistryService {
    * Attach an MCP server to a channel. Every agent in the channel
    * inherits this attachment via the §17.5.3 union step in V2 spawn.
    *
-   * Default tier is 'dispatch' when the dispatch flag is on for this
-   * org (per the schema default). Operators can promote to native via
-   * `updateChannelAttachmentTier`. With the flag off the new row is
-   * still safely written — legacy spawn never reads channel
-   * attachments, and the row stays harmless metadata.
+   * Default tier is 'dispatch' (per the schema default). Operators can
+   * promote to native via `updateChannelAttachmentTier`.
    */
   attachServerToChannel(input: {
     organizationId: string;
@@ -1261,6 +1264,7 @@ export class McpRegistryService {
       hasHeaders: Object.keys(headers).length > 0,
       envKeys: Object.keys(env).sort(),
       headerKeys: Object.keys(headers).sort(),
+      signIn: signInStatus(this.repo, server),
       lastTestedAt: server.lastTestedAt,
       lastTestError: server.lastTestError,
       createdBy: server.createdBy,
@@ -1289,7 +1293,7 @@ export class McpRegistryService {
   // Validates the tool exists in the *current* cached inventory. The
   // cache is the source of truth for "is this tool live right now":
   // both McpRegistryService.test() and the runtime spawn path
-  // (buildMcpToolDefinitions) populate it from a fresh listTools, so
+  // (buildMcpToolDefinitionsV2) populate it from a fresh listTools, so
   // any cache row reflects a tool the MCP just confirmed exists.
   //
   // Classification rows are NOT accepted as proof of existence:

@@ -1,7 +1,6 @@
 import {
   DEFAULT_SPIRIT_TEMPERATURE,
   SocketEventNames,
-  type MCPDef,
   type Message,
   type RunState,
   type RunStep,
@@ -23,11 +22,9 @@ import { scheduleModeEnabledFromMessage } from './schedule-prompt.js';
 import type { AgentLoopChunk } from './agent-loop.js';
 import { normalizeStepTokenUsage } from './token-usage.js';
 import { wrapAttachmentCapture } from '../utils/tool-output.js';
-import { materializeMcpDef } from './mcp-runtime.js';
 import type { HumanPause } from './agent-loop.js';
 import type {
   SpiritMcpPool,
-  SpiritMcpResolver,
   ModelResolver,
   SpiritServiceOptions,
 } from './spirit-types.js';
@@ -52,7 +49,6 @@ export class SpiritServiceBase {
   protected readonly modelResolver: ModelResolver;
   protected readonly conversations?: ConversationService;
   protected readonly mcpPool?: SpiritMcpPool;
-  protected readonly mcpResolver?: SpiritMcpResolver;
   protected readonly deferredApprovalResumes = new Set<string>();
   private readonly approvedReplays = new Set<string>();
   protected readonly runAbortControllers = new Map<string, AbortController>();
@@ -73,7 +69,6 @@ export class SpiritServiceBase {
     this.modelResolver = options.modelResolver ?? this.defaultModelResolver();
     this.conversations = options.conversations;
     this.mcpPool = options.mcpPool;
-    this.mcpResolver = options.mcpResolver ?? this.defaultMcpResolver();
     this.attachmentApprovalRequester = options.attachmentApprovalRequester;
     this.attachmentCapture = options.attachmentCapture;
   }
@@ -422,35 +417,5 @@ export class SpiritServiceBase {
 
   protected defaultModelResolver(): ModelResolver {
     return createSpiritModelResolver(this.teamStore, this.repo);
-  }
-
-  protected defaultMcpResolver(): SpiritMcpResolver {
-    return async ({ organizationId, memberId, role }) => {
-      const attachments = this.repo.listAttachedServersForSpirit(
-        organizationId,
-        memberId,
-        role,
-      );
-      return attachments.map(({ server }) => {
-        const def = this.mcpServerToDef(server);
-        return { def, serverId: server.id, serverName: server.name };
-      });
-    };
-  }
-
-  protected mcpServerToDef(server: {
-    id: string;
-    name: string;
-    description: string;
-    category: string;
-    transport: 'stdio' | 'sse' | 'http-streamable';
-    command?: string;
-    args: string[];
-    envKeyRef?: string;
-    url?: string;
-    headersKeyRef?: string;
-    isolation: 'shared' | 'per-agent';
-  }): MCPDef {
-    return materializeMcpDef(this.repo, server);
   }
 }

@@ -4,12 +4,7 @@
 // Resolves a member's attachments, partitions them by tier (native vs
 // dispatch), and renders the dispatch tier as catalog text for the
 // system prompt. The catalog text is what `invoke_connector_tool`
-// (PR 4) acts against and what the spawn injects when the
-// UJIMA_MCP_DISPATCH flag is on (PR 5).
-//
-// This module is orphaned in PR 3 — nothing calls it yet. PR 5 wires
-// it into `buildMcpToolDefinitionsV2`. Legacy `buildMcpToolDefinitions`
-// is tier-blind by design (§3.5 rule 1) and never imports this file.
+// (PR 4) acts against and what `buildMcpToolDefinitionsV2` injects.
 //
 // Two invariants worth naming:
 //   1. Un-curated external descriptions are never rendered verbatim.
@@ -263,8 +258,8 @@ export function safeServerLabel(
  * dispatch (catalog text), and pre-render the dispatch catalog.
  *
  * The role filter is delegated to `listAttachedServersForSpirit` so
- * scope ('worker' | 'supervisor' | 'both') interacts with role
- * exactly as it does in the legacy spawn path.
+ * scope ('worker' | 'supervisor' | 'both') interacts with role in
+ * one place.
  *
  * PR 10 — the §17.5.3 union/dedup:
  *

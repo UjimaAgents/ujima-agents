@@ -11,8 +11,7 @@
 //      decision the operator makes on the same card.
 //
 // Both tools are registered next to `get_connector_tools` /
-// `invoke_connector_tool` in V2 spawn (always present). With the
-// dispatch flag off the legacy spawn never imports this file.
+// `invoke_connector_tool` in V2 spawn (always present).
 //
 // The §17.5.7 invariant — un-curated external prose never reaches the
 // model verbatim — applies to BOTH tools. search_catalog results go
@@ -99,8 +98,8 @@ export interface DiscoveryToolDeps {
    * Attachment is ALWAYS an operator decision — the policy gate
    * is exactly one card click, no auto-approve case.
    *
-   * Optional so legacy callers (PR 8 V2 callsites, tests that
-   * don't exercise the discovery path) don't have to wire one;
+   * Optional so tests that don't exercise the discovery path
+   * don't have to wire one;
    * the tool's execute returns a clean error result when the
    * callback is absent so the model gets a deterministic message
    * instead of an unhandled exception.

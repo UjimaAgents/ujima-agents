@@ -4,6 +4,7 @@ import {
   type ConversationServiceOptions,
   GoalSystemService,
   SpiritService,
+  type SpiritServiceOptions,
   ToolServiceImpl,
   type ApiRepository,
   type ApprovalRequester,
@@ -17,6 +18,7 @@ import { spiritsOnboardTeam } from './onboarded-team-presets.js';
 export interface SpiritFixtureOptions {
   staticModel: LanguageModel;
   realToolPipeline?: boolean;
+  mcpPool?: SpiritServiceOptions['mcpPool'];
   realtime?: RealtimeService;
   summarizeConversation?: ConversationServiceOptions['summarizeConversation'];
 }
@@ -75,6 +77,7 @@ export async function createSpiritTestFixture(opts: SpiritFixtureOptions): Promi
   const spirits = new SpiritService(base.teamStore, base.repo, opts.realtime ?? noopRealtime(), tools, {
     modelResolver: () => opts.staticModel,
     maxIterationsPerRun: 8,
+    ...(opts.mcpPool ? { mcpPool: opts.mcpPool } : {}),
     conversations,
   });
 

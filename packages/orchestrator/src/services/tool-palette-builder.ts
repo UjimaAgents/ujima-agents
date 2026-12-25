@@ -1,7 +1,6 @@
 import { type ToolSet } from 'ai';
 import {
   AGENT_KIND,
-  type SpiritRole,
   type WakeReason,
 } from '@ujima/shared';
 import type { AgentTeamHandle } from '@ujima/framework';
@@ -20,22 +19,11 @@ import {
   filterDelegateTurnToolSet,
   getDelegateKind,
 } from '../utils/delegate-turn.js';
-import { isMcpDispatchEnabled } from './feature-flags.js';
-import { chooseMcpAttachmentRoute } from './mcp-attachment-dispatch.js';
-import { buildMcpToolDefinitionsV2 } from './connector-spawn-v2.js';
+import { buildMcpToolDefinitionsV2, type ConnectorSpawnV2Ctx } from './connector-spawn-v2.js';
 import type { ApiRepository } from './repository-reader.js';
 import type { McpServerSummary } from './spirit-mcp-helpers.js';
 import type { SpiritMcpPool } from './spirit-types.js';
 import type { ToolService } from './tool-service.js';
-
-/** Callback type for the legacy MCP tool definition builder. */
-export type McpToolDefinitionsBuilder = (ctx: {
-  organizationId: string;
-  memberId: string;
-  runId: string;
-  threadId: string;
-  role: SpiritRole;
-}) => Promise<{ toolSet: ToolSet; servers: McpServerSummary[] }>;
 
 export interface ToolPaletteBuilderDeps {
   repo: ApiRepository;
@@ -43,8 +31,6 @@ export interface ToolPaletteBuilderDeps {
   mcpPool?: SpiritMcpPool | null;
   attachmentApprovalRequester?: unknown;
   attachmentCapture?: unknown;
-  /** Delegate for the legacy MCP tool definition path. */
-  buildMcpToolDefinitions: McpToolDefinitionsBuilder;
 }
 
 /**
@@ -93,7 +79,7 @@ export class ToolPaletteBuilder {
       },
     ) as ToolSet;
 
-    const mcpRes = await this.buildMcpToolDefinitionsRouted({
+    const mcpRes = await this.buildMcpToolDefinitions({
       organizationId: params.organizationId,
       memberId: params.memberId,
       runId: params.runId,
@@ -108,38 +94,30 @@ export class ToolPaletteBuilder {
     return { toolDefs, attachedMcpServers: mcpRes.servers, availableConnectors: mcpRes.catalogText, wakeReplyPolicy };
   }
 
-  async buildMcpToolDefinitionsRouted(ctx: {
-    organizationId: string;
-    memberId: string;
-    runId: string;
-    threadId: string;
-    role: SpiritRole;
-  }): Promise<{ toolSet: ToolSet; servers: McpServerSummary[]; catalogText?: string }> {
-    const route = chooseMcpAttachmentRoute({
-      dispatchEnabled: isMcpDispatchEnabled(ctx.organizationId),
-      poolAvailable: Boolean(this.deps.mcpPool),
-    });
-    if (route === 'dispatch' && this.deps.mcpPool) {
-      const v2 = await buildMcpToolDefinitionsV2(
-        {
-          mcpPool: this.deps.mcpPool,
-          repo: this.deps.repo,
-          tools: this.deps.tools,
-          approvals: this.deps.attachmentApprovalRequester
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            ? { requestAttachmentApproval: this.deps.attachmentApprovalRequester as any }
-            : undefined,
+  private async buildMcpToolDefinitions(ctx: ConnectorSpawnV2Ctx): Promise<{
+    toolSet: ToolSet;
+    servers: McpServerSummary[];
+    catalogText?: string;
+  }> {
+    if (!this.deps.mcpPool) return { toolSet: {}, servers: [] };
+    const v2 = await buildMcpToolDefinitionsV2(
+      {
+        mcpPool: this.deps.mcpPool,
+        repo: this.deps.repo,
+        tools: this.deps.tools,
+        approvals: this.deps.attachmentApprovalRequester
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          attachmentCapture: this.deps.attachmentCapture as any ?? undefined,
-        },
-        ctx,
-      );
-      return {
-        toolSet: v2.toolSet,
-        servers: v2.servers,
-        catalogText: v2.catalogText.length > 0 ? v2.catalogText : undefined,
-      };
-    }
-    return this.deps.buildMcpToolDefinitions(ctx);
+          ? { requestAttachmentApproval: this.deps.attachmentApprovalRequester as any }
+          : undefined,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        attachmentCapture: this.deps.attachmentCapture as any ?? undefined,
+      },
+      ctx,
+    );
+    return {
+      toolSet: v2.toolSet,
+      servers: v2.servers,
+      catalogText: v2.catalogText.length > 0 ? v2.catalogText : undefined,
+    };
   }
 }

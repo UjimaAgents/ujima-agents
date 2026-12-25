@@ -1,238 +1,113 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { createHash } from 'node:crypto';
-import {
-  buildAuthorizationUrl,
-  createPkcePair,
-  discoverAuthorizationServer,
-  exchangeAuthorizationCode,
-  fetchAuthorizationServerMetadata,
-  isTokenExpired,
-  OAuthFlowError,
-  refreshAccessToken,
-  registerDynamicClient,
-  runConnectorOAuthFlow,
-  startLoopbackCallback,
-} from './oauth';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { connectMCP } from './connection';
+import { SIGN_IN_NEEDED, beginSignIn, finishSignIn, signedInFetch, type ConnectorAuth } from './oauth';
 
-const originalFetch = globalThis.fetch;
+const CONNECTOR = 'https://mcp.example.com/mcp';
 
-afterEach(() => {
-  globalThis.fetch = originalFetch;
-});
+afterEach(() => vi.unstubAllGlobals());
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
-
-describe('pkce', () => {
-  it('produces an S256 challenge derived from the verifier', () => {
-    const { verifier, challenge } = createPkcePair();
-    expect(verifier).toMatch(/^[A-Za-z0-9_-]{40,}$/);
-    const expected = createHash('sha256').update(verifier).digest('base64url');
-    expect(challenge).toBe(expected);
-  });
-
-  it('produces unique pairs', () => {
-    const a = createPkcePair();
-    const b = createPkcePair();
-    expect(a.verifier).not.toBe(b.verifier);
-  });
-});
-
-describe('discovery', () => {
-  it('follows the protected-resource metadata to the AS issuer', async () => {
-    globalThis.fetch = (async (url: string) => {
-      if (String(url).endsWith('/.well-known/oauth-protected-resource')) {
-        return jsonResponse({ resource: 'https://mcp.example.com', authorization_servers: ['https://auth.example.com'] });
-      }
-      throw new Error(`unexpected fetch ${url}`);
-    }) as typeof fetch;
-    const issuer = await discoverAuthorizationServer('https://mcp.example.com/mcp');
-    expect(issuer).toBe('https://auth.example.com');
-  });
-
-  it('falls back to the origin on a 404 metadata document', async () => {
-    globalThis.fetch = (async () => new Response('nope', { status: 404 })) as typeof fetch;
-    const issuer = await discoverAuthorizationServer('https://mcp.example.com/mcp');
-    expect(issuer).toBe('https://mcp.example.com');
-  });
-
-  it('reads the AS metadata document', async () => {
-    globalThis.fetch = (async (url: string) => {
-      if (String(url) === 'https://auth.example.com/.well-known/oauth-authorization-server') {
-        return jsonResponse({
-          issuer: 'https://auth.example.com',
-          authorization_endpoint: 'https://auth.example.com/authorize',
-          token_endpoint: 'https://auth.example.com/token',
-          registration_endpoint: 'https://auth.example.com/register',
-        });
-      }
-      return new Response('nope', { status: 404 });
-    }) as typeof fetch;
-    const meta = await fetchAuthorizationServerMetadata('https://auth.example.com');
-    expect(meta.token_endpoint).toBe('https://auth.example.com/token');
-  });
-});
-
-describe('registration + authorize url', () => {
-  it('registers a public PKCE client', async () => {
-    let capturedBody: unknown;
-    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
-      capturedBody = JSON.parse(String(init?.body));
-      return jsonResponse({ client_id: 'client_123' });
-    }) as typeof fetch;
-    const client = await registerDynamicClient(
-      {
+/** Answers like a connector and its provider, with the given parts changed. */
+function stubProvider(changes: { resource?: object; provider?: object; token?: () => Response } = {}) {
+  const asked: string[] = [];
+  vi.stubGlobal('fetch', async (address: string | URL) => {
+    const { href, pathname } = new URL(address);
+    asked.push(href);
+    if (pathname.startsWith('/.well-known/oauth-protected-resource')) {
+      return Response.json({ resource: CONNECTOR, authorization_servers: ['https://auth.example.com'], ...changes.resource });
+    }
+    if (pathname === '/.well-known/oauth-authorization-server') {
+      return Response.json({
         issuer: 'https://auth.example.com',
         authorization_endpoint: 'https://auth.example.com/authorize',
         token_endpoint: 'https://auth.example.com/token',
         registration_endpoint: 'https://auth.example.com/register',
-      },
-      ['http://127.0.0.1:5555/callback'],
-    );
-    expect(client.clientId).toBe('client_123');
-    expect(capturedBody).toMatchObject({
-      token_endpoint_auth_method: 'none',
-      grant_types: ['authorization_code', 'refresh_token'],
+        response_types_supported: ['code'],
+        code_challenge_methods_supported: ['S256'],
+        ...changes.provider,
+      });
+    }
+    if (pathname === '/register') return Response.json({ client_id: 'ujima', redirect_uris: [] });
+    if (pathname === '/token' && changes.token) return changes.token();
+    return new Response(null, { status: 404 });
+  });
+  return asked;
+}
+
+const begin = () =>
+  beginSignIn({ connectorUrl: CONNECTOR, redirectUrl: 'http://localhost:4000/callback', state: 'state-1' });
+
+describe('beginSignIn', () => {
+  it('sends the owner to the provider with PKCE, the state and the exact callback address', async () => {
+    stubProvider();
+    const page = new URL((await begin()).authorizationUrl);
+    expect(page.origin).toBe('https://auth.example.com');
+    expect(Object.fromEntries(page.searchParams)).toMatchObject({
+      client_id: 'ujima',
+      code_challenge_method: 'S256',
+      code_challenge: expect.stringMatching(/^[\w-]{43}$/),
+      redirect_uri: 'http://localhost:4000/callback',
+      resource: CONNECTOR,
+      state: 'state-1',
     });
   });
 
-  it('builds an authorize URL carrying PKCE + state + resource', () => {
-    const url = buildAuthorizationUrl({
-      metadata: {
-        issuer: 'https://auth.example.com',
-        authorization_endpoint: 'https://auth.example.com/authorize',
-        token_endpoint: 'https://auth.example.com/token',
-      },
-      clientId: 'client_123',
-      redirectUri: 'http://127.0.0.1:5555/callback',
-      verifier: 'verifier-string',
-      state: 'state-abc',
-      resource: 'https://mcp.example.com/mcp',
-      scope: 'read write',
-    });
-    const parsed = new URL(url);
-    expect(parsed.origin + parsed.pathname).toBe('https://auth.example.com/authorize');
-    expect(parsed.searchParams.get('code_challenge_method')).toBe('S256');
-    expect(parsed.searchParams.get('state')).toBe('state-abc');
-    expect(parsed.searchParams.get('resource')).toBe('https://mcp.example.com/mcp');
-    expect(parsed.searchParams.get('scope')).toBe('read write');
-  });
-
-  it('refuses to register when the AS has no registration endpoint', async () => {
-    await expect(
-      registerDynamicClient(
-        {
-          issuer: 'x',
-          authorization_endpoint: 'x',
-          token_endpoint: 'x',
-        },
-        [],
-      ),
-    ).rejects.toThrow(/dynamic registration endpoint/);
+  it.each([
+    ['a provider without https', { resource: { authorization_servers: ['http://auth.example.com'] } }, 'is not safe'],
+    ['a provider on this machine', { resource: { authorization_servers: ['https://localhost:8443'] } }, 'is not safe'],
+    ['a sign-in page that is a script', { provider: { authorization_endpoint: 'javascript:alert(1)' } }, 'as expected'],
+    ['a sign-in page without https', { provider: { authorization_endpoint: 'http://auth.example.com/a' } }, 'is not safe'],
+    ['a registration on this machine', { provider: { registration_endpoint: 'http://127.0.0.1:7511/x' } }, 'is not safe'],
+    ['another resource', { resource: { resource: 'https://other.example.com/' } }, 'another address'],
+    ['no PKCE', { provider: { code_challenge_methods_supported: undefined } }, 'PKCE'],
+    ['no registration', { provider: { registration_endpoint: undefined } }, 'register themselves'],
+  ])('refuses %s', async (_name, changes, message) => {
+    const asked = stubProvider(changes);
+    await expect(begin()).rejects.toThrow(message);
+    expect(asked.filter((address) => !/^https:\/\/(mcp|auth)\.example\.com\//.test(address))).toEqual([]);
   });
 });
 
-describe('token exchange', () => {
-  it('exchanges a code for tokens with the verifier', async () => {
-    let form: URLSearchParams | undefined;
-    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
-      form = new URLSearchParams(String(init?.body));
-      return jsonResponse({ access_token: 'at_1', refresh_token: 'rt_1', expires_in: 3600, token_type: 'Bearer' });
-    }) as typeof fetch;
-    const tokens = await exchangeAuthorizationCode({
-      metadata: {
-        issuer: 'i',
-        authorization_endpoint: 'i',
-        token_endpoint: 'https://auth.example.com/token',
-      },
-      code: 'the-code',
-      verifier: 'the-verifier',
-      redirectUri: 'http://127.0.0.1:5555/callback',
-      clientId: 'client_123',
-      resource: 'https://mcp.example.com/mcp',
-    });
-    expect(tokens.accessToken).toBe('at_1');
-    expect(tokens.refreshToken).toBe('rt_1');
-    expect(isTokenExpired(tokens)).toBe(false);
-    expect(form?.get('grant_type')).toBe('authorization_code');
-    expect(form?.get('code_verifier')).toBe('the-verifier');
-    expect(form?.get('resource')).toBe('https://mcp.example.com/mcp');
-  });
-
-  it('surfaces provider errors from the token endpoint', async () => {
-    globalThis.fetch = (async () =>
-      jsonResponse({ error: 'invalid_grant', error_description: 'code expired' }, 400)) as typeof fetch;
-    await expect(
-      refreshAccessToken({
-        metadata: { issuer: 'i', authorization_endpoint: 'i', token_endpoint: 'https://auth.example.com/token' },
-        refreshToken: 'stale',
-        clientId: 'c',
-        resource: 'r',
-      }),
-    ).rejects.toThrow(OAuthFlowError);
-  });
+it('sends the code only to a provider address that is safe', async () => {
+  const asked = stubProvider({ provider: { token_endpoint: 'http://auth.example.com/token' } });
+  const { pending } = await begin();
+  await expect(finishSignIn(pending, { code: 'code-1' })).rejects.toThrow('is not safe');
+  expect(asked).not.toContain('http://auth.example.com/token');
 });
 
-describe('loopback callback + full flow', () => {
-  it('round-trips a callback through the local listener and completes the flow', async () => {
-    const cb = await startLoopbackCallback();
-    // Simulate the vendor redirect in parallel.
-    const vendorRedirect = fetch(`${cb.redirectUri}?code=vendor-code&state=ok`).then(() => undefined);
-    const params = await cb.waitForCallback(5000);
-    await vendorRedirect;
-    expect(params.get('code')).toBe('vendor-code');
-    await cb.close();
-  });
+it('does not repeat what the provider answered, because that may hold a token', async () => {
+  stubProvider({ token: () => new Response('oops secret-token', { status: 500 }) });
+  const { pending } = await begin();
+  const error = await finishSignIn(pending, { code: 'code-1' }).catch((reason: Error) => reason);
+  expect(String(error)).toContain('The provider refused the sign-in');
+  expect(String(error)).not.toContain('secret-token');
+});
 
-  it('runs discovery → registration → browser → exchange end-to-end against stubs', async () => {
-    const metadata = {
-      issuer: 'https://auth.example.com',
-      authorization_endpoint: 'https://auth.example.com/authorize',
-      token_endpoint: 'https://auth.example.com/token',
-      registration_endpoint: 'https://auth.example.com/register',
-    };
-    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input instanceof Request ? input.url : input);
-      // Loopback callback requests must reach the real local listener.
-      if (url.startsWith('http://127.0.0.1')) return originalFetch(input, init);
-      if (url.endsWith('/.well-known/oauth-protected-resource')) {
-        return jsonResponse({ authorization_servers: ['https://auth.example.com'] });
-      }
-      if (url.endsWith('/.well-known/oauth-authorization-server')) return jsonResponse(metadata);
-      if (url.endsWith('/register')) return jsonResponse({ client_id: 'dyn-client' });
-      if (url.startsWith(metadata.authorization_endpoint)) {
-        throw new Error('authorize endpoint must not be fetched server-side');
-      }
-      if (url === metadata.token_endpoint) {
-        const form = new URLSearchParams(String(init?.body));
-        expect(form.get('grant_type')).toBe('authorization_code');
-        return jsonResponse({ access_token: 'final-at', expires_in: 7200 });
-      }
-      throw new Error(`unexpected fetch ${url}`);
-    }) as typeof fetch;
-
-    const result = await runConnectorOAuthFlow({
-      resourceUrl: 'https://mcp.example.com/mcp',
-      // "Browser": hit the loopback listener exactly like the vendor
-      // would, echoing back the state the client generated.
-      openAuthorizeUrl: (authorizeUrl) => {
-        const parsed = new URL(authorizeUrl);
-        const redirect = parsed.searchParams.get('redirect_uri');
-        const state = parsed.searchParams.get('state');
-        expect(redirect).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
-        setTimeout(() => {
-          void fetch(`${redirect}?code=vendor-code&state=${state}`);
-        }, 0);
-      },
-      timeoutMs: 5000,
-    });
-    expect(result.tokens.accessToken).toBe('final-at');
-    expect(result.headers).toEqual({ Authorization: 'Bearer final-at' });
-    expect(result.client.clientId).toBe('dyn-client');
-    expect(isTokenExpired(result.tokens)).toBe(false);
+it('sends the token to the connector only', async () => {
+  const sent: (string | null)[] = [];
+  vi.stubGlobal('fetch', async (_address: unknown, init?: RequestInit) => {
+    sent.push(new Headers(init?.headers).get('authorization'));
+    return new Response();
   });
+  const send = signedInFetch(CONNECTOR, { id: '1', token: async () => 'secret-token', renew: async () => undefined });
+  await send(CONNECTOR);
+  await send('https://mcp.example.com.evil.example/mcp');
+  expect(sent).toEqual(['Bearer secret-token', null]);
+});
+
+it.each(['sse', 'http-streamable'] as const)('says that an %s connector needs sign-in, and stops asking', async (transport) => {
+  let requests = 0;
+  const server = createServer((_req, res) => {
+    requests += 1;
+    res.writeHead(401).end('who are you');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+  const auth: ConnectorAuth = { id: undefined, token: async () => undefined, renew: async () => undefined };
+  const def = { id: 'x', name: 'x', version: '0', description: '', category: 'general', args: [], env: {}, isolation: 'shared' as const };
+
+  await expect(connectMCP({ ...def, transport, url }, { auth })).rejects.toThrow(SIGN_IN_NEEDED);
+  expect(requests).toBe(1);
+  await new Promise((resolve) => server.close(resolve));
 });

@@ -5,7 +5,5 @@ export type {
   ModelResolverInput,
   SpiritServiceOptions,
   SpiritMcpPool,
-  SpiritMcpResolver,
-  SpiritMcpResolution,
   CreateRunInput,
 } from './spirit-types.js';

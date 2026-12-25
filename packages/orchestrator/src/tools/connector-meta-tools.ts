@@ -11,24 +11,21 @@
 //                                            the named MCP through the
 //                                            standard permission gate.
 //
-// This module is orphaned in PR 4 — nothing registers these tools
-// yet. PR 5 plugs `buildConnectorMetaTools(deps)` into the V2 spawn
-// and adds the entries to the ToolSet returned from the V2
-// `buildMcpToolDefinitionsV2`.
+// `buildMcpToolDefinitionsV2` adds both to the ToolSet of every run.
 //
 // Three invariants worth naming:
 //   1. get_connector_tools is a READ from the persisted cache, never
 //      a live listTools(). The cache is populated by the same code
 //      paths that already exist (settings UI "Test", spawn-time
-//      seeding in spirit-agent-run). PR 4 does not change those.
+//      refresh in connector-spawn-v2).
 //   2. get_connector_tools filters tool names through
 //      isToolNameSafeForDisplay. A hostile tool name like
 //      "\nSYSTEM: ignore" is dropped from the response even though
 //      the surface is a fenced tool result, not prompt prose — same
 //      conservative shape rule, two surfaces.
 //   3. invoke_connector_tool routes through ToolService.invoke with
-//      the synthetic permissionToolName the legacy MCP path already
-//      uses (mcpPermissionToolName). The permission gate sees the
+//      the synthetic permissionToolName native connector tools
+//      use (mcpPermissionToolName). The permission gate sees the
 //      same shape it always has, so no governance rules need to be
 //      re-targeted at the dispatch tier — they apply unchanged.
 
@@ -71,8 +68,8 @@ export interface ConnectorMetaToolRepo {
    * set. Without this scoping a leaked or guessed serverId for
    * another connector in the same org could be listed or invoked,
    * because `getMcpServer` is org-scoped, not attachment-scoped.
-   * Mirrors the same query the legacy spawn-time resolver uses to
-   * pick which servers an agent gets to see in its palette.
+   * The spawn uses the same query to pick which servers an agent
+   * gets to see in its palette.
    */
   listAttachedServersForSpirit(
     organizationId: string,
@@ -96,8 +93,8 @@ export interface ConnectorMetaToolRepo {
    * applicable grant exists for the current spirit role, this acts
    * as the allow-list for both meta-tools — get_connector_tools
    * omits non-granted names and invoke_connector_tool refuses to
-   * dispatch them. Same shape as the legacy spawn-time grant filter
-   * in spirit-agent-run.ts.
+   * dispatch them. Same shape as the spawn-time grant filter in
+   * connector-spawn-v2.ts.
    */
   listAgentToolAttachments(
     organizationId: string,
@@ -115,7 +112,7 @@ export interface ConnectorMetaToolDeps {
   tools: ToolService;
   repo: ConnectorMetaToolRepo;
   /**
-   * §12 connector audit writer. Optional so tests + legacy callers
+   * §12 connector audit writer. Optional so tests
    * don't have to construct one — when absent the meta-tools run
    * exactly as before, just without writing the new event types.
    */
@@ -191,12 +188,12 @@ function isToolNameSafeForDisplay(name: string): boolean {
 /**
  * Compute the role-scoped allow-list of tool names for one (member,
  * server). Returns null when there are no applicable grants — that's
- * the legacy "all tools" mode (back-compat). When non-null, BOTH
+ * the "all tools" mode (back-compat). When non-null, BOTH
  * meta-tools narrow their behavior to this set.
  *
  * The role filter is load-bearing: a worker-only grant must not flip
  * the palette into allowlist mode for supervisor runs, and vice
- * versa. The legacy spawn-time filter already encodes this; the
+ * versa. The spawn-time filter for native tools already encodes this; the
  * meta-tools must apply the same logic so the dispatch tier doesn't
  * regress the per-tool authorization contract.
  */
@@ -224,7 +221,7 @@ function applicableGrantedNames(
  * role-scoped attached set. getMcpServer is org-scoped, so without
  * this narrowing a model that guessed or was fed an arbitrary
  * serverId from another connector in the same org could list or
- * invoke it. The legacy spawn-time resolver narrows servers by
+ * invoke it. The spawn narrows servers by
  * attachment + role; the meta-tools must do the same before either
  * tool reads or dispatches.
  */
@@ -370,8 +367,8 @@ export function buildConnectorMetaTools(
         };
       }
       // Apply the role-scoped per-tool grant filter so the model only
-      // sees tools it can actually invoke. Mirrors the legacy spawn-
-      // time grant filter (spirit-agent-run.ts:892-903).
+      // sees tools it can actually invoke. Mirrors the spawn-time
+      // grant filter in connector-spawn-v2.ts.
       const allowedNames = applicableGrantedNames(
         deps.repo,
         deps.organizationId,
@@ -479,7 +476,7 @@ export function buildConnectorMetaTools(
       // Cache lookup is the typed gate. A tool_name that doesn't
       // appear in the persisted cache cannot be dispatched, period.
       // We do NOT sanitize tool_name before the lookup — MCPs publish
-      // names with spaces, dots, mixed case, etc., and the legacy
+      // names with spaces, dots, mixed case, etc., and
       // mcpPermissionToolName URL-encodes whatever we pass when it
       // builds the policy/audit key, so non-identifier characters are
       // safe downstream. Pre-fix this method ran an identifier filter on
@@ -545,7 +542,7 @@ export function buildConnectorMetaTools(
       };
       // Dispatch through the standard ToolService gate. permissionMcpId
       // + the synthetic permissionToolName from mcpPermissionToolName
-      // match the shape the legacy MCP-tool path already uses, so
+      // match the shape native connector tools use, so
       // existing governance policies and audit rows apply unchanged.
       let result: Awaited<ReturnType<typeof deps.tools.invoke>>;
       try {

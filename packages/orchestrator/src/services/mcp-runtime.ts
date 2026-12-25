@@ -1,3 +1,4 @@
+import type { ConnectorAuth } from '@ujima/mcp-client';
 import type { MCPDef, McpServer } from '@ujima/shared';
 
 export interface McpRuntimeConnection {
@@ -21,7 +22,7 @@ export interface McpRuntimeConnection {
 export interface McpRuntimePool {
   get(
     def: MCPDef,
-    opts?: { agentId?: string; scopePaths?: string[]; cwd?: string },
+    opts?: { agentId?: string; scopePaths?: string[]; cwd?: string; auth?: ConnectorAuth },
   ): Promise<McpRuntimeConnection>;
 }
 

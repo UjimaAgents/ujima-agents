@@ -113,12 +113,29 @@ export const AgentMcpAttachmentsResponseSchema = z.object({
   attachments: z.array(AgentMcpAttachmentSchema),
 });
 
+/** `origin` is where the browser has the dashboard open. The provider sends the owner back there. */
+export const StartConnectorSignInRequestSchema = z.object({
+  organizationId: IdSchema,
+  origin: z.string().url(),
+});
+
+export const StartConnectorSignInResponseSchema = z.object({
+  authorizationUrl: z.string(),
+});
+export type StartConnectorSignInResponse = z.infer<typeof StartConnectorSignInResponseSchema>;
+
+/** The provider's answer, as it arrived at the callback address. */
+export const FinishConnectorSignInRequestSchema = z.object({
+  state: z.string().min(1),
+  code: z.string().min(1).optional(),
+  error: z.string().optional(),
+  iss: z.string().optional(),
+});
+
 // PR 6 — tier toggle wiring. PATCH body for changing the tier on an
 // existing (member, server) attachment row. Routed to
 // `McpRegistryService.updateAttachmentTier`, which wraps PR 1's
-// `repo.updateAttachmentTier`. Note that `tier='dispatch'` is harmless
-// metadata when the V2 spawn flag is off — the legacy spawn path is
-// tier-blind and treats every attachment as native (§13.3 rollback).
+// `repo.updateAttachmentTier`.
 export const UpdateAttachmentTierRequestSchema = z.object({
   organizationId: IdSchema,
   tier: McpAttachmentTierSchema,

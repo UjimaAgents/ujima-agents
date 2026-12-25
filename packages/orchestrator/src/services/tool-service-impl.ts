@@ -45,6 +45,7 @@ import { isGoalModeActiveForThread } from "./goal-mode-prompt.js";
 import { normalizeShellScope, parseCommandText } from "./shell-scope.js";
 import type { ModelResolver } from "./spirit-types.js";
 import { ShellAutoReviewService } from "./shell-auto-review.js";
+import { connectorAuth } from "./connector-sign-in.js";
 import { materializeMcpDef, type McpRuntimePool } from "./mcp-runtime.js";
 import { isServerAttachedToSpirit } from "../tools/connector-meta-tools.js";
 import type { ApprovedRunScopeTracker } from "../utils/approved-run-scopes.js";
@@ -517,6 +518,7 @@ export class ToolServiceImpl implements ToolService {
     const connection = await this.mcpPool.get(def, {
       agentId: invocation.memberId,
       cwd: org?.workspace?.root,
+      auth: connectorAuth(this.repo, server),
     });
     const result = await connection.callTool(
       {

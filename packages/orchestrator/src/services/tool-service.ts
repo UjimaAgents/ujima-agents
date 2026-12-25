@@ -176,7 +176,7 @@ export function enrichToolApprovalScopeForRequest(
  * Build the PR 7 `connector:{json}` display scope for an MCP tool
  * invocation that hit the approval gate. Reads server name + tool
  * name + args from the standard MCP invocation `input` shape (the
- * same fields the V2 spawn + legacy MCP wrap both populate). Args
+ * same fields native and dispatch connector calls both populate). Args
  * are redacted via the §12 secret-key list so the rendered card
  * never displays a token / api_key even if the model handed one in.
  *
