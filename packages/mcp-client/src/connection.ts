@@ -85,6 +85,17 @@ export async function connectMCP(
   }
 
   let open = true;
+  // The server can end while nobody uses it.
+  client.onclose = () => {
+    open = false;
+  };
+  const closeIfLost = (error: unknown) => {
+    if (!isConnectionClosedError(error) && !isLostSessionError(error) && !isMcpCallAbortError(error)) return;
+    open = false;
+    void client.close().catch(() => {
+      /* already closed */
+    });
+  };
   const queue: QueueItem[] = [];
   let draining = false;
 
@@ -120,7 +131,10 @@ export async function connectMCP(
 
     async listTools() {
       return enqueue(async () => {
-        const res = await client.listTools();
+        const res = await client.listTools().catch((error: unknown) => {
+          closeIfLost(error);
+          throw error;
+        });
         return res.tools.map((t) => {
           const annotations = (t as { annotations?: { destructiveHint?: boolean } })
             .annotations;
@@ -158,23 +172,13 @@ export async function connectMCP(
           };
         });
       } catch (err) {
-        if (isConnectionClosedError(err) || isMcpCallAbortError(err)) {
-          open = false;
-          void client.close().catch(() => {
-            /* already closed */
-          });
-        }
+        closeIfLost(err);
         throw err;
       }
-      if (isConnectionClosedError(resultErrorText(result))) {
-        // MCP returned a content error (not a throw) indicating the browser/
-        // backend process has been torn down. Drop the connection so the pool
-        // respawns on the next get().
-        open = false;
-        void client.close().catch(() => {
-          /* already closed */
-        });
-      }
+      // MCP returned a content error (not a throw) indicating the browser/
+      // backend process has been torn down. Drop the connection so the pool
+      // starts a new one for the next call.
+      closeIfLost(resultErrorText(result));
       const duration = Date.now() - start;
       if (options.onToolCall) {
         await options.onToolCall(ctx, def.id, toolName, args, result, duration);
@@ -220,6 +224,11 @@ export function isConnectionClosedError(input: unknown): boolean {
     lowered.includes('transport is closed') ||
     lowered.includes('connection closed')
   );
+}
+
+/** An HTTP server that restarted no longer knows our session. Only a new connection helps. */
+function isLostSessionError(input: unknown): boolean {
+  return input instanceof Error && /session not found|no valid session/i.test(input.message);
 }
 
 function extractErrorText(input: unknown): string | undefined {

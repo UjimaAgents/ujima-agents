@@ -50,18 +50,6 @@ import type {
   WorkflowNodeRun,
 } from '@ujima/shared';
 
-export interface GovernanceRuleRow {
-  id: string;
-  organizationId: string;
-  agentId: string;
-  mcpId: string;
-  toolName: string;
-  state: string;
-  reason: string | null;
-  updatedAt: string;
-  updatedBy: string | null;
-}
-
 /** Matches `@ujima/runtime-core` notification channel rows (kept here to avoid a circular import). */
 export interface NotificationChannelRow {
   id: string;
@@ -394,11 +382,15 @@ export interface ApiRepository extends ConversationRepository {
   ): ApprovalRequest | null;
   deleteApproval(organizationId: string, approvalId: string): void;
   listPendingApprovals(organizationId: string): ApprovalRequest[];
+  listApprovalGrants(organizationId: string): (ApprovalRequest & { scope: string })[];
+  revokeApprovalGrant(organizationId: string, approvalId: string): void;
   hasApprovalGrant(input: {
     organizationId: string;
+    runId: string;
     resourceType: ApprovalRequest['resourceType'];
     action: ApprovalRequest['action'];
     approvalScope: string;
+    familyOnly?: boolean;
   }): boolean;
   saveAuditEvent(event: AuditEvent): AuditEvent;
   listAuditEvents(organizationId: string): AuditEvent[];
@@ -704,13 +696,6 @@ export interface ApiRepository extends ConversationRepository {
   listMemories(organizationId: string, memberId: string): MemoryEntry[];
   listOrgMemories(organizationId: string): MemoryEntry[];
   deleteMemory(organizationId: string, memoryId: string): Promise<void> | void;
-  listGovernanceRules?(organizationId: string, state?: string): GovernanceRuleRow[];
-  deleteGovernanceRule?(
-    organizationId: string,
-    agentId: string,
-    mcpId: string,
-    toolName: string,
-  ): GovernanceRuleRow | null;
 }
 
 // ── Narrow port types ─────────────────────────────────────────────

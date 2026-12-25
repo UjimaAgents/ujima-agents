@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { AuditEventSchema, type AuditEvent } from '@ujima/shared';
+import { AuditEventSchema, toAuditValue, type AuditEvent } from '@ujima/shared';
 import type { ApiRepository } from './repository-reader.js';
 
 // Connector telemetry — §12 of mcp_connector_dispatch_plan.md.
@@ -14,12 +14,7 @@ import type { ApiRepository } from './repository-reader.js';
 // snapshot of these audit rows surfaced through the run-timeline API,
 // not by querying the audit table directly per render.
 //
-// args_json is redacted at write time by the default policy below.
-// `password`, `token`, `secret`, `api_key`, and `authorization` are
-// stripped from any top-level or nested object key (case-insensitive,
-// matches snake_case + camelCase variants). The un-redacted args still
-// live in the per-task `task_audit_events` table's `tool_input` for
-// debug; this is the org-wide grep-able copy.
+// args_json goes through `toAuditValue`: secrets are hidden and long text is cut.
 
 interface WriterDeps {
   /** The narrow slice of the repository surface we need. */
@@ -28,59 +23,11 @@ interface WriterDeps {
   generateId?: () => string;
   /** Override for tests. Defaults to `new Date().toISOString()`. */
   now?: () => string;
-  /**
-   * Override the default secret-key redaction list. Per-org policy
-   * (§12.2) lives here; the dispatch plan doesn't specify the per-org
-   * store yet so PR 8 ships the default policy in-process. PR 9 can
-   * thread an OrgRedactionPolicy through without touching call sites.
-   */
-  redactKeys?: string[];
 }
 
-const DEFAULT_REDACT_KEYS = [
-  'password',
-  'token',
-  'secret',
-  'api_key',
-  'apikey',
-  'authorization',
-  'auth',
-];
-
-const REDACTED_VALUE = '***';
-
-/**
- * Walks a structured value and replaces any leaf whose key (or nested
- * parent key) matches a redact-list entry with `***`. Case-insensitive
- * and matches both `apiKey` and `api_key` variants so the policy
- * doesn't drift across the snake/camel boundary.
- *
- * Returns the original value unchanged when there's nothing to redact
- * so the common case (no secrets in args) costs one allocation, not a
- * full deep clone.
- */
-export function redactArgs(value: unknown, redactKeys: string[] = DEFAULT_REDACT_KEYS): unknown {
-  const lowered = new Set(redactKeys.map((k) => k.toLowerCase().replace(/_/g, '')));
-  function walk(node: unknown): unknown {
-    if (Array.isArray(node)) {
-      return node.map((item) => walk(item));
-    }
-    if (node && typeof node === 'object') {
-      const out: Record<string, unknown> = {};
-      for (const [key, child] of Object.entries(node as Record<string, unknown>)) {
-        const normalized = key.toLowerCase().replace(/_/g, '');
-        out[key] = lowered.has(normalized) ? REDACTED_VALUE : walk(child);
-      }
-      return out;
-    }
-    return node;
-  }
-  return walk(value);
-}
-
-function serializeArgs(args: unknown, redactKeys?: string[]): string {
+function serializeArgs(args: unknown): string {
   try {
-    return JSON.stringify(redactArgs(args, redactKeys));
+    return JSON.stringify(toAuditValue(args)) ?? 'null';
   } catch {
     // Circular or non-serialisable args — record their shape rather than
     // dropping the audit row entirely. The actual call still proceeds;
@@ -245,7 +192,6 @@ export interface AgentAttachmentCreatedInput {
 export function createConnectorAuditWriter(deps: WriterDeps): ConnectorAuditWriter {
   const newId = deps.generateId ?? (() => `aud_${randomUUID()}`);
   const newNow = deps.now ?? (() => new Date().toISOString());
-  const redactKeys = deps.redactKeys;
 
   // §12 telemetry is BEST-EFFORT by design. The connector hot paths
   // (invoke_connector_tool, get_connector_tools, native V2 wrapper,
@@ -310,7 +256,7 @@ export function createConnectorAuditWriter(deps: WriterDeps): ConnectorAuditWrit
         },
         serverId: input.serverId,
         toolName: input.toolName,
-        argsJson: serializeArgs(input.args, redactKeys),
+        argsJson: serializeArgs(input.args),
       });
     },
 

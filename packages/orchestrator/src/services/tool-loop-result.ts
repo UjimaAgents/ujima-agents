@@ -1,5 +1,6 @@
 import type { ToolInvocationResult } from './tool-service.js';
 import { errorMessage } from '../utils/error-message.js';
+import { capConnectorOutput } from '../utils/tool-output.js';
 import { ERR_PATH_ESCAPE, isPathEscapeError } from './workspace-root.js';
 import {
   ToolApprovalRequiredError,
@@ -45,5 +46,5 @@ export function toModelToolOutput(result: ToolInvocationResult): unknown {
       throw new ToolInputRequiredError(output.questionId);
     }
   }
-  return result.output ?? { ok: true };
+  return capConnectorOutput(result.output) ?? { ok: true };
 }

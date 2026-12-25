@@ -5,12 +5,12 @@ import {
   enrichApprovalScopeForDisplay,
   enrichEditScopeFields,
   readEditRecord,
+  redactSecrets,
   type ResourceType,
   type ToolAction,
   type SpiritRole,
   type WakeReason,
 } from '@ujima/shared';
-import { redactArgs } from './connector-audit.js';
 import type {
   PermissionMiddleware,
   PermissionCheckInput,
@@ -113,7 +113,7 @@ export interface ApprovalRequester {
     action: ToolAction;
     reason: string;
     approvalScope?: string;
-  }): { id: string };
+  }): { id: string; toolCallId?: string };
 }
 
 export type ApprovalWaitRecorder = (
@@ -164,8 +164,8 @@ function buildGenericToolApprovalScope(input: ToolInvocationInput): string {
   if (input.toolId === 'download') {
     return `download:${JSON.stringify({ resourcePath: input.resourcePath, url: input.input.url, timeout: input.input.timeout })}`;
   }
-  if (input.toolId === 'job_kill') {
-    return `job_kill:${JSON.stringify({ job_id: input.input.job_id })}`;
+  if (input.toolId === 'agent.manage') {
+    return `agent.manage:${input.input.action}:${input.input.agent_id ?? input.input.source ?? ''}`;
   }
   return `${input.toolId}:${input.action}:${input.resourcePath ?? ''}`;
 }
@@ -215,7 +215,8 @@ export function buildConnectorActionScope(input: ToolInvocationInput): string {
     // latter routes MCP tools back here, which would recurse.
     return buildGenericToolApprovalScope(input);
   }
-  const redacted = redactArgs(data.args);
+  // Only named fields are hidden. Hiding parts of text would let a call hide what it does.
+  const redacted = redactSecrets(data.args, (text) => text);
   let argsPreview = '';
   try {
     argsPreview = JSON.stringify(redacted, null, 2);
@@ -315,12 +316,16 @@ export function createPermissionGatedToolService(
           toolCallId: input.toolCallId,
           requestedBy: input.memberId,
           resourceType: input.resourceType,
-          resourcePath: input.resourcePath ?? '',
+          resourcePath: input.resourcePath || approvalScope,
           action: input.action,
           reason: `Tool action requires approval;scope=${encodeURIComponent(displayScope)};note=${decision.reason}`,
           approvalScope,
         });
-        recordApprovalWait?.(input, approval.id);
+        // A repeat of a call that already waits shares its request. Only the first
+        // call is recorded, or the replay would run both on one approval.
+        if (!approval.toolCallId || approval.toolCallId === input.toolCallId) {
+          recordApprovalWait?.(input, approval.id);
+        }
         return approvalWaitResult(approval.id);
       }
 

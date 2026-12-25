@@ -4,8 +4,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   view: {
     id: 'view',
     name: 'View',
-    description:
-      'Read a workspace file in a numbered window. Accepts file_path plus lines ("1-100", "120-", "42"), or offset+limit. Default reads only the first 200 lines — use lines or limit to widen, and prefer the smallest window that answers your question. Reading the same file twice in one run replays it on every step, so re-target instead of re-reading.',
+    description: 'Read a file with line numbers, 200 lines by default. Ask for the smallest range that answers your question, and do not read the same lines twice.',
     actions: ['read'],
     pathScopes: ['.'],
     requiresApproval: false,
@@ -13,7 +12,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   write: {
     id: 'write',
     name: 'Write',
-    description: 'Create or overwrite one workspace file with full content. Use for new files or large rewrites. Accepts file_path and content. For surgical edits use edit or multiedit.',
+    description: 'Create a file or replace all of its content. Use edit or multiedit for small changes.',
     actions: ['write'],
     pathScopes: ['.'],
     requiresApproval: true,
@@ -21,7 +20,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   edit: {
     id: 'edit',
     name: 'Edit',
-    description: 'Edit one file by exact find-and-replace. Accepts file_path, old_string, new_string, and replace_all. Prefer this over shell for small file changes.',
+    description: 'Replace exact text in one file.',
     actions: ['write'],
     pathScopes: ['.'],
     requiresApproval: true,
@@ -29,7 +28,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   multiedit: {
     id: 'multiedit',
     name: 'Multi Edit',
-    description: 'Apply multiple exact find-and-replace edits to one file in order. Accepts file_path and edits with old_string/new_string. Prefer this over shell for multiple changes in one file.',
+    description: 'Make several exact text replacements in one file, in order. Nothing is written when one of them fails.',
     actions: ['write'],
     pathScopes: ['.'],
     requiresApproval: true,
@@ -37,7 +36,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   ls: {
     id: 'ls',
     name: 'List',
-    description: 'List workspace files and folders from a path.',
+    description: 'List files and folders.',
     actions: ['read'],
     pathScopes: ['.'],
     requiresApproval: false,
@@ -45,7 +44,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   glob: {
     id: 'glob',
     name: 'Glob',
-    description: 'Find workspace files matching a glob pattern.',
+    description: 'Find files by glob pattern, such as src/**/*.ts.',
     actions: ['read'],
     pathScopes: ['.'],
     requiresApproval: false,
@@ -53,7 +52,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   grep: {
     id: 'grep',
     name: 'Grep',
-    description: 'Search visible workspace files for matching lines, then use view for a focused window around the hit.',
+    description: 'Search file contents. Then use view to read around a match.',
     actions: ['read'],
     pathScopes: ['.'],
     requiresApproval: false,
@@ -61,7 +60,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   fetch: {
     id: 'fetch',
     name: 'Fetch',
-    description: 'Fetch a URL and return its response body.',
+    description: 'Read a web page or API response as text.',
     actions: ['read'],
     pathScopes: [],
     requiresApproval: false,
@@ -69,7 +68,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   download: {
     id: 'download',
     name: 'Download',
-    description: 'Download a URL into a workspace file.',
+    description: 'Save a URL to a workspace file.',
     actions: ['write'],
     pathScopes: ['.'],
     requiresApproval: true,
@@ -77,7 +76,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   shell: {
     id: 'shell',
     name: 'Shell',
-    description: 'Run local commands inside the organization workspace for builds, tests, git, and real CLI work. Do not create or edit files with shell redirection, heredocs, sed/perl/python scripts, or tee; use write, edit, or multiedit.',
+    description: 'Run a command in the workspace, for builds, tests and git. Do not create or edit files with it; use write, edit or multiedit.',
     actions: ['execute'],
     pathScopes: ['.'],
     requiresApproval: true,
@@ -85,7 +84,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   web_search: {
     id: 'web_search',
     name: 'Web Search',
-    description: 'Search the web for live results using a provider-backed search path with DuckDuckGo fallback.',
+    description: 'Search the web.',
     actions: ['read'],
     pathScopes: [],
     requiresApproval: false,
@@ -149,7 +148,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   'goal.start': {
     id: 'goal.start',
     name: 'Goal Start',
-    description: 'Open the channel goal board with a plan and a task list. Use ONLY for kicking off a fresh project; once the goal exists, evolve it via goal_task_update (do not call goal_start twice for the same plan).',
+    description: 'Start a new project on the channel goal board with a plan and tasks. Once the goal exists, change it with goal_task_update.',
     actions: ['create'],
     pathScopes: [],
     requiresApproval: false,
@@ -157,7 +156,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   'goal.task.update': {
     id: 'goal.task.update',
     name: 'Goal Task Update',
-    description: 'Update a task by task_id. Use it to change status or handover_summary; supervisors can also edit title, description, or assignee_id.',
+    description: 'Change the status or handover_summary of a task. Only the supervisor can change title, description or assignee_id.',
     actions: ['update'],
     pathScopes: [],
     requiresApproval: false,
@@ -165,7 +164,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   'question.ask': {
     id: 'question.ask',
     name: 'Question Ask',
-    description: 'Pose a structured multiple-choice question to a human and pause the run until they pick an option.',
+    description: 'Ask a person a multiple-choice question and wait for the answer. End exactly one option with " (Recommended)".',
     actions: ['create'],
     pathScopes: [],
     requiresApproval: false,
@@ -173,7 +172,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   'memory.write': {
     id: 'memory.write',
     name: 'Memory Write',
-    description: 'Save a durable memory fact, decision, action summary, or correction to persist across runs and channels.',
+    description: 'Save a fact, preference or rule for later runs. The same key replaces the old value. scope org shares it with every agent.',
     actions: ['message'],
     pathScopes: [],
     requiresApproval: false,
@@ -181,7 +180,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   'memory.recall': {
     id: 'memory.recall',
     name: 'Memory Recall',
-    description: 'Recall active memories to maintain cross-spirit consistency across DMs and channels.',
+    description: 'Look up saved memories by key prefix or text.',
     actions: ['message'],
     pathScopes: [],
     requiresApproval: false,
@@ -189,7 +188,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   'memory.forget': {
     id: 'memory.forget',
     name: 'Memory Forget',
-    description: 'Delete a stored memory entry by key.',
+    description: 'Delete a saved memory.',
     actions: ['message'],
     pathScopes: [],
     requiresApproval: false,
@@ -197,7 +196,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   procedure: {
     id: 'procedure',
     name: 'Procedure',
-    description: 'Add, update, remove, list, or view procedures for self, org, channel, or agent scopes.',
+    description: 'List, view, add, update or remove saved working procedures.',
     actions: ['message'],
     pathScopes: [],
     requiresApproval: false,
@@ -213,7 +212,7 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
   'skill.read': {
     id: 'skill.read',
     name: 'Skill Read',
-    description: 'Load the full instructions for an installed skill by its name. Call this when you see a skill listed in <available_skills> and want to follow its instructions.',
+    description: 'Load the instructions of a skill listed in <available_skills>.',
     actions: ['read'],
     pathScopes: [],
     requiresApproval: false,
@@ -223,6 +222,22 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
     name: 'Agent Delegate',
     description: 'Delegate work to another agent, then wait, inspect status, read, stop, or follow up on that delegate task.',
     actions: ['execute'],
+    pathScopes: [],
+    requiresApproval: false,
+  },
+  'goal.mode': {
+    id: 'goal.mode',
+    name: 'Goal Mode',
+    description: 'Create a goal for this conversation, or pause, resume or stop it. To create it together with a plan and tasks, use goal_start.',
+    actions: ['create', 'update'],
+    pathScopes: [],
+    requiresApproval: false,
+  },
+  'agent.manage': {
+    id: 'agent.manage',
+    name: 'Agent Manage',
+    description: 'Find agents, or create, inspect and stop temporary copies of them. Give the work itself with agent_delegate.',
+    actions: ['read', 'execute'],
     pathScopes: [],
     requiresApproval: false,
   },

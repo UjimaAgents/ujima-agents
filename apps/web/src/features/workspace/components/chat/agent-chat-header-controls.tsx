@@ -186,7 +186,7 @@ export function AgentChatHeaderControls({
             <Shield className="h-4 w-4 text-zinc-500 dark:text-zinc-300" />
             <span className="min-w-0 truncate">Approvals</span>
             <span className="min-w-0 truncate text-right text-xs text-amber-300">
-              Goal mode · Auto review
+              {APPROVAL_OPTIONS.find((option) => option.value === (member.shellApprovalMode ?? "inherit"))?.label}
             </span>
           </div>
         ) : (

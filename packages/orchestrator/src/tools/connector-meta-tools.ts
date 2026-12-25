@@ -136,31 +136,21 @@ const GetConnectorToolsSchema = z.object({
   server_id: z
     .string()
     .min(1)
-    .describe(
-      'ID of the connector server whose tool list you want to see. ' +
-        'Use a server ID from the catalog (e.g. "srv_abc12345").',
-    ),
+    .describe('Server id from the connector catalog.'),
 });
 
 const InvokeConnectorToolSchema = z.object({
   server_id: z
     .string()
-    .min(1)
-    .describe('ID of the connector server hosting the tool.'),
+    .min(1),
   tool_name: z
     .string()
     .min(1)
-    .describe(
-      'Name of the tool to call. Must match a tool returned by ' +
-        'get_connector_tools(server_id).',
-    ),
+    .describe('Name exactly as get_connector_tools returns it.'),
   args: z
     .record(z.string(), z.unknown())
     .default({})
-    .describe(
-      'Arguments for the tool. Shape comes from the tool\'s input ' +
-        'schema (visible via get_connector_tools).',
-    ),
+    .describe('Must match the input schema of the tool.'),
 });
 
 // ───────────────────────────────────────────────────────────────────────
@@ -295,9 +285,7 @@ export function buildConnectorMetaTools(
 ): ConnectorMetaToolSet {
   const get_connector_tools = tool({
     description:
-      'List the tools available on a connector server. Returns each ' +
-      "tool's name, description, and input schema so you can choose " +
-      'one and call invoke_connector_tool.',
+      'List the tools of a connector server with their input schemas.',
     inputSchema: GetConnectorToolsSchema,
     execute: async ({ server_id }) => {
       // Attachment-scope check FIRST. Without it a leaked or guessed
@@ -426,9 +414,7 @@ export function buildConnectorMetaTools(
 
   const invoke_connector_tool = tool({
     description:
-      'Call a tool on a connector server. The operator may need to ' +
-      'approve write or destructive actions before they run. Discover ' +
-      'available tools via get_connector_tools.',
+      'Call a connector tool that get_connector_tools listed. A person may have to approve it first.',
     inputSchema: InvokeConnectorToolSchema,
     execute: async ({ server_id, tool_name, args }, { toolCallId }) => {
       // §12.2 audit emit — `_requested` fires BEFORE any gate so denied

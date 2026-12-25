@@ -1,5 +1,3 @@
-import type { ToolAction } from '@ujima/shared';
-
 export const PATH_SCOPED_TOOL_IDS = [
   'filesystem',
   'view',
@@ -21,8 +19,4 @@ export function isPathScopedToolId(toolId: string): toolId is PathScopedToolId {
 
 export function usesPathResolution(toolId: string): boolean {
   return (PATH_RESOLVING_TOOL_IDS as readonly string[]).includes(toolId);
-}
-
-export function isInScopeFileTool(toolId: string, action: ToolAction): boolean {
-  return isPathScopedToolId(toolId) || (action === 'read' && toolId === 'grep');
 }

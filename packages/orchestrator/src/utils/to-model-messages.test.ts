@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { generateText, streamText } from 'ai';
 import type { Message } from '@ujima/shared';
+import { ALWAYS_AVAILABLE_AGENT_TOOLS } from '@ujima/shared';
 import { buildToolDefinitions, probeModelReachable, toModelMessages } from './to-model-messages.js';
 
 vi.mock('ai', async () => {
@@ -213,6 +214,20 @@ describe('toModelMessages', () => {
     );
 
     expect(Object.keys(tools)).toEqual(['grep']);
+  });
+
+  it('describes every built-in tool, also when the workspace stored older or no text', () => {
+    const tools = buildToolDefinitions(
+      [...ALWAYS_AVAILABLE_AGENT_TOOLS, 'custom'],
+      { tools: { grep: { description: 'Old text' }, custom: { description: 'Custom text' } } } as never,
+      {} as never,
+      { organizationId: 'org-1', runId: 'run-1', memberId: 'agent-1', threadId: 'thread-1' },
+    );
+    for (const [name, { description }] of Object.entries(tools)) {
+      expect(description, name).toMatch(/^[A-Z].*\w+ .*\.$|^Custom text$/s);
+    }
+    expect(tools.grep!.description).not.toBe('Old text');
+    expect(tools.custom!.description).toBe('Custom text');
   });
 
   it('probes Codex responses models with streamText', async () => {

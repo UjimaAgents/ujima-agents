@@ -11,7 +11,8 @@ import {
   listAgentToolAttachments, listAgentsForTool, saveAgentToolAttachment,
 } from './agent-tool-attachments.js';
 import {
-  deleteApproval, getApproval, hasApprovalGrant, listPendingApprovals, saveApproval,
+  deleteApproval, getApproval, hasApprovalGrant, listApprovalGrants, listPendingApprovals,
+  revokeApprovalGrant, saveApproval,
   resolveApproval as resolveApprovalRecord,
 } from './approvals.js';
 import {
@@ -47,7 +48,6 @@ import {
   saveInteractiveQuestion, setGoalTaskLastNudgedAt, updateGoalTaskStatus,
 } from './goals.js';
 import { getGovernancePolicyForOrg, saveGovernancePolicyForOrg } from './governance-policy-store.js';
-import { deleteGovernanceRule, listGovernanceRules } from './governance-rules.js';
 import {
   deleteAgentMcpAttachment, deleteMcpServer, getMcpServer, getMcpServerByName, getMcpToolCache,
   listAgentMcpAttachments, listAttachedServersForSpirit, listMcpServerAttachments,
@@ -130,7 +130,6 @@ export type { PaginatedChannels } from './channels.js';
 export type { PaginatedMessages } from './messages.js';
 export type { PaginatedRuns } from './runs.js';
 export type { NotificationChannelRow } from './notification-channels.js';
-export type { GovernanceRuleRow } from './governance-rules.js';
 
 /**
  * The functions that Repository offers under the same name, without their
@@ -145,7 +144,8 @@ const databaseFunctions = {
   deleteAgentToolAttachment, deleteAgentToolAttachmentsForAgent,
   listAgentToolAttachments, listAgentsForTool, saveAgentToolAttachment,
   // approvals
-  deleteApproval, getApproval, hasApprovalGrant, listPendingApprovals, saveApproval,
+  deleteApproval, getApproval, hasApprovalGrant, listApprovalGrants, listPendingApprovals,
+  revokeApprovalGrant, saveApproval,
   // attachments
   deleteAttachment, getAttachment, linkAttachmentsToMessage, listMessageAttachments,
   saveAttachment,
@@ -175,8 +175,6 @@ const databaseFunctions = {
   // governance-policy-store
   getGovernancePolicy: getGovernancePolicyForOrg,
   saveGovernancePolicy: saveGovernancePolicyForOrg,
-  // governance-rules
-  deleteGovernanceRule, listGovernanceRules,
   // mcp-servers
   deleteAgentMcpAttachment, deleteMcpServer, getMcpServer, getMcpServerByName, getMcpToolCache,
   listAgentMcpAttachments, listAttachedServersForSpirit, listMcpServerAttachments,

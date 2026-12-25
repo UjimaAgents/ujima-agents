@@ -15,6 +15,7 @@ afterEach(async () => {
 test('writes one agent-loop file per step + done summary', async () => {
   tmpHome = await mkdtemp(join(tmpdir(), 'ujima-agent-loop-'));
   process.env.UJIMA_HOME = tmpHome;
+  process.env.UJIMA_AGENT_LOOP_LOGS = '1';
   const logger = new AgentLoopLogger();
   logger.setContext({
     agentId: 'worker',
@@ -81,6 +82,7 @@ test('writes one agent-loop file per step + done summary', async () => {
 test('flush writes bare entry when no steps happened', async () => {
   tmpHome = await mkdtemp(join(tmpdir(), 'ujima-agent-loop-'));
   process.env.UJIMA_HOME = tmpHome;
+  process.env.UJIMA_AGENT_LOOP_LOGS = '1';
   const logger = new AgentLoopLogger();
   await logger.flush();
 
@@ -88,10 +90,10 @@ test('flush writes bare entry when no steps happened', async () => {
   expect(files).toHaveLength(1);
 });
 
-test('disabled via env var', async () => {
+test.each([undefined, '0', 'true'])('writes nothing when UJIMA_AGENT_LOOP_LOGS is %s', async (value) => {
   tmpHome = await mkdtemp(join(tmpdir(), 'ujima-agent-loop-'));
   process.env.UJIMA_HOME = tmpHome;
-  process.env.UJIMA_AGENT_LOOP_LOGS = '0';
+  if (value) process.env.UJIMA_AGENT_LOOP_LOGS = value;
   const logger = new AgentLoopLogger();
   logger.setContext({
     agentId: 'worker',

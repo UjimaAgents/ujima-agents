@@ -15,10 +15,15 @@ export function isPathInsideRoot(root: string, candidatePath: string): boolean {
 }
 
 export function canonicalWorkspacePath(workspaceRoot: string, candidatePath: string): string {
-  const resolved = path.isAbsolute(candidatePath)
-    ? path.resolve(candidatePath)
-    : path.resolve(workspaceRoot, candidatePath);
-  return existsSync(resolved) ? realpathSync(resolved) : resolved;
+  const resolved = path.resolve(workspaceRoot, candidatePath);
+  // A new file has no real path yet, so resolve the links in its nearest existing folder.
+  let existing = resolved;
+  while (!existsSync(existing)) {
+    const parent = path.dirname(existing);
+    if (parent === existing) return resolved;
+    existing = parent;
+  }
+  return path.join(realpathSync(existing), path.relative(existing, resolved));
 }
 
 export function isPathWithinScope(

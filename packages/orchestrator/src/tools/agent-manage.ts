@@ -7,15 +7,12 @@ const SEARCH_CATALOG_ACTIONS = ['search_catalog', 'create', 'list', 'inspect', '
 
 const AgentManageSchema = z.object({
   action: z.enum(SEARCH_CATALOG_ACTIONS).default('search_catalog').describe(
-    'search_catalog — query available agent sources. create — spawn a temp agent. list — list temp agents for the current run. inspect — get details on one agent. retire — auto-retire a temp agent. kill — terminate and retire a temp agent.',
+    'search_catalog finds permanent agents. list shows temporary agents. kill also cancels the active runs of the agent; retire does not.',
   ),
-  query: z.string().optional().describe('Free-text search query for search_catalog.'),
-  source: z.string().optional().describe('Agent source/def id for create. Use a member id or name from search_catalog results.'),
-  mode: z.enum(['worker', 'explorer']).optional().describe('Agent mode for create — gates tool availability. worker has full tool access. explorer is read-only.'),
-  keep: z.boolean().optional().describe('Keep agent alive after task completes (default false).'),
-  config: z.record(z.string(), z.unknown()).optional().describe('Optional agent config overrides.'),
-  agent_id: z.string().optional().describe('Target agent id for inspect, retire, or kill.'),
-  scope: z.enum(['parent_run', 'all']).optional().default('parent_run').describe('Scope for list action.'),
+  query: z.string().optional().describe('Name or role, for search_catalog.'),
+  source: z.string().optional().describe('For create: id or name of the agent to copy.'),
+  mode: z.enum(['worker', 'explorer']).optional().describe('For create. explorer can only read.'),
+  agent_id: z.string().optional().describe('For inspect, retire and kill.'),
 });
 
 type AgentManageArgs = z.infer<typeof AgentManageSchema>;
@@ -124,7 +121,6 @@ async function executeAgentManage(ctx: ToolExecutionContext, args: AgentManageAr
         source: sourceAgent.name,
         mode,
         thread_id: threadId,
-        config: args.config ?? {},
         message: `Temp agent "${agentName}" created in ${mode} mode. Retire with agent.manage retire agent_id="${agentId}" when done.`,
       };
     }
@@ -145,7 +141,6 @@ async function executeAgentManage(ctx: ToolExecutionContext, args: AgentManageAr
           createdAt: a.createdAt,
           retiredAt: a.retiredAt,
         })),
-        scope: args.scope,
         total: tempAgents.length,
       };
     }
@@ -231,7 +226,7 @@ export const agentManageTool: OrchestratorTool<typeof AgentManageSchema> = {
   id: 'agent.manage',
   schema: AgentManageSchema,
   toInvocation: (args) => ({
-    action: 'execute',
+    action: ['search_catalog', 'list', 'inspect'].includes(args.action) ? 'read' : 'execute',
     resourceType: 'mcp',
     input: args as unknown as Record<string, unknown>,
   }),

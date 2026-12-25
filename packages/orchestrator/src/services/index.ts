@@ -62,10 +62,11 @@ import { getDelegateKind } from '../utils/delegate-turn.js';
 import {
   createPermissionGatedToolService,
   saveBlockedToolRunStep,
+  type ApprovalRequester,
   type PermissionContextBuilder,
   type ToolService,
 } from './tool-service.js';
-import { ToolServiceImpl, type ApprovalRequester } from './tool-service-impl.js';
+import { ToolServiceImpl } from './tool-service-impl.js';
 import { ApprovedRunScopeTracker } from '../utils/approved-run-scopes.js';
 import { speakerNames } from '../utils/to-model-messages.js';
 import { createSpiritModelResolver, runOnBackgroundModel } from '../utils/create-spirit-model-resolver.js';
@@ -238,7 +239,7 @@ export type {
   ToolService,
 } from './tool-service.js';
 export { ToolServiceImpl } from './tool-service-impl.js';
-export type { ApprovalRequester } from './tool-service-impl.js';
+export type { ApprovalRequester } from './tool-service.js';
 
 export interface ApiServicesContext extends ApiServiceContext {
   permissions: PermissionMiddleware;

@@ -78,6 +78,50 @@ describe('permission middleware', () => {
     }
   });
 
+  it.each([
+    'rm -rf /',
+    'rm -fr /',
+    'rm -r -f /var',
+    'rm -Rfv "/Users/me"',
+    'rm --recursive --force /',
+    'git push --force',
+    'git push -f',
+    'git push -fu origin main',
+    'git push origin main -f',
+    'git -C repo push --force-with-lease',
+    'git push origin +main',
+  ])('asks before %s, as one string or as an argument list', async (command) => {
+    const [program, ...rest] = command.replaceAll('"', '').split(' ');
+    for (const args of [{ command }, { command: program, args: rest }]) {
+      const d = await mw.check({ agent: agent(), ...ctx, toolName: 'shell', args });
+      expect(d).toMatchObject({ allowed: false, code: 'destructive_pattern' });
+    }
+  });
+
+  it.each([
+    'rm -r build',
+    'rm -f /tmp/one-file',
+    'rm -rf ./dist',
+    'git push -u origin fix-f',
+    'git push origin main && ls -f',
+    'git fetch -f',
+  ])('does not ask before %s', async (command) => {
+    const d = await mw.check({ agent: agent(), ...ctx, toolName: 'shell', args: { command } });
+    expect(d.allowed).toBe(true);
+  });
+
+  it('does not read text that no tool will execute as a command', async () => {
+    const args = { content: 'The migration runs DROP TABLE users, then git push --force.' };
+    const d = await mw.check({ agent: agent(), ...ctx, toolName: 'channel.reply', args, textOnly: true });
+    expect(d.allowed).toBe(true);
+  });
+
+  it('records the call without its secrets', async () => {
+    await mw.check({ agent: agent(), ...ctx, toolName: 'read', args: { command: 'API_KEY=hunter2 run', path: 'a.ts' } });
+    const { tool_input } = db.raw.prepare('SELECT tool_input FROM task_audit_events').get() as { tool_input: string };
+    expect(JSON.parse(tool_input)).toEqual({ command: 'API_KEY=*** run', path: 'a.ts' });
+  });
+
   it('MCP policy blocks tool even if agent allows', async () => {
     const mw2 = createPermissionMiddleware({
       audit: db.audit,

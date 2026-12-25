@@ -5,7 +5,7 @@ import type {
   ToolPolicyRule,
   ToolRiskClass,
 } from '@ujima/shared';
-import { evaluatePolicy } from '@ujima/shared';
+import { evaluatePolicy, toAuditValue } from '@ujima/shared';
 import type { AuditLog, AgentStateStore } from '@ujima/context-store';
 
 export type PermissionDecision =
@@ -35,6 +35,8 @@ export interface PermissionCheckInput {
   mcp: Pick<MCPDef, 'id'> & Partial<Pick<MCPDef, 'name'>>;
   toolName: string;
   args: unknown;
+  /** The tool only stores or sends its input, so command patterns in it are harmless text. */
+  textOnly?: boolean;
   taskId: string;
   sessionId: string;
 }
@@ -84,13 +86,22 @@ export interface PermissionMiddleware {
 const DEFAULT_PLATFORM_DEFAULTS: PlatformDefaults = {
   blocked_tools: [],
   destructive_patterns: [
-    /\brm\s+-rf\s+\//i,
+    // rm with both a recursive and a force flag, in any form, on an absolute path
+    /\brm\s+(?=(?:-\S+\s+)*(?:-[a-z]*r|--recursive))(?=(?:-\S+\s+)*(?:-[a-z]*f|--force))(?:-\S+\s+)+["']?\//i,
     /\bDROP\s+(DATABASE|TABLE|SCHEMA)\b/i,
     /\bTRUNCATE\s+TABLE\b/i,
-    /git\s+push\s+--force/i,
+    // git push with --force, -f alone or combined, or a +refspec
+    /\bgit\b[^;&|\n]*\spush\b[^;&|\n]*\s(?:--force|-[a-z]*f|\+\S)/i,
     /:\(\)\s*\{\s*:\|:&\s*\}/,
   ],
 };
+
+/** Every string in the input joined with spaces, so a command split into an argument list still reads as one. */
+function textOf(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (!value || typeof value !== 'object') return '';
+  return Object.values(value).map(textOf).join(' ');
+}
 
 export function createPermissionMiddleware(
   deps: PermissionMiddlewareDeps = {},
@@ -124,7 +135,7 @@ export function createPermissionMiddleware(
       task_id: input.taskId,
       session_id: input.sessionId,
       tool_name: input.toolName,
-      tool_input: input.args,
+      tool_input: toAuditValue(input.args),
       allowed: decision.allowed,
       block_reason: decision.allowed
         ? undefined
@@ -133,7 +144,7 @@ export function createPermissionMiddleware(
   }
 
   function matchesDestructivePattern(args: unknown): boolean {
-    const serialized = typeof args === 'string' ? args : JSON.stringify(args ?? '');
+    const serialized = textOf(args);
     for (const pattern of platformDefaults.destructive_patterns) {
       if (typeof pattern === 'string') {
         if (serialized.includes(pattern)) return true;
@@ -245,7 +256,7 @@ export function createPermissionMiddleware(
         return decision;
       }
 
-      if (matchesDestructivePattern(input.args)) {
+      if (!input.textOnly && matchesDestructivePattern(input.args)) {
         const decision: PermissionDecision = {
           allowed: false,
           reason: `Input matches a destructive pattern and requires explicit approval`,

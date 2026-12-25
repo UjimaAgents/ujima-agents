@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { isKeylessProviderKind, type Message, type ReasoningEffort, type SpiritRole } from "@ujima/shared";
 import { normalizeToDottedToolName, RUN_TERMINATING_TOOL_NAMES } from '@ujima/agent-core';
 import { LLMError, selectLanguageModel } from '@ujima/llm';
-import { normalizeProviderKey, type AgentTeamHandle, type ProviderConfig } from '@ujima/framework';
+import { DEFAULT_TOOL_CATALOG, normalizeProviderKey, type AgentTeamHandle, type ProviderConfig } from '@ujima/framework';
 import { generateText, streamText, tool } from 'ai';
 import type {
   FilePart,
@@ -555,6 +555,10 @@ export function buildToolDefinition(
   ctx: BuildToolDefContext,
 ) {
   const toolDef = toolId === 'mcp' ? mcpTool : def;
+  // Every workspace stores a copy of the catalog. That copy keeps the wording of the release
+  // that made it, so the text that ships with a built-in tool wins.
+  const description =
+    (DEFAULT_TOOL_CATALOG[toolId] ?? team.tools[toolId])?.description ?? `${toolId} tool`;
 
   if (toolDef) {
     // If the tool exposes a per-invocation schema factory, use it
@@ -570,7 +574,7 @@ export function buildToolDefinition(
           })
         : toolDef.schema;
     return tool({
-      description: team.tools[toolId]?.description ?? `${toolId} tool`,
+      description,
       inputSchema,
       execute: async (rawArgs, { toolCallId }) => {
         try {
@@ -595,7 +599,7 @@ export function buildToolDefinition(
   }
 
   return tool({
-    description: team.tools[toolId]?.description ?? `${toolId} tool`,
+    description,
     inputSchema: GenericToolInvocationSchema,
     execute: async (args, { toolCallId }) => {
       try {

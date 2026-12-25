@@ -14,8 +14,7 @@ export const GrepSchema = z.object({
   query: z.string().min(1),
   path: z.string().min(1).default('.'),
   limit: z.number().int().min(1).max(500).default(DEFAULT_LIMIT),
-  contextLines: z.number().int().min(0).max(10).default(DEFAULT_CONTEXT_LINES),
-  context_lines: z.number().int().min(0).max(10).optional(),
+  context_lines: z.number().int().min(0).max(10).default(DEFAULT_CONTEXT_LINES),
   ignoreCase: z.boolean().default(false),
 });
 
@@ -61,7 +60,7 @@ export const grepTool: OrchestratorTool<typeof GrepSchema> = {
     const ignoreCase = invocation.input.ignoreCase === true;
     const limit = readWindowValue(invocation.input.limit, DEFAULT_LIMIT);
     const contextLines = readWindowValue(
-      invocation.input.context_lines ?? invocation.input.contextLines,
+      invocation.input.context_lines,
       DEFAULT_CONTEXT_LINES,
     );
     const resolved = assertWorkspaceBoundary(team.workspace.root, resourcePath);

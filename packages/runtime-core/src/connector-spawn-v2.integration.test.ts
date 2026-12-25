@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { OrganizationSchema, McpServerSchema, type McpToolDescriptor } from '@ujima/shared';
 import { openDatabase, type SqliteDbHandle } from '@ujima/context-store';
@@ -361,5 +361,71 @@ describe('buildMcpToolDefinitionsV2 — tier partition + meta-tools', () => {
       toolName: 'do_thing',
       args: { some_arg: 'value' },
     });
+  });
+});
+
+describe('buildMcpToolDefinitionsV2 — connecting', () => {
+  afterEach(() => vi.useRealTimers());
+
+  const build = (f: Fixture, pool: SpiritMcpPool) =>
+    buildMcpToolDefinitionsV2(
+      { mcpPool: pool, repo: f.repo, tools: f.tools },
+      {
+        organizationId: f.orgId,
+        memberId: f.memberId,
+        runId: 'run_test',
+        threadId: 'thread_test',
+        taskSessionId: 'task_test',
+        role: 'worker',
+      },
+    );
+  const connection = (tool: string): McpRuntimeConnection => ({
+    listTools: async () => [{ name: tool }],
+    callTool: async () => ({ content: [] }),
+  });
+
+  it('connects to every server at once and keeps their order', async () => {
+    const f = setup();
+    for (const id of ['srv_a', 'srv_b', 'srv_c']) attachServer(f, { id, name: id, tier: 'native' });
+    const started: string[] = [];
+    let release!: () => void;
+    const allStarted = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const { servers } = await build(f, {
+      async get(def) {
+        started.push(def.id);
+        if (started.length === 3) release();
+        await allStarted; // Hangs unless all three are asked for at the same time.
+        return connection(`${def.id}_tool`);
+      },
+    });
+    expect(servers.map((server) => server.serverId)).toEqual(['srv_a', 'srv_b', 'srv_c']);
+  });
+
+  it('uses the last known tools of a slow server, and its new ones once it answers', async () => {
+    vi.useFakeTimers();
+    const f = setup();
+    attachServer(f, { id: 'srv_slow', name: 'Slow', tier: 'native', tools: [{ name: 'known', description: '' }] });
+    attachServer(f, { id: 'srv_fast', name: 'Fast', tier: 'native' });
+    let answer!: (value: McpRuntimeConnection) => void;
+    const slow = new Promise<McpRuntimeConnection>((resolve) => {
+      answer = resolve;
+    });
+    const pool: SpiritMcpPool = {
+      get: (def) => (def.id === 'srv_slow' ? slow : Promise.resolve(connection('fast_tool'))),
+    };
+
+    const building = build(f, pool);
+    await vi.advanceTimersByTimeAsync(3_000);
+    const tools = (await building).servers.map((server) => [server.serverId, server.toolNames]);
+    expect(tools).toHaveLength(2);
+    expect(tools).toContainEqual(['srv_slow', ['known']]);
+    expect(tools).toContainEqual(['srv_fast', ['fast_tool']]);
+
+    answer(connection('new_tool'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.repo.getMcpToolCache(f.orgId, 'srv_slow')?.tools.map((tool) => tool.name)).toEqual(['new_tool']);
   });
 });

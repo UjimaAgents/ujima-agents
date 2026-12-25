@@ -35,7 +35,8 @@ export function resolveEffectiveShellApprovalMode(input: {
   memberMode?: MemberShellApprovalMode;
   goalModeActive: boolean;
 }): ShellApprovalMode {
-  if (input.goalModeActive) return 'auto_review';
-  if (input.memberMode && input.memberMode !== 'inherit') return input.memberMode;
-  return input.orgMode;
+  const mode =
+    input.memberMode && input.memberMode !== 'inherit' ? input.memberMode : input.orgMode;
+  // An agent can open a goal by itself, so a goal may tighten the setting but never loosen it.
+  return input.goalModeActive && mode === 'allow_all' ? 'auto_review' : mode;
 }

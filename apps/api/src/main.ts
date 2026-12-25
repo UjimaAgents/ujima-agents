@@ -209,6 +209,7 @@ async function main(): Promise<void> {
       mcp: { id: input.permissionMcpId ?? input.toolId },
       toolName: permissionToolName,
       args: input.input,
+      textOnly: input.toolId !== 'shell' && input.toolId !== 'mcp',
       taskId: input.runId,
       sessionId: input.runId,
     };

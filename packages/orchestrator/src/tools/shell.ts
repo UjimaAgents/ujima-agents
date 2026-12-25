@@ -1,33 +1,44 @@
 import { z } from 'zod';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { constants } from 'node:os';
 import type { ChildProcess } from 'node:child_process';
-import { parseShellToolCallArgs, shellInvocationDisplayLine } from '@ujima/shared';
+import { childProcessEnv, parseShellToolCallArgs, shellInvocationDisplayLine } from '@ujima/shared';
+import { CappedText } from '../utils/capped-text.js';
 import type { OrchestratorTool } from './types.js';
+import type { ToolInvocationInput } from '../services/tool-service.js';
+
+const DEFAULT_TIMEOUT_SECONDS = 30;
+const MAX_TIMEOUT_SECONDS = 600;
 
 export const ShellSchema = z.object({
-  operation: z.enum(['execute', 'send_input', 'read_output', 'wait', 'terminate']).optional(),
-  command: z.string().optional().describe('Command to run for builds, tests, git, and real CLI work. Do not create or edit files with shell; use write, edit, or multiedit.'),
-  args: z.array(z.string()).optional().describe('Optional argv list for the command.'),
-  cwd: z.string().optional().describe('Working directory for the command.'),
-  background: z.boolean().optional().describe('Run long-lived commands in the background.'),
+  operation: z.enum(['execute', 'send_input', 'read_output', 'wait', 'terminate']).optional()
+    .describe('Default execute. The others need the job_id of a background job.'),
+  command: z.string().optional(),
+  args: z.array(z.string()).optional().describe('Arguments, when command is only the program name.'),
+  cwd: z.string().optional(),
+  background: z.boolean().optional().describe('For servers and other long commands. Returns a job_id.'),
+  timeout: z.number().int().min(1).max(MAX_TIMEOUT_SECONDS).optional()
+    .describe(`Seconds before the command is stopped, or before wait returns. Default ${DEFAULT_TIMEOUT_SECONDS}.`),
   job_id: z.string().optional(),
-  input: z.string().optional(),
+  input: z.string().optional().describe('Text for send_input.'),
 });
 
 interface ShellJob {
   id: string;
+  /** Only the agent that started a job may use it. The run is for the API, which lists jobs by run. */
+  owner: Pick<ToolInvocationInput, 'organizationId' | 'memberId' | 'runId'>;
   process: ChildProcess;
   cwd: string;
   /** Single-line display for terminal chrome (same as chat trace). */
   commandDisplay: string;
-  stdoutBuffer: string;
-  stderrBuffer: string;
+  stdout: CappedText;
+  stderr: CappedText;
   status: 'running' | 'exited' | 'error';
   exitCode?: number;
   error?: string;
-  /** Cleared on process exit; escalates SIGTERM → SIGKILL after {@link TERMINATION_GRACE_MS}. */
-  terminationGraceTimer?: ReturnType<typeof setTimeout>;
+  /** Settles when the process and everything that holds its output have ended. */
+  done: Promise<void>;
 }
 
 export interface BackgroundJobSnapshot {
@@ -42,140 +53,158 @@ export interface BackgroundJobSnapshot {
 }
 
 const backgroundJobs = new Map<string, ShellJob>();
+const MAX_FINISHED_JOBS = 100;
 
 /** After SIGTERM, send SIGKILL if the child has not exited (handles ignored SIGTERM). */
 const TERMINATION_GRACE_MS = 10_000;
-const WAIT_POLL_MS = 250;
-const WAIT_TIMEOUT_MS = 30_000;
+const TIMEOUT_GRACE_MS = 2_000;
 
-function scheduleTerminationEscalation(jobKey: string, job: ShellJob): void {
-  if (job.terminationGraceTimer) clearTimeout(job.terminationGraceTimer);
-  job.terminationGraceTimer = setTimeout(() => {
-    job.terminationGraceTimer = undefined;
-    if (job.status !== 'running') return;
-    const current = backgroundJobs.get(jobKey);
-    if (!current || current !== job) return;
-    try {
-      if (process.platform === 'win32') {
-        job.process.kill('SIGKILL');
-      } else if (job.process.pid !== undefined) {
-        process.kill(-job.process.pid, 'SIGKILL');
-      }
-    } catch {
-      /* process may already be reaped */
-    }
-  }, TERMINATION_GRACE_MS);
+/** Commands that a run is waiting for. Each has its own process group, so it would outlive us. */
+const foreground = new Set<ShellJob>();
+process.once('exit', () => {
+  for (const job of foreground) signalJob(job, 'SIGKILL');
+});
+
+function startJob(
+  owner: ShellJob['owner'],
+  command: string,
+  args: string[],
+  options: { cwd: string; commandDisplay: string; stdin: 'pipe' | 'ignore' },
+): ShellJob {
+  // Windows: run via cmd.exe so builtins (`dir`, etc.) and typical user commands work.
+  // Unix: when `args` is empty, run the command string through the shell so quotes and
+  // operators work (`printf "ok"`). When `args` is non-empty, use an explicit argv and
+  // no shell so path/workspace hardening tests can target real binaries (`sh`, `cat`).
+  const win32 = process.platform === 'win32';
+  const child = spawn(command, args, {
+    cwd: options.cwd,
+    env: childProcessEnv(),
+    shell: win32 || args.length === 0,
+    windowsHide: true,
+    // A process group of its own, so that stopping it also stops what it started.
+    detached: !win32,
+    stdio: [options.stdin, 'pipe', 'pipe'],
+  });
+  const hint = 'To see them, run a command that prints less, for example with grep, head or tail.';
+  const job: ShellJob = {
+    id: randomUUID(),
+    owner,
+    process: child,
+    cwd: options.cwd,
+    commandDisplay: options.commandDisplay,
+    stdout: new CappedText(hint),
+    stderr: new CappedText(hint),
+    status: 'running',
+    done: new Promise((resolve) => {
+      child.on('error', (error) => {
+        job.status = 'error';
+        job.error = error.message;
+        resolve();
+      });
+      child.on('close', (code, signal) => {
+        if (job.status === 'running') job.status = 'exited';
+        // A command that a signal stopped has no exit code. Shells report 128 + the signal.
+        job.exitCode = code ?? 128 + (signal ? constants.signals[signal] : 0);
+        resolve();
+      });
+    }),
+  };
+  // The program may stop reading before we stop writing.
+  child.stdin?.on('error', () => undefined);
+  child.stdout?.setEncoding('utf8').on('data', (text: string) => job.stdout.add(text));
+  child.stderr?.setEncoding('utf8').on('data', (text: string) => job.stderr.add(text));
+  return job;
 }
 
-function requestBackgroundJobTermination(jobKey: string): boolean {
-  const job = backgroundJobs.get(jobKey);
-  if (!job || job.status !== 'running') return false;
+function signalJob(job: ShellJob, signal: 'SIGTERM' | 'SIGKILL'): boolean {
   try {
-    if (process.platform === 'win32') {
-      job.process.kill('SIGTERM');
-    } else if (job.process.pid !== undefined) {
-      process.kill(-job.process.pid, 'SIGTERM');
-    }
+    if (process.platform === 'win32' || job.process.pid === undefined) return job.process.kill(signal);
+    return process.kill(-job.process.pid, signal);
   } catch {
-    return false;
+    return false; // Already gone.
   }
-  scheduleTerminationEscalation(jobKey, job);
+}
+
+function stopJob(job: ShellJob, graceMs: number): boolean {
+  if (job.status !== 'running' || !signalJob(job, 'SIGTERM')) return false;
+  const timer = setTimeout(() => signalJob(job, 'SIGKILL'), graceMs);
+  void job.done.then(() => clearTimeout(timer));
   return true;
 }
 
-export function listBackgroundJobs(runId: string) {
-  const result = [];
-  for (const [key, job] of backgroundJobs.entries()) {
-    if (key.startsWith(`${runId}:`)) {
-      result.push({
-        id: job.id,
-        status: job.status,
-        cwd: job.cwd,
-        commandLine: job.commandDisplay,
-      });
-    }
-  }
-  return result;
+/** Waits for the job to end, but no longer than `ms`. */
+async function waitForJob(job: ShellJob, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    job.done,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms);
+    }),
+  ]);
+  clearTimeout(timer);
 }
 
-/** Non-destructive read of buffered stdout/stderr for live UI polling (does not clear buffers). */
-export function peekBackgroundJob(runId: string, jobId: string): BackgroundJobSnapshot | null {
-  const key = `${runId}:${jobId}`;
-  const job = backgroundJobs.get(key);
-  if (!job) return null;
+function keepBackgroundJob(job: ShellJob): void {
+  backgroundJobs.set(job.id, job);
+  const finished = [...backgroundJobs.values()].filter((item) => item.status !== 'running');
+  for (const old of finished.slice(0, -MAX_FINISHED_JOBS)) backgroundJobs.delete(old.id);
+}
+
+function snapshot(job: ShellJob): BackgroundJobSnapshot {
   return {
     id: job.id,
     status: job.status,
     cwd: job.cwd,
     commandLine: job.commandDisplay,
-    stdout: job.stdoutBuffer,
-    stderr: job.stderrBuffer,
+    stdout: job.stdout.toString(),
+    stderr: job.stderr.toString(),
     exitCode: job.exitCode,
     error: job.error,
   };
 }
 
-export async function waitForBackgroundJob(
-  runId: string,
-  jobId: string,
-): Promise<BackgroundJobSnapshot | null> {
-  const currentSnapshot = () => peekBackgroundJob(runId, jobId);
-  const shouldResolve = (snapshot: BackgroundJobSnapshot | null) =>
-    !!snapshot && snapshot.status !== 'running';
+function runJob(runId: string, jobId: string): ShellJob | undefined {
+  const job = backgroundJobs.get(jobId);
+  return job?.owner.runId === runId ? job : undefined;
+}
 
-  const initial = currentSnapshot();
-  if (shouldResolve(initial)) {
-    return initial;
-  }
+export function listBackgroundJobs(runId: string) {
+  return [...backgroundJobs.values()]
+    .filter((job) => job.owner.runId === runId)
+    .map((job) => ({ id: job.id, status: job.status, cwd: job.cwd, commandLine: job.commandDisplay }));
+}
 
-  return await new Promise<BackgroundJobSnapshot | null>((resolve, reject) => {
-    const timer = setInterval(() => {
-      const snapshot = currentSnapshot();
-      if (!snapshot) {
-        clearInterval(timer);
-        clearTimeout(timeout);
-        resolve(null);
-        return;
-      }
-      if (shouldResolve(snapshot)) {
-        clearInterval(timer);
-        clearTimeout(timeout);
-        resolve(snapshot);
-      }
-    }, WAIT_POLL_MS);
-
-    const timeout = setTimeout(() => {
-      clearInterval(timer);
-      reject(new Error(`Timed out waiting for background job after ${WAIT_TIMEOUT_MS}ms`));
-    }, WAIT_TIMEOUT_MS);
-  });
+/** Non-destructive read of buffered stdout/stderr for live UI polling (does not clear buffers). */
+export function peekBackgroundJob(runId: string, jobId: string): BackgroundJobSnapshot | null {
+  const job = runJob(runId, jobId);
+  return job ? snapshot(job) : null;
 }
 
 export function terminateBackgroundJob(runId: string, jobId: string): boolean {
-  return requestBackgroundJobTermination(`${runId}:${jobId}`);
+  const job = runJob(runId, jobId);
+  return !!job && stopJob(job, TERMINATION_GRACE_MS);
 }
 
 export const shellTool: OrchestratorTool<typeof ShellSchema> = {
   id: 'shell',
   schema: ShellSchema,
   toInvocation: (args) => {
-    const op = 'operation' in args && args.operation ? args.operation : 'execute';
-    
-    if (op === 'execute') {
+    const operation = args.operation ?? 'execute';
+    if (operation === 'execute') {
       return {
         action: 'execute',
         resourceType: 'shell',
         resourcePath: args.cwd,
         input: {
-          operation: 'execute',
+          operation,
           command: args.command,
           ...(args.args ? { args: args.args } : {}),
           cwd: args.cwd,
           background: args.background,
+          ...(args.timeout ? { timeout: args.timeout } : {}),
         },
       };
     }
-
     return {
       action: 'execute',
       resourceType: 'shell',
@@ -184,182 +213,77 @@ export const shellTool: OrchestratorTool<typeof ShellSchema> = {
     };
   },
   execute: async ({ invocation, team }) => {
-    const op = invocation.input?.operation || 'execute';
+    const input = invocation.input ?? {};
+    const seconds = typeof input.timeout === 'number' ? input.timeout : DEFAULT_TIMEOUT_SECONDS;
+    const timeoutMs = Math.min(seconds, MAX_TIMEOUT_SECONDS) * 1000;
 
-    if (op === 'send_input' || op === 'read_output' || op === 'wait' || op === 'terminate') {
-      const job_id = invocation.input?.job_id as string;
-      const jobKey = `${invocation.runId}:${job_id}`;
-      const job = backgroundJobs.get(jobKey);
-
-      if (!job) {
-        throw new Error(`Job ${job_id} not found or already terminated`);
+    if (input.operation && input.operation !== 'execute') {
+      const job = backgroundJobs.get(String(input.job_id));
+      if (
+        !job ||
+        job.owner.organizationId !== invocation.organizationId ||
+        job.owner.memberId !== invocation.memberId
+      ) {
+        throw new Error(`Job ${String(input.job_id)} not found. Jobs end when the app restarts.`);
       }
-
-      if (op === 'send_input') {
-        const inputStr = invocation.input?.input as string;
-        if (!job.process.stdin) {
-          throw new Error(`Job ${job_id} does not accept stdin`);
-        }
-        job.process.stdin.write(inputStr);
+      if (input.operation === 'send_input') {
+        if (job.status !== 'running') throw new Error(`Job ${job.id} has ended`);
+        job.process.stdin?.write(String(input.input ?? ''));
         return { status: 'input_sent' };
       }
-
-      if (op === 'read_output') {
-        const result = {
-          status: job.status,
-          stdout: job.stdoutBuffer,
-          stderr: job.stderrBuffer,
-          exitCode: job.exitCode,
-          error: job.error,
-        };
-        return result;
-      }
-
-      if (op === 'wait') {
-        const snapshot = await waitForBackgroundJob(invocation.runId, job_id);
-        if (!snapshot) {
-          throw new Error(`Job ${job_id} not found or already terminated`);
-        }
-        return snapshot;
-      }
-
-      if (op === 'terminate') {
-        if (!requestBackgroundJobTermination(jobKey)) {
-          throw new Error(`Job ${job_id} not found or already terminated`);
-        }
+      if (input.operation === 'terminate') {
+        if (!stopJob(job, TERMINATION_GRACE_MS)) throw new Error(`Job ${job.id} has already ended`);
         return { status: 'terminated' };
       }
+      if (input.operation === 'wait') await waitForJob(job, timeoutMs);
+      return snapshot(job);
     }
 
-    // op === 'execute'
-    const command = invocation.input?.command as string | undefined;
-    const args = Array.isArray(invocation.input?.args)
-      ? invocation.input.args.map((arg) => String(arg))
-      : [];
-    const cwd = typeof invocation.input?.cwd === 'string'
-      ? invocation.input.cwd
-      : team.workspace.root;
-    const background = !!invocation.input?.background;
-
+    const { command } = input;
     if (typeof command !== 'string') {
       throw new Error("Input 'command' must be a string");
     }
-
-    // Windows: run via cmd.exe so builtins (`dir`, etc.) and typical user commands work.
-    // Unix: when `args` is empty, run the command string through the shell so quotes and
-    // operators work (`printf "ok"`). When `args` is non-empty, use an explicit argv and
-    // no shell so path/workspace hardening tests can target real binaries (`sh`, `cat`).
-    const win32 = process.platform === 'win32';
-    const child = win32
-      ? spawn(command, args, {
-          cwd,
-          shell: true,
-          windowsHide: true,
-          env: process.env,
-        })
-      : args.length > 0
-        ? spawn(command, args, {
-            cwd,
-            shell: false,
-            env: process.env,
-            ...(background ? { detached: true } : {}),
-          })
-        : spawn(command, {
-            cwd,
-            shell: true,
-            env: process.env,
-            ...(background ? { detached: true } : {}),
-          });
-
-    const maxBytes = 5 * 1024 * 1024; // 5MB max buffer
+    const args = Array.isArray(input.args) ? input.args.map((arg) => String(arg)) : [];
+    const background = !!input.background;
+    const display = parseShellToolCallArgs(input);
+    const job = startJob(
+      { organizationId: invocation.organizationId, memberId: invocation.memberId, runId: invocation.runId },
+      command,
+      args,
+      {
+        cwd: typeof input.cwd === 'string' ? input.cwd : team.workspace.root,
+        commandDisplay: display ? shellInvocationDisplayLine(display) : [command, ...args].join(' '),
+        stdin: background ? 'pipe' : 'ignore',
+      },
+    );
 
     if (background) {
-      const job_id = randomUUID();
-      const jobKey = `${invocation.runId}:${job_id}`;
-      const parsedDisplay = parseShellToolCallArgs(
-        invocation.input as Record<string, unknown> | undefined,
-      );
-      const commandDisplay = parsedDisplay
-        ? shellInvocationDisplayLine(parsedDisplay)
-        : args.length > 0
-          ? `${command} ${args.join(' ')}`
-          : command;
-
-      const job: ShellJob = {
-        id: job_id,
-        process: child,
-        cwd,
-        commandDisplay,
-        stdoutBuffer: '',
-        stderrBuffer: '',
-        status: 'running',
-      };
-      backgroundJobs.set(jobKey, job);
-
-      const handleData = (isStdout: boolean) => (chunk: Buffer) => {
-        const text = chunk.toString();
-        if (isStdout) {
-          job.stdoutBuffer = (job.stdoutBuffer + text).slice(-maxBytes);
-        } else {
-          job.stderrBuffer = (job.stderrBuffer + text).slice(-maxBytes);
-        }
-      };
-
-      child.stdout?.on('data', handleData(true));
-      child.stderr?.on('data', handleData(false));
-      child.on('error', (error) => {
-        job.status = 'error';
-        job.error = error.message;
-      });
-      child.on('close', (code) => {
-        if (job.terminationGraceTimer) {
-          clearTimeout(job.terminationGraceTimer);
-          job.terminationGraceTimer = undefined;
-        }
-        job.status = 'exited';
-        job.exitCode = code ?? 0;
-      });
-
+      keepBackgroundJob(job);
       return {
-        job_id,
-        message: `Background job started. Use wait or read_output with job_id ${job_id} to view logs.`,
+        job_id: job.id,
+        message: `Background job started. Use wait or read_output with job_id ${job.id} to view logs.`,
       };
     }
 
-    // Synchronous execution
-    return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
-      let stdout = '';
-      let stderr = '';
-
-      function finish(error?: Error, code?: number): void {
-        clearTimeout(timeout);
-        if (error) return reject(error);
-        if (code !== 0) {
-          return reject(
-            new Error(stderr.trim() || `Command "${command}" exited with code ${code}`),
-          );
-        }
-        resolve({ stdout, stderr });
-      }
-
-      const timeout = setTimeout(() => {
-        child.kill('SIGTERM');
-        finish(new Error('Command timed out after 30 seconds'));
-      }, 30000);
-
-      const handleDataSync = (isStdout: boolean) => (chunk: Buffer) => {
-        if (isStdout) stdout += chunk.toString();
-        else stderr += chunk.toString();
-        if (stdout.length + stderr.length > maxBytes) {
-          child.kill('SIGTERM');
-          finish(new Error('Command exceeded maximum output size (5MB)'));
-        }
-      };
-
-      child.stdout?.on('data', handleDataSync(true));
-      child.stderr?.on('data', handleDataSync(false));
-      child.on('error', (error) => finish(error));
-      child.on('close', (code) => finish(undefined, code ?? 0));
-    });
+    foreground.add(job);
+    await waitForJob(job, timeoutMs);
+    const timedOut = job.status === 'running';
+    if (timedOut) {
+      stopJob(job, TIMEOUT_GRACE_MS);
+      await waitForJob(job, TIMEOUT_GRACE_MS + 1_000);
+    }
+    foreground.delete(job);
+    if (job.error) throw new Error(job.error);
+    return {
+      stdout: job.stdout.toString(),
+      stderr: job.stderr.toString(),
+      exitCode: job.exitCode ?? null,
+      ...(timedOut
+        ? {
+            timedOut,
+            message: `Stopped after ${timeoutMs / 1000} seconds. Pass a longer timeout, or background: true for a command that keeps running.`,
+          }
+        : {}),
+    };
   },
 };

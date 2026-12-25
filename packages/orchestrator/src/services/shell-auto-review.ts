@@ -126,7 +126,7 @@ function describeReviewError(error: unknown): Record<string, unknown> {
 
 function formatShellCommand(scope: NormalizedShellScope): string {
   if (scope.operation && scope.operation !== 'execute') {
-    return `${scope.operation}${scope.job_id ? ` job=${scope.job_id}` : ''}`;
+    return [scope.operation, scope.job_id && `job=${scope.job_id}`, scope.input].filter(Boolean).join(' ');
   }
   const parts = [scope.command, ...(scope.args ?? [])].filter(Boolean);
   return parts.join(' ').trim() || '(empty command)';
@@ -137,7 +137,7 @@ function isCodexResponsesModel(model: LanguageModel): boolean {
   return meta.provider === 'openai.responses';
 }
 
-export function parseReviewerJson(
+function parseReviewerJson(
   raw: string,
 ): ShellAutoReviewDecision | null {
   const trimmed = raw.trim();

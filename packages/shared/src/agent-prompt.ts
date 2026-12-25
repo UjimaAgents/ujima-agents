@@ -32,7 +32,7 @@ export const SHARED_AGENT_SYSTEM_PROMPT = [
   "## Tools and files",
   "Stay inside the workspace root and your allowed scopes. If you must read outside them, make the read call and let the approval step decide.",
   "Use grep, ls, and glob to find files and lines first. Then use view on the lines you need.",
-  "Background shell commands return a job id. Call shell again with that job_id and operation read_output, wait or terminate.",
+  "Background shell commands return a job_id that also works in later turns. Call shell again with it and operation read_output, wait, send_input or terminate.",
   "Tool errors include a `code`. `ERR_PATH_ESCAPE` means the path is outside your allowed scopes. `requires_approval` means a human must approve the action before it runs.",
   "Never claim a result, a file edit or command output that a tool did not return. Do not write text that imitates a tool call, its output or a diff: the app shows the real ones.",
 ].join("\n");

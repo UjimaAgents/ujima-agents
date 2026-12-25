@@ -73,6 +73,42 @@ describe("reasoning-trace ordering", () => {
     expect(step?.filesystem?.body).not.toContain('"edits"');
   });
 
+  it("shows a command that exits with an error as failed, with its output", () => {
+    const base = { publisher: "ava", timestamp: "2026-05-04T19:07:02.000Z" };
+    const ids = { runId: "run-1", threadId: "thread-1", agentId: "ava" };
+    const [step] = buildReasoningTraceSteps({
+      threadId: "thread-1",
+      conversationName: "general",
+      conversationType: "channel",
+      members: [{ id: "ava", name: "Ava", kind: "agent" }],
+      runs: [],
+      activity: [
+        {
+          ...base,
+          event_id: "called",
+          type: "tool_called",
+          order: 1,
+          payload: {
+            ...ids,
+            toolCall: { toolCallId: "tc-1", toolName: "shell", args: { cwd: "/w", command: "npm test" } },
+          },
+        },
+        {
+          ...base,
+          event_id: "result",
+          type: "tool_result",
+          order: 2,
+          payload: {
+            ...ids,
+            toolResult: { toolCallId: "tc-1", result: { stdout: "1 failed", stderr: "", exitCode: 1 }, isError: false },
+          },
+        },
+      ],
+    });
+    expect(step?.status).toBe("failed");
+    expect(step?.terminal).toMatchObject({ output: "1 failed\n\nExit code 1", outputTone: "error" });
+  });
+
   it("collapses consecutive run_chunk events before trace derivation", () => {
     const collapsed = collapseRunChunkActivities([
       {

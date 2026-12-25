@@ -146,6 +146,35 @@ describe("approvalPersistedGrantMatches", () => {
   });
 });
 
+describe("file write grants", () => {
+  const edit = (newString: string, resourcePath = "/w/a.ts") =>
+    `edit:${JSON.stringify({ resourcePath, oldString: "a", newString, replaceAll: false })}`;
+  const covers = (mode: "grant" | "family", granted: string, requested: string) => {
+    const stored =
+      mode === "family"
+        ? canonicalizeApprovalFamilyScope(granted)
+        : canonicalizeApprovalGrantScope(granted);
+    return approvalPersistedGrantMatches(
+      formatPersistedApprovalGrantReason(mode, stored, ""),
+      stored,
+      requested
+    );
+  };
+
+  it("keeps an exact edit grant to that edit", () => {
+    expect(covers("grant", edit("b"), edit("b"))).toBe(true);
+    expect(covers("grant", edit("b"), edit("c"))).toBe(false);
+  });
+
+  it("lets a file grant cover every write to that file and no other", () => {
+    const write = 'write:{"resourcePath":"/w/a.ts","content":"new"}';
+    expect(covers("family", edit("b"), edit("c"))).toBe(true);
+    expect(covers("family", edit("b"), write)).toBe(true);
+    expect(covers("family", edit("b"), edit("b", "/w/b.ts"))).toBe(false);
+    expect(covers("family", edit("b"), edit("b", "/w/a.ts/../b.ts"))).toBe(false);
+  });
+});
+
 describe("approvalScopeMatches", () => {
   it("matches legacy shell scopes to canonical JSON at grant precision", () => {
     const legacy = 'shell:/workspace:git:["status"]';

@@ -1,4 +1,4 @@
-import type { MCPDef } from '@ujima/shared';
+import { childProcessEnv, type MCPDef } from '@ujima/shared';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -21,7 +21,7 @@ export function buildTransport(
       return new StdioClientTransport({
         command: def.command,
         args: def.args,
-        env: mergeEnv(def.env),
+        env: { ...childProcessEnv(), ...def.env },
         stderr: 'pipe',
         ...(options.cwd ? { cwd: options.cwd } : {}),
       });
@@ -50,17 +50,4 @@ function requestOptions(headers: Record<string, string> | undefined):
   | undefined {
   if (!headers || Object.keys(headers).length === 0) return undefined;
   return { requestInit: { headers } };
-}
-
-function mergeEnv(defEnv: Record<string, string> | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (typeof v === 'string') out[k] = v;
-  }
-  if (defEnv) {
-    for (const [k, v] of Object.entries(defEnv)) {
-      if (typeof v === 'string') out[k] = v;
-    }
-  }
-  return out;
 }

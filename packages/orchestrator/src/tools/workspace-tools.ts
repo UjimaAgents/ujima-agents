@@ -82,105 +82,55 @@ const VIEW_MAX_BYTES = 200 * 1024;
 // Only `file_path` is exposed in the model-facing JSON schema.
 // Models don't see `resourcePath` because exposing the alias let
 // Gemini pattern-match it onto unrelated tools (channel.post,
-// channel.dm) and trip `additionalProperties: false`. There is no
-// alias-back-compat: Zod's `.object()` strips unknown keys before
-// our helpers run, so any caller passing `resourcePath` instead of
-// `file_path` would already have failed validation regardless of
-// what filePathFrom claimed.
-const FilePathFields = {
-  file_path: z.string().min(1).optional().describe('Workspace file path.'),
-};
+// channel.dm) and trip `additionalProperties: false`.
+const FilePathSchema = z.string().trim().min(1).describe('Workspace file path.');
 
-function filePathFrom(args: { file_path?: string }): string {
-  return args.file_path ?? '';
-}
-
-function stringFrom(args: Record<string, unknown>, primary: string, alias: string): string {
-  const value = args[alias] ?? args[primary];
-  return typeof value === 'string' ? value : '';
-}
-
-function booleanFrom(args: Record<string, unknown>, primary: string, alias: string): boolean {
-  const value = args[alias] ?? args[primary];
-  return typeof value === 'boolean' ? value : false;
-}
-
-function numberFrom(args: Record<string, unknown>, primary: string, alias: string): number | undefined {
-  const value = args[alias] ?? args[primary];
-  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined;
-}
-
-function matchStrategyFrom(args: Record<string, unknown>): 'exact' | 'whitespace' {
-  return args.matchStrategy === 'whitespace' || args.match_strategy === 'whitespace' ? 'whitespace' : 'exact';
+/** Models that learned other edit tools send `oldString`. Accepted, but not advertised. */
+function snakeCaseKeys(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`), item]),
+  );
 }
 
 const EditFields = {
-  oldString: z.string().optional().describe('Exact text to replace. `old_string` is also accepted.'),
-  old_string: z.string().optional().describe('Exact text to replace. Prefer this field.'),
-  newString: z.string().optional().describe('Replacement text. `new_string` is also accepted.'),
-  new_string: z.string().optional().describe('Replacement text. Prefer this field.'),
-  replaceAll: z.boolean().optional().describe('Replace every occurrence. `replace_all` is also accepted.'),
-  replace_all: z.boolean().optional().describe('Replace every occurrence. Prefer this field.'),
-  startLine: z.number().int().min(1).optional().describe('1-based line near the intended match. `start_line` is also accepted.'),
-  start_line: z.number().int().min(1).optional().describe('1-based line near the intended match. Prefer this field.'),
-  matchStrategy: z.enum(['exact', 'whitespace']).optional().describe('Use whitespace only when formatting drift prevents an exact match.'),
-  match_strategy: z.enum(['exact', 'whitespace']).optional().describe('Use whitespace only when formatting drift prevents an exact match. Prefer this field.'),
+  old_string: z.string().min(1).describe('Exact text to replace.'),
+  new_string: z.string().describe('New text. Empty deletes the old text.'),
+  replace_all: z.boolean().default(false),
+  start_line: z.number().int().min(1).optional().describe('Line near the intended match, when the text occurs more than once.'),
+  match_strategy: z.enum(['exact', 'whitespace']).default('exact').describe('whitespace ignores spacing differences. Use it only when exact fails.'),
 };
+const EditItemSchema = z.object(EditFields);
+const EditSchema = z.preprocess(snakeCaseKeys, z.object({ file_path: FilePathSchema, ...EditFields }));
+const MultiEditSchema = z.object({
+  file_path: FilePathSchema,
+  edits: z.array(z.preprocess(snakeCaseKeys, EditItemSchema)).min(1),
+});
 
-function validateEdit(value: Record<string, unknown>, ctx: z.RefinementCtx): void {
-  if (stringFrom(value, 'oldString', 'old_string') === '') {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['old_string'], message: 'old_string is required' });
-  }
-  if (stringFrom(value, 'newString', 'new_string') === '') {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['new_string'], message: 'new_string is required' });
-  }
+function toEditInput(edit: z.infer<typeof EditItemSchema>) {
+  return {
+    oldString: edit.old_string,
+    newString: edit.new_string,
+    replaceAll: edit.replace_all,
+    startLine: edit.start_line,
+    matchStrategy: edit.match_strategy,
+  };
 }
 
-const EditSchema = z.object({
-  ...FilePathFields,
-  ...EditFields,
-}).superRefine((value, ctx) => {
-  if (!filePathFrom(value).trim()) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['file_path'], message: 'file_path is required' });
-  }
-  validateEdit(value, ctx);
-});
-
-const MultiEditSchema = z.object({
-  ...FilePathFields,
-  edits: z
-    .array(
-      z.object(EditFields).superRefine(validateEdit),
-    )
-    .min(1),
-}).superRefine((value, ctx) => {
-  if (!filePathFrom(value).trim()) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['file_path'], message: 'file_path is required' });
-  }
-});
-
 const ViewSchema = z.object({
-  ...FilePathFields,
+  file_path: FilePathSchema,
   lines: z
     .string()
     .optional()
-    .describe(
-      'Line range to read, 1-based and inclusive. Examples: "1-100", "120-200", "300-" (from 300 to default cap), "42" (just line 42). When set, overrides offset/limit.',
-    ),
+    .describe('Line range: "120-200", "300-" or "42". Overrides offset and limit.'),
   offset: z.number().int().min(1).default(1),
   limit: z
     .number()
     .int()
     .min(1)
     .max(VIEW_MAX_LIMIT)
-    .default(VIEW_DEFAULT_LIMIT)
-    .describe(
-      `Max lines to return. Defaults to ${VIEW_DEFAULT_LIMIT}. Cap is ${VIEW_MAX_LIMIT}. Prefer the smallest window that answers your question.`,
-    ),
+    .default(VIEW_DEFAULT_LIMIT),
 }).superRefine((value, ctx) => {
-  if (!filePathFrom(value).trim()) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['file_path'], message: 'file_path is required' });
-  }
   if (value.lines !== undefined && parseLinesRange(value.lines) === null) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -191,12 +141,8 @@ const ViewSchema = z.object({
 });
 
 const WriteSchema = z.object({
-  ...FilePathFields,
-  content: z.string().max(VIEW_MAX_BYTES).describe('Complete file contents to write. For small changes, prefer edit or multiedit.'),
-}).superRefine((value, ctx) => {
-  if (!filePathFrom(value).trim()) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['file_path'], message: 'file_path is required' });
-  }
+  file_path: FilePathSchema,
+  content: z.string().max(VIEW_MAX_BYTES),
 });
 
 export const viewTool: OrchestratorTool<typeof ViewSchema> = {
@@ -205,7 +151,7 @@ export const viewTool: OrchestratorTool<typeof ViewSchema> = {
   toInvocation: (args) => ({
     action: 'read',
     resourceType: 'file',
-    resourcePath: filePathFrom(args),
+    resourcePath: args.file_path,
     input: {
       lines: args.lines,
       offset: args.offset,
@@ -257,7 +203,7 @@ export const writeTool: OrchestratorTool<typeof WriteSchema> = {
   toInvocation: (args) => ({
     action: 'write',
     resourceType: 'file',
-    resourcePath: filePathFrom(args),
+    resourcePath: args.file_path,
     input: {
       content: args.content,
     },
@@ -298,49 +244,10 @@ export const editTool: OrchestratorTool<typeof EditSchema> = {
   toInvocation: (args) => ({
     action: 'write',
     resourceType: 'file',
-    resourcePath: filePathFrom(args),
-    input: {
-      oldString: stringFrom(args, 'oldString', 'old_string'),
-      newString: stringFrom(args, 'newString', 'new_string'),
-      replaceAll: booleanFrom(args, 'replaceAll', 'replace_all'),
-      startLine: numberFrom(args, 'startLine', 'start_line'),
-      matchStrategy: matchStrategyFrom(args),
-    },
+    resourcePath: args.file_path,
+    input: toEditInput(args),
   }),
-  execute: async (ctx) => {
-    const { invocation, team } = ctx;
-    if (!invocation.resourcePath) {
-      throw new Error('file_path is required (the workspace file path)');
-    }
-    assertAgentWritePermitted(invocation.memberId, invocation.resourcePath);
-
-    const resolved = resolveWorkspacePath(team.workspace.root, invocation.resourcePath);
-    const before = await readExistingText(resolved);
-    const oldString = String(invocation.input?.oldString ?? '');
-    const newString = String(invocation.input?.newString ?? '');
-    const replaceAll = invocation.input?.replaceAll === true;
-    const startLine = typeof invocation.input?.startLine === 'number' ? invocation.input.startLine : undefined;
-    const matchStrategy = invocation.input?.matchStrategy === 'whitespace' ? 'whitespace' : 'exact';
-    const after = applyEdit(before, oldString, newString, { replaceAll, startLine, matchStrategy });
-
-    if (after === before) {
-      return {
-        success: true,
-        changed: false,
-        path: resolved,
-      };
-    }
-
-    await mkdir(dirname(resolved), { recursive: true });
-    await writeFile(resolved, after, 'utf8');
-    indexWorkspaceWrite(ctx, invocation.resourcePath, after);
-    return {
-      success: true,
-      changed: true,
-      path: resolved,
-      diff: createPatch(invocation.resourcePath, before, after),
-    };
-  },
+  execute: (ctx) => applyEdits(ctx, [ctx.invocation.input]),
 };
 
 export const multieditTool: OrchestratorTool<typeof MultiEditSchema> = {
@@ -349,67 +256,54 @@ export const multieditTool: OrchestratorTool<typeof MultiEditSchema> = {
   toInvocation: (args) => ({
     action: 'write',
     resourceType: 'file',
-    resourcePath: filePathFrom(args),
-    input: {
-      edits: args.edits.map((edit) => ({
-        oldString: stringFrom(edit, 'oldString', 'old_string'),
-        newString: stringFrom(edit, 'newString', 'new_string'),
-        replaceAll: booleanFrom(edit, 'replaceAll', 'replace_all'),
-        startLine: numberFrom(edit, 'startLine', 'start_line'),
-        matchStrategy: matchStrategyFrom(edit),
-      })),
-    },
+    resourcePath: args.file_path,
+    input: { edits: args.edits.map(toEditInput) },
   }),
-  execute: async (ctx) => {
-    const { invocation, team } = ctx;
-    if (!invocation.resourcePath) {
-      throw new Error('file_path is required (the workspace file path)');
-    }
-    assertAgentWritePermitted(invocation.memberId, invocation.resourcePath);
+  execute: (ctx) => applyEdits(ctx, ctx.invocation.input?.edits),
+};
 
-    const resolved = resolveWorkspacePath(team.workspace.root, invocation.resourcePath);
-    const before = await readExistingText(resolved);
-    let after = before;
-    const edits = Array.isArray(invocation.input?.edits) ? invocation.input.edits : [];
+async function applyEdits(ctx: ToolExecutionContext, edits: unknown): Promise<unknown> {
+  const { invocation, team } = ctx;
+  if (!invocation.resourcePath) {
+    throw new Error('file_path is required (the workspace file path)');
+  }
+  assertAgentWritePermitted(invocation.memberId, invocation.resourcePath);
 
-    for (const edit of edits) {
-      const oldString = String((edit as { oldString?: unknown }).oldString ?? '');
-      const newString = String((edit as { newString?: unknown }).newString ?? '');
-      const replaceAll = (edit as { replaceAll?: unknown }).replaceAll === true;
-      const startLine = typeof (edit as { startLine?: unknown }).startLine === 'number'
-        ? (edit as { startLine: number }).startLine
-        : undefined;
-      const matchStrategy = (edit as { matchStrategy?: unknown }).matchStrategy === 'whitespace'
-        ? 'whitespace'
-        : 'exact';
-      after = applyEdit(after, oldString, newString, { replaceAll, startLine, matchStrategy });
-    }
+  const resolved = resolveWorkspacePath(team.workspace.root, invocation.resourcePath);
+  const before = await readExistingText(resolved);
+  let after = before;
+  for (const edit of (Array.isArray(edits) ? edits : []) as Record<string, unknown>[]) {
+    after = applyEdit(after, String(edit.oldString ?? ''), String(edit.newString ?? ''), {
+      replaceAll: edit.replaceAll === true,
+      startLine: typeof edit.startLine === 'number' ? edit.startLine : undefined,
+      matchStrategy: edit.matchStrategy === 'whitespace' ? 'whitespace' : 'exact',
+    });
+  }
 
-    if (after === before) {
-      return {
-        success: true,
-        changed: false,
-        path: resolved,
-      };
-    }
-
-    await mkdir(dirname(resolved), { recursive: true });
-    await writeFile(resolved, after, 'utf8');
-    indexWorkspaceWrite(ctx, invocation.resourcePath, after);
+  if (after === before) {
     return {
       success: true,
-      changed: true,
+      changed: false,
       path: resolved,
-      diff: createPatch(invocation.resourcePath, before, after),
     };
-  },
-};
+  }
+
+  await mkdir(dirname(resolved), { recursive: true });
+  await writeFile(resolved, after, 'utf8');
+  indexWorkspaceWrite(ctx, invocation.resourcePath, after);
+  return {
+    success: true,
+    changed: true,
+    path: resolved,
+    diff: createPatch(invocation.resourcePath, before, after),
+  };
+}
 
 function resolveWorkspacePath(workspaceRoot: string, resourcePath: string): string {
   return assertWorkspaceBoundary(workspaceRoot, resourcePath);
 }
 
-function assertAgentWritePermitted(memberId: string, resourcePath: string): void {
+export function assertAgentWritePermitted(memberId: string, resourcePath: string): void {
   if (isAgentRestrictedProcedurePath(memberId, resourcePath)) {
     throw new Error(
       'agents may only write under ai/memory-bank/agents/<self>/. Use procedure add for your own procedures; ask a human to change org/channel culture.',
@@ -489,7 +383,7 @@ function applyEdit(
     if (content.length === 0) {
       return newString;
     }
-    throw new Error('oldString cannot be empty for an existing file');
+    throw new Error('old_string cannot be empty for an existing file');
   }
 
   if (options.matchStrategy === 'whitespace') {
@@ -499,7 +393,7 @@ function applyEdit(
   const occurrences = countOccurrences(content, oldString);
   if (options.replaceAll) {
     if (occurrences === 0) {
-      throw new Error('oldString was not found. Use view/grep to copy exact text, or set match_strategy="whitespace" for whitespace-only drift.');
+      throw new Error('old_string was not found. Use view/grep to copy exact text, or set match_strategy="whitespace" for whitespace-only drift.');
     }
     return content.split(oldString).join(newString);
   }
@@ -514,11 +408,12 @@ function applyEdit(
   if (occurrences !== 1) {
     throw new Error(
       occurrences === 0
-        ? 'oldString was not found. Use view/grep to copy exact text, or set match_strategy="whitespace" for whitespace-only drift.'
-        : 'oldString matched multiple locations. Pass start_line near the intended match or replace_all=true.',
+        ? 'old_string was not found. Use view/grep to copy exact text, or set match_strategy="whitespace" for whitespace-only drift.'
+        : 'old_string matched multiple locations. Pass start_line near the intended match or replace_all=true.',
     );
   }
-  return content.replace(oldString, newString);
+  // A function, because a string replacement expands `$$`, `$&` and `$1`.
+  return content.replace(oldString, () => newString);
 }
 
 function applyWhitespaceEdit(
@@ -528,14 +423,14 @@ function applyWhitespaceEdit(
   options: { replaceAll: boolean; startLine?: number },
 ): string {
   if (oldString.trim().length === 0) {
-    throw new Error('match_strategy="whitespace" requires at least one non-whitespace character in oldString');
+    throw new Error('match_strategy="whitespace" requires at least one non-whitespace character in old_string');
   }
   const pattern = whitespacePattern(oldString);
   const flags = options.replaceAll ? 'g' : '';
   const regex = new RegExp(pattern, flags);
   const matches = [...content.matchAll(new RegExp(pattern, 'g'))];
   if (matches.length === 0) {
-    throw new Error('oldString was not found, even with match_strategy="whitespace"');
+    throw new Error('old_string was not found, even with match_strategy="whitespace"');
   }
   if (options.replaceAll) {
     return content.replace(regex, () => newString);
@@ -544,7 +439,7 @@ function applyWhitespaceEdit(
     ? closestRegexMatch(content, matches, options.startLine)
     : matches.length === 1 ? matches[0] : undefined;
   if (!match?.index && match?.index !== 0) {
-    throw new Error('oldString matched multiple locations. Pass start_line near the intended match or replace_all=true.');
+    throw new Error('old_string matched multiple locations. Pass start_line near the intended match or replace_all=true.');
   }
   return content.slice(0, match.index) + newString + content.slice(match.index + match[0].length);
 }

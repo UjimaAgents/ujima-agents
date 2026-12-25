@@ -1,12 +1,5 @@
 import type { MCPDef } from '@ujima/shared';
-import {
-  isConnectionClosedError,
-  type ConnectOptions,
-  type MCPConnection,
-  type ToolCallContext,
-  type ToolCallResult,
-  type ToolInfo,
-} from './connection';
+import { isConnectionClosedError, type ConnectOptions, type MCPConnection } from './connection';
 import { connectMCPWithCacheRecovery } from './cache-recovery';
 
 export interface PoolGetOptions {
@@ -36,166 +29,150 @@ export interface MCPPool {
   closeAll(): Promise<void>;
 }
 
-function poolKey(def: MCPDef, opts?: PoolGetOptions): string {
-  const isolated = (def as { isolation?: string }).isolation === 'per-agent';
-  // cwd is fixed at spawn time, so different cwds cannot share
-  // a process.
-  const cwdSuffix = opts?.cwd ? `::cwd::${opts.cwd}` : '';
-  if (isolated && opts?.agentId) return `${def.id}::agent::${opts.agentId}${cwdSuffix}`;
-  return `${def.id}${cwdSuffix}`;
+/** cwd is fixed at spawn time, so different cwds cannot share a process. */
+function poolKey(mcpId: string, agentId: string | undefined, cwd: string | undefined): string {
+  return `${mcpId}${agentId ? `::agent::${agentId}` : ''}${cwd ? `::cwd::${cwd}` : ''}`;
+}
+
+/** The settings that a running server cannot pick up. A new name or description is not one of them. */
+function configOf({ transport, command, args, env, url, headers }: MCPDef): string {
+  return JSON.stringify([transport, command, args, env, url, headers]);
+}
+
+interface Slot {
+  config: string;
+  ready: Promise<MCPConnection>;
+  /** Set once `ready` resolves. */
+  connection?: MCPConnection;
+  calls: number;
+  /** Replaced by a server with other settings. Closes after its last call. */
+  retired?: boolean;
 }
 
 export function createMCPPool(defaults: ConnectOptions = {}): MCPPool {
-  const connections = new Map<string, MCPConnection>();
-  const pending = new Map<string, Promise<MCPConnection>>();
+  const slots = new Map<string, Slot>();
 
-  async function spawn(
-    def: MCPDef,
-    key: string,
-    cwd: string | undefined,
-  ): Promise<MCPConnection> {
-    const connectOptions: ConnectOptions = cwd
-      ? { ...defaults, cwd }
-      : defaults;
-    const p = connectMCPWithCacheRecovery(def, connectOptions).then(
-      ({ connection: raw, recovery }) => {
-        if (recovery) {
-          // Single-line breadcrumb so operators can see why this MCP
-          // is suddenly downloading every cold start. The Test path
-          // surfaces this same condition to the UI as a chip.
-          console.warn(
-            `[mcp-pool] "${def.id}": retried with isolated npm cache (${recovery.cacheDir}) — host npm cache looks corrupted`,
+  function start(def: MCPDef, key: string, cwd: string | undefined): Slot {
+    const slot: Slot = {
+      config: configOf(def),
+      calls: 0,
+      ready: connectMCPWithCacheRecovery(def, cwd ? { ...defaults, cwd } : defaults).then(
+        ({ connection, recovery }) => {
+          if (recovery) {
+            // Single-line breadcrumb so operators can see why this MCP
+            // is suddenly downloading every cold start. The Test path
+            // surfaces this same condition to the UI as a chip.
+            console.warn(
+              `[mcp-pool] "${def.id}": retried with isolated npm cache (${recovery.cacheDir}) — host npm cache looks corrupted`,
+            );
+          }
+          slot.connection = connection;
+          return connection;
+        },
+      ),
+    };
+    slot.ready.catch(() => {
+      if (slots.get(key) === slot) slots.delete(key);
+    });
+    slots.set(key, slot);
+    return slot;
+  }
+
+  /** The running server for these settings, started now when there is none. */
+  async function running(def: MCPDef, opts: PoolGetOptions | undefined): Promise<Slot> {
+    const key = poolKey(def.id, def.isolation === 'per-agent' ? opts?.agentId : undefined, opts?.cwd);
+    let slot = slots.get(key);
+    const ended = slot?.connection && !slot.connection.isOpen();
+    if (!slot || ended || slot.config !== configOf(def)) {
+      if (slot) {
+        slot.retired = true;
+        closeWhenIdle(slot);
+      }
+      slot = start(def, key, opts?.cwd);
+    }
+    await slot.ready;
+    return slot;
+  }
+
+  /** Stays usable for as long as the caller keeps it: a server that ended is started again. */
+  function createHandle(def: MCPDef, opts: PoolGetOptions | undefined, first: Slot): MCPConnection {
+    let slot = first;
+    async function use<T>(work: (connection: MCPConnection) => Promise<T>): Promise<T> {
+      if (!slot.connection?.isOpen()) slot = await running(def, opts);
+      const used = slot;
+      used.calls += 1;
+      try {
+        return await work(await used.ready);
+      } finally {
+        used.calls -= 1;
+        if (used.retired) closeWhenIdle(used);
+      }
+    }
+    return {
+      id: def.id,
+      def,
+      async listTools() {
+        try {
+          return await use((connection) => connection.listTools());
+        } catch (error) {
+          if (!isConnectionClosedError(error)) throw error;
+          return use((connection) => connection.listTools());
+        }
+      },
+      async callTool(ctx, toolName, args) {
+        try {
+          return await use((connection) => connection.callTool(ctx, toolName, args));
+        } catch (error) {
+          if (!isConnectionClosedError(error)) throw error;
+          // Not sent again: the server may have done the work before it stopped.
+          throw new Error(
+            `${(error as Error).message}. The connector stopped during this call, so it may already have run. Check before you call it again.`,
           );
         }
-        const wrapped = wrapWithReconnect(raw, () => {
-          // On closed-connection fault, detach from cache so the next
-          // call spawns a fresh process. Forward the same cwd so the
-          // respawned child stays in the agent's workspace.
-          if (connections.get(key) === wrapped) connections.delete(key);
-          return spawn(def, key, cwd);
-        });
-        connections.set(key, wrapped);
-        pending.delete(key);
-        return wrapped;
       },
-      (err: unknown) => {
-        pending.delete(key);
-        throw err;
+      async close() {
+        await slot.connection?.close();
       },
-    );
-    pending.set(key, p);
-    return p;
+      isOpen: () => !!slot.connection?.isOpen(),
+    };
   }
 
   return {
     async get(def, opts) {
-      const key = poolKey(def, opts);
-      const existing = connections.get(key);
-      if (existing?.isOpen()) return existing;
-
-      const inflight = pending.get(key);
-      if (inflight) return inflight;
-
-      return spawn(def, key, opts?.cwd);
+      return createHandle(def, opts, await running(def, opts));
     },
 
     has(mcpId, opts) {
-      // Same keying as get() — cwd is part of the lookup so
-      // workspaces don't collide on the same mcpId.
-      const cwdSuffix = opts?.cwd ? `::cwd::${opts.cwd}` : '';
-      const key = opts?.agentId
-        ? `${mcpId}::agent::${opts.agentId}${cwdSuffix}`
-        : `${mcpId}${cwdSuffix}`;
-      const c = connections.get(key);
-      return !!c && c.isOpen();
+      return !!slots.get(poolKey(mcpId, opts?.agentId, opts?.cwd))?.connection?.isOpen();
     },
 
     size() {
-      let n = 0;
-      for (const c of connections.values()) if (c.isOpen()) n++;
-      return n;
+      return [...slots.values()].filter((slot) => slot.connection?.isOpen()).length;
     },
 
     async closeOne(mcpId, opts) {
-      const cwdSuffix = opts?.cwd ? `::cwd::${opts.cwd}` : '';
-      const key = opts?.agentId
-        ? `${mcpId}::agent::${opts.agentId}${cwdSuffix}`
-        : `${mcpId}${cwdSuffix}`;
-      const c = connections.get(key);
-      if (c) {
-        await c.close();
-        connections.delete(key);
-      }
+      const key = poolKey(mcpId, opts?.agentId, opts?.cwd);
+      const slot = slots.get(key);
+      slots.delete(key);
+      await slot?.connection?.close();
     },
 
     async closeAll() {
-      const all = [...connections.values()];
-      connections.clear();
-      await Promise.allSettled(all.map((c) => c.close()));
+      const all = [...slots.values()];
+      slots.clear();
+      await Promise.allSettled(
+        all.map((slot) => {
+          if (slot.connection) return slot.connection.close();
+          // Still starting. Do not wait for it, but do not leave it running either.
+          void slot.ready.then((connection) => connection.close()).catch(() => undefined);
+          return undefined;
+        }),
+      );
     },
   };
 }
 
-/**
- * Wraps a raw MCPConnection so that a closed-connection fault on callTool
- * transparently respawns the process and retries once. Second failure is
- * surfaced to the caller — we don't loop because a genuinely dead MCP
- * shouldn't wedge the agent.
- */
-function wrapWithReconnect(
-  initial: MCPConnection,
-  respawn: () => Promise<MCPConnection>,
-): MCPConnection {
-  let current = initial;
-
-  async function swap(): Promise<void> {
-    try {
-      await current.close();
-    } catch {
-      /* already gone */
-    }
-    current = await respawn();
-  }
-
-  const wrapped: MCPConnection = {
-    id: initial.id,
-    def: initial.def,
-    async listTools(): Promise<ToolInfo[]> {
-      try {
-        return await current.listTools();
-      } catch (err) {
-        if (!isConnectionClosedError(err)) throw err;
-        await swap();
-        return current.listTools();
-      }
-    },
-    async callTool(
-      ctx: ToolCallContext,
-      toolName: string,
-      args: unknown,
-    ): Promise<ToolCallResult> {
-      try {
-        const result = await current.callTool(ctx, toolName, args);
-        if (!current.isOpen()) {
-          // callTool marked itself closed based on a content-level error.
-          // Retry once after respawn.
-          await swap();
-          return current.callTool(ctx, toolName, args);
-        }
-        return result;
-      } catch (err) {
-        if (!isConnectionClosedError(err)) throw err;
-        await swap();
-        return current.callTool(ctx, toolName, args);
-      }
-    },
-    async close(): Promise<void> {
-      await current.close();
-    },
-    isOpen(): boolean {
-      return current.isOpen();
-    },
-  };
-
-  return wrapped;
+function closeWhenIdle(slot: Slot): void {
+  if (slot.calls > 0) return;
+  void slot.ready.then((connection) => connection.close()).catch(() => undefined);
 }

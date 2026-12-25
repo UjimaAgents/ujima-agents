@@ -45,9 +45,11 @@ export const globTool: OrchestratorTool<typeof GlobSchema> = {
     }
 
     const bin = resolveBinaryPath(FD_BINARY, 'FD_BIN_PATH');
+    // fd matches file names only, so a pattern with a folder in it needs the full path.
     const fdArgs = [
-      '--glob',
-      pattern,
+      ...(pattern.includes('/')
+        ? ['--full-path', '--glob', `${searchRoot.replace(/[*?[\]{}]/g, '[$&]')}/${pattern.replace(/^\.?\//, '')}`]
+        : ['--glob', pattern]),
       '--type',
       'f',
       '--max-results',

@@ -474,7 +474,7 @@ export function registerSettingsRoutes(
     path: '/orgs/:orgId/policies/rules',
     auth: { kind: 'org-session', organizationId: orgParams },
     schema: {
-      description: 'List all permanent allow rules from the governance policy',
+      description: 'List every standing "always allow" grant',
       tags: ['Settings'],
       params: OrgIdParamsSchema,
       response: {
@@ -497,7 +497,7 @@ export function registerSettingsRoutes(
     auth: { kind: 'org-session', organizationId: orgParams },
     workspaceRoot: true,
     schema: {
-      description: 'Revoke a permanent allow rule from the governance policy',
+      description: 'Revoke a standing "always allow" grant',
       tags: ['Settings'],
       params: OrgIdParamsSchema,
       body: RevokePolicyRuleSchema,
@@ -511,12 +511,7 @@ export function registerSettingsRoutes(
     },
     error: { notFound: 'Organization not found', workspaceRoot: true },
     handler: async (req, { organizationId }) => {
-      settings.revokeAllowRule(
-        organizationId,
-        req.body.agentId,
-        req.body.mcpId,
-        req.body.toolName,
-      );
+      settings.revokeAllowRule(organizationId, req.body.mcpId, req.body.toolName);
       return { success: true as const };
     },
   });
