@@ -18,15 +18,11 @@ const schema = z.object({
   name: z
     .string()
     .min(1)
-    .describe(
-      'The commandName of the skill to load, exactly as listed in <available_skills>.',
-    ),
+    .describe('Name exactly as listed in <available_skills>.'),
   arguments: z
     .string()
     .optional()
-    .describe(
-      'Optional free-text arguments forwarded into the <arguments> section of the loaded skill block.',
-    ),
+    .describe('Text to pass to the skill.'),
 });
 
 function renderLoadedSkill(

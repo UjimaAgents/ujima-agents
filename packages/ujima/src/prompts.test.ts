@@ -58,7 +58,7 @@ describe('buildAgentSystemPrompt', () => {
     expect(system).not.toContain('apps/frontend');
     expect(system).toContain('Use these names first when choosing a shell cwd or repo path.');
     expect(system).toContain('Use grep, ls, and glob to find files and lines first.');
-    expect(system).toContain('Background shell commands return a job id');
+    expect(system).toContain('Background shell commands return a job_id');
     expect(system).toContain('Allowed scopes: frontend');
     expect(system).toContain(
       'channel.read: channel id/name from the list above; DMs use dm_thread_id or peer member_id from channel.list.',

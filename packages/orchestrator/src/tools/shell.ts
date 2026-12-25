@@ -12,15 +12,16 @@ const DEFAULT_TIMEOUT_SECONDS = 30;
 const MAX_TIMEOUT_SECONDS = 600;
 
 export const ShellSchema = z.object({
-  operation: z.enum(['execute', 'send_input', 'read_output', 'wait', 'terminate']).optional(),
-  command: z.string().optional().describe('Command to run for builds, tests, git, and real CLI work. Do not create or edit files with shell; use write, edit, or multiedit.'),
-  args: z.array(z.string()).optional().describe('Optional argv list for the command.'),
-  cwd: z.string().optional().describe('Working directory for the command.'),
-  background: z.boolean().optional().describe('Run long-lived commands in the background.'),
+  operation: z.enum(['execute', 'send_input', 'read_output', 'wait', 'terminate']).optional()
+    .describe('Default execute. The others need the job_id of a background job.'),
+  command: z.string().optional(),
+  args: z.array(z.string()).optional().describe('Arguments, when command is only the program name.'),
+  cwd: z.string().optional(),
+  background: z.boolean().optional().describe('For servers and other long commands. Returns a job_id.'),
   timeout: z.number().int().min(1).max(MAX_TIMEOUT_SECONDS).optional()
     .describe(`Seconds before the command is stopped, or before wait returns. Default ${DEFAULT_TIMEOUT_SECONDS}.`),
   job_id: z.string().optional(),
-  input: z.string().optional(),
+  input: z.string().optional().describe('Text for send_input.'),
 });
 
 interface ShellJob {

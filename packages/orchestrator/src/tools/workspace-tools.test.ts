@@ -61,8 +61,29 @@ describe('workspace edit tools', () => {
     }
   });
 
-  it('still rejects an edit with no new_string', () => {
-    expect(editTool.schema.safeParse({ file_path: 'a.txt', old_string: 'x' }).success).toBe(false);
+  it('rejects an edit without a path, an old text or a new text', () => {
+    const edit = { old_string: 'x', new_string: 'y' };
+    expect(editTool.schema.safeParse({ file_path: 'a.txt', ...edit }).success).toBe(true);
+    for (const bad of [
+      { file_path: ' ', ...edit },
+      { ...edit },
+      { file_path: 'a.txt', old_string: 'x' },
+      { file_path: 'a.txt', old_string: '', new_string: 'y' },
+    ]) {
+      expect(editTool.schema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+    expect(multieditTool.schema.safeParse({ file_path: 'a.txt', edits: [{ old_string: 'x' }] }).success).toBe(false);
+  });
+
+  it('accepts the field names of other edit tools', () => {
+    const edit = { oldString: 'a', newString: 'b', replaceAll: true, startLine: 3, matchStrategy: 'whitespace' };
+    expect(editTool.toInvocation(editTool.schema.parse({ filePath: 'a.txt', ...edit }))).toMatchObject({
+      resourcePath: 'a.txt',
+      input: edit,
+    });
+    expect(
+      multieditTool.toInvocation(multieditTool.schema.parse({ file_path: 'a.txt', edits: [edit] })).input,
+    ).toEqual({ edits: [edit] });
   });
 
   it('does not index sensitive workspace writes for recall', async () => {
