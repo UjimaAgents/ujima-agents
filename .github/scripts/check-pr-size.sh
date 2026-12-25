@@ -8,7 +8,6 @@ HEAD_SHA="${HEAD_SHA:-HEAD}"
 eval "$(
   git diff --numstat "${BASE_SHA}" "${HEAD_SHA}" | awk '
     $3 ~ /^(bun\.lock|package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$/ { next }
-    $3 ~ /\.vsix$/ { next }
     {
       add = ($1 == "-" ? 0 : $1)
       del = ($2 == "-" ? 0 : $2)
