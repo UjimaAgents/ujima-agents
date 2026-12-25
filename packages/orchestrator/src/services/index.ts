@@ -72,7 +72,7 @@ import { ToolServiceImpl, type ApprovalRequester } from './tool-service-impl.js'
 import { ApprovedRunScopeTracker } from '../utils/approved-run-scopes.js';
 import { createSpiritModelResolver } from '../utils/create-spirit-model-resolver.js';
 import { conversationContextWindowTokens } from '../utils/model-context-window.js';
-import type { AgentDelegateResult } from '../tools/types.js';
+import type { AgentDelegateResult, DelegateHandlers } from '../tools/types.js';
 import { buildSystemMessage } from './message-factory.js';
 
 export type { ApiServiceContext, RealtimeService } from './context.js';
@@ -1342,6 +1342,8 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
       }),
     );
 
+  const cancelRunPort = new WirePort<Parameters<DelegateHandlers['cancelRun']>, RunState>('cancelRun');
+
   const stopDelegateImpl = async (
     orgId: string,
     delegateId: string,
@@ -1362,12 +1364,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
       ctx.threadId,
     );
     if (!activeRun) return { stopped: false };
-    const cancelledRun = context.repo.saveRun({
-      ...activeRun,
-      status: 'cancelled',
-      summary: (activeRun.summary ?? '') + ' [cancelled by delegator]',
-    });
-    return { stopped: true, runId: cancelledRun.id };
+    return { stopped: true, runId: cancelRunPort.call(orgId, activeRun.id, 'Stopped by delegator').id };
   };
 
   const readDelegateThreadImpl = async (
@@ -1471,6 +1468,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     stopDelegate: stopDelegateImpl,
     readDelegateThread: readDelegateThreadImpl,
     sendToDelegate: sendToDelegateImpl,
+    cancelRun: (...args: Parameters<DelegateHandlers['cancelRun']>) => cancelRunPort.call(...args),
   };
 
   const resumeRunPort = new WirePort<
@@ -1641,6 +1639,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     },
   );
   createDelegateRunPort.bind((run) => spirits.createRun(run));
+  cancelRunPort.bind((...args) => spirits.cancelRun(...args));
 
   // Plug SpiritService's MCP tool resolver into AiService now that
   // both exist. This is what gives the wake-run path (advanceRun ->
@@ -1671,7 +1670,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     repo: context.repo,
     conversations,
     goals,
-    spirits: { createRun: (runInput) => spirits.createRun(runInput) },
+    spirits,
     getWorkspaceRoot: (orgId) => context.teamStore.getTeam(orgId)?.workspace.root,
     realtime: context.realtime,
   });

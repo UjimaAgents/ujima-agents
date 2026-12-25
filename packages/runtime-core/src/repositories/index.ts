@@ -636,7 +636,7 @@ export class Repository {
   ): PaginatedRuns => readThreadRuns(this.db, organizationId, threadId, cursor, limit);
   enqueueWakeIntent = (input: WakeIntentInput): WakeIntent =>
     writeWakeIntent(this.db, input);
-  listPendingWakeIntents = (organizationId: string, threadId: string): WakeIntent[] =>
+  listPendingWakeIntents = (organizationId: string, threadId?: string): WakeIntent[] =>
     readPendingWakeIntents(this.db, organizationId, threadId);
   markWakeIntentDispatched = (organizationId: string, intentId: string): void =>
     writeWakeIntentDispatched(this.db, organizationId, intentId);

@@ -204,16 +204,7 @@ async function executeAgentManage(ctx: ToolExecutionContext, args: AgentManageAr
       // Cancel any active runs for this agent.
       const activeRuns = ctx.repo.listActiveRuns(orgId)
         .filter((r) => r.agentId === agent.id);
-      let stoppedCount = 0;
-      for (const run of activeRuns) {
-        ctx.repo.saveRun?.({
-          ...run,
-          status: 'cancelled',
-          summary: (run.summary ?? '') + ' [killed by agent.manage]',
-          endedAt: new Date().toISOString(),
-        });
-        stoppedCount++;
-      }
+      for (const run of activeRuns) ctx.cancelRun(orgId, run.id, 'Stopped by agent.manage');
 
       // Retire the agent.
       if (!agent.retiredAt) {
@@ -224,8 +215,8 @@ async function executeAgentManage(ctx: ToolExecutionContext, args: AgentManageAr
         agent_id: args.agent_id,
         name: agent.name,
         stopped: true,
-        runsCancelled: stoppedCount,
-        message: `Agent "${agent.name}" killed. ${stoppedCount} run(s) cancelled.`,
+        runsCancelled: activeRuns.length,
+        message: `Agent "${agent.name}" killed. ${activeRuns.length} run(s) cancelled.`,
       };
     }
 

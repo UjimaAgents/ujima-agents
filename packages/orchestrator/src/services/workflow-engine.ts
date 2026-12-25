@@ -180,6 +180,8 @@ export interface WorkflowEffects {
   notifyInitiator(input: NotifyInitiatorInput): Promise<void>;
   /** The status of a child agent run, for the sweeper's missed-completion recovery. */
   getRunStatus(input: {organizationId: string; runId: string}): Promise<string | null>;
+  /** Stop a child agent run that is still active. */
+  cancelRun(input: {organizationId: string; runId: string}): void;
   /** Create the dedicated per-run thread (agents added as members). */
   prepareRunThread(input: PrepareRunThreadInput): Promise<{threadId: string}>;
   /** Post a "run started" card into the origin channel. */
@@ -662,9 +664,18 @@ export class WorkflowEngineService {
         return {ok: true};
       }
       case 'abort': {
+        const running = [...latest.values()].filter((nr) => nr.status === 'running');
+        // The nodes go terminal first. Otherwise the completion hook of a stopped
+        // child run would see an open node and move the workflow to 'paused'.
         this.store.transaction(() => {
+          for (const nr of running) {
+            this.store.saveWorkflowNodeRun({...nr, status: 'failed', failureReason: 'aborted', completedAt: nowIso});
+          }
           this.setRunStatus(input.organizationId, input.workflowRunId, 'failed', input.idempotencyKey);
         });
+        for (const {childRunId} of running) {
+          if (childRunId) this.effects.cancelRun({organizationId: input.organizationId, runId: childRunId});
+        }
         await this.publishState(input.organizationId, input.workflowRunId);
         await this.postFailedCard(input.organizationId, input.workflowRunId);
         return {ok: true};

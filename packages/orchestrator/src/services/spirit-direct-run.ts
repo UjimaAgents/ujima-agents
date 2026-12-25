@@ -233,7 +233,8 @@ export class SpiritService extends SpiritServiceSupervisor {
     };
   }
 
-  cancelRun(organizationId: string, runId: string): RunState {
+  /** The one way to stop a run. It aborts the model call and also stops the delegates the run started. */
+  cancelRun(organizationId: string, runId: string, reason = 'Stopped by user'): RunState {
     const run = this.repo.getRun(organizationId, runId);
     if (!run) {
       throw new Error(`Run not found: ${runId}`);
@@ -262,24 +263,25 @@ export class SpiritService extends SpiritServiceSupervisor {
       ...run,
       status: 'cancelled',
       step: 'cancelled',
-      summary: 'Stopped by user',
+      summary: reason,
       endedAt: cancelledAt,
     });
     this.runAbortControllers.get(key)?.abort();
     this.runAbortControllers.delete(key);
+    this.cancelDelegatesOf(cancelled);
     const spirit = this.repo.getSpiritByRunId?.(organizationId, runId) ?? null;
     if (spirit && isLiveSpiritStatus(spirit.status)) {
       const cancelledSpirit: Spirit = {
         ...spirit,
         status: 'cancelled',
-        lastError: 'Stopped by user',
+        lastError: reason,
         updatedAt: cancelledAt,
         endedAt: spirit.endedAt ?? cancelledAt,
       };
       this.repo.saveSpirit(cancelledSpirit);
       this.registry.unregister(cancelledSpirit.organizationId, cancelledSpirit.memberId, cancelledSpirit.id);
       this.emit(SocketEventNames.spiritCompleted, cancelledSpirit);
-      this.maybeFinalizeTaskSession(cancelledSpirit.organizationId, cancelledSpirit.taskSessionId, 'Stopped by user');
+      this.maybeFinalizeTaskSession(cancelledSpirit.organizationId, cancelledSpirit.taskSessionId, reason);
     }
 
     this.realtime.emit(
@@ -304,6 +306,21 @@ export class SpiritService extends SpiritServiceSupervisor {
     this.invokeRunTerminalHook(cancelled);
 
     return cancelled;
+  }
+
+  private cancelDelegatesOf(parent: RunState): void {
+    const { organizationId } = parent;
+    const startedByParent = (messageId: string | null | undefined) =>
+      !!messageId &&
+      this.repo.getMessage(organizationId, messageId)?.metadata?.delegate?.parentRunId === parent.id;
+    for (const intent of this.repo.listPendingWakeIntents(organizationId)) {
+      if (startedByParent(intent.messageId)) this.repo.markWakeIntentDropped(organizationId, intent.id);
+    }
+    for (const run of this.repo.listActiveRuns(organizationId)) {
+      if (startedByParent(run.sourceMessageId)) {
+        this.cancelRun(organizationId, run.id, 'Stopped with the run that delegated it');
+      }
+    }
   }
 
   getRunDetail(organizationId: string, runId: string): RunDetail | null {

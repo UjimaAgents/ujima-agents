@@ -52,7 +52,7 @@ describe('run lifecycle on the production service graph', () => {
       textParts('Both commands ran.'),
     ]);
     const stack = await start({ [ALICE]: model });
-    stack.say('@alice run both commands');
+    stack.dm(ALICE, 'Run both commands.');
     await waitForRun(stack, ALICE, 'waiting_for_approval');
     const [first, second] = stack.repo.listPendingApprovals(stack.organizationId);
 
@@ -79,12 +79,177 @@ describe('run lifecycle on the production service graph', () => {
     stack.services.approvals.setOnApprovalRequested(({ approvalId }) => {
       queueMicrotask(() => void approve(stack, approvalId));
     });
-    stack.say('@alice run it');
+    stack.dm(ALICE, 'Run it.');
     await vi.waitFor(() => expect(signal).toBeDefined(), 5_000);
 
     const run = await waitForRun(stack, ALICE, 'running');
     stack.services.runs.cancelRun(stack.organizationId, run.id);
 
     expect(signal!.aborted).toBe(true);
+  });
+
+  /** An agent whose model call goes on until something aborts it. */
+  function busyAgent() {
+    let signal: AbortSignal | undefined;
+    const { model } = makeScriptedModel([
+      (options) => {
+        signal = options.abortSignal;
+        return untilAborted(options);
+      },
+    ]);
+    return {
+      model,
+      started: () => vi.waitFor(() => expect(signal).toBeDefined(), 5_000),
+      aborted: () => signal?.aborted,
+    };
+  }
+
+  const delegate = (target: string) =>
+    toolCallParts(`delegate-${target}`, 'agent_delegate', { action: 'start', target, task: 'Do the work.' });
+
+  it('stopping a run stops the delegates it started and leaves all of them cancelled', async () => {
+    const bob = busyAgent();
+    const carol = busyAgent();
+    const stack = await start({
+      [ALICE]: makeScriptedModel([
+        toolCallParts('delegate', 'agent_delegate', {
+          action: 'start_many',
+          tasks: [
+            { target: 'bob', task: 'Do the first half.' },
+            { target: 'carol', task: 'Do the second half.' },
+          ],
+        }),
+      ]).model,
+      bob: bob.model,
+      carol: carol.model,
+    });
+    stack.dm(ALICE, 'Get it done.');
+    await Promise.all([bob.started(), carol.started()]);
+
+    stack.services.runs.cancelRun(stack.organizationId, runsOf(stack, ALICE)[0]!.id);
+
+    expect([bob.aborted(), carol.aborted()]).toEqual([true, true]);
+    // Longer than one poll of the blocking delegate call, so a late write would show.
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect([ALICE, 'bob', 'carol'].map((id) => runsOf(stack, id).map((run) => run.status))).toEqual([
+      ['cancelled'],
+      ['cancelled'],
+      ['cancelled'],
+    ]);
+  });
+
+  it('stopping a run drops the delegate that is still queued', async () => {
+    const alice = busyAgent();
+    const stack = await start({ [ALICE]: alice.model, bob: busyAgent().model });
+    stack.dm(ALICE, 'Get it done.');
+    await alice.started();
+    const run = runsOf(stack, ALICE)[0]!;
+    const task = stack.services.conversations.sendDirectMessage({
+      organizationId: stack.organizationId,
+      senderId: ALICE,
+      recipientId: 'bob',
+      content: 'Do the work.',
+      ignore: true,
+      metadata: { delegate: { parentRunId: run.id, kind: 'worker', status: 'queued' } },
+    });
+    stack.repo.enqueueWakeIntent({
+      organizationId: stack.organizationId,
+      threadId: task.threadId,
+      memberId: 'bob',
+      messageId: task.id,
+      messageCreatedAt: task.createdAt,
+      byMemberId: ALICE,
+      reason: 'dm',
+      wakeReason: 'dm',
+    });
+
+    stack.services.runs.cancelRun(stack.organizationId, run.id);
+
+    expect(stack.repo.listPendingWakeIntents(stack.organizationId)).toEqual([]);
+  });
+
+  it('agent.manage kill aborts the model call of the killed agent', async () => {
+    const alice = busyAgent();
+    const bob = busyAgent();
+    const stack = await start({ [ALICE]: alice.model, bob: bob.model });
+    stack.dm(ALICE, 'Start.');
+    stack.dm('bob', 'Start.');
+    await Promise.all([alice.started(), bob.started()]);
+    const caller = runsOf(stack, ALICE)[0]!;
+
+    const result = await stack.services.tools.invoke({
+      organizationId: stack.organizationId,
+      runId: caller.id,
+      memberId: ALICE,
+      threadId: caller.threadId,
+      toolCallId: 'kill',
+      toolId: 'agent.manage',
+      action: 'execute',
+      resourceType: 'mcp',
+      input: { action: 'kill', agent_id: 'bob' },
+      // The path taken after a human approved the call.
+      bypassPermission: true,
+    });
+
+    expect(result).toMatchObject({ ok: true, output: { result: { runsCancelled: 1 } } });
+    expect([alice.aborted(), bob.aborted()]).toEqual([false, true]);
+    expect(runsOf(stack, 'bob').map((run) => run.status)).toEqual(['cancelled']);
+  });
+
+  it('stopping a delegate aborts its model call', async () => {
+    const bob = busyAgent();
+    const stack = await start({
+      [ALICE]: makeScriptedModel([delegate('bob'), textParts('Bob was stopped.')]).model,
+      bob: bob.model,
+      carol: makeScriptedModel([
+        () =>
+          toolCallParts('stop', 'agent_delegate', {
+            action: 'stop',
+            task_id: runsOf(stack, 'bob')[0]!.sourceMessageId,
+          }),
+        textParts('Stopped.'),
+      ]).model,
+    });
+    stack.dm(ALICE, 'Delegate it.');
+    await bob.started();
+    stack.dm('carol', 'Stop the task of Bob.');
+    await waitForRun(stack, 'carol', 'completed');
+
+    expect(bob.aborted()).toBe(true);
+    expect(runsOf(stack, 'bob').map((run) => run.status)).toEqual(['cancelled']);
+  });
+
+  it('aborting a workflow aborts its running step and keeps the workflow aborted', async () => {
+    const bob = busyAgent();
+    const stack = await start({ bob: bob.model });
+    const channelId = stack.repo.getChannel(stack.organizationId, 'general')!.id;
+    const { workflowRunId } = await stack.services.workflowEngine.startRun({
+      organizationId: stack.organizationId,
+      name: 'build',
+      input: 'go',
+      initiatedBy: stack.ownerId,
+      channelId,
+      threadId: channelId,
+      inlineGraph: {
+        nodes: [
+          { id: 't', kind: 'trigger', position: { x: 0, y: 0 }, config: {} },
+          { id: 'step', kind: 'agent', position: { x: 0, y: 0 }, config: { agentId: 'bob', prompt: 'Build it.' } },
+        ],
+        edges: [{ id: 'e', source: 't', sourcePort: 'main', target: 'step', targetPort: 'main' }],
+      } as never,
+    });
+    await bob.started();
+
+    await stack.services.workflowEngine.transition({
+      organizationId: stack.organizationId,
+      workflowRunId,
+      action: 'abort',
+      idempotencyKey: 'abort-1',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(bob.aborted()).toBe(true);
+    expect(runsOf(stack, 'bob').map((run) => run.status)).toEqual(['cancelled']);
+    expect(stack.repo.getWorkflowRun(stack.organizationId, workflowRunId)?.status).toBe('failed');
   });
 });

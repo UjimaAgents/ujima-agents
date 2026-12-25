@@ -19,8 +19,10 @@ export interface ServiceStack {
   root: string;
   organizationId: string;
   ownerId: string;
-  /** Posts to #general as the owner. Mentions wake agents through the real dispatcher. */
+  /** Posts to #general as the owner, which wakes every agent in the channel. */
   say(body: string): Message;
+  /** Sends a direct message as the owner, which wakes only that agent. */
+  dm(agentId: string, body: string): Message;
   /** Opens the same database again with fresh services, as a new process would. */
   restart(models: AgentModels, beforeServices?: (repo: Repository) => void): ServiceStack;
 }
@@ -108,6 +110,13 @@ function buildStack(
         senderId: ids.ownerId,
         channelId: repo.getChannel(ids.organizationId, 'general')!.id,
         body,
+      }),
+    dm: (agentId, body) =>
+      services.conversations.sendDirectMessage({
+        organizationId: ids.organizationId,
+        senderId: ids.ownerId,
+        recipientId: agentId,
+        content: body,
       }),
     restart: (nextModels, beforeServices) => {
       const nextRepo = new Repository(openDatabase({ dbPath: join(ids.root, 'ujima.db') }));

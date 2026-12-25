@@ -77,13 +77,13 @@ export function enqueueWakeIntent(db: DbHandle, input: WakeIntentInput): WakeInt
 export function listPendingWakeIntents(
   db: DbHandle,
   organizationId: string,
-  threadId: string,
+  threadId?: string,
 ): WakeIntent[] {
   const rows = db.prepare(
     `SELECT * FROM wake_intents
-     WHERE organization_id = ? AND thread_id = ? AND status = 'pending'
+     WHERE organization_id = ? AND thread_id = COALESCE(?, thread_id) AND status = 'pending'
      ORDER BY message_created_at ASC, message_id ASC, created_at ASC, id ASC`,
-  ).all(organizationId, threadId) as Row[];
+  ).all(organizationId, threadId ?? null) as Row[];
   return rows.map(rowToWakeIntent);
 }
 

@@ -22,7 +22,7 @@ interface WakeIntentRecord extends PendingThreadAlert {
 
 export interface PendingThreadAlertRepository {
   enqueueWakeIntent(input: PendingThreadAlert & { messageCreatedAt: string }): WakeIntentRecord;
-  listPendingWakeIntents(organizationId: string, threadId: string): WakeIntentRecord[];
+  listPendingWakeIntents(organizationId: string, threadId?: string): WakeIntentRecord[];
   markWakeIntentDispatched(organizationId: string, intentId: string): void;
   markWakeIntentDropped(organizationId: string, intentId: string): void;
   clearPendingWakeIntents(organizationId: string, threadId: string): void;

@@ -359,7 +359,7 @@ export interface ApiRepository extends ConversationRepository {
   getWorkflowNodeRunByChildRun(childRunId: string): WorkflowNodeRun | null;
   listWorkflowNodeRuns(workflowRunId: string): WorkflowNodeRun[];
   enqueueWakeIntent(input: WakeIntentInput): WakeIntent;
-  listPendingWakeIntents(organizationId: string, threadId: string): WakeIntent[];
+  listPendingWakeIntents(organizationId: string, threadId?: string): WakeIntent[];
   markWakeIntentDispatched(organizationId: string, intentId: string): void;
   markWakeIntentDropped(organizationId: string, intentId: string): void;
   clearPendingWakeIntents(organizationId: string, threadId: string): void;
