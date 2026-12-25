@@ -158,6 +158,8 @@ export function hasApprovalGrant(
     resourceType: ApprovalRequest['resourceType'];
     action: ApprovalRequest['action'];
     approvalScope: string;
+    /** Match only grants for every use of a command, not grants for one exact call. */
+    familyOnly?: boolean;
   },
 ): boolean {
   const rows = db
@@ -180,6 +182,6 @@ export function hasApprovalGrant(
   return rows.some((candidate) => {
     const storedScope = parseApprovalReasonValue(rowString(candidate, 'reason'), 'scope');
     if (!storedScope) return false;
-    return approvalPersistedGrantMatches(rowString(candidate, 'reason'), storedScope, input.approvalScope);
+    return approvalPersistedGrantMatches(rowString(candidate, 'reason'), storedScope, input.approvalScope, input.familyOnly);
   });
 }

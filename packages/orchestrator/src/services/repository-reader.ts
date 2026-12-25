@@ -402,6 +402,7 @@ export interface ApiRepository extends ConversationRepository {
     resourceType: ApprovalRequest['resourceType'];
     action: ApprovalRequest['action'];
     approvalScope: string;
+    familyOnly?: boolean;
   }): boolean;
   saveAuditEvent(event: AuditEvent): AuditEvent;
   listAuditEvents(organizationId: string): AuditEvent[];

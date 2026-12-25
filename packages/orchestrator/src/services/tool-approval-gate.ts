@@ -1,6 +1,7 @@
 import type { PolicyResult } from './policy.js';
 import type { ApiRepository } from './repository-reader.js';
 import type { ApprovedRunScopeTracker } from '../utils/approved-run-scopes.js';
+import { shellCommandScopes } from './shell-scope.js';
 import type { ToolInvocationInput } from './tool-service.js';
 
 export function isToolApprovalSatisfied(input: {
@@ -22,10 +23,15 @@ export function isToolApprovalSatisfied(input: {
   ) {
     return true;
   }
-  return input.repo.hasApprovalGrant({
-    organizationId: input.invocation.organizationId,
-    resourceType: input.invocation.resourceType,
-    action: input.invocation.action,
-    approvalScope: input.approvalScope,
-  });
+  const isGranted = (scope: { approvalScope: string; familyOnly?: boolean }) =>
+    input.repo.hasApprovalGrant({
+      organizationId: input.invocation.organizationId,
+      resourceType: input.invocation.resourceType,
+      action: input.invocation.action,
+      ...scope,
+    });
+  if (isGranted({ approvalScope: input.approvalScope })) return true;
+  if (input.invocation.toolId !== 'shell') return false;
+  const commands = shellCommandScopes(input.invocation);
+  return commands.length > 0 && commands.every(isGranted);
 }

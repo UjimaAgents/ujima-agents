@@ -48,7 +48,7 @@ import {
 } from "./workspace-root.js";
 import { pathEscapeToolResult } from "./tool-service.js";
 import { isGoalModeActiveForThread } from "./goal-mode-prompt.js";
-import { normalizeShellScope } from "./shell-scope.js";
+import { normalizeShellScope, parseCommandText } from "./shell-scope.js";
 import type { ModelResolver } from "./spirit-types.js";
 import { ShellAutoReviewService } from "./shell-auto-review.js";
 import { materializeMcpDef, type McpRuntimePool } from "./mcp-runtime.js";
@@ -771,16 +771,9 @@ export class ToolServiceImpl implements ToolService {
         : (invocation.resourcePath ?? resolver.scopePaths[0] ?? ".");
     const resolvedCwd = await resolver.resolve(requestedCwd);
     const explicitArgs = Array.isArray(input.args) ? input.args : undefined;
-    const normalizedShell = normalizeShellScope({
-      input: {
-        ...input,
-        command: commandText,
-        ...(explicitArgs ? { args: explicitArgs } : {}),
-      },
-      resourcePath: invocation.resourcePath,
-    });
-    const argsForScopeChecks = explicitArgs ?? normalizedShell.args;
-    const resolvePathOperands = normalizedShell.command === "cat";
+    const words = explicitArgs ? undefined : parseCommandText(commandText);
+    const argsForScopeChecks = explicitArgs ?? words?.args;
+    const resolvePathOperands = (words?.command ?? commandText) === "cat";
     const resolvedArgs =
       resolvePathOperands && argsForScopeChecks
         ? await Promise.all(

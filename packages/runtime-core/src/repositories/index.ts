@@ -744,6 +744,7 @@ export class Repository {
     resourceType: ApprovalRequest['resourceType'];
     action: ApprovalRequest['action'];
     approvalScope: string;
+    familyOnly?: boolean;
   }): boolean => readApprovalGrant(this.db, input);
 
   saveAuditEvent = (event: AuditEvent): AuditEvent => writeAuditEvent(this.db, event);

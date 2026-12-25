@@ -417,20 +417,21 @@ export function approvalPersistedGrantMatches(
   grantReason: string,
   storedScope: string,
   requestedScope: string,
+  familyOnly = false,
 ): boolean {
   const mode = persistedGrantMode(grantReason);
   const persistedCanonical =
     mode === 'family'
       ? canonicalizeApprovalFamilyScope(storedScope)
       : canonicalizeApprovalGrantScope(storedScope);
-  if (approvalScopeMatchesPersisted(requestedScope, persistedCanonical, mode)) {
+  if (
+    (mode === 'family' || !familyOnly) &&
+    approvalScopeMatchesPersisted(requestedScope, persistedCanonical, mode)
+  ) {
     return true;
   }
   // Legacy allow_family rows used grant:always_allow: with a family-shaped canonical scope.
-  if (
-    mode === 'grant' &&
-    canonicalizeApprovalFamilyScope(storedScope) === canonicalizeApprovalGrantScope(storedScope)
-  ) {
+  if (mode === 'grant' && canonicalizeApprovalFamilyScope(storedScope) === storedScope) {
     return approvalScopeMatchesPersisted(
       requestedScope,
       canonicalizeApprovalFamilyScope(storedScope),
@@ -564,7 +565,8 @@ function canonicalizeApprovalScope(scope: string, family: boolean): string {
     return `shell:${JSON.stringify({
       cwd: normalizeApprovalPath(shell.cwd),
       command: shell.command,
-      ...(family || !shell.args?.length ? {} : { args: shell.args }),
+      // An empty list marks an exact grant for a bare command; a family has no list at all.
+      ...(family ? {} : { args: shell.args ?? [] }),
     })}`;
   }
 
