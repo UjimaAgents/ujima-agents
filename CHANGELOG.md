@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Message search across the conversations you can read.
 - Desktop alerts when an agent needs an approval or an answer.
-- One list of all pending approvals, and token use per agent and model.
+- One list of all pending approvals, and token use per agent and per day.
 - A fallback model for when an agent's own provider is down.
 - Sign-in for remote connectors.
 

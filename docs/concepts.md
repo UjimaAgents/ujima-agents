@@ -51,7 +51,7 @@ A workflow definition is a repeatable procedure made of agent, approval, and out
 
 - **Search** in the sidebar finds channels, agents, and messages in the conversations you can read.
 - **Settings → Notifications → Desktop alerts in this browser** shows an alert when an agent needs you. It works while a Ujima tab is open.
-- **Settings → Token use** shows how many tokens each agent and model used.
+- **Settings → Token use** shows how many tokens each agent used, and how many were used per day.
 
 ## Commands in the message box
 
