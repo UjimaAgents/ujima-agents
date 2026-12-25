@@ -70,7 +70,7 @@ export function GlobalApprovalIndicator({
   if (pending.length === 0) return null;
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2">
+    <div className="fixed right-14 top-2 z-50 flex flex-col-reverse items-end gap-2">
       {open ? (
         <section
           id="pending-approvals"
@@ -126,7 +126,7 @@ export function GlobalApprovalIndicator({
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
         aria-controls="pending-approvals"
-        className="inline-flex h-11 items-center gap-2 rounded-full bg-violet-600 pl-3.5 pr-4 text-sm font-semibold text-white shadow-lg shadow-violet-500/30 transition hover:bg-violet-700"
+        className="inline-flex h-8 items-center gap-2 rounded-full bg-violet-600 pl-3 pr-3.5 text-xs font-semibold text-white shadow-lg shadow-violet-500/30 transition hover:bg-violet-700"
       >
         <ShieldAlert className="h-4 w-4" />
         {pending.length} pending

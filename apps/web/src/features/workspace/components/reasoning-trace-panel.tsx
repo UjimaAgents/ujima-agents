@@ -87,6 +87,7 @@ export function ReasoningTracePanel({
   const prevLiveSignalRef = useRef("");
   const autoFillRef = useRef(false);
   const [history, setHistory] = useState<RunTraceEntry[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [cursor, setCursor] = useState<string | undefined>();
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -116,6 +117,7 @@ export function ReasoningTracePanel({
       .then((page) => {
         if (controller.signal.aborted) return;
         setHistory(page.data.slice().reverse());
+        setLoaded(true);
         setCursor(page.nextCursor);
         setHasMore(page.hasMore);
         setError(undefined);
@@ -420,7 +422,7 @@ export function ReasoningTracePanel({
     return <div className="flex flex-col gap-4">{traceList}</div>;
   }
 
-  if (loadingMore || (historyEnabled && history.length === 0 && !error)) {
+  if (loadingMore || (historyEnabled && !loaded && !error)) {
     return <TraceEmpty label="Loading traces..." loading />;
   }
 

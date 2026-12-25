@@ -920,8 +920,10 @@ export function AggregatedRunPanel({
     { additions: 0, deletions: 0 },
   );
   const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
+  // An edit that waits for an approval has not changed the file yet.
+  const editing = operations.some((op) => op.type === "edit" && op.status === "running");
   const summaryParts = [
-    counts.edit && `edited ${counts.edit} ${plural(counts.edit, "file")}`,
+    counts.edit && `${editing ? "editing" : "edited"} ${counts.edit} ${plural(counts.edit, "file")}`,
     counts.delete && `deleted ${counts.delete} ${plural(counts.delete, "file")}`,
     counts.read && `explored ${counts.read} ${plural(counts.read, "file")}`,
     counts.search && `searched ${counts.search} ${plural(counts.search, "time")}`,
@@ -976,7 +978,7 @@ export function AggregatedRunPanel({
             const autoExpandOperation = autoOpen && (op.status === "running" || index === operations.length - 1);
             const isExpanded = expanded[op.id] ?? autoExpandOperation;
             if (op.type === "edit" || op.type === "delete") {
-              const verb = op.type === "edit" ? "Edited" : "Deleted";
+              const verb = op.type === "delete" ? "Deleted" : op.status === "running" ? "Editing" : "Edited";
               return (
                   <OperationTrailItem key={op.id} type={op.type}>
                     <ExpandableRow
