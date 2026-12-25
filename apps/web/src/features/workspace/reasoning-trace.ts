@@ -479,7 +479,6 @@ function inferToolAction(args?: Record<string, unknown>): {
   edits?: { oldString?: string; newString?: string; startLine?: number }[];
   ignore?: string[];
   url?: string;
-  jobId?: string;
   wait?: boolean;
   channelId?: string;
   memberId?: string;
@@ -524,7 +523,6 @@ function inferToolAction(args?: Record<string, unknown>): {
   const edits = readEditArrayArg(args, nested);
   const ignore = readStringArrayArg(args, nested, "ignore");
   const url = readStringArg(args, nested, "url");
-  const jobId = readStringArg(args, nested, "job_id") ?? readStringArg(args, nested, "jobId");
   const wait = readBooleanArg(args, nested, "wait");
   const channelId = readStringArg(args, nested, "channel_id") ?? readStringArg(args, nested, "channelId");
   const memberId = readStringArg(args, nested, "member_id") ?? readStringArg(args, nested, "memberId");
@@ -556,7 +554,6 @@ function inferToolAction(args?: Record<string, unknown>): {
     edits,
     ignore,
     url,
-    jobId,
     wait,
     channelId,
     memberId,
@@ -687,12 +684,6 @@ function deriveToolLine(
   }
   if (toolName === "download") {
     return simpleToolTitle("download");
-  }
-  if (toolName === "job_output") {
-    return simpleToolTitle("job output");
-  }
-  if (toolName === "job_kill") {
-    return simpleToolTitle("job kill");
   }
 
   if (toolName === "shell") {
@@ -1294,35 +1285,6 @@ function buildToolStep(
       output: hasResult ? resultOutput : undefined,
       outputTone: isError ? "error" : "default",
     };
-  }
-  if (name === "job_output") {
-    const snapshot = toObject(resultBody?.toolResult?.result);
-    const jobId = parsed.jobId;
-    const runId = mergedPayload?.runId;
-    const orgId =
-      typeof mergedPayload?.organizationId === "string"
-        ? mergedPayload.organizationId
-        : input.organizationId;
-    if (snapshot?.status === "running" && !resultOutput && jobId && runId && orgId) {
-      terminal = {
-        cwd: typeof snapshot.cwd === "string" ? snapshot.cwd : ".",
-        commandLine:
-          typeof snapshot.commandLine === "string" && snapshot.commandLine.trim()
-            ? snapshot.commandLine
-            : `job_output ${jobId}`,
-        streamingJob: { runId, jobId, organizationId: orgId },
-      };
-    } else if (hasResult) {
-      terminal = {
-        cwd: typeof snapshot?.cwd === "string" ? snapshot.cwd : ".",
-        commandLine:
-          typeof snapshot?.commandLine === "string" && snapshot.commandLine.trim()
-            ? snapshot.commandLine
-            : `job_output ${jobId ?? ""}`.trim(),
-        output: resultOutput,
-        outputTone: isError ? "error" : "default",
-      };
-    }
   }
 
   let filesystem: TraceStepData["filesystem"] | undefined;
