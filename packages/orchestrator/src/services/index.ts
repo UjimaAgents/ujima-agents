@@ -70,7 +70,8 @@ import {
 } from './tool-service.js';
 import { ToolServiceImpl, type ApprovalRequester } from './tool-service-impl.js';
 import { ApprovedRunScopeTracker } from '../utils/approved-run-scopes.js';
-import { createSpiritModelResolver } from '../utils/create-spirit-model-resolver.js';
+import { speakerNames } from '../utils/to-model-messages.js';
+import { createSpiritModelResolver, runOnBackgroundModel } from '../utils/create-spirit-model-resolver.js';
 import { conversationContextWindowTokens } from '../utils/model-context-window.js';
 import type { AgentDelegateResult } from '../tools/types.js';
 import { buildSystemMessage } from './message-factory.js';
@@ -1491,18 +1492,21 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     if (!agent || !messages[0]) {
       throw new Error('No active agent is available to summarize this conversation.');
     }
-    return buildConversationSummaryViaLlm({
-      messages,
-      runSteps,
-      mode,
+    const { organizationId } = messages[0];
+    return runOnBackgroundModel(
+      (background) =>
+        spiritModelResolver({ organizationId, memberId: agent.id, role: 'worker', reasoningEffort: 'none', background }),
+      (model) =>
+        buildConversationSummaryViaLlm({
+          messages,
+          runSteps,
+          speakerNames: speakerNames(context.repo, organizationId),
+          mode,
+          abortSignal,
+          model,
+        }),
       abortSignal,
-      model: await spiritModelResolver({
-        organizationId: messages[0].organizationId,
-        memberId: agent.id,
-        role: 'worker',
-        reasoningEffort: 'none',
-      }),
-    });
+    );
   });
   const goals = new GoalSystemService(
     context.repo,

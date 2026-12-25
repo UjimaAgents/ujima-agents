@@ -385,6 +385,8 @@ export const MessageMetadataSchema = z
     stoppedTrace: z.boolean().optional(),
     traceOnly: z.boolean().optional(),
     compactedInto: IdSchema.optional(),
+    /** Compaction sends the tool output of this message to the model in a short form. */
+    toolOutputShortened: z.boolean().optional(),
     taskNudge: z
       .object({
         taskId: IdSchema,

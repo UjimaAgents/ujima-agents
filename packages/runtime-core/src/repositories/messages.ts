@@ -306,21 +306,43 @@ export function countMessagesSince(
   return typeof row?.count === 'number' ? row.count : 0;
 }
 
+/** The messages of a thread or channel that no summary has replaced, oldest first. */
+export function listUncompactedMessages(
+  db: DbHandle,
+  organizationId: string,
+  scope: { threadId: string } | { channelId: string },
+): Message[] {
+  const [column, id] = 'threadId' in scope ? ['thread_id', scope.threadId] : ['channel_id', scope.channelId];
+  const rows = db.prepare(
+    `SELECT * FROM messages
+     WHERE organization_id = ?
+       AND ${column} = ?
+       AND json_extract(metadata, '$.compactedInto') IS NULL
+     ORDER BY created_at ASC, id ASC`,
+  ).all(organizationId, id) as Row[];
+  return messagePage(db, rows, rows.length).data;
+}
+
+/** Size of the messages that no summary has replaced, with the tool work of their runs. */
 export function countUncompactedMessageChars(
   db: DbHandle,
   organizationId: string,
   threadId: string,
 ): number {
   const row = db.prepare(
-    `SELECT COALESCE(SUM(LENGTH(content)), 0) AS count
-     FROM messages
-     WHERE organization_id = ?
-       AND thread_id = ?
-       AND json_extract(metadata, '$.compactedInto') IS NULL
-       AND content NOT LIKE '[[CONVERSATION_SUMMARY_%'
-       AND content NOT LIKE '[[CONVERSATION_COMPACTED_%'
-       AND content NOT LIKE '[[CONVERSATION_ARCHIVE_%'`,
-  ).get(organizationId, threadId) as { count?: number } | undefined;
+    `WITH visible AS (
+       SELECT LENGTH(content) + LENGTH(tool_calls) AS chars, json_extract(metadata, '$.runId') AS run_id
+       FROM messages
+       WHERE organization_id = ?
+         AND thread_id = ?
+         AND json_extract(metadata, '$.compactedInto') IS NULL
+     )
+     SELECT
+       (SELECT COALESCE(SUM(chars), 0) FROM visible)
+       + (SELECT COALESCE(SUM(LENGTH(input) + LENGTH(COALESCE(output, ''))), 0)
+          FROM run_steps
+          WHERE organization_id = ? AND run_id IN (SELECT run_id FROM visible)) AS count`,
+  ).get(organizationId, threadId, organizationId) as { count?: number } | undefined;
   return typeof row?.count === 'number' ? row.count : 0;
 }
 

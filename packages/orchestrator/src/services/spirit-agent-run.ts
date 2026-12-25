@@ -42,7 +42,6 @@ import {
 import { wrapToolCallsAsCards } from '../utils/step-tool-calls.js';
 import { buildAgentStepMessages, prepareAgentStepPublication } from './agent-step-publish.js';
 import { buildAgentMessage } from './message-factory.js';
-import { collectCursorPages } from '../utils/cursor-pages.js';
 import type { RunTurnPublisher } from './run-turn-publisher.js';
 import type {
   RunSpiritInput,
@@ -473,7 +472,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       taskSessionId: '',
       role: 'worker' as SpiritRole,
     });
-    const { toolDefs, attachedMcpServers, availableConnectors, wakeReplyPolicy } = wakePalette;
+    const { toolDefs, attachedMcpServers, availableConnectors } = wakePalette;
 
     const availableToolIds = Object.keys(toolDefs);
     const availableSkills = this.repo.listOrganizationSkillInstalls?.(input.organizationId) ?? [];
@@ -492,7 +491,6 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       availableSkills,
       availableToolIds,
       attachedMcpServers.map((s) => ({ name: s.serverName, toolNames: s.toolNames })),
-      wakeReplyPolicy.conversationKind,
       availableConnectors,
       model,
     );
@@ -500,9 +498,9 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     const cultureChannelId = input.threadId
       ? this.repo.getThread(input.organizationId, input.threadId)?.channelId
       : undefined;
-    const threadMessages = collectCursorPages((cursor) =>
-      this.repo.listMessages(input.organizationId, input.threadId, cursor, 600),
-    );
+    const threadMessages = this.repo.listUncompactedMessages(input.organizationId, {
+      threadId: input.threadId,
+    });
 
     const runCtx = await buildRunContext({
       organizationId: input.organizationId,
@@ -523,7 +521,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       threadMessages,
     });
 
-    const interruptCursor = createMessageCursor(runCtx.promptHistoryMessages);
+    const interruptCursor = createMessageCursor(threadMessages);
     const debugLogger = runCtx.debugLogger;
 
     const onStepFinish: ((step: AgentLoopStep, steps: AgentLoopStep[]) => Promise<void>) | undefined =

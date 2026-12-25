@@ -40,6 +40,23 @@ export function completedRunSteps(steps: readonly RunStep[]): RunStep[] {
   return sortByCreatedAt([...byCall.values()]);
 }
 
+const COMPACT_VALUE_MAX_CHARS = 2_000;
+
+/** One line of text for a tool value, with the middle of a long value left out. */
+export function compactValue(value: unknown): string {
+  const text = typeof value === 'string' ? value : JSON.stringify(value) ?? '';
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= COMPACT_VALUE_MAX_CHARS) return normalized;
+  const half = COMPACT_VALUE_MAX_CHARS / 2;
+  return `${normalized.slice(0, half)} … ${normalized.slice(-half)}`;
+}
+
+/** The start and end of a long tool output. A short output stays as it is. */
+export function shortenToolOutput(output: unknown): unknown {
+  const text = compactValue(output);
+  return text.length > COMPACT_VALUE_MAX_CHARS ? text : output;
+}
+
 export function runStepsToModelMessages(steps: readonly RunStep[]): ModelMessage[] {
   return completedRunSteps(steps).flatMap((step) => {
     const call: ToolRoundCall = {
@@ -58,8 +75,8 @@ export function runStepsToModelMessages(steps: readonly RunStep[]): ModelMessage
 
 export function messageToolCallsToModelMessages(
   text: string | undefined,
-  reasoning: string | undefined,
   toolCalls: readonly MessageToolCall[],
+  shortened: boolean,
 ): ModelMessage[] {
   const resolved = toolCalls.map((call) => {
     const payload = resolveToolCallPayload(call);
@@ -67,13 +84,12 @@ export function messageToolCallsToModelMessages(
       toolCallId: call.toolCallId,
       toolName: call.toolName,
       args: payload.args,
-      result: payload.result,
+      result: shortened ? shortenToolOutput(payload.result) : payload.result,
       isError: payload.isError,
     };
   });
   return buildAssistantToolRoundMessages({
     text,
-    reasoning,
     toolCalls: resolved,
   });
 }

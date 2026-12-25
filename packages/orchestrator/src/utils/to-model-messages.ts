@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isKeylessProviderKind, type Message, type ReasoningEffort, type SpiritRole } from "@ujima/shared";
+import { normalizeToDottedToolName, RUN_TERMINATING_TOOL_NAMES } from '@ujima/agent-core';
 import { LLMError, selectLanguageModel } from '@ujima/llm';
-import { normalizeProviderKey, type AgentTeamHandle } from '@ujima/framework';
+import { normalizeProviderKey, type AgentTeamHandle, type ProviderConfig } from '@ujima/framework';
 import { generateText, streamText, tool } from 'ai';
 import type {
   FilePart,
@@ -31,7 +32,7 @@ import { resolveAnthropicAccessToken } from './claude-code-auth.js';
 export function toModelMessages(
   messages: Message[],
   selfId?: string,
-  options: { includeReasoning?: boolean } = {},
+  options: { speakerNames?: ReadonlyMap<string, string> } = {},
 ): ModelMessage[] {
   return sanitizeModelMessages(filterVisibleMessages(messages)
     .filter(
@@ -39,10 +40,22 @@ export function toModelMessages(
         (message.kind !== 'system'
           || isCompactionSummarySystemMessage(message)),
     )
-    .flatMap((message) => messageToModelMessages(message, selfId, options.includeReasoning ?? false)));
+    .flatMap((message) => messageToModelMessages(message, selfId, options.speakerNames)));
 }
 
-function messageToModelMessages(message: Message, selfId?: string, includeReasoning = false): ModelMessage[] {
+/** Display name per member id, for `toModelMessages`. */
+export function speakerNames(
+  repo: Pick<RepositoryReader, 'listMembers'>,
+  organizationId: string,
+): ReadonlyMap<string, string> {
+  return new Map(repo.listMembers(organizationId).map((member) => [member.id, member.name]));
+}
+
+function messageToModelMessages(
+  message: Message,
+  selfId: string | undefined,
+  speakerNames: ReadonlyMap<string, string> | undefined,
+): ModelMessage[] {
   if (message.kind === 'system') {
     return [
       {
@@ -69,28 +82,28 @@ function messageToModelMessages(message: Message, selfId?: string, includeReason
     }
     return messageToolCallsToModelMessages(
       message.content,
-      includeReasoning ? message.reasoningContent : undefined,
       completedToolCalls,
+      message.metadata?.toolOutputShortened === true,
     );
-  }
-
-  const reasoning = includeReasoning ? message.reasoningContent?.trim() : undefined;
-  if (role === 'assistant' && reasoning) {
-    return [
-      {
-        role: 'assistant',
-        content: [
-          { type: 'reasoning' as const, text: reasoning },
-          { type: 'text' as const, text: message.content },
-        ],
-      },
-    ];
   }
 
   if (role === 'assistant') {
     return [{ role: 'assistant', content: message.content }];
   }
-  return [{ role: 'user', content: buildUserContent(message) }];
+  const text = [message.content.trim(), usedToolsLine(message)].filter(Boolean).join('\n');
+  if (!text && !message.attachments.length) return [];
+  const speaker = speakerNames?.get(message.senderId) ?? message.senderId;
+  return [{ role: 'user', content: buildUserContent(message, `From ${speaker} (${message.senderKind}):\n${text}`) }];
+}
+
+/** Another agent's tool work, told as text so this agent never sees it as its own calls. */
+function usedToolsLine(message: Message): string {
+  const names = new Set(
+    message.toolCalls
+      .map((call) => normalizeToDottedToolName(call.toolName))
+      .filter((name) => !name.startsWith('card.') && !RUN_TERMINATING_TOOL_NAMES.has(name)),
+  );
+  return names.size ? `(used tools: ${[...names].join(', ')})` : '';
 }
 
 function buildCompactionMemoryContext(content: string): string {
@@ -102,11 +115,9 @@ function buildCompactionMemoryContext(content: string): string {
   ].join('\n');
 }
 
-function buildUserContent(message: Message): UserContent {
+function buildUserContent(message: Message, text: string): UserContent {
   const attachments = (message as { attachments?: AttachmentLike[] }).attachments ?? [];
-  if (!attachments.length) {
-    return message.content;
-  }
+  if (!attachments.length) return text;
 
   const parts: (TextPart | ImagePart | FilePart)[] = [];
   // Lead with a text inventory before the binary parts so the
@@ -126,9 +137,7 @@ function buildUserContent(message: Message): UserContent {
     `attached the file(s) listed above. -->\n</message-attachments>`;
   parts.push({ type: 'text', text: inventoryBlock });
 
-  if (message.content.trim().length > 0) {
-    parts.push({ type: 'text', text: message.content });
-  }
+  parts.push({ type: 'text', text });
 
   for (const attachment of attachments) {
     if (attachment.category === 'image') {
@@ -156,7 +165,7 @@ function buildUserContent(message: Message): UserContent {
     });
   }
 
-  return parts.length > 0 ? parts : message.content;
+  return parts;
 }
 
 function readAttachmentFile(storagePath: string): Buffer {
@@ -265,7 +274,7 @@ export async function resolveSpiritModel(params: {
   reasoningEffort?: ReasoningEffort;
   resolveModelId: (
     teamRole: { model?: string },
-    provider: { defaultModel?: string; supervisorModel?: string; supervisor_model?: string },
+    provider: ProviderConfig & { supervisorModel?: string; supervisor_model?: string },
     role: SpiritRole,
     memberModel?: string,
   ) => string | undefined;

@@ -5,7 +5,7 @@ import { AgentLoopLogger } from '../debug/agent-loop-logger.js';
 import type { McpServerSummary } from './spirit-mcp-helpers.js';
 import type { AgentTurnStore } from './repository-reader.js';
 import type { WakeReplyPolicy } from '../utils/wake-reply-policy.js';
-import { resolveWakeReplyPolicy } from '../utils/wake-reply-policy.js';
+import { isAgentOnlyDmThread, resolveWakeReplyPolicy } from '../utils/wake-reply-policy.js';
 import { AGENT_KIND } from '@ujima/shared';
 import { isDelegateMessage } from './run-reply-guard.js';
 import {
@@ -19,6 +19,8 @@ import {
 } from '../utils/system-prompt-builder.js';
 import { buildThreadStateBlock } from '../utils/thread-state.js';
 import { selectPromptContextMessages } from '../utils/prompt-context.js';
+import { shortenToolOutput } from '../utils/run-transcript.js';
+import { speakerNames } from '../utils/to-model-messages.js';
 import { buildPromptMessages } from '../utils/prompt-assembly.js';
 import { isMirrorFragileModel } from './mirror-guard.js';
 
@@ -56,23 +58,28 @@ export function visibleHistoryRunSteps(input: {
   repo: AgentTurnStore;
   organizationId: string;
   threadId: string;
+  agentId: string;
   historyMessages: readonly Message[];
   currentRunId: string;
 }): RunStep[] {
   const seen = new Set<string>();
   const runIds = new Set<string>();
+  const shortened = new Set<string>();
   const steps: RunStep[] = [];
   for (const message of input.historyMessages) {
     const runId = message.metadata?.runId;
-    if (!runId || runId === input.currentRunId) continue;
+    // Another agent's steps would replay as this agent's own tool calls.
+    if (!runId || runId === input.currentRunId || message.senderId !== input.agentId) continue;
     runIds.add(runId);
+    if (message.metadata?.toolOutputShortened) shortened.add(runId);
+    else shortened.delete(runId);
   }
   // Crashed runs can persist tool steps before publishing progress messages.
   // Recover recent interrupted same-thread runs so next wake keeps context.
   const recoverableRuns = input.repo
-    .listThreadRuns(input.organizationId, input.threadId, undefined, 10)
+    .listThreadRuns(input.organizationId, input.threadId, undefined, 50)
     .data
-    .filter((run) => run.id !== input.currentRunId && run.status !== 'completed')
+    .filter((run) => run.agentId === input.agentId && run.id !== input.currentRunId && run.status !== 'completed')
     .slice(0, 3);
   for (const run of recoverableRuns) runIds.add(run.id);
 
@@ -80,7 +87,7 @@ export function visibleHistoryRunSteps(input: {
     for (const step of input.repo.listRunSteps(input.organizationId, runId)) {
       if (seen.has(step.toolCallId)) continue;
       seen.add(step.toolCallId);
-      steps.push(step);
+      steps.push(shortened.has(runId) ? { ...step, output: shortenToolOutput(step.output) } : step);
     }
   }
   return steps;
@@ -98,16 +105,13 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
   const availableToolIds = Object.keys(toolDefs);
   const isDelegateTurn = isDelegateMessage(sourceMessage);
 
-  const dmPeerIsAgent = channelId
-    ? ((mid: string) => repo.getMember(organizationId, mid)?.kind === AGENT_KIND)
-    : (() => false);
-
   const wakeReplyPolicy = resolveWakeReplyPolicy({
     threadId,
     wakeReason,
-    dmPeerIsAgent: isDelegateTurn
-      ? false
-      : dmPeerIsAgent(agentId),
+    dmPeerIsAgent: !isDelegateTurn && isAgentOnlyDmThread(
+      threadId,
+      (memberId) => repo.getMember(organizationId, memberId)?.kind === AGENT_KIND,
+    ),
   });
 
   const culture = await loadCultureForSystemPrompt({
@@ -120,7 +124,7 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
     repo.recordProceduresApplied?.({ organizationId, runId, applied: culture.applied });
   }
 
-  const { system } = buildCacheableSystem({
+  const system = buildCacheableSystem({
     baseSystem: baseSystemPrompt,
     lawText: culture.lawText,
     proceduresText: culture.cultureText,
@@ -143,8 +147,9 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
   const chan = channelId ? repo.getChannel(organizationId, channelId) : undefined;
 
   const threadStateBlock = buildThreadStateBlock({
-    messages: threadMessages,
-    currentMember: { id: agentId, name: '' },
+    // A summary can already have replaced the source message of a run that waited.
+    messages: sourceMessage ? [sourceMessage, ...threadMessages.filter((m) => m.id !== sourceMessage.id)] : threadMessages,
+    currentMember: { id: agentId, name: repo.getMember(organizationId, agentId)?.name },
     sourceMessageId: sourceMessage?.id,
     threadId,
     members: repo.listMembers(organizationId),
@@ -171,6 +176,7 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
       repo,
       organizationId,
       threadId,
+      agentId,
       historyMessages: promptHistoryMessages,
       currentRunId: runId,
     }),
@@ -179,6 +185,7 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
   const messages = buildPromptMessages({
     historyMessages: promptHistoryMessages,
     currentMemberId: agentId,
+    speakerNames: speakerNames(repo, organizationId),
     runSteps,
     contextMessages,
     currentRequestMessage: sourceMessage,

@@ -1,12 +1,10 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, readdirSync, type Dirent } from 'node:fs';
+import { basename, join } from 'node:path';
 import type { Channel, Member, OrganizationChart, SkillInstall } from '@ujima/shared';
 import {
-  buildCollaborationProtocol,
-  buildSharedAgentSystemPrompt,
-  type ConversationKind,
+  COLLABORATION_PROTOCOL,
+  SHARED_AGENT_SYSTEM_PROMPT,
   buildEnvironmentContext,
-  TERMINATING_TOOL_USAGE_GUIDANCE,
   shouldSkipWorkspaceTreeDirectory,
 } from '@ujima/shared';
 import { getPersonalityPreset } from './personality.js';
@@ -14,34 +12,11 @@ import type { AgentConfig, RoleConfig } from './schemas.js';
 
 export { SHARED_AGENT_SYSTEM_PROMPT } from '@ujima/shared';
 
-export const MESSAGE_TOOL_USAGE_GUIDANCE = [
-  'Most messages do not need a reply. In shared channels, reply when you are addressed, your role requires it, or you have a concrete contribution. If not addressed and not relevant, or already handled, call channel.close with a specific reason/note and stop the session. Do not emit chat text alongside channel.close.',
-  'If you are @mentioned, finish required work first, then terminate with exactly one tool: use channel.reply for substantive content; use channel.close reason "ack" when no visible reply helps.',
-  ...TERMINATING_TOOL_USAGE_GUIDANCE,
-  'To hand work to another agent, use agent.manage and agent.delegate. Do not simulate handoffs in plain text.',
-  'channel.reply and channel.close are different tools.',
-  'agent.manage: search existing agents, inspect them, or create temporary delegates before delegating work.',
-  'agent.delegate: use mode "explorer" for read-only investigation and mode "worker" for edits or implementation. Explorer delegates get read tools only; worker delegates can use edit/write tools.',
-  'agent.delegate: when one tool call starts multiple delegates, they all start in parallel. Use execution "blocking" when you need to wait for their results before continuing. Use execution "non_blocking" when the parent should keep looping and be woken later with delegate result messages.',
-  'In a hand-off chain with 3 or more agents, when you reply, the previous sender is automatically re-mentioned. If you need to bring in an earlier participant, mention them explicitly with @name.',
-  'Use ignore: true on dm messages when you want a private acknowledgement without waking the recipient or posting public channel follow-up.',
-] as const;
-
-function listToolsLine(toolIds: readonly string[]): string {
-  return toolIds.length ? [...toolIds].sort((left, right) => left.localeCompare(right)).join(', ') : 'none';
-}
-
-function formatAttachedMcpServers(
-  servers: readonly { name: string; toolNames: readonly string[] }[] | undefined,
-): string {
+/** Some models look for the server's own name, which the namespaced tool names hide. */
+function formatAttachedMcpServers(servers: readonly { name: string }[] | undefined): string {
   if (!servers || servers.length === 0) return '';
-  const lines = servers.map((server) => {
-    const tools = server.toolNames.join(', ');
-    return `- ${server.name}: ${tools}`;
-  });
-  return ['Attached MCP servers (you DO have these — call them via their AI-SDK ids in `Available tools`):', ...lines].join(
-    '\n',
-  );
+  const names = servers.map((server) => server.name).sort((left, right) => left.localeCompare(right));
+  return `Attached MCP servers: ${names.join(', ')}. You have their tools; the names start with mcp__.`;
 }
 
 /**
@@ -80,17 +55,7 @@ function formatMissingCapabilities(availableToolIds: readonly string[] | undefin
   const have = new Set(availableToolIds);
   // Capabilities worth flagging by absence — they're the ones agents
   // typically claim or deny without evidence.
-  const checks: { id: string; label: string }[] = [
-    { id: 'filesystem', label: 'filesystem' },
-    { id: 'edit', label: 'edit' },
-    { id: 'write', label: 'write' },
-    { id: 'multiedit', label: 'multiedit' },
-    { id: 'shell', label: 'shell' },
-    { id: 'fetch', label: 'fetch' },
-    { id: 'download', label: 'download' },
-    { id: 'web_search', label: 'web_search' },
-  ];
-  const missing = checks.filter((c) => !have.has(c.id)).map((c) => c.label);
+  const missing = ['edit', 'write', 'multiedit', 'shell', 'fetch', 'download', 'web_search'].filter((id) => !have.has(id));
   if (missing.length === 0) return '';
   // Action-protocol framing rather than personality framing — older
   // wording "do not pretend to" read as a behavioural instruction
@@ -108,34 +73,25 @@ function listScopes(role: RoleConfig): string {
   return role.workspaceScopes.length ? role.workspaceScopes.join(', ') : 'none';
 }
 
-function listChannels(role: RoleConfig): string {
-  return role.channels.length ? [...role.channels].sort((left, right) => left.localeCompare(right)).join(', ') : 'none';
-}
-
-function formatAvailableSkills(skills: readonly SkillInstall[] | undefined, legacySkills: readonly string[]): string {
-  const visible = (skills ?? []).filter((skill) => !skill.disableModelInvocation);
-  if (visible.length > 0) {
-    return [
-      '<available_skills>',
-      ...visible.map((skill) =>
-        [
-          '  <skill>',
-          `    <name>${skill.commandName}</name>`,
-          `    <description>${skill.description}</description>`,
-          `    <location>${skill.skillPath}</location>`,
-          `    <plugin>${skill.pluginName}</plugin>`,
-          `    <source>${skill.pluginId}</source>`,
-          '  </skill>',
-        ].join('\n'),
-      ),
-      '</available_skills>',
-    ].join('\n');
-  }
-
-  if (legacySkills.length === 0) return '';
+function formatAvailableSkills(skills: readonly SkillInstall[]): string {
+  const visible = skills
+    .filter((skill) => !skill.disableModelInvocation)
+    .sort((left, right) =>
+      left.commandName.localeCompare(right.commandName) || left.skillPath.localeCompare(right.skillPath),
+    );
+  if (visible.length === 0) return '';
   return [
-    'Available skills:',
-    [...legacySkills].sort((left, right) => left.localeCompare(right)).map((skill) => `- ${skill}`).join('\n'),
+    '<available_skills>',
+    ...visible.map((skill) =>
+      [
+        '  <skill>',
+        `    <name>${skill.commandName}</name>`,
+        `    <description>${skill.description}</description>`,
+        '  </skill>',
+      ].join('\n'),
+    ),
+    '</available_skills>',
+    'When a skill in this list fits your task, call skill.read with its name before you start, then follow the instructions.',
   ].join('\n');
 }
 
@@ -168,16 +124,6 @@ function formatChannelTargets(channels: Channel[]): string {
     : '- none';
 }
 
-function formatDirectMessageTargets(currentMemberId: string, members: Member[]): string {
-  const targets = members
-    .filter((member) => member.id !== currentMemberId)
-    .sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
-
-  return targets.length
-    ? targets.map((member) => `- ${member.name} [${member.id}]`).join('\n')
-    : '- none';
-}
-
 function formatJoinedAt(value: string | undefined): string {
   return value ? value.slice(0, 10) : 'unknown';
 }
@@ -186,61 +132,40 @@ function resolveAgentForMember(member: Member, agents: AgentConfig[]): AgentConf
   return agents.find((agent) => agent.name === member.id) ?? agents.find((agent) => agent.name === member.name);
 }
 
-function formatMemberLine(member: Member, agent?: AgentConfig): string {
-  const personality = agent ? getPersonalityPreset(agent.personalityName) : undefined;
-  const parts = [
+function formatMemberLine(member: Member, agents: AgentConfig[], relation: string | undefined): string {
+  const agent = resolveAgentForMember(member, agents);
+  return `- ${[
     member.name,
     member.roleName,
+    agent ? getPersonalityPreset(agent.personalityName)?.title : undefined,
     member.kind,
     `joined ${formatJoinedAt(member.createdAt)}`,
-  ];
-
-  if (personality) {
-    parts.splice(2, 0, personality.title);
-  }
-
-  return `- ${parts.join(' | ')}`;
+    `id ${member.id}`,
+    relation,
+  ].filter(Boolean).join(' | ')}`;
 }
 
-function formatOrgChart(members: Member[], chart: OrganizationChart): string {
-  const roots = members.filter((member) => !chart.reportsTo[member.id]);
-  const visited = new Set<string>();
-  const byId = new Map(members.map((member) => [member.id, member]));
-
-  const renderNode = (member: Member, depth: number): string[] => {
-    if (visited.has(member.id)) {
-      return [];
-    }
-    visited.add(member.id);
-
-    const indent = '  '.repeat(depth);
-    const line = `${indent}- ${member.name} (${member.roleName}, ${member.kind}, joined ${formatJoinedAt(member.createdAt)})`;
-    const children = members.filter((child) => chart.reportsTo[child.id] === member.id);
-    return [line, ...children.flatMap((child) => renderNode(child, depth + 1))];
-  };
-
-  return roots.length
-    ? roots.flatMap((member) => renderNode(member, 0)).join('\n')
-    : members
-        .map((member) => {
-          const resolved = byId.get(member.id) ?? member;
-          return formatMemberLine(resolved);
-        })
-        .join('\n');
-}
-
-function buildOrganizationContextPrompt(
+/** One line for each member: who they are, their id, and where they sit in the hierarchy. */
+function formatTeam(
   organizationName: string,
+  currentMemberId: string,
   members: Member[],
   agents: AgentConfig[],
-  organizationChart: OrganizationChart,
+  { reportsTo }: OrganizationChart,
 ): string {
+  const nameById = new Map(members.map((member) => [member.id, member.name]));
+  const relation = (member: Member): string | undefined => {
+    if (reportsTo[currentMemberId] === member.id) return 'your manager';
+    const managerId = reportsTo[member.id];
+    if (!managerId) return undefined;
+    return managerId === currentMemberId ? 'reports to you' : `reports to ${nameById.get(managerId) ?? managerId}`;
+  };
   return [
     `Organization: ${organizationName}`,
-    'Employees:',
-    members.map((member) => formatMemberLine(member, resolveAgentForMember(member, agents))).join('\n'),
-    'Hierarchy:',
-    formatOrgChart(members, organizationChart),
+    'Your teammates:',
+    members.length
+      ? members.map((member) => formatMemberLine(member, agents, relation(member))).join('\n')
+      : '- none',
   ].join('\n');
 }
 
@@ -258,29 +183,13 @@ export function buildAgentSystemPrompt(
   organizationChart: OrganizationChart = { reportsTo: {} },
   availableSkills?: readonly SkillInstall[],
   /**
-   * Final resolved tool ids — `role.tools` ∪ baseline ALWAYS_AVAILABLE
-   * conversational tools ∪ MCP-attached tool ids (namespaced). The
-   * prompt's "Available tools:" line is the only signal some models
-   * use to decide whether they CAN call a tool; if this is empty or
-   * stale, agents will deny having tools the AI-SDK palette actually
-   * provides (e.g. saying "I don't have a Playwright tool" while
-   * `mcp__playwright__*` is wired in). Callers MUST pass the exact
-   * tool ids they hand to `runAgentLoop`. Defaults to `role.tools`
-   * for backwards compatibility with tests that don't construct an
-   * MCP palette, but production callers should always set it.
+   * The tool ids handed to `runAgentLoop`. The model gets the tools
+   * themselves as definitions; the prompt only names the ones that are
+   * missing. Defaults to `role.tools`.
    */
   availableToolIds?: readonly string[],
-  /**
-   * MCP servers attached to this member, threaded through so the prompt
-   * can render a human-friendly block ("Attached MCP servers: …"). The
-   * `availableToolIds` list contains the namespaced AI-SDK ids
-   * (e.g. `mcp__playwright_<hash>__browser_close`) which are accurate
-   * but cryptic — some models scan for the literal server name when
-   * asked "do you have <foo>?" and miss it through the namespace. This
-   * block calls out each server by its real name.
-   */
-  attachedMcpServers?: readonly { name: string; toolNames: readonly string[] }[],
-  conversationKind: ConversationKind = 'channel',
+  /** MCP servers attached to this member. */
+  attachedMcpServers?: readonly { name: string }[],
   /**
    * Pre-rendered dispatch catalog block produced by the V2 spawn
    * (mcp_connector_dispatch_plan.md §7.4). Only the V2 spawn passes
@@ -296,33 +205,13 @@ export function buildAgentSystemPrompt(
    */
   model?: { provider?: string; modelId?: string } | string | Record<string, unknown>,
 ): string {
-  const sortedMembers = [...members].sort((left, right) =>
+  const currentMembers = members.filter((member) => !member.retiredAt).sort((left, right) =>
     left.name.localeCompare(right.name) || left.id.localeCompare(right.id),
   );
-  const sortedAgents = [...agents].sort((left, right) => left.name.localeCompare(right.name));
-  const accessibleChannels = (role.channels.length
-    ? channels.filter((channel) => role.channels.includes(channel.name))
-    : channels
-  ).sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
-  const sortedSkills = availableSkills
-    ? [...availableSkills].sort((left, right) =>
-        left.commandName.localeCompare(right.commandName) || left.skillPath.localeCompare(right.skillPath),
-      )
-    : undefined;
-  const sortedToolIds = [...(availableToolIds ?? role.tools)].sort((left, right) => left.localeCompare(right));
-  const sortedServers = attachedMcpServers
-    ? [...attachedMcpServers]
-        .sort((left, right) => left.name.localeCompare(right.name))
-        .map((server) => ({
-          ...server,
-          toolNames: [...server.toolNames].sort((left, right) => left.localeCompare(right)),
-        }))
-    : undefined;
+  const accessibleChannels = channels
+    .filter((channel) => role.channels.length === 0 || role.channels.includes(channel.name))
+    .sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
   const personality = getPersonalityPreset(agent.personalityName);
-
-  // Load rules files if they exist at any level in workspaceRoot (up to depth 5)
-  const agentsRules = findWorkspaceRuleFile(workspaceRoot, ['Agents.md', 'agents.md']);
-  const cursorRules = findWorkspaceRuleFile(workspaceRoot, ['cursor.md', 'Cursor.md']);
 
   let providerName = '';
   let modelId = '';
@@ -338,137 +227,103 @@ export function buildAgentSystemPrompt(
   const isClaude = providerName === 'anthropic' || modelId.includes('claude');
   const isGemini = providerName === 'google' || modelId.includes('gemini');
 
-  let modelRules: string | undefined = undefined;
-  if (isClaude) {
-    modelRules = findWorkspaceRuleFile(workspaceRoot, ['claude.md', 'Claude.md']);
-  } else if (isGemini) {
-    modelRules = findWorkspaceRuleFile(workspaceRoot, ['gemini.md', 'Gemini.md']);
-  }
+  const modelRulesFile = isClaude ? 'claude.md' : isGemini ? 'gemini.md' : undefined;
+  const rules = findWorkspaceRuleFiles(
+    workspaceRoot,
+    ['agents.md', 'cursor.md', ...(modelRulesFile ? [modelRulesFile] : [])],
+  );
 
   const rulesBlocks: string[] = [];
-  if (agentsRules) {
-    rulesBlocks.push(`### Agent Guidelines (Agents.md)\n${agentsRules}`);
+  if (rules.get('agents.md')) {
+    rulesBlocks.push(`### Agent Guidelines (Agents.md)\n${rules.get('agents.md')}`);
   }
-  if (cursorRules) {
-    rulesBlocks.push(`### Editor Guidelines (cursor.md)\n${cursorRules}`);
+  if (rules.get('cursor.md')) {
+    rulesBlocks.push(`### Editor Guidelines (cursor.md)\n${rules.get('cursor.md')}`);
   }
-  if (modelRules) {
-    const fileName = isClaude ? 'claude.md' : 'gemini.md';
-    rulesBlocks.push(`### Model-Specific Guidelines (${fileName})\n${modelRules}`);
+  if (modelRulesFile && rules.get(modelRulesFile)) {
+    rulesBlocks.push(`### Model-Specific Guidelines (${modelRulesFile})\n${rules.get(modelRulesFile)}`);
   }
   const rulesBlock = rulesBlocks.length > 0 ? ['## Workspace Rules', ...rulesBlocks].join('\n\n') : '';
 
   return [
     `You are ${currentMemberName}, an employee of ${organizationName}, acting as ${role.title} (${role.name}).`,
     personality ? `Personality: ${personality.title} (${personality.name})` : '',
-    buildSharedAgentSystemPrompt(conversationKind),
-    '',
-    buildEnvironmentContext(),
-    '',
-    "Use 'I' as an employee of the organization, not as a generic assistant.",
+    SHARED_AGENT_SYSTEM_PROMPT,
+    'This prompt writes tool names with dots, such as channel.reply. Call them with underscores: channel_reply.',
+    buildEnvironmentContext(workspaceRoot),
+    `- Allowed scopes: ${listScopes(role)}`,
+    formatWorkspaceLayout(workspaceRoot),
+    '## Your role',
     role.description ? `Role objective: ${role.description}` : '',
     role.instructions,
     personality?.instructions ?? '',
-    '',
-    buildOrganizationContextPrompt(organizationName, sortedMembers, sortedAgents, organizationChart),
-    '',
-    'Messaging:',
+    '## Team',
+    formatTeam(organizationName, currentMemberId, currentMembers, agents, organizationChart),
+    COLLABORATION_PROTOCOL,
+    '## Messaging',
     `Current thread ID: ${currentThreadId}`,
     'Accessible channel IDs:',
     formatChannelTargets(accessibleChannels),
-    ...(conversationKind === 'channel'
-      ? [
-          'You are working in a channel. Collaborate IN THIS CHANNEL with channel.reply and @-mentions. Do NOT open private DMs to teammates; it hides work and wastes effort. To hand a task to another agent use agent.delegate.',
-        ]
-      : [
-          'Direct message peers:',
-          formatDirectMessageTargets(currentMemberId, members),
-        ]),
     'channel.read: channel id/name from the list above; DMs use dm_thread_id or peer member_id from channel.list.',
-    ...(conversationKind === 'dm'
-      ? MESSAGE_TOOL_USAGE_GUIDANCE.filter(
-          (line) =>
-            !line.includes('Most messages do not need a reply') &&
-            !line.includes('If you are @mentioned'),
-        )
-      : MESSAGE_TOOL_USAGE_GUIDANCE),
-    '',
-    buildCollaborationProtocol(conversationKind),
-    '',
-    formatAvailableSkills(sortedSkills, role.skills),
-    sortedSkills && sortedSkills.length > 0
-      ? 'To use a skill: call `skill.read` with its `name` (exactly as shown in <available_skills>) to load the full instructions, then follow them. Match your task to the best skill proactively: before implementing code use incremental-implementation or test-driven-development; before merging use code-review-and-quality; when debugging use debugging-and-error-recovery; when planning use planning-and-task-breakdown or spec-driven-development; when a task is done use whats-next to decide the next move.'
-      : '',
-    '',
-    `Workspace root: ${workspaceRoot}`,
-    `Allowed scopes: ${listScopes(role)}`,
-    formatWorkspaceLayout(workspaceRoot),
-    `Available tools: ${listToolsLine(sortedToolIds)}`,
-    formatAttachedMcpServers(sortedServers),
+    'Messages from other people and agents start with a line that names the sender, such as "From Ada (agent):". Do not write that line in your own messages.',
+    formatAttachedMcpServers(attachedMcpServers),
     formatAvailableConnectors(availableConnectors),
-    formatMissingCapabilities(sortedToolIds),
-    `Available channels: ${listChannels(role)}`,
+    formatMissingCapabilities(availableToolIds ?? role.tools),
+    formatAvailableSkills(availableSkills ?? []),
     rulesBlock ? `\n${rulesBlock}` : '',
   ]
     .filter(Boolean)
     .join('\n');
 }
 
-function findWorkspaceRuleFile(
-  currentDir: string,
-  filenames: string[],
-  maxDepth = 5
-): string | undefined {
-  // 1. Check current directory first
-  for (const filename of filenames) {
-    const filePath = join(currentDir, filename);
-    if (existsSync(filePath)) {
-      try {
-        const stat = statSync(filePath);
-        if (!stat.isDirectory()) {
-          return readFileSync(filePath, 'utf8');
-        }
-      } catch {
-        // ignore
+const RULE_FILE_MAX_DEPTH = 5;
+
+/**
+ * Finds each rule file at the level nearest to the workspace root, in a folder
+ * or in its `.agents` folder. Names match in any case, so a root `AGENTS.md`
+ * wins over a nested `agents.md` on case-sensitive file systems too.
+ */
+function findWorkspaceRuleFiles(workspaceRoot: string, filenames: readonly string[]): Map<string, string> {
+  const found = new Map<string, string>();
+  let level = [workspaceRoot];
+  for (let depth = 0; depth <= RULE_FILE_MAX_DEPTH && level.length > 0 && found.size < filenames.length; depth++) {
+    const nextLevel: string[] = [];
+    for (const directory of level) {
+      const entries = listDirectory(directory);
+      const candidates = entries.map((entry) => join(directory, entry.name));
+      if (entries.some((entry) => entry.name === '.agents')) {
+        const agentsDirectory = join(directory, '.agents');
+        candidates.push(...listDirectory(agentsDirectory).map((entry) => join(agentsDirectory, entry.name)));
       }
-    }
-  }
-
-  // Check .agents directory in currentDir
-  const agentsDir = join(currentDir, '.agents');
-  if (existsSync(agentsDir)) {
-    try {
-      const stat = statSync(agentsDir);
-      if (stat.isDirectory()) {
-        for (const filename of filenames) {
-          const filePath = join(agentsDir, filename);
-          if (existsSync(filePath)) {
-            const fileStat = statSync(filePath);
-            if (!fileStat.isDirectory()) {
-              return readFileSync(filePath, 'utf8');
-            }
-          }
-        }
+      for (const path of candidates) {
+        const filename = basename(path).toLowerCase();
+        if (!filenames.includes(filename) || found.has(filename)) continue;
+        const content = readTextFile(path);
+        if (content !== undefined) found.set(filename, content);
       }
-    } catch {
-      // ignore
+      nextLevel.push(
+        ...entries
+          .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.') && !shouldSkipWorkspaceTreeDirectory(entry.name))
+          .map((entry) => join(directory, entry.name)),
+      );
     }
+    level = nextLevel;
   }
+  return found;
+}
 
-  // 2. Recursive search
-  if (maxDepth <= 0) return undefined;
-
+function listDirectory(path: string): Dirent[] {
   try {
-    const entries = readdirSync(currentDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.isDirectory() && !shouldSkipWorkspaceTreeDirectory(entry.name) && !entry.name.startsWith('.')) {
-        const result = findWorkspaceRuleFile(join(currentDir, entry.name), filenames, maxDepth - 1);
-        if (result) return result;
-      }
-    }
+    return readdirSync(path, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name));
   } catch {
-    // ignore
+    return [];
   }
+}
 
-  return undefined;
+function readTextFile(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return undefined;
+  }
 }

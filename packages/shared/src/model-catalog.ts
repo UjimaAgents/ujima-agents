@@ -143,3 +143,24 @@ export function defaultModelForProvider(provider: string): string {
   const normalized = normalizeProviderToken(provider);
   return DEFAULT_MODEL_BY_PROVIDER[normalized] ?? "";
 }
+
+/** Catalogue model for summaries and reviews, for provider kinds that have a clear cheap one. */
+const BACKGROUND_MODEL_BY_PROVIDER: Record<string, string> = {
+  anthropic: "claude-haiku-4-5",
+  openai: "gpt-5.4-mini",
+  google: "gemini-3.1-flash-lite",
+  mistral: "mistral-small-4",
+  deepseek: "deepseek-v4-flash",
+};
+
+/** The model for background work: a cheap one from the same provider, or `mainModel` when there is none. */
+export function backgroundModelFor(
+  provider: { kind: string; baseUrl?: string; models?: readonly string[] },
+  mainModel: string,
+): string {
+  const cheap = BACKGROUND_MODEL_BY_PROVIDER[normalizeProviderToken(provider.kind)];
+  const alreadySmall = /-(mini|nano|haiku|flash|lite|small)\b/.test(mainModel);
+  // An empty list means the operator set no limit. A custom endpoint may not serve the catalogue.
+  const unavailable = provider.baseUrl || (provider.models?.length && !provider.models.includes(cheap ?? ""));
+  return !cheap || alreadySmall || unavailable ? mainModel : cheap;
+}

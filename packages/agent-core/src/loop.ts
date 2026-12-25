@@ -159,18 +159,15 @@ function throwHumanPause(pause: HumanPause): never {
   throw new ToolInputRequiredError(pause.id);
 }
 
-export function mergeInterruptMessages(
-  messages: ModelMessage[],
-  nextMessages: ModelMessage[],
-  interrupts: ModelMessage[],
+/** The step's messages with each interrupt at the place where it arrived. */
+function withInterrupts(
+  messages: readonly ModelMessage[],
+  interrupts: readonly { after: number; messages: ModelMessage[] }[],
 ): ModelMessage[] {
-  if (!interrupts.length) return messages;
-  if (nextMessages === messages) {
-    messages.push(...interrupts);
-    return messages;
-  }
-  messages.splice(0, messages.length, ...nextMessages, ...interrupts);
-  return messages;
+  return messages.flatMap((message, index) => [
+    message,
+    ...interrupts.filter((item) => item.after === index + 1).flatMap((item) => item.messages),
+  ]);
 }
 
 export function stepTerminatesRun(step: AgentLoopStep): boolean {
@@ -226,6 +223,8 @@ export async function runAgentLoop(input: {
   const userStopWhen = input.stopWhen;
   const onChunk = input.onChunk;
   let pendingInterrupts: ModelMessage[] = [];
+  // The SDK builds the messages again at each step and leaves out what an earlier step added.
+  const interrupts: { after: number; messages: ModelMessage[] }[] = [];
 
   const readInterrupts = async (step: AgentLoopStep): Promise<ModelMessage[]> =>
     sanitizeModelMessages(await input.loadInterruptMessages?.(step) ?? []);
@@ -301,11 +300,10 @@ export async function runAgentLoop(input: {
         if (pause) throwHumanPause(pause);
         const previousStep = steps.at(-1);
         if (!previousStep) return undefined;
-        const interrupts = await loadInterruptsForStep(previousStep);
+        const arrived = await loadInterruptsForStep(previousStep);
+        if (arrived.length) interrupts.push({ after: nextMessages.length, messages: arrived });
         if (!interrupts.length) return undefined;
-        mergeInterruptMessages(messages, nextMessages, interrupts);
-        messages.splice(0, messages.length, ...sanitizeModelMessages(messages));
-        return { messages };
+        return { messages: sanitizeModelMessages(withInterrupts(nextMessages, interrupts)) };
       },
       onStepFinish: async (step) => {
         const loopStep = step as unknown as AgentLoopStep;

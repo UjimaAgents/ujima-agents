@@ -2,7 +2,6 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveWorkspacePath } from '@ujima/shared/workspace';
 import { RoleConfigSchema, type RoleConfig, type RolePreset } from './schemas.js';
-import { getSkillInstructions } from './skills.js';
 import { normalizeProviderKey } from './providers.js';
 
 function toTitle(name: string): string {
@@ -132,14 +131,8 @@ export function defineRole(role: unknown): RoleConfig {
 export function normalizeRoles(roles: unknown[] = [], workspaceRoot: string): RoleConfig[] {
   return roles.map((role) => {
     const parsed = defineRole(role);
-    const skillInstructions = getSkillInstructions(parsed);
-    const instructions = skillInstructions
-      ? `${parsed.instructions}${skillInstructions}`
-      : parsed.instructions;
-
     return {
       ...parsed,
-      instructions,
       workspaceScopes: parsed.workspaceScopes.map((scope) =>
         resolveWorkspacePath(workspaceRoot, scope),
       ),

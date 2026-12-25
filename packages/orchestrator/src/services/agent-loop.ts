@@ -23,7 +23,6 @@ export {
   approvalWaitFromSteps,
   humanPauseFromSteps,
   inputWaitFromSteps,
-  mergeInterruptMessages,
   normalizeToDottedToolName,
   runAgentLoop,
   stepHasFinalText,

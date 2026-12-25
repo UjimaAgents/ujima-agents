@@ -1,11 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '@ujima/shared';
 import {
   CONVERSATION_ARCHIVE_MARKER,
   CONVERSATION_COMPACTED_MARKER,
   CONVERSATION_SUMMARY_MARKER,
 } from './conversation-summary.js';
+import { buildPromptMessages } from '../utils/prompt-assembly.js';
+import { selectPromptContextMessages } from '../utils/prompt-context.js';
 import {
+  archiveConversation,
+  type CompactionContext,
+  compactConversationIfNeeded,
   estimatePromptReplayTokens,
   listActiveCompactionSummaries,
   listUncompactedConversationMessages,
@@ -233,7 +238,151 @@ describe('conversation-compact selection', () => {
       messages,
     );
 
-    expect(estimate).toBe(1_055);
+    expect(estimate).toBeLessThan(20);
+    expect(estimate).toBeGreaterThan(0);
   });
 
+});
+
+describe('automatic compaction of tool output', () => {
+  const page = (rows: Map<string, Message>) => () => ({ data: [...rows.values()], hasMore: false });
+  // 30,000 tokens each, so only the newest one fits in what stays whole.
+  const output = { stdout: 'x'.repeat(120_000) };
+
+  it('shortens old tool output and writes no summary when that is enough', async () => {
+    const rows = new Map<string, Message>();
+    for (let turn = 1; turn <= 5; turn += 1) {
+      rows.set(`ask-${turn}`, makeMessage(`ask-${turn}`, { createdAt: `2026-05-08T09:4${turn}:01.000Z` }));
+      rows.set(
+        `answer-${turn}`,
+        makeMessage(`answer-${turn}`, {
+          id: `answer-${turn}`,
+          senderId: 'agent-1',
+          senderKind: 'agent',
+          kind: 'agent',
+          metadata: { runId: `run-${turn}` },
+          toolCalls: [{ toolCallId: `call-${turn}`, toolName: 'shell', args: {}, result: output, isError: false }],
+          createdAt: `2026-05-08T09:4${turn}:02.000Z`,
+        }),
+      );
+    }
+    const summarizeConversation = vi.fn(async () => `${CONVERSATION_SUMMARY_MARKER} earlier work`);
+    const save = (message: Message) => {
+      rows.set(message.id, message);
+      return message;
+    };
+
+    await compactConversationIfNeeded(
+      {
+        repo: {
+          getThread: () => null,
+          getChannel: () => null,
+          listChannelMessages: page(rows),
+          listMessages: page(rows),
+          saveMessage: save,
+          updateMessage: save,
+        },
+        publishMessage: save,
+        summarizeConversation,
+        contextWindowTokens: () => 200_000,
+      },
+      'org-1',
+      'thread-1',
+      'agent-1',
+    );
+
+    expect(summarizeConversation).not.toHaveBeenCalled();
+    const prompt = buildPromptMessages({
+      historyMessages: selectPromptContextMessages([...rows.values()]),
+      currentMemberId: 'agent-1',
+    });
+    const sizes = prompt.filter((message) => message.role === 'tool').map((message) => JSON.stringify(message).length);
+    expect(sizes).toHaveLength(5);
+    expect(sizes.slice(0, 4).every((size) => size < 3_000)).toBe(true);
+    expect(sizes[4]).toBeGreaterThan(120_000);
+    // The stored output stays whole for the run trace.
+    expect(rows.get('answer-1')?.toolCalls[0]?.result).toEqual(output);
+  });
+});
+
+describe('prompt history after a compaction', () => {
+  function compactedThread(): { rows: Map<string, Message>; ctx: CompactionContext } {
+    const rows = new Map<string, Message>();
+    for (let turn = 1; turn <= 4; turn += 1) {
+      const at = (second: number) => `2026-05-08T09:4${turn}:0${second}.000Z`;
+      rows.set(`ask-${turn}`, makeMessage(`ask-${turn}`, { id: `ask-${turn}`, createdAt: at(1) }));
+      rows.set(
+        `answer-${turn}`,
+        makeMessage(`answer-${turn}`, {
+          id: `answer-${turn}`,
+          senderId: 'agent-1',
+          senderKind: 'agent',
+          kind: 'agent',
+          createdAt: at(2),
+        }),
+      );
+    }
+    const page = () => ({ data: [...rows.values()], hasMore: false });
+    const save = (message: Message) => {
+      rows.set(message.id, message);
+      return message;
+    };
+    return {
+      rows,
+      ctx: {
+        repo: {
+          getThread: () => null,
+          getChannel: () => null,
+          listChannelMessages: page,
+          listMessages: page,
+          saveMessage: save,
+          updateMessage: save,
+        },
+        publishMessage: save,
+        summarizeConversation: async (_messages, mode) =>
+          `${mode === 'archive' ? CONVERSATION_ARCHIVE_MARKER : CONVERSATION_SUMMARY_MARKER} earlier work`,
+        contextWindowTokens: () => 1_000,
+      },
+    };
+  }
+
+  it('keeps the two most recent turns after the summary', async () => {
+    const { rows, ctx } = compactedThread();
+    const { summaryMessage } = await archiveConversation(ctx, 'org-1', 'thread-1', 'agent-1', 'summarize');
+
+    const history = selectPromptContextMessages([...rows.values()]);
+
+    expect(history.map((message) => message.id)).toEqual([
+      summaryMessage?.id,
+      'ask-3',
+      'answer-3',
+      'ask-4',
+      'answer-4',
+    ]);
+    const prompt = buildPromptMessages({ historyMessages: history, currentMemberId: 'agent-1' });
+    expect(prompt).toHaveLength(5);
+    expect(JSON.stringify(prompt[0])).toContain('earlier work');
+    expect(JSON.stringify(prompt[1])).toContain('ask-3');
+  });
+
+  it('keeps two whole turns when a person triggers the compaction', async () => {
+    const { rows, ctx } = compactedThread();
+    await archiveConversation(ctx, 'org-1', 'thread-1', 'human-1', 'summarize');
+
+    expect(selectPromptContextMessages([...rows.values()]).slice(1).map((message) => message.id)).toEqual([
+      'ask-3',
+      'answer-3',
+      'ask-4',
+      'answer-4',
+    ]);
+  });
+
+  it('brings nothing back after the conversation is cleared', async () => {
+    const { rows, ctx } = compactedThread();
+    const { summaryMessage } = await archiveConversation(ctx, 'org-1', 'thread-1', 'agent-1', 'clear');
+
+    const history = selectPromptContextMessages([...rows.values()]);
+
+    expect(history.map((message) => message.id)).toEqual([summaryMessage?.id]);
+  });
 });

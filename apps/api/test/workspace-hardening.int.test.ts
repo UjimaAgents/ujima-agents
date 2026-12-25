@@ -400,7 +400,6 @@ describe('workspace-root REST gating', () => {
       ['PATCH', '/goal-tasks/ready-task/status', { status: 'completed' }],
       ['GET', '/questions?threadId=ready-thread'],
       ['POST', '/questions/ready-question/answer', { selectedOption: 'Yes' }],
-      ['POST', '/questions/ready-question/supersede'],
       ['GET', '/schedules/ready-schedule'],
       ['PATCH', '/schedules/ready-schedule', { status: 'paused' }],
       ['DELETE', '/schedules/ready-schedule', undefined, 204],
@@ -409,7 +408,6 @@ describe('workspace-root REST gating', () => {
       ['DELETE', '/heartbeats/ready-heartbeat'],
       ['PATCH', '/notifications/channels/ready-notifications', { enabled: false }],
       ['DELETE', '/notifications/channels/ready-notifications', undefined, 204],
-      ['GET', '/self-improvement/reviews/ready-review'],
       ['GET', '/workflows/ready-workflow'],
       ['PUT', '/workflows/ready-workflow', { name: 'Taken', nodes: [], edges: [] }],
       ['DELETE', '/workflows/ready-workflow', undefined, 204],
@@ -524,9 +522,7 @@ describe('workspace-root REST gating', () => {
     }
 
     // Naming their own organization must not open a run of another one.
-    for (const path of ['/runs/ready-run']) {
-      expect(await call(['GET', `${path}?organizationId=org-other-authz`], otherOwnerSessionToken), path).toBe(404);
-    }
+    expect(await call(['GET', '/runs/ready-run?organizationId=org-other-authz'], otherOwnerSessionToken)).toBe(404);
     for (const path of ['/runs', '/runs/ready-run', '/threads/ready-thread/traces', '/approvals']) {
       expect(await call(['GET', `${path}?${query}`], readyOwnerSessionToken), path).toBe(200);
     }

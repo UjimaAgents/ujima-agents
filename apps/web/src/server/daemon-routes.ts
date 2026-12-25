@@ -48,13 +48,11 @@ const DAEMON_ROUTES: readonly [methods: string, path: string, options?: DaemonRo
   ["PATCH", "goal-tasks/{taskId}/status"],
   ["GET", "questions"],
   ["POST", "questions/{questionId}/answer"],
-  ["POST", "questions/{questionId}/supersede"],
   ["GET POST", "schedules"],
   ["GET PATCH DELETE", "schedules/{scheduleId}"],
   ["GET POST", "heartbeats"],
   ["GET PATCH DELETE", "heartbeats/{heartbeatId}"],
   ["GET", "self-improvement/reviews"],
-  ["GET", "self-improvement/reviews/{reviewId}"],
   ["GET POST", "notifications/channels"],
   ["PATCH DELETE", "notifications/channels/{channelId}"],
 

@@ -1,5 +1,7 @@
 import type { ModelMessage } from 'ai';
+import { PROMPT_CACHE_BOUNDARY } from '@ujima/llm';
 import type { Message, RunStep } from '@ujima/shared';
+import { isCompactionSummarySystemMessage } from '../services/conversation-summary.js';
 import { sortByCreatedAt } from './message-sort.js';
 import { toModelMessages } from './to-model-messages.js';
 import { completedRunSteps, extractToolCallIdsFromMessages, runStepsToModelMessages } from './run-transcript.js';
@@ -11,16 +13,16 @@ export function buildPromptMessages(input: {
   contextMessages?: readonly ModelMessage[];
   currentRequestMessage?: Message | null;
   currentRequest?: ModelMessage;
-  includeReasoning?: boolean;
+  speakerNames?: ReadonlyMap<string, string>;
 }): ModelMessage[] {
+  const { currentMemberId, speakerNames } = input;
   const knownToolCallIds = extractToolCallIdsFromMessages(input.historyMessages);
   const timeline = [
     ...input.historyMessages.map((message) => ({
-      createdAt: message.createdAt,
+      // A summary covers what came before every message that is still here.
+      createdAt: isCompactionSummarySystemMessage(message) ? '' : message.createdAt,
       id: message.id,
-      messages: toModelMessages([message], input.currentMemberId, {
-        includeReasoning: input.includeReasoning,
-      }),
+      messages: toModelMessages([message], currentMemberId, { speakerNames }),
     })),
     ...sortByCreatedAt(
       completedRunSteps(input.runSteps ?? [])
@@ -37,15 +39,13 @@ export function buildPromptMessages(input: {
   });
 
   const out = timeline.flatMap((entry) => entry.messages);
-  // Ephemeral runtime context belongs after the stable transcript prefix and
-  // before the fresh source request.
+  // The next turn sends the history again, but not the runtime context that
+  // follows it. So the context comes after the marker and before the request.
+  const lastHistoryMessage = out.at(-1);
+  if (lastHistoryMessage) out[out.length - 1] = { ...lastHistoryMessage, providerOptions: PROMPT_CACHE_BOUNDARY };
   if (input.contextMessages?.length) out.push(...input.contextMessages);
   if (input.currentRequestMessage) {
-    out.push(
-      ...toModelMessages([input.currentRequestMessage], input.currentMemberId, {
-        includeReasoning: input.includeReasoning,
-      }),
-    );
+    out.push(...toModelMessages([input.currentRequestMessage], currentMemberId, { speakerNames }));
   } else if (input.currentRequest) {
     out.push(input.currentRequest);
   }

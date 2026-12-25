@@ -1,4 +1,5 @@
 import type { ModelMessage, ToolSet } from 'ai';
+import { normalizeToDottedToolName } from '@ujima/agent-core';
 import { EXPLORER_DELEGATE_TOOL_IDS, WORKER_BLOCKED_TOOL_IDS } from '@ujima/shared';
 
 export const DELEGATE_KINDS = ['worker', 'explorer'] as const;
@@ -13,7 +14,7 @@ export const DELEGATE_TURN_USER_MESSAGE = [
   '<delegate_turn>',
   'You are a subagent handling one bounded agent.delegate task. Stay narrow, do the job directly, and use the fewest tools needed.',
   'Do not delegate again.',
-  'Do not call channel.post, channel.reply, channel.dm, message, channel.pass, channel.ack, or channel.handoff.',
+  'Do not call channel.reply or channel.close.',
   'Return only final assistant text. No preamble, no explanation, no extra formatting.',
   '</delegate_turn>',
 ].join('\n');
@@ -32,10 +33,6 @@ export function buildDelegateTurnContextMessages(kind: DelegateKind): ModelMessa
     { role: 'user', content: DELEGATE_TURN_USER_MESSAGE },
     buildDelegateTurnKindMessage(kind),
   ];
-}
-
-function normalizeToDottedToolName(name: string): string {
-  return name.replace(/_/g, '.');
 }
 
 export function filterDelegateTurnToolSet(toolSet: ToolSet, kind: DelegateKind = 'worker'): ToolSet {

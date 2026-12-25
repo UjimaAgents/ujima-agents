@@ -187,7 +187,8 @@ export async function listProceduresByScope(workspaceRoot: string, scope: Proced
     }
   }
   out.sort((a, b) => a.name.localeCompare(b.name));
-  return out.slice(0, HARD_LIST_CAP);
+  // LAW entries are mandatory, so the cap never drops them.
+  return out.filter((entry, index) => entry.enforced || index < HARD_LIST_CAP);
 }
 
 export interface SaveProcedureInput {
@@ -287,11 +288,12 @@ export async function aggregateProcedures(input: { workspaceRoot: string; organi
   const channelEntries = input.channelId ? await listProceduresByScope(input.workspaceRoot, 'channel', input.channelId) : [];
   const agentEntries = await listProceduresByScope(input.workspaceRoot, 'agent', input.memberId);
 
-  const fittedOrg = fitWithinBudget(orgEntries, ORG_BUDGET_BYTES);
+  const lawEntries = orgEntries.filter((p) => p.enforced);
+  const fittedOrg = fitWithinBudget(orgEntries.filter((p) => !p.enforced), ORG_BUDGET_BYTES);
   const fittedChannel = fitWithinBudget(channelEntries, CHANNEL_BUDGET_BYTES);
   const fittedAgent = fitWithinBudget(agentEntries, AGENT_BUDGET_BYTES);
 
-  const applied: ProcedureApplied[] = [...fittedOrg, ...fittedChannel, ...fittedAgent].map((p) => ({
+  const applied: ProcedureApplied[] = [...lawEntries, ...fittedOrg, ...fittedChannel, ...fittedAgent].map((p) => ({
     scope: p.scope,
     scopeId: p.scopeId,
     name: p.name,
@@ -300,24 +302,18 @@ export async function aggregateProcedures(input: { workspaceRoot: string; organi
   }));
 
   const sections: string[] = [];
-  const lawEntries = fittedOrg.filter((p) => p.enforced);
-
   if (fittedOrg.length > 0 || fittedChannel.length > 0 || fittedAgent.length > 0) {
-    sections.push('These are guidelines. When two conflict, pick the more specific scope and continue. Items marked LAW are non-negotiable.');
+    sections.push('These are guidelines. When two conflict, pick the more specific scope and continue. Any LAW rule above always wins. To read a full body, call procedure with operation "view", its name and its scope.');
   }
 
-  appendProcedureSection(sections, 'Workspace Culture — applies to everyone in this org. Call `procedure.view(name, scope:"org")` for the full body.', fittedOrg);
-  appendProcedureSection(sections, 'Channel Culture — applies in this channel. Call `procedure.view(name, scope:"channel")` for the full body.', fittedChannel);
-  appendProcedureSection(sections, 'Your own procedures — what you have learned. Call `procedure view(name, scope:"self")` for the full body.', fittedAgent);
-
-  let lawText: string | undefined;
-  if (lawEntries.length > 0) {
-    const lawLines = lawEntries.slice(0, LAW_HARD_CAP).map((p) => `LAW (do not violate): ${p.body}`);
-    lawText = lawLines.join('\n\n');
-  }
+  appendProcedureSection(sections, 'Workspace Culture — applies to everyone in this org (scope "org"):', fittedOrg);
+  appendProcedureSection(sections, 'Channel Culture — applies in this channel (scope "channel"):', fittedChannel);
+  appendProcedureSection(sections, 'Your own procedures — what you have learned (scope "self"):', fittedAgent);
 
   return {
-    lawText,
+    lawText: lawEntries.length > 0
+      ? lawEntries.map((p) => `LAW (do not violate): ${p.body}`).join('\n\n')
+      : undefined,
     cultureText: sections.length > 0 ? sections.join('\n') : undefined,
     applied,
   };

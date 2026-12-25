@@ -11,7 +11,7 @@ import {
   type Message,
   type RunStep,
 } from "@ujima/shared";
-import {completedRunSteps, extractToolCallIdsFromMessages} from "../utils/run-transcript.js";
+import {compactValue, completedRunSteps, extractToolCallIdsFromMessages} from "../utils/run-transcript.js";
 
 export {
   CONVERSATION_ARCHIVE_MARKER,
@@ -24,7 +24,6 @@ export {
   SELF_NOTE_SUMMARY_MARKER,
 } from "@ujima/shared";
 
-const SUMMARY_VALUE_MAX_CHARS = 2_000;
 const SUMMARY_EXCERPT_MAX_CHARS = 6_000;
 const SUMMARY_BULLET_MAX_CHARS = 300;
 const SUMMARY_MAX_OUTPUT_TOKENS = 15_000;
@@ -178,6 +177,7 @@ export interface LlmSummarizerInput {
   messages: Message[];
   model: LanguageModel;
   runSteps?: RunStep[];
+  speakerNames?: ReadonlyMap<string, string>;
   mode?: "summary" | "archive";
   maxBullets?: number;
   abortSignal?: AbortSignal;
@@ -195,7 +195,7 @@ export async function buildConversationSummaryViaLlm(
   if (filtered.length === 0) {
     throw new Error("Cannot summarize a conversation with no user or agent messages.");
   }
-  const entries = summaryTranscriptEntries(filtered, input.runSteps ?? []);
+  const entries = summaryTranscriptEntries(filtered, input.runSteps ?? [], input.speakerNames);
   console.warn("[conversation-summary] starting LLM compaction", {
     mode,
     sourceCount: input.messages.length,
@@ -375,41 +375,30 @@ function asStringArray(value: unknown): string[] {
   return value.filter((v): v is string => typeof v === "string");
 }
 
-function summaryTranscriptEntries(messages: Message[], runSteps: RunStep[]): string[] {
+function summaryTranscriptEntries(
+  messages: Message[],
+  runSteps: RunStep[],
+  speakerNames?: ReadonlyMap<string, string>,
+): string[] {
+  const nameOf = (memberId: string) => speakerNames?.get(memberId) ?? memberId;
   const knownToolCallIds = extractToolCallIdsFromMessages(messages);
   const entries = [
     ...messages.map((message) => ({
       createdAt: message.createdAt,
       id: message.id,
-      text: `[${message.senderId}] ${transcriptBodyFor(message)}`,
+      text: `[${nameOf(message.senderId)}] ${transcriptBodyFor(message)}`,
     })),
     ...completedRunSteps(runSteps)
       .filter((step) => !knownToolCallIds.has(step.toolCallId))
       .map((step) => ({
         createdAt: step.createdAt,
         id: step.id,
-        text: `[tool:${step.agentId}] ${step.toolId} input=${compactValue(step.input)} output=${compactValue(step.output)}`,
+        text: `[tool:${nameOf(step.agentId)}] ${step.toolId} input=${compactValue(step.input)} output=${compactValue(step.output)}`,
       })),
   ];
   return entries
     .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id))
     .map((entry) => entry.text);
-}
-
-function compactValue(value: unknown): string {
-  let text: string;
-  if (typeof value === "string") text = value;
-  else {
-    try {
-      text = JSON.stringify(value);
-    } catch {
-      text = String(value ?? "");
-    }
-  }
-  const normalized = text.replace(/\s+/g, " ").trim();
-  if (normalized.length <= SUMMARY_VALUE_MAX_CHARS) return normalized;
-  const half = Math.floor(SUMMARY_VALUE_MAX_CHARS / 2);
-  return `${normalized.slice(0, half)} … ${normalized.slice(-half)}`;
 }
 
 function toolCallTranscript(message: Message): string {

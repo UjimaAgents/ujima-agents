@@ -204,9 +204,12 @@ function buildMcpServer(
 
 function usageFrom(value: unknown): LanguageModelV2Usage {
   const usage = asRecord(value) ?? {};
-  const inputTokens = Number(usage.input_tokens ?? usage.inputTokens ?? 0);
   const outputTokens = Number(usage.output_tokens ?? usage.outputTokens ?? 0);
   const cachedInputTokens = Number(usage.cache_read_input_tokens ?? usage.cachedInputTokens ?? 0);
+  // Anthropic's input_tokens leaves out what was read from or written to the cache.
+  const inputTokens = usage.input_tokens === undefined
+    ? Number(usage.inputTokens ?? 0)
+    : Number(usage.input_tokens) + cachedInputTokens + Number(usage.cache_creation_input_tokens ?? 0);
   return {
     inputTokens,
     outputTokens,

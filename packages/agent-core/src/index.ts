@@ -14,7 +14,6 @@ export {
   findToolInputRequiredError,
   humanPauseFromSteps,
   inputWaitFromSteps,
-  mergeInterruptMessages,
   normalizeToDottedToolName,
   normalizeStepTokenUsage,
   normalizeTokenUsage,

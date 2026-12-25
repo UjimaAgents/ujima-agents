@@ -31,6 +31,7 @@ export {
   MODEL_OPTIONS_BY_PROVIDER,
   defaultModelForProvider,
   getModelOptionsForProvider,
+  backgroundModelFor,
 } from "./model-catalog.js";
 export type {ProviderModelOption} from "./model-catalog.js";
 export type {ProviderAuthMode} from "./provider-kinds.js";
@@ -64,11 +65,9 @@ export * from "./goal-board-labels.js";
 export * from "./workflows.js";
 export {
   SHARED_AGENT_SYSTEM_PROMPT,
-  TERMINATING_TOOL_USAGE_GUIDANCE,
   buildEnvironmentContext,
   buildEnvironmentTimestamp,
   buildEnvironmentTimezone,
-  buildCollaborationProtocol,
-  buildSharedAgentSystemPrompt,
+  COLLABORATION_PROTOCOL,
   type ConversationKind,
 } from "./agent-prompt.js";

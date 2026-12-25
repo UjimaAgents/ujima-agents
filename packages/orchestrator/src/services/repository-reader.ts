@@ -264,6 +264,10 @@ export interface ConversationRepository extends RepositoryReader {
     channelId: string,
     options?: { cursor?: string; since?: string; limit?: number },
   ): PaginatedMessages;
+  listUncompactedMessages(
+    organizationId: string,
+    scope: { threadId: string } | { channelId: string },
+  ): Message[];
   searchChannelMessages(
     organizationId: string,
     channelId: string,
@@ -767,6 +771,7 @@ export type MessageStore = Pick<
   | 'getLatestHumanMessageInThread'
   | 'listMessages'
   | 'listChannelMessages'
+  | 'listUncompactedMessages'
   | 'searchChannelMessages'
   | 'countMessagesSince'
   | 'countUncompactedMessageChars'

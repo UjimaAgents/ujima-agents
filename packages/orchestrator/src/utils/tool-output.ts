@@ -10,8 +10,8 @@ export function wrapAttachmentCapture(
   wrapped._attachment_capture_note =
     `${attachmentRefs.length} attachment(s) from this tool result ` +
     `have been captured and are ready to attach to a chat message. ` +
-    `Use the refs in \`attachment_refs\` with channel.reply / channel.post / ` +
-    `channel.dm via { refType: "tool_call", value: "<ref>" }. ` +
+    `Use the refs in \`attachment_refs\` with channel.reply ` +
+    `via { refType: "tool_call", value: "<ref>" }. ` +
     `Do NOT save these bytes to disk first.`;
   return wrapped;
 }

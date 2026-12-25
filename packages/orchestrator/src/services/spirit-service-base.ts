@@ -31,7 +31,7 @@ import type { RealtimeService } from './context.js';
 import type { ApiRepository } from './repository-reader.js';
 import type { TeamStore } from './team-store.js';
 import type { ToolService } from './tool-service.js';
-import { ACTIVE_GOAL_STATUSES, goalModeEnabledFromMessage } from './goal-mode-prompt.js';
+import { ACTIVE_GOAL_STATUSES, goalModeEnabledFromMessage, pendingGoalTasksPrompt } from './goal-mode-prompt.js';
 import { scheduleModeEnabledFromMessage } from './schedule-prompt.js';
 import { isLiveSpiritStatus } from './live-status.js';
 import type { AgentLoopChunk } from './agent-loop.js';
@@ -705,6 +705,7 @@ export class SpiritServiceBase {
 
   protected resolveSystemPromptSuffix(input: {
     organizationId: string;
+    agentId: string;
     taskSessionId?: string;
     threadId?: string;
     extraSuffix?: string;
@@ -748,19 +749,12 @@ export class SpiritServiceBase {
       if (channelGoal && ACTIVE_GOAL_STATUSES.has(channelGoal.status)) goalMode = true;
     }
 
-    const pendingTasks = (this.repo.listGoalTasksByOrganization?.(input.organizationId) ?? [])
-      .filter((task) => task.status === 'pending');
-    const goals = new Map(
-      pendingTasks.length
-        ? (this.repo.listGoals?.(input.organizationId) ?? []).map((goal) => [goal.id, goal.title])
-        : [],
+    const goalTasks = this.repo.listGoalTasksByOrganization?.(input.organizationId) ?? [];
+    const pendingTaskSuffix = pendingGoalTasksPrompt(
+      input.agentId,
+      goalTasks,
+      goalTasks.length ? this.repo.listGoals?.(input.organizationId) ?? [] : [],
     );
-    const pendingTaskSuffix = pendingTasks.length
-      ? `<pending_goal_tasks>
-Use these exact persisted task IDs with goal.task.update. Never infer an ID from a title.
-${pendingTasks.map((task) => `- task_id=${task.id} | goal_id=${task.goalId} | goal=${JSON.stringify(goals.get(task.goalId) ?? '')} | title=${JSON.stringify(task.title)} | assignee_id=${task.assigneeId}${task.dependsOnTaskId ? ` | depends_on_task_id=${task.dependsOnTaskId}` : ''}`).join('\n')}
-</pending_goal_tasks>`
-      : undefined;
 
     return composeSystemPromptSuffix({
       extraSuffix: [input.extraSuffix, pendingTaskSuffix].filter(Boolean).join('\n\n') || undefined,

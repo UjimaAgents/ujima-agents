@@ -3,7 +3,7 @@
  * Kept in a separate module so copy can change without touching send plumbing.
  */
 
-import type { GoalStatus } from '@ujima/shared';
+import type { Goal, GoalStatus, GoalTask } from '@ujima/shared';
 
 export const GOAL_MODE_SYSTEM_PROMPT = `
 <goal_mode>
@@ -77,6 +77,23 @@ export function goalModeSystemPromptSuffix(input: {
   if (input.goalMode) return GOAL_MODE_SYSTEM_PROMPT;
   if (isGoalIntent(input.messageContent)) return GOAL_MODE_INACTIVE_SYSTEM_PROMPT;
   return undefined;
+}
+
+/** Lists the pending tasks this agent can act on: its own, and those of the goals it supervises. */
+export function pendingGoalTasksPrompt(
+  agentId: string,
+  tasks: readonly GoalTask[],
+  goals: readonly Goal[],
+): string | undefined {
+  const goalById = new Map(goals.map((goal) => [goal.id, goal]));
+  const relevant = tasks.filter((task) =>
+    task.status === 'pending' &&
+    (task.assigneeId === agentId || goalById.get(task.goalId)?.supervisorId === agentId));
+  if (relevant.length === 0) return undefined;
+  return `<pending_goal_tasks>
+Use these exact persisted task IDs with goal.task.update. Never infer an ID from a title.
+${relevant.map((task) => `- task_id=${task.id} | goal_id=${task.goalId} | goal=${JSON.stringify(goalById.get(task.goalId)?.title ?? '')} | title=${JSON.stringify(task.title)} | assignee_id=${task.assigneeId}${task.dependsOnTaskId ? ` | depends_on_task_id=${task.dependsOnTaskId}` : ''}`).join('\n')}
+</pending_goal_tasks>`;
 }
 
 export function goalModeEnabledFromMessage(
