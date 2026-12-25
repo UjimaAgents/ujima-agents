@@ -1,6 +1,7 @@
 # ADR 0004 — One Agent-turn module behind the preserved SpiritService facade
 
 - **Status:** Accepted (2026-08-21)
+- **Amended:** 2026-12-25, task sessions removed (see the amendment at the end)
 - **Supersedes:** none
 - **Related:** ADR 0002 (philosophy), architecture review 2026-08-21 (candidate A + F)
 
@@ -25,3 +26,15 @@ The external surface is seven methods across a handful of call sites; changing i
 - `run.test.ts` scenarios survive verbatim as scenarios but migrate off `(service as any)` onto the facade and the turn module's internal seams.
 - A byte-stable system-prompt pin test is added; today nothing pins prompts, so prelude unification would be unverifiable otherwise.
 - Repository access narrows as part of this work: the turn module takes explicit store slices (see the migration direction documented in `repository-reader.ts`) rather than the whole `ApiRepository`.
+
+## Amendment (2026-12-25): task sessions are removed
+
+Worker and supervisor task sessions are deleted: `/api/task-sessions`, `TaskSessionService`, the active-spirit registry, the `supervisor:replied` event and the supervisor tool allowlist. No screen or command used them; only the public HTTP route created them. The answers to open questions 6 and 7 of ADR 0002 no longer apply.
+
+What changes in this decision:
+
+- There is one kind of agent turn, so the turn module has one `executeTurn` and one host. The spirit and direct modes that it had to keep in step no longer exist.
+- The facade loses `handleAlert` and `bootstrapAll`. An alert or a mention always starts an ordinary run through `createRun`.
+- The `spirit-supervisor.ts` level of the inheritance chain is gone.
+
+Existing databases keep the `task_sessions` and `spirits` tables and their rows. Only deleting an organization still touches them. Old `task-run` channels still list and open, and an old run that waits for an approval continues as an ordinary run.
