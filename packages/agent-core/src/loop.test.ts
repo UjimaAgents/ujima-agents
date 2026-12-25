@@ -13,6 +13,7 @@ import {
   ModelNotFoundError,
   runAgentLoop,
   SchemaTooLargeError,
+  stepTerminatesRun,
 } from './loop.js';
 
 const mockStreamText = streamText as ReturnType<typeof vi.fn>;
@@ -96,6 +97,55 @@ describe('runAgentLoop interrupts', () => {
       role: 'user',
       content: 'Actually, include this too.',
     });
+  });
+});
+
+describe('stepTerminatesRun', () => {
+  const reply = (output: unknown) => ({
+    toolCalls: [{ toolCallId: 'c1', toolName: 'channel_reply' }],
+    toolResults: [{ toolCallId: 'c1', toolName: 'channel_reply', output }],
+  });
+
+  it.each([
+    { status: 'completed', result: 'noop' },
+    { status: 'completed', result: { status: 'sent', message_sent: true } },
+    { status: 'completed', result: { status: 'mirror_suppressed', terminator: 'channel.ack' } },
+  ])('ends the run when the reply went out: %j', (output) => {
+    expect(stepTerminatesRun(reply(output))).toBe(true);
+  });
+
+  it.each([
+    { error: 'Message not found' },
+    { status: 'completed', result: { ok: false, status: 'attachments_rejected', message_sent: false, error: 'x' } },
+    { status: 'completed', result: { status: 'rejected', error: 'You were mentioned.' } },
+    { status: 'blocked', reason: 'Tool blocked by policy' },
+    [{ type: 'text', text: '{"error":"Message not found"}' }],
+  ])('keeps the run going when the reply failed: %j', (output) => {
+    expect(stepTerminatesRun(reply(output))).toBe(false);
+  });
+
+  it('keeps the run going when the reply tool threw', () => {
+    expect(
+      stepTerminatesRun({
+        toolCalls: [{ toolCallId: 'c1', toolName: 'channel_reply' }],
+        content: [{ type: 'tool-error', toolCallId: 'c1', toolName: 'channel_reply' }],
+      }),
+    ).toBe(false);
+  });
+
+  it('ends the run when a second reply in the same step went out', () => {
+    expect(
+      stepTerminatesRun({
+        toolCalls: [
+          { toolCallId: 'c1', toolName: 'channel_reply' },
+          { toolCallId: 'c2', toolName: 'channel_reply' },
+        ],
+        toolResults: [
+          { toolCallId: 'c1', output: { error: 'Message not found' } },
+          { toolCallId: 'c2', output: { status: 'completed', result: { status: 'sent' } } },
+        ],
+      }),
+    ).toBe(true);
   });
 });
 

@@ -41,6 +41,45 @@ export function makeStreamingModel(parts: LanguageModelV3StreamPart[]): Language
   }) as unknown as LanguageModel;
 }
 
+export function textParts(text: string): LanguageModelV3StreamPart[] {
+  return [
+    { type: 'text-start', id: '1' },
+    { type: 'text-delta', id: '1', delta: text },
+    { type: 'text-end', id: '1' },
+    finishChunk(11, 7),
+  ];
+}
+
+export function toolCallParts(toolCallId: string, toolName: string, input: unknown): LanguageModelV3StreamPart[] {
+  return [
+    { type: 'tool-call', toolCallId, toolName, input: JSON.stringify(input) },
+    finishChunk(10, 5, 'tool-calls'),
+  ];
+}
+
+type ModelPrompt = Parameters<MockLanguageModelV3['doStream']>[0]['prompt'];
+type ScriptedStep =
+  | LanguageModelV3StreamPart[]
+  | ((prompt: ModelPrompt) => LanguageModelV3StreamPart[] | Promise<LanguageModelV3StreamPart[]>);
+
+/** Plays one script entry per model call and records the prompt of every call. */
+export function makeScriptedModel(script: ScriptedStep[]): { model: LanguageModel; prompts: ModelPrompt[] } {
+  const prompts: ModelPrompt[] = [];
+  const model = new MockLanguageModelV3({
+    doStream: async ({ prompt }) => {
+      const step = script[prompts.length];
+      prompts.push(prompt);
+      if (!step) throw new Error(`scripted model has no step ${prompts.length}`);
+      return {
+        stream: simulateReadableStream<LanguageModelV3StreamPart>({
+          chunks: typeof step === 'function' ? await step(prompt) : step,
+        }),
+      };
+    },
+  }) as unknown as LanguageModel;
+  return { model, prompts };
+}
+
 export function makeTextModel(text: string, usage = v3Usage(11, 9)): LanguageModel {
   return makeStreamingModel([
     { type: 'text-start', id: '1' },

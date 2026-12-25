@@ -53,6 +53,29 @@ describe('findTerminatingToolFromRunSteps', () => {
 
 });
 
+describe('failed terminating tools', () => {
+  const failed = { status: 'completed', result: { ok: false, message_sent: false, error: 'Attachment not found' } };
+
+  it('does not count a failed reply as the published answer', () => {
+    expect(
+      runUsedThreadPublishingTool({
+        steps: [
+          {
+            toolCalls: [{ toolCallId: 'c1', toolName: 'channel_reply' }],
+            toolResults: [{ toolCallId: 'c1', toolName: 'channel_reply', output: failed }],
+          },
+        ],
+      }),
+    ).toBe(false);
+  });
+
+  it('skips a saved run step whose reply was not sent', () => {
+    expect(
+      findTerminatingToolFromRunSteps([{ toolId: 'channel.reply', status: 'ok', output: failed.result }]),
+    ).toBeNull();
+  });
+});
+
 describe('runUsedChannelPass', () => {
   it('detects a pass call', () => {
     expect(

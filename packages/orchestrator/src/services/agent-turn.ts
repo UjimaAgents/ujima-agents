@@ -46,7 +46,6 @@ import { findToolApprovalRequiredError, findToolInputRequiredError } from './too
 import {
   findTerminatingTool,
   findTerminatingToolFromRunSteps,
-  normalizeToDottedToolName,
   runUsedChannelPass,
   runUsedThreadPublishingTool,
 } from './run-reply-guard.js';
@@ -761,9 +760,7 @@ export class AgentTurn {
             const channelId = this.host.repo.getThread(running.organizationId, finalThreadId)?.channelId;
 
             const toolCalls = composedStepToolCalls(prepared);
-            const hasVisibleTerminator = toolCalls.some((call) =>
-              VISIBLE_TERMINATING_TOOLS.has(normalizeToDottedToolName(call.toolName)),
-            );
+            const hasVisibleTerminator = VISIBLE_TERMINATING_TOOLS.has(findTerminatingTool(s) ?? '');
             const metadata = hasVisibleTerminator
               ? { runId: running.id }
               : { runId: running.id, runProgress: true };

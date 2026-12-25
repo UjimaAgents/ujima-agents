@@ -39,17 +39,17 @@ export function normalizeToDottedToolName(name: string): string {
 export interface AgentLoopStep {
   text?: string;
   toolCalls?: { toolCallId?: string; toolName?: string; input?: unknown; providerExecuted?: boolean }[];
-  toolResults?: { toolCallId?: string; output?: unknown; result?: unknown }[];
+  toolResults?: { toolCallId?: string; toolName?: string; output?: unknown; result?: unknown }[];
   /** @internal SDK-provided static tool calls — use `normalizedToolCalls()` instead. */
-  staticToolCalls?: { toolName?: string; providerExecuted?: boolean }[];
+  staticToolCalls?: { toolCallId?: string; toolName?: string; providerExecuted?: boolean }[];
   /** @internal SDK-provided dynamic tool calls — use `normalizedToolCalls()` instead. */
-  dynamicToolCalls?: { toolName?: string; providerExecuted?: boolean }[];
+  dynamicToolCalls?: { toolCallId?: string; toolName?: string; providerExecuted?: boolean }[];
   /** @internal SDK-provided static tool results — use `normalizedToolResults()` instead. */
   staticToolResults?: { toolName?: string; output?: unknown; result?: unknown }[];
   /** @internal SDK-provided dynamic tool results — use `normalizedToolResults()` instead. */
   dynamicToolResults?: { toolName?: string; output?: unknown; result?: unknown }[];
   /** @internal SDK-provided step content — use `normalizedToolCalls()` / `normalizedToolResults()` instead. */
-  content?: { type?: string; text?: string; toolName?: string; output?: unknown; result?: unknown; providerExecuted?: boolean }[];
+  content?: { type?: string; text?: string; toolCallId?: string; toolName?: string; output?: unknown; result?: unknown; providerExecuted?: boolean }[];
   usage?: { inputTokens?: number; outputTokens?: number; totalTokens?: number };
   [key: string]: unknown;
 }
@@ -59,8 +59,8 @@ export function normalizedToolCalls(
 ): { toolCallId?: string; toolName?: string; input?: unknown; providerExecuted?: boolean }[] {
   return [
     ...(step.toolCalls ?? []),
-    ...(step.staticToolCalls ?? []).map((c) => ({ toolName: c.toolName, providerExecuted: c.providerExecuted })),
-    ...(step.dynamicToolCalls ?? []).map((c) => ({ toolName: c.toolName, providerExecuted: c.providerExecuted })),
+    ...(step.staticToolCalls ?? []),
+    ...(step.dynamicToolCalls ?? []),
   ];
 }
 
@@ -71,7 +71,7 @@ export function normalizedToolResults(
     ...(step.toolResults ?? []),
     ...(step.staticToolResults ?? []),
     ...(step.dynamicToolResults ?? []),
-    ...(step.content ?? []).filter((c) => c.type === 'tool-result').map((c) => ({ output: c.output, result: c.result, toolCallId: undefined, toolName: c.toolName })),
+    ...(step.content ?? []).filter((c) => c.type === 'tool-result'),
   ];
 }
 
@@ -173,22 +173,84 @@ export function mergeInterruptMessages(
   return messages;
 }
 
+const TERMINATOR_BY_STATUS: Record<string, string> = {
+  passed: 'channel.pass',
+  acked: 'channel.ack',
+  acknowledged: 'channel.ack',
+  closed: 'channel.close',
+  handoff_sent: 'channel.handoff',
+};
+
+const FAILED_TOOL_STATUSES = new Set(['rejected', 'blocked', 'error']);
+
+/** True when a tool returned a report that it did not do what was asked. */
+export function toolOutputFailed(output: unknown): boolean {
+  if (Array.isArray(output)) return output.some((part) => toolOutputFailed(mcpTextPayload(part)));
+  if (!output || typeof output !== 'object') return false;
+  const record = output as Record<string, unknown>;
+  return (
+    record.ok === false ||
+    record.message_sent === false ||
+    typeof record.error === 'string' ||
+    FAILED_TOOL_STATUSES.has(String(record.status)) ||
+    toolOutputFailed(record.result)
+  );
+}
+
+/** Claude Code returns our tool outputs as JSON inside MCP text parts. */
+function mcpTextPayload(part: unknown): unknown {
+  const text = (part as { text?: unknown } | null)?.text;
+  if (typeof text !== 'string') return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Dotted name of the tool behind a call, result or saved run step. A result
+ * without a name is recognised by the status only a terminating tool returns.
+ */
+export function toolNameOf(item: {
+  toolName?: unknown;
+  toolId?: unknown;
+  output?: unknown;
+  result?: unknown;
+}): string | undefined {
+  const name = item.toolName ?? item.toolId;
+  if (typeof name === 'string' && name) return normalizeToDottedToolName(name);
+  return TERMINATOR_BY_STATUS[String((toolResultPayload(item) as { status?: unknown } | undefined)?.status)];
+}
+
+/**
+ * Names of the tools a step ran, without the calls that failed. A failed
+ * `channel.reply` sent nothing, so it must not count as the agent's answer.
+ */
+export function succeededToolNames(step: AgentLoopStep): Set<string> {
+  const content = step.content ?? [];
+  const results = normalizedToolResults(step);
+  const failedIds = new Set(
+    [
+      ...results.filter((item) => toolOutputFailed(toolResultPayload(item))),
+      ...content.filter((part) => part.type === 'tool-error'),
+    ].map((item) => item.toolCallId),
+  );
+  const names = new Set<string>();
+  for (const item of [
+    ...normalizedToolCalls(step),
+    ...content.filter((part) => part.type === 'tool-call'),
+    ...results.filter((result) => !toolOutputFailed(toolResultPayload(result))),
+  ]) {
+    if (item.toolCallId && failedIds.has(item.toolCallId)) continue;
+    const name = toolNameOf(item);
+    if (name) names.add(name);
+  }
+  return names;
+}
+
 export function stepTerminatesRun(step: AgentLoopStep): boolean {
-  for (const item of normalizedToolCalls(step)) {
-    if (RUN_TERMINATING_TOOL_NAMES.has(normalizeToDottedToolName(item.toolName ?? ''))) return true;
-  }
-  for (const item of normalizedToolResults(step)) {
-    const output = toolResultPayload(item) as { status?: unknown } | undefined;
-    if (
-      output?.status === 'passed' ||
-      output?.status === 'acked' ||
-      output?.status === 'acknowledged' ||
-      output?.status === 'handoff_sent'
-    ) {
-      return true;
-    }
-  }
-  return false;
+  return [...succeededToolNames(step)].some((name) => RUN_TERMINATING_TOOL_NAMES.has(name));
 }
 
 export function stepHasFinalText(step: AgentLoopStep): boolean {
