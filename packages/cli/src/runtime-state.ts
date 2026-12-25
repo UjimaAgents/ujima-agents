@@ -1,4 +1,6 @@
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { uptime } from 'node:os';
 import { join } from 'node:path';
 
 export interface CliPreferences {
@@ -59,4 +61,26 @@ export function pidsToStop(data: PidFileData): number[] {
   const valid = (pid: unknown): pid is number => typeof pid === 'number' && Number.isInteger(pid) && pid > 0;
   if (valid(data.supervisor)) return [data.supervisor];
   return [data.api, data.web].filter(valid);
+}
+
+/** Allows for clock adjustments between the two readings. */
+const PID_CLOCK_SLACK_MS = 60_000;
+
+/**
+ * True when the process that has this PID now started after the PID file was
+ * written: the system gave the number to another program, so don't signal it.
+ */
+export function isReusedPid(pid: number, recordedAt: string | undefined): boolean {
+  const recorded = Date.parse(recordedAt ?? '');
+  const startedAt =
+    process.platform === 'win32'
+      ? Date.now() - uptime() * 1000 // no start time to read: at least catch a restart
+      : Date.parse(
+          spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
+            encoding: 'utf8',
+            env: { ...process.env, LC_ALL: 'C' },
+          }).stdout ?? '',
+        );
+  // An unreadable time is NaN, which compares false: treat the PID as ours.
+  return startedAt > recorded + PID_CLOCK_SLACK_MS;
 }

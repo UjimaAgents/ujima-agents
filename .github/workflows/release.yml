@@ -138,11 +138,11 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Download Windows tarballs for Winget manifest
+      - name: Download tarballs for the Winget manifest and Homebrew formula
         uses: actions/download-artifact@v4
         with:
-          pattern: ujima-windows-*-tarball
-          path: winget-artifacts
+          pattern: ujima-*-tarball
+          path: tarballs
           merge-multiple: true
 
       - name: Generate Winget manifest
@@ -151,10 +151,13 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
           # Generate the manifest using the platform tarball sha256 files
-          TARBALLS_DIR=winget-artifacts \
+          TARBALLS_DIR=tarballs \
             bun scripts/release/generate-winget-manifest.ts \
             > .github/winget/ujima-agents.installer.yaml
           echo "Winget manifest generated for v$VERSION"
+
+      - name: Generate Homebrew formula
+        run: TARBALLS_DIR=tarballs bun scripts/release/generate-homebrew-formula.ts > ujima.rb
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -169,6 +172,7 @@ jobs:
             artifacts/**/ujima-*.zip
             artifacts/**/ujima-*.zip.sha256
             .github/winget/ujima-agents.installer.yaml
+            ujima.rb
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

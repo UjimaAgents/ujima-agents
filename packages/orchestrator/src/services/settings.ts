@@ -5,6 +5,7 @@ import {
   MemberSchema,
   MemberShellApprovalModeSchema,
   PROVIDER_KINDS,
+  isKeylessProviderKind,
   shellApprovalModeFromLegacyRequireShell,
   type Organization,
   type Member,
@@ -398,7 +399,7 @@ export class SettingsService {
     const provider = team.providers[providerKey];
     const key = this.repo.getProviderCredential(organizationId, providerKey) ?? '';
     // Ollama is keyless; every other API-key provider needs a saved key.
-    if (key.trim() === '' && provider.kind !== 'ollama') {
+    if (key.trim() === '' && !isKeylessProviderKind(provider.kind)) {
       return {
         provider: providerKey,
         ok: false,

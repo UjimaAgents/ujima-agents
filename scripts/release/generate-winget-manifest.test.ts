@@ -78,10 +78,10 @@ describe('buildManifest', () => {
     }
   });
 
-  it('includes ujima.bat as the nested installer file', () => {
+  it('points at ujima.bat inside the folder the zip holds', () => {
     for (const installer of manifest.Installers) {
       expect(installer.NestedInstallerFiles).toHaveLength(1);
-      expect(installer.NestedInstallerFiles[0].RelativeFilePath).toBe('ujima.bat');
+      expect(installer.NestedInstallerFiles[0].RelativeFilePath).toBe('ujima\\ujima.bat');
       expect(installer.NestedInstallerFiles[0].PortableCommandAlias).toBe('ujima');
     }
   });
@@ -139,7 +139,7 @@ describe('serializeManifest', () => {
   });
 
   it('contains NestedInstallerFiles section', () => {
-    expect(yaml).toContain('RelativeFilePath: ujima.bat');
+    expect(yaml).toContain('RelativeFilePath: ujima\\ujima.bat');
     expect(yaml).toContain('PortableCommandAlias: ujima');
   });
 });

@@ -88,7 +88,10 @@ function buildSystemdUnit(cmd: string[]): string {
   lines.push('After=network.target');
   lines.push('');
   lines.push('[Service]');
-  lines.push('Type=simple');
+  // `start --background` exits once the API and web UI are up; systemd must keep
+  // those two running, and must not pick one of them as "the" main process.
+  lines.push('Type=forking');
+  lines.push('GuessMainPID=no');
   lines.push('ExecStart=' + execStart);
   lines.push('Restart=on-failure');
   lines.push('RestartSec=10');

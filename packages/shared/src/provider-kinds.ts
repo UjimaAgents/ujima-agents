@@ -15,6 +15,11 @@ export const PROVIDER_KINDS = [
 
 export type ProviderKind = (typeof PROVIDER_KINDS)[number];
 
+/** Providers that run on the user's machine and need no credential. */
+export function isKeylessProviderKind(kind: string): boolean {
+  return kind === "ollama";
+}
+
 export const PROVIDER_AUTH_MODES = ["apikey", "chatgpt", "claude-code"] as const;
 export type ProviderAuthMode = (typeof PROVIDER_AUTH_MODES)[number];
 

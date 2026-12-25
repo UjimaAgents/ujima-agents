@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
 import type * as ClaudeAgentSdkModule from '@anthropic-ai/claude-agent-sdk';
 import type {
   query,
@@ -34,21 +37,40 @@ function loadClaudeAgentSdk(): Promise<ClaudeAgentSdk> {
   return import('@anthropic-ai/claude-agent-sdk');
 }
 
+/**
+ * The user's own `claude` program. The SDK can bring a copy, but that adds about
+ * 240 MB to every install, and signing in already needs the installed one.
+ * A daemon started at login has a short PATH, so the usual folders are added.
+ */
+export function findClaudeCodeExecutable(
+  folders = [
+    ...(process.env.PATH ?? '').split(delimiter),
+    join(homedir(), '.local', 'bin'),
+    dirname(process.execPath),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+  ],
+): string {
+  const program = process.platform === 'win32' ? 'claude.exe' : 'claude';
+  const found = folders.filter(Boolean).map((folder) => join(folder, program)).find((path) => existsSync(path));
+  if (found) return found;
+  throw new LLMError(
+    'bad_config',
+    'Claude Code is not installed on this computer. Install it from https://code.claude.com/docs, run "claude auth login", then retry.',
+  );
+}
+
 interface RawMessage {
   type?: string;
-  message?: { content?: unknown; [key: string]: unknown };
+  subtype?: string;
+  event?: unknown;
+  message?: { id?: unknown; content?: unknown; [key: string]: unknown };
   tool_use_result?: unknown;
   usage?: unknown;
   result?: string;
   is_error?: boolean;
   error?: string;
-  stop_reason?: string | null;
-}
-
-interface Collected {
-  content: LanguageModelV2Content[];
-  usage: LanguageModelV2Usage;
-  stopReason?: string | null;
+  errors?: string[];
 }
 
 const MCP_SERVER_NAME = 'ujima';
@@ -193,23 +215,53 @@ function usageFrom(value: unknown): LanguageModelV2Usage {
   };
 }
 
-function emitToolResult(
-  content: LanguageModelV2Content[],
-  value: unknown,
-  toolNames: Map<string, string>,
-): void {
+/** What a run has sent so far, needed to turn the next SDK message into stream parts. */
+interface StreamState {
+  toolNames: Map<string, string>;
+  /** Messages whose text already went out as partial events; the full copy follows them. */
+  streamedMessages: Set<unknown>;
+  /** Text and thinking blocks still being streamed, by block index. */
+  openBlocks: Map<unknown, { type: 'text' | 'reasoning'; id: string }>;
+  blockCount: number;
+}
+
+function toolResultParts(value: unknown, state: StreamState): LanguageModelV2StreamPart[] {
   const result = asRecord(value);
-  if (!result) return;
-  const toolCallId = String(result.tool_use_id ?? result.toolUseId ?? '');
-  if (!toolCallId) return;
-  content.push({
+  const toolCallId = String(result?.tool_use_id ?? result?.toolUseId ?? '');
+  if (!result || !toolCallId) return [];
+  return [{
     type: 'tool-result',
     toolCallId,
-    toolName: toolNames.get(toolCallId) ?? toolNameFromSdk(String(result.tool_name ?? 'tool')),
+    toolName: state.toolNames.get(toolCallId) ?? toolNameFromSdk(String(result.tool_name ?? 'tool')),
     result: result.content ?? result.output ?? result,
     ...(result.is_error === true ? { isError: true } : {}),
     providerExecuted: true,
-  });
+  }];
+}
+
+function deltaParts(index: unknown, delta: Record<string, unknown> | null, state: StreamState): LanguageModelV2StreamPart[] {
+  const text = delta?.text ?? delta?.thinking;
+  if (typeof text !== 'string' || !text) return [];
+  const open = state.openBlocks.get(index);
+  if (open) return [{ type: `${open.type}-delta`, id: open.id, delta: text }];
+  const type = delta?.text === undefined ? 'reasoning' : 'text';
+  const id = `${type}-${state.blockCount++}`;
+  state.openBlocks.set(index, { type, id });
+  return [{ type: `${type}-start`, id }, { type: `${type}-delta`, id, delta: text }];
+}
+
+function endParts(index: unknown, state: StreamState): LanguageModelV2StreamPart[] {
+  const open = state.openBlocks.get(index);
+  state.openBlocks.delete(index);
+  return open ? [{ type: `${open.type}-end`, id: open.id }] : [];
+}
+
+function partialEventParts(value: unknown, state: StreamState): LanguageModelV2StreamPart[] {
+  const event = asRecord(value);
+  if (event?.type === 'message_start') state.streamedMessages.add(asRecord(event.message)?.id);
+  if (event?.type === 'content_block_delta') return deltaParts(event.index, asRecord(event.delta), state);
+  if (event?.type === 'content_block_stop') return endParts(event.index, state);
+  return [];
 }
 
 // The SDK reports assistant-level failures as a short enum string
@@ -219,48 +271,52 @@ const CLAUDE_CODE_ERROR_CODES: Record<string, LLMErrorCode> = {
   authentication_failed: 'auth',
   billing_error: 'auth',
   rate_limit: 'rate_limited',
+  model_not_found: 'model_not_found',
 };
 
-export function claudeCodeAssistantError(error: string): Error {
+export function claudeCodeAssistantError(error: string, reason = ''): Error {
   const code = CLAUDE_CODE_ERROR_CODES[error];
-  return code ? new LLMError(code, `Claude Code ${error}`) : new Error(`Claude Code ${error}`);
+  const message = `Claude Code ${error}${reason ? `: ${reason}` : ''}`;
+  return code ? new LLMError(code, message) : new Error(message);
 }
 
-function collectSdkMessage(
-  message: RawMessage,
-  content: LanguageModelV2Content[],
-  toolNames: Map<string, string>,
-): { usage?: LanguageModelV2Usage; stopReason?: string | null } {
-  if (message.type === 'assistant') {
-    if (message.error) throw claudeCodeAssistantError(message.error);
-    const blocks = Array.isArray(message.message?.content) ? message.message.content : [];
-    for (const block of blocks) {
-      const record = asRecord(block);
-      if (!record) continue;
-      if (record.type === 'text' && typeof record.text === 'string') {
-        content.push({ type: 'text', text: record.text });
-      } else if (record.type === 'thinking' && typeof record.thinking === 'string') {
-        content.push({ type: 'reasoning', text: record.thinking });
-      } else if (record.type === 'tool_use') {
-        const id = String(record.id ?? `${record.name}-${content.length}`);
-        const name = toolNameFromSdk(String(record.name ?? 'tool'));
-        toolNames.set(id, name);
-        content.push({ type: 'tool-call', toolCallId: id, toolName: name, input: stringify(record.input ?? {}), providerExecuted: true });
-      } else if (record.type === 'tool_result') {
-        emitToolResult(content, { ...record, tool_use_id: record.tool_use_id }, toolNames);
+function messageParts(message: RawMessage, state: StreamState): LanguageModelV2StreamPart[] {
+  const blocks = (Array.isArray(message.message?.content) ? message.message.content : []).map(asRecord);
+  switch (message.type) {
+    case 'stream_event':
+      return partialEventParts(message.event, state);
+    case 'assistant': {
+      if (message.error) {
+        throw claudeCodeAssistantError(message.error, blocks.map((block) => block?.text ?? '').join('\n').trim());
       }
+      const alreadyStreamed = state.streamedMessages.has(message.message?.id);
+      return blocks.flatMap((block): LanguageModelV2StreamPart[] => {
+        if (block?.type === 'text' || block?.type === 'thinking') {
+          return alreadyStreamed ? [] : [...deltaParts('full', block, state), ...endParts('full', state)];
+        }
+        if (block?.type === 'tool_use') {
+          const toolCallId = String(block.id);
+          const toolName = toolNameFromSdk(String(block.name));
+          state.toolNames.set(toolCallId, toolName);
+          return [{ type: 'tool-call', toolCallId, toolName, input: stringify(block.input ?? {}), providerExecuted: true }];
+        }
+        return block?.type === 'tool_result' ? toolResultParts(block, state) : [];
+      });
     }
-  } else if (message.type === 'user') {
-    const blocks = Array.isArray(message.message?.content) ? message.message.content : [];
-    for (const block of blocks) {
-      if (asRecord(block)?.type === 'tool_result') emitToolResult(content, block, toolNames);
-    }
-    if (blocks.length === 0) emitToolResult(content, message.tool_use_result, toolNames);
-  } else if (message.type === 'result') {
-    if (message.is_error) throw new Error(message.result || message.error || 'Claude Code query failed');
-    return { usage: usageFrom(message.usage), stopReason: message.stop_reason };
+    case 'user':
+      if (blocks.length === 0) return toolResultParts(message.tool_use_result, state);
+      return blocks.filter((block) => block?.type === 'tool_result').flatMap((block) => toolResultParts(block, state));
+    case 'result':
+      if (message.is_error) {
+        throw new Error(message.errors?.join('\n') || message.result || message.error || 'Claude Code query failed');
+      }
+      return [
+        ...[...state.openBlocks.keys()].flatMap((index) => endParts(index, state)),
+        { type: 'finish', finishReason: 'stop', usage: usageFrom(message.usage) },
+      ];
+    default:
+      return [];
   }
-  return {};
 }
 
 function claudeEnvironment(): Record<string, string | undefined> {
@@ -277,13 +333,16 @@ function effortForSdk(effort: ClaudeCodeModelOptions['reasoningEffort']): Claude
   return (effort === 'extra_high' ? 'xhigh' : effort) as ClaudeCodeSdkOptions['effort'];
 }
 
-async function collectQuery(
+/** Runs one query and yields its parts as they arrive, ending with `finish`. */
+async function* runQuery(
   options: ClaudeCodeModelOptions,
   params: LanguageModelV2CallOptions,
-): Promise<Collected> {
+  abortController: AbortController,
+  includePartialMessages: boolean,
+): AsyncGenerator<LanguageModelV2StreamPart, void> {
+  const executable = options.queryImpl ? undefined : findClaudeCodeExecutable();
   const parts = promptParts(params.prompt);
   const sdk = await loadClaudeAgentSdk();
-  const abortController = new AbortController();
   const onAbort = () => abortController.abort();
   if (params.abortSignal?.aborted) abortController.abort();
   else params.abortSignal?.addEventListener('abort', onAbort, { once: true });
@@ -299,9 +358,15 @@ async function collectQuery(
     ...(options.cwd ? { cwd: options.cwd } : {}),
     ...(parts.system ? { systemPrompt: parts.system } : {}),
     ...(effortForSdk(options.reasoningEffort) ? { effort: effortForSdk(options.reasoningEffort) } : {}),
-    includePartialMessages: false,
+    includePartialMessages,
+    // The agent's instructions come from Ujima. Without these two, the owner's
+    // personal Claude settings (hooks, CLAUDE.md, permissions) would apply to
+    // every agent, and each turn would land in their Claude session history.
+    settingSources: [],
+    persistSession: false,
     abortController,
     env: claudeEnvironment(),
+    pathToClaudeCodeExecutable: executable,
     tools: [],
     allowedTools: mcpToolNames,
     strictMcpConfig: true,
@@ -312,48 +377,23 @@ async function collectQuery(
   };
 
   try {
-    const content: LanguageModelV2Content[] = [];
-    const toolNames = new Map<string, string>();
-    let usage: LanguageModelV2Usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
-    let stopReason: string | null | undefined;
+    const state: StreamState = {
+      toolNames: new Map(),
+      streamedMessages: new Set(),
+      openBlocks: new Map(),
+      blockCount: 0,
+    };
     const run = (options.queryImpl ?? sdk.query)({ prompt: parts.prompt, options: sdkOptions });
-    for await (const message of run as AsyncIterable<RawMessage>) {
-      const result = collectSdkMessage(message, content, toolNames);
-      if (result.usage) usage = result.usage;
-      if (result.stopReason !== undefined) stopReason = result.stopReason;
-    }
-    return { content, usage, stopReason };
+    for await (const message of run as AsyncIterable<RawMessage>) yield* messageParts(message, state);
   } finally {
     params.abortSignal?.removeEventListener('abort', onAbort);
   }
 }
 
-function streamFor(output: Collected): ReadableStream<LanguageModelV2StreamPart> {
-  return new ReadableStream({
-    start(controller) {
-      controller.enqueue({ type: 'stream-start', warnings: [] });
-      let textIndex = 0;
-      for (const part of output.content) {
-        if (part.type === 'text') {
-          const id = `text-${textIndex++}`;
-          controller.enqueue({ type: 'text-start', id });
-          controller.enqueue({ type: 'text-delta', id, delta: part.text });
-          controller.enqueue({ type: 'text-end', id });
-        } else if (part.type === 'reasoning') {
-          const id = `reasoning-${textIndex++}`;
-          controller.enqueue({ type: 'reasoning-start', id });
-          controller.enqueue({ type: 'reasoning-delta', id, delta: part.text });
-          controller.enqueue({ type: 'reasoning-end', id });
-        } else if (part.type === 'tool-call') {
-          controller.enqueue(part);
-        } else if (part.type === 'tool-result') {
-          controller.enqueue(part);
-        }
-      }
-      controller.enqueue({ type: 'finish', finishReason: 'stop', usage: output.usage });
-      controller.close();
-    },
-  });
+function runError(error: unknown, signal: AbortSignal | undefined): Error {
+  if (signal?.aborted) return new DOMException('Aborted', 'AbortError');
+  if (error instanceof LLMError) return error;
+  return new Error(`Claude Code error: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
 }
 
 export function createClaudeCodeModel(options: ClaudeCodeModelOptions): LanguageModel {
@@ -365,44 +405,48 @@ export function createClaudeCodeModel(options: ClaudeCodeModelOptions): Language
     __claudeCodeOptions: options,
 
     async doGenerate(params: LanguageModelV2CallOptions) {
+      const content: LanguageModelV2Content[] = [];
+      let usage = usageFrom(undefined);
       try {
-        const output = await collectQuery(options, params);
-        return {
-          content: output.content,
-          finishReason: 'stop' as const,
-          usage: output.usage,
-          warnings: [],
-          request: { body: { model: options.modelId } },
-          response: { modelId: options.modelId, timestamp: new Date() },
-        };
+        for await (const part of runQuery(options, params, new AbortController(), false)) {
+          if (part.type === 'text-delta') content.push({ type: 'text', text: part.delta });
+          else if (part.type === 'reasoning-delta') content.push({ type: 'reasoning', text: part.delta });
+          else if (part.type === 'tool-call' || part.type === 'tool-result') content.push(part);
+          else if (part.type === 'finish') usage = part.usage;
+        }
       } catch (error) {
-        throw new Error(`Claude Code SDK error: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+        throw runError(error, params.abortSignal);
       }
+      return {
+        content,
+        finishReason: 'stop' as const,
+        usage,
+        warnings: [],
+        request: { body: { model: options.modelId } },
+        response: { modelId: options.modelId, timestamp: new Date() },
+      };
     },
 
     async doStream(params: LanguageModelV2CallOptions) {
+      const abortController = new AbortController();
+      const parts = runQuery(options, params, abortController, true);
       const stream = new ReadableStream<LanguageModelV2StreamPart>({
         start(controller) {
           controller.enqueue({ type: 'stream-start', warnings: [] });
-          void collectQuery(options, params).then((output) => {
-            const body = streamFor(output);
-            void (async () => {
-              const reader = body.getReader();
-              try {
-                while (true) {
-                  const next = await reader.read();
-                  if (next.done) break;
-                  if (next.value.type !== 'stream-start') controller.enqueue(next.value);
-                }
-                controller.close();
-              } finally {
-                reader.releaseLock();
-              }
-            })();
-          }).catch((error) => {
-            controller.enqueue({ type: 'error', error: new Error(`Claude Code SDK stream error: ${error instanceof Error ? error.message : String(error)}`, { cause: error }) });
+        },
+        async pull(controller) {
+          try {
+            const next = await parts.next();
+            if (next.done) controller.close();
+            else controller.enqueue(next.value);
+          } catch (error) {
+            controller.enqueue({ type: 'error', error: runError(error, params.abortSignal) });
             controller.close();
-          });
+          }
+        },
+        async cancel() {
+          abortController.abort();
+          await parts.return();
         },
       });
       return { stream, request: { body: { model: options.modelId } } };

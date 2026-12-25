@@ -45,13 +45,13 @@ RUN tar xzf /tmp/ujima.tar.gz -C /opt && \
     rm /tmp/ujima.tar.gz && \
     ln -s /opt/ujima/ujima /usr/local/bin/ujima
 
-# Expose default ports
-# API server
-EXPOSE 3001
-# Web UI
-EXPOSE 3000
-
-WORKDIR /opt/ujima
+# The web UI proxies every API call, so only its port faces outside. The API
+# stays on 127.0.0.1:7511 in the container, because it refuses other addresses
+# without TLS.
+ENV UJIMA_HOME=/data \
+    WEB_HOST=0.0.0.0
+VOLUME /data
+EXPOSE 3452
 
 ENTRYPOINT ["ujima"]
-CMD ["start"]
+CMD ["start", "--no-open"]

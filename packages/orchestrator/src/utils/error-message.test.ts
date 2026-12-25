@@ -57,6 +57,17 @@ describe('describeRunFailure', () => {
     );
   });
 
+  it("shows the server's reason for providers that use a local sign-in", () => {
+    const limit = Object.assign(apiCallError(429), { message: 'Codex returned 429: The usage limit has been reached' });
+    expect(describeRunFailure(limit, { providerKind: 'openai-codex' }).message).toBe(
+      'OpenAI Codex is limiting your usage. (Codex returned 429: The usage limit has been reached)',
+    );
+    const signedOut = Object.assign(apiCallError(401), { message: 'Codex returned 401: Unauthorized' });
+    expect(describeRunFailure(signedOut, { providerKind: 'openai-codex' }).message).toBe(
+      'OpenAI Codex rejected your sign-in. Run "codex login", then retry. (Codex returned 401: Unauthorized)',
+    );
+  });
+
   it('maps not_configured to the add-a-provider copy naming the agent', () => {
     const failure = describeRunFailure(new LLMError('not_configured', 'Role is missing a provider'), {
       agentName: 'Senior Engineer',

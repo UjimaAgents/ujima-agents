@@ -7,6 +7,7 @@ import {
   providerErrorCodeFromStatus,
   type ProviderKind,
 } from '@ujima/llm';
+import { isKeylessProviderKind } from '@ujima/shared';
 import { friendlyProviderErrorMessage } from '../utils/error-message.js';
 import { hasCodexAccessToken } from '../utils/codex-auth.js';
 import { hasClaudeCodeLogin } from '../utils/claude-code-auth.js';
@@ -29,8 +30,6 @@ export interface ProviderProbeInput {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }
-
-const KEYLESS_KINDS = new Set<string>(['ollama']);
 
 function isProviderKind(value: string): value is ProviderKind {
   return (PROVIDER_KINDS as readonly string[]).includes(value);
@@ -65,7 +64,7 @@ export async function probeProviderConnection(input: ProviderProbeInput): Promis
   }
 
   const apiKey = input.apiKey?.trim() ?? '';
-  if (!apiKey && !KEYLESS_KINDS.has(kind)) {
+  if (!apiKey && !isKeylessProviderKind(kind)) {
     return failure('auth', `Enter an API key for ${label}.`);
   }
 

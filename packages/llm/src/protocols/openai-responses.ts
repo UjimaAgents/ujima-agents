@@ -7,18 +7,6 @@ export interface OpenAIResponsesStreamEvent extends Record<string, unknown> {
   type?: string;
 }
 
-export async function prepareOpenAIResponsesRequest(
-  request: Parameters<typeof fetch>[0],
-  init: Parameters<typeof fetch>[1],
-): Promise<{ request: Parameters<typeof fetch>[0]; init: Parameters<typeof fetch>[1] }> {
-  if (typeof init?.body === 'string') return { request, init };
-  if (!(request instanceof Request) || init?.body) return { request, init };
-
-  const body = await request.clone().text();
-  if (!body.trim().startsWith('{')) return { request, init };
-  return { request: new Request(request, { body }), init };
-}
-
 export function shouldUseOpenAIResponsesSocket(
   request: Parameters<typeof fetch>[0],
   init: Parameters<typeof fetch>[1],
@@ -45,23 +33,32 @@ export function parseOpenAIResponsesEvent(text: string): OpenAIResponsesStreamEv
   }
 }
 
-export function isOpenAIResponsesDoneEvent(event: OpenAIResponsesStreamEvent): boolean {
-  return event.type === 'response.completed' || event.type === 'response.done';
+const TERMINAL_EVENTS = new Set([
+  'response.completed',
+  'response.done',
+  'response.incomplete',
+  'response.failed',
+  'error',
+]);
+
+/** The last event of a response, successful or not. */
+export function isOpenAIResponsesTerminalEvent(event: OpenAIResponsesStreamEvent): boolean {
+  return TERMINAL_EVENTS.has(event.type ?? '');
 }
 
-export function openAIResponsesTerminalError(event: OpenAIResponsesStreamEvent): Error | null {
-  if (event.type !== 'response.failed' && event.type !== 'response.incomplete' && event.type !== 'error') {
-    return null;
-  }
-  const message =
-    objectMessage(event.error) ??
-    objectMessage((event.response as { error?: unknown } | undefined)?.error) ??
-    objectMessage((event.response as { incomplete_details?: unknown } | undefined)?.incomplete_details) ??
-    (typeof event.message === 'string' ? event.message : undefined) ??
-    `OpenAI Responses ${event.type}`;
-  const error = new Error(message);
-  error.name = 'AI_APICallError';
-  return error;
+/**
+ * The server's own words for a failure, from an error body or a failed stream
+ * event. Codex and the proxies in front of it don't agree on the shape.
+ */
+export function openAIResponsesErrorMessage(value: unknown): string | undefined {
+  if (typeof value === 'string') return value.trim() || undefined;
+  if (!value || typeof value !== 'object') return undefined;
+  const record = value as Record<string, unknown>;
+  const text = ['error', 'response', 'message', 'detail', 'title']
+    .map((key) => openAIResponsesErrorMessage(record[key]))
+    .find(Boolean);
+  if (typeof record.code !== 'string') return text;
+  return text ? `${record.code}: ${text}` : record.code;
 }
 
 function safeParseOpenAIResponsesBody(body: string): OpenAIResponsesRequestBody | null {
@@ -71,16 +68,4 @@ function safeParseOpenAIResponsesBody(body: string): OpenAIResponsesRequestBody 
   } catch {
     return null;
   }
-}
-
-function objectMessage(value: unknown): string | undefined {
-  if (!value || typeof value !== 'object') return undefined;
-  const record = value as Record<string, unknown>;
-  if (typeof record.code === 'string' && typeof record.message === 'string') {
-    return `${record.code}: ${record.message}`;
-  }
-  if (typeof record.message === 'string') return record.message;
-  if (typeof record.reason === 'string') return record.reason;
-  if (typeof record.code === 'string') return record.code;
-  return undefined;
 }

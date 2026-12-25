@@ -98,7 +98,7 @@ export function buildManifest(
         InstallerSha256: x64Sha,
         NestedInstallerType: 'portable',
         NestedInstallerFiles: [
-          { RelativeFilePath: 'ujima.bat', PortableCommandAlias: 'ujima' },
+          { RelativeFilePath: 'ujima\\ujima.bat', PortableCommandAlias: 'ujima' },
         ],
         Commands: ['ujima'],
       },
@@ -109,7 +109,7 @@ export function buildManifest(
         InstallerSha256: arm64Sha,
         NestedInstallerType: 'portable',
         NestedInstallerFiles: [
-          { RelativeFilePath: 'ujima.bat', PortableCommandAlias: 'ujima' },
+          { RelativeFilePath: 'ujima\\ujima.bat', PortableCommandAlias: 'ujima' },
         ],
         Commands: ['ujima'],
       },
@@ -197,7 +197,9 @@ export function readSha256(version: string, triple: string, tarballsDir: string)
       `SHA256 file not found: ${shaFile}`,
     );
   }
-  return readFileSync(shaFile, 'utf8').trim();
+  const sha = readFileSync(shaFile, 'utf8').trim();
+  if (!/^[0-9a-f]{64}$/i.test(sha)) throw new Error(`Not a SHA256 checksum in ${shaFile}: "${sha}"`);
+  return sha;
 }
 
 function readVersion(): string {

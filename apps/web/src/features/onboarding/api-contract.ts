@@ -1,4 +1,5 @@
 import type { OnboardingRequest } from "@ujima/api-schema";
+import { isKeylessProviderKind } from "@ujima/shared/browser";
 import {
   normalizeProviderKey,
   normalizeProviderToken,
@@ -41,7 +42,7 @@ export function isProviderDraftComplete(provider: TeamProviderDraft): boolean {
   return Boolean(
     name &&
       normalized &&
-      (normalized === "ollama" ||
+      (isKeylessProviderKind(normalized) ||
         normalized === "openai-codex" ||
         normalized === "anthropic-claude-code" ||
         provider.apiKey.trim()),

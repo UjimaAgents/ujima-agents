@@ -35,8 +35,15 @@ const dryRun = process.argv.includes("--dry-run");
 const nativeRuntimeExternals = [
   "better-sqlite3",
   "onnxruntime-node",
-  "@anthropic-ai/claude-agent-sdk",
 ];
+
+/** The Claude Agent SDK reads `import.meta.url`, which CommonJS output lacks. */
+const importMetaUrl = {
+  define: {"import.meta.url": "__importMetaUrl"},
+  banner: {
+    js: '"use strict";const __importMetaUrl=require("node:url").pathToFileURL(__filename).href;',
+  },
+};
 
 function log(message: string): void {
   console.log(`[release:dist] ${message}`);
@@ -89,6 +96,7 @@ async function bundleApi(): Promise<void> {
     minify: true,
     logLevel: "info",
     external: nativeRuntimeExternals,
+    ...importMetaUrl,
   });
   copySwaggerUiStatic();
   cpSync(join(REPO_ROOT, "packages/ujima/roles"), join(API_RUNTIME_DIR, "roles"), {recursive: true});
@@ -160,6 +168,7 @@ async function bundleCli(): Promise<void> {
     minify: true,
     logLevel: "info",
     external: nativeRuntimeExternals,
+    ...importMetaUrl,
   });
 }
 

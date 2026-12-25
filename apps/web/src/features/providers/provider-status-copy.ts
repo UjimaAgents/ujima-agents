@@ -1,4 +1,5 @@
-import { isCodexProvider, isOpenAIProvider, isClaudeCodeProvider, type ProviderAuthModeUI } from "./catalog";
+import { isKeylessProviderKind } from "@ujima/shared/browser";
+import { isCodexProvider, isClaudeCodeProvider, type ProviderAuthModeUI } from "./catalog";
 
 type ProviderAuthMode = ProviderAuthModeUI | "chatgpt";
 
@@ -9,8 +10,6 @@ export function credentialStatusLabel(providerName: string, hasKey: boolean, aut
   if (isCodexProvider(providerName) || authMode === "codex" || authMode === "chatgpt") {
     return hasKey ? "Local Codex login" : "Needs Codex login";
   }
-  if (isOpenAIProvider(providerName)) {
-    return hasKey ? "API key configured" : "Not configured";
-  }
+  if (isKeylessProviderKind(providerName)) return "Local server, no API key needed";
   return hasKey ? "API key configured" : "Not configured";
 }

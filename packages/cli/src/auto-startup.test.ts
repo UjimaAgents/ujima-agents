@@ -158,6 +158,11 @@ describe('Linux (systemd user)', () => {
       expect.stringContaining('[Unit]'),
       'utf8',
     );
+    // `start --background` exits once the API and web UI run on their own.
+    // Under Type=simple systemd would then stop them.
+    const unit = mockWriteFileSync.mock.calls[0]![1] as string;
+    expect(unit).toContain('--background');
+    expect(unit).toContain('Type=forking');
     expect(mockExecSync).toHaveBeenCalledWith(
       'systemctl --user daemon-reload',
       expect.objectContaining({ timeout: 15_000 }),
