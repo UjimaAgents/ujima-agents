@@ -1,11 +1,6 @@
-import {
-  TERMINAL_CWD,
-  TERMINAL_PANEL,
-  TERMINAL_SECTION,
-} from "./terminal-chrome";
 import { extractTruncatedJsonString } from "@ujima/shared";
 import { looksLikeUnifiedDiff, UnifiedDiffView } from "./unified-diff-view";
-import { ExpandableOutput } from "./expandable-output";
+import { ToolPane } from "./primitives";
 
 const MAX_BODY_CHARS = 24_384;
 
@@ -96,40 +91,17 @@ export function FilesystemToolPane({
 }) {
   const trimmed = body?.trimEnd() ?? "";
   const showBody = action !== "read" && trimmed.length > 0;
-  const isPatchWrite = action === "write";
-  const useDiffUi = isPatchWrite && looksLikeUnifiedDiff(trimmed);
-  const label = action === "read" ? "Read" : "Patch";
-  const badgeRead =
-    "bg-sky-500/[0.08] text-sky-900/90 dark:bg-sky-400/[0.1] dark:text-sky-200/85";
-  const badgeWrite =
-    "bg-foreground/[0.06] text-foreground/75 dark:bg-foreground/[0.08] dark:text-foreground/80";
+  const label = action === "read" ? "Read" : "Change";
 
   return (
-    <div className={`${TERMINAL_PANEL} ${className}`}>
-      <div className={TERMINAL_SECTION}>
-        <div className={`${TERMINAL_CWD} break-all`}>{resourcePath}</div>
-        {meta ? <div className="px-3 pb-0.5 font-mono text-[10px] text-foreground/45">{meta}</div> : null}
-        <div className="px-3 py-2">
-          <span
-            className={`inline-block rounded px-2 py-0.5 text-[10px] font-semibold tracking-wide ${action === "read" ? badgeRead : badgeWrite}`}
-          >
-            {label}
-          </span>
-        </div>
-      </div>
-      {showBody ? (
-        <ExpandableOutput storageKey={storageKey}>
-          <div className={`${useDiffUi ? "" : "px-3 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words"} ${bodyTone === "error" ? "text-red-700 dark:text-red-300/90" : "text-foreground/85"}`}>
-            {useDiffUi ? (
-              <div className="px-3 pb-2 pt-2">
-                <UnifiedDiffView text={trimmed} />
-              </div>
-            ) : (
-              truncateBody(trimmed)
-            )}
-          </div>
-        </ExpandableOutput>
-      ) : null}
-    </div>
+    <ToolPane
+      className={className}
+      storageKey={storageKey}
+      tone={bodyTone}
+      title={resourcePath}
+      meta={meta ? `${label}, ${meta}` : label}
+    >
+      {showBody ? looksLikeUnifiedDiff(trimmed) ? <UnifiedDiffView text={trimmed} /> : truncateBody(trimmed) : null}
+    </ToolPane>
   );
 }

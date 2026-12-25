@@ -6,7 +6,8 @@ import {
   ChevronUp,
   Clock,
   ExternalLink,
-  KanbanSquare,
+  Flag,
+  SquareKanban,
   Users,
   Zap,
   type LucideIcon,
@@ -18,8 +19,9 @@ import {
   type GoalTaskStatus,
   type MessageCard,
 } from "@ujima/shared/browser";
-import { Avatar } from "./primitives";
-import { TASK_STATUS_DOT_CLASS, TASK_STATUS_PILL_CLASS } from "../../lib/status-tones";
+import { MemberFace } from "@/components/ui/agent-face";
+import { Button } from "@/components/ui/button";
+import { Chip, Tile } from "@/components/ui/parts";
 
 type GoalBoardCreatedCard = Extract<MessageCard, { kind: "goal.board.created" }>;
 type GoalTaskUpdatedCard = Extract<MessageCard, { kind: "goal.task.updated" }>;
@@ -36,90 +38,78 @@ export interface GoalTaskCardActions {
   onNavigateChannel?: (channelId: string) => void;
 }
 
+/** "To Do" becomes "To do". */
+function sentence(label: string): string {
+  return label.charAt(0) + label.slice(1).toLowerCase();
+}
+
+const statusLabel = (status: GoalTaskStatus) => sentence(goalTaskColumnLabel(status));
+
 function memberName(members: WorkspaceMember[], memberId: string): string {
   return members.find((member) => member.id === memberId)?.name ?? memberId;
 }
 
-function CardShell({
+const STATUS_TONES = {
+  pending: "neutral",
+  in_progress: "you",
+  completed: "good",
+  blocked: "bad",
+  blocked_by_failure: "bad",
+  failed: "bad",
+  cancelled: "neutral",
+} as const;
+
+/** One card about a piece of work: what it is, its status once, and one button. */
+function WorkCard({
+  icon,
+  title,
+  note,
+  chip,
+  action,
   children,
-  footer,
 }: {
-  children: ReactNode;
-  footer?: ReactNode;
+  icon: LucideIcon;
+  title: ReactNode;
+  note?: ReactNode;
+  chip?: ReactNode;
+  action?: ReactNode;
+  children?: ReactNode;
 }) {
   return (
-    <div className="mt-3 overflow-hidden rounded-xl bg-zinc-50/70 shadow-sm ring-1 ring-zinc-200/50 dark:bg-zinc-900/30 dark:ring-zinc-800/60 animate-in fade-in-50 duration-200">
-      <div className="px-3 py-3">{children}</div>
-      {footer ? (
-        <div className="border-t border-zinc-200/60 px-3 py-2 dark:border-zinc-800/60">{footer}</div>
-      ) : null}
+    <div className="flex animate-in flex-col gap-2 rounded-group border border-line bg-card p-3 text-ink">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Tile icon={icon} />
+        <div className="min-w-0 flex-[1_1_160px]">
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-bold break-words">
+            <span className="chat-text min-w-0">{title}</span>
+            {chip}
+          </p>
+          {note ? <p className="text-small break-words text-mute">{note}</p> : null}
+        </div>
+        {action}
+      </div>
+      {children}
     </div>
+  );
+}
+
+function CardButton({ icon: Icon, label, onClick }: { icon: LucideIcon; label: string; onClick?: () => void }) {
+  if (!onClick) return null;
+  return (
+    <Button kind="soft" size="sm" onClick={onClick}>
+      <Icon aria-hidden="true" />
+      {label}
+    </Button>
   );
 }
 
 function ViewBoardButton({ onOpenTasksTab }: { onOpenTasksTab?: () => void }) {
-  if (!onOpenTasksTab) return null;
-  return (
-    <button
-      type="button"
-      onClick={onOpenTasksTab}
-      className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-violet-700 transition hover:bg-violet-500/10 dark:text-violet-300"
-    >
-      <KanbanSquare className="h-3 w-3" />
-      View board
-    </button>
-  );
+  return <CardButton icon={SquareKanban} label="View board" onClick={onOpenTasksTab} />;
 }
 
-const TASK_EVENT_ICON_CLASS = {
-  amber: "bg-amber-100/80 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300",
-  emerald: "bg-emerald-100/80 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
-  neutral: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300",
-  violet: "bg-violet-100/80 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300",
-} as const;
-
-type TaskEventTone = keyof typeof TASK_EVENT_ICON_CLASS;
-
-const TASK_EVENT_EYEBROW_CLASS =
-  "text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400 dark:text-zinc-500";
-const TASK_EVENT_META_CLASS = "text-[11px] text-zinc-500 dark:text-zinc-400";
-const TASK_EVENT_TITLE_CLASS = "break-words text-sm font-semibold leading-5 text-zinc-900 dark:text-zinc-100";
-
-function TaskEventShell({
-  action,
-  children,
-  icon: Icon,
-  tone,
-}: {
-  action?: ReactNode;
-  children: ReactNode;
-  icon: LucideIcon;
-  tone: TaskEventTone;
-}) {
-  return (
-    <div className="mt-2 overflow-hidden rounded-lg border border-zinc-200/60 bg-zinc-50/40 animate-in fade-in-50 duration-200 dark:border-zinc-800/70 dark:bg-zinc-900/20">
-      <div className="flex items-start gap-2.5 px-3 py-2.5">
-        <div
-          className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${TASK_EVENT_ICON_CLASS[tone]}`}
-        >
-          <Icon className="h-3.5 w-3.5" />
-        </div>
-        <div className="min-w-0 flex-1">{children}</div>
-        {action ? <div className="shrink-0 self-center">{action}</div> : null}
-      </div>
-    </div>
-  );
-}
-
-function TaskStatusPill({ status }: { status: GoalTaskStatus }) {
-  return (
-    <span
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-semibold ${TASK_STATUS_PILL_CLASS[status]}`}
-    >
-      <span className="h-1.5 w-1.5 rounded-full bg-current opacity-70" />
-      {goalTaskColumnLabel(status)}
-    </span>
-  );
+function Face({ members, id }: { members: WorkspaceMember[]; id: string }) {
+  const member = members.find((entry) => entry.id === id);
+  return member ? <MemberFace member={member} members={members} size={22} /> : null;
 }
 
 function formatScheduleTime(value?: string): string | null {
@@ -138,7 +128,7 @@ function scheduleActionLabel(card: ScheduleCard): string {
   return "Schedules listed";
 }
 
-export const GoalBoardCreatedCardView = memo(function GoalBoardCreatedCardView({
+const GoalBoardCreatedCardView = memo(function GoalBoardCreatedCardView({
   card,
   members,
   onOpenTasksTab,
@@ -147,39 +137,28 @@ export const GoalBoardCreatedCardView = memo(function GoalBoardCreatedCardView({
   const overflow = card.tasks.length - visibleTasks.length;
 
   return (
-    <CardShell footer={<ViewBoardButton onOpenTasksTab={onOpenTasksTab} />}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-            Goal board created
-          </p>
-          <p className="mt-1 truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-            {card.goalTitle}
-          </p>
-        </div>
-        <span className="shrink-0 rounded-full bg-violet-100/80 px-2 py-0.5 text-[10px] font-semibold text-violet-700 dark:bg-violet-500/10 dark:text-violet-300">
-          {formatGoalStatusLabel(card.goalStatus)}
-        </span>
-      </div>
-      <ul className="mt-3 space-y-2">
+    <WorkCard
+      icon={Flag}
+      title={card.goalTitle}
+      note="Goal board created"
+      chip={<Chip>{sentence(formatGoalStatusLabel(card.goalStatus))}</Chip>}
+      action={<ViewBoardButton onOpenTasksTab={onOpenTasksTab} />}
+    >
+      <ul className="space-y-1.5 text-small">
         {visibleTasks.map((task) => (
           <li key={task.id} className="flex items-center gap-2">
-            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${TASK_STATUS_DOT_CLASS[task.status]}`} />
-            <span className="min-w-0 flex-1 truncate text-xs text-zinc-800 dark:text-zinc-200">
-              {task.title}
-            </span>
-            <Avatar name={memberName(members, task.assigneeId)} size="xs" />
+            <Face members={members} id={task.assigneeId} />
+            <span className="min-w-0 flex-1 truncate">{task.title}</span>
+            <span className="shrink-0 text-label text-faint">{statusLabel(task.status)}</span>
           </li>
         ))}
       </ul>
-      {overflow > 0 ? (
-        <p className="mt-2 text-[10px] font-mono text-zinc-400 dark:text-zinc-500">+{overflow} more</p>
-      ) : null}
-    </CardShell>
+      {overflow > 0 ? <p className="text-label text-faint">{overflow} more</p> : null}
+    </WorkCard>
   );
 });
 
-export const GoalTaskUpdatedCardView = memo(function GoalTaskUpdatedCardView({
+const GoalTaskUpdatedCardView = memo(function GoalTaskUpdatedCardView({
   card,
   members,
   onOpenTasksTab,
@@ -189,214 +168,141 @@ export const GoalTaskUpdatedCardView = memo(function GoalTaskUpdatedCardView({
     card.actorMemberId && card.actorMemberId !== card.assigneeId
       ? memberName(members, card.actorMemberId)
       : null;
-  const assigneeName = memberName(members, card.assigneeId);
-  const statusChanged = card.previousStatus !== card.status;
+  const note = [
+    memberName(members, card.assigneeId),
+    card.previousStatus !== card.status ? `was ${statusLabel(card.previousStatus)}` : "",
+    actorName ? `changed by ${actorName}` : "",
+  ];
 
   return (
-    <TaskEventShell
-      action={<ViewBoardButton onOpenTasksTab={onOpenTasksTab} />}
+    <WorkCard
       icon={ArrowRight}
-      tone="violet"
+      title={card.taskTitle}
+      note={note.filter(Boolean).join(", ")}
+      chip={<Chip tone={STATUS_TONES[card.status]}>{statusLabel(card.status)}</Chip>}
+      action={<ViewBoardButton onOpenTasksTab={onOpenTasksTab} />}
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-        <p className={TASK_EVENT_EYEBROW_CLASS}>{statusChanged ? "Moved" : "Updated"}</p>
-        {actorName ? <span className={TASK_EVENT_META_CLASS}>by {actorName}</span> : null}
-      </div>
-      <p className={`mt-0.5 ${TASK_EVENT_TITLE_CLASS}`}>{card.taskTitle}</p>
-      <div className={`mt-1.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 ${TASK_EVENT_META_CLASS}`}>
-        <span className="inline-flex min-w-0 items-center gap-1.5">
-          <Avatar name={assigneeName} size="xs" />
-          <span className="truncate font-medium">{assigneeName}</span>
-        </span>
-        <span aria-hidden="true" className="text-zinc-400 dark:text-zinc-500">·</span>
-        {statusChanged ? (
-          <>
-            <span>{goalTaskColumnLabel(card.previousStatus)}</span>
-            <ArrowRight className="h-3 w-3 shrink-0 text-zinc-400" />
-          </>
-        ) : null}
-        <TaskStatusPill status={card.status} />
-      </div>
       {card.handoverSummary ? (
-        <div className="mt-2">
+        <div className="text-small text-mute">
           <button
             type="button"
             aria-expanded={handoverOpen}
             onClick={() => setHandoverOpen((open) => !open)}
-            className={`inline-flex items-center gap-1 ${TASK_EVENT_META_CLASS} transition hover:text-zinc-800 dark:hover:text-zinc-200`}
+            className="inline-flex items-center gap-1 rounded-full font-semibold hover:text-ink [&_svg]:size-4"
           >
             Handover note
-            {handoverOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            {handoverOpen ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
           </button>
-          {handoverOpen ? (
-            <p className={`mt-1 border-l border-zinc-300 pl-2 leading-relaxed dark:border-zinc-700 ${TASK_EVENT_META_CLASS}`}>
-              {card.handoverSummary}
-            </p>
-          ) : null}
+          {handoverOpen ? <p className="mt-1 border-l-2 border-line pl-3">{card.handoverSummary}</p> : null}
         </div>
       ) : null}
-    </TaskEventShell>
+    </WorkCard>
   );
 });
 
-export const TaskJoinCardView = memo(function TaskJoinCardView({
+const TaskJoinCardView = memo(function TaskJoinCardView({
   card,
   members,
 }: { card: TaskJoinCard } & GoalTaskCardActions) {
   const joined = card.memberIds.map((id) => memberName(members, id));
   return (
-    <CardShell>
-      <div className="flex items-center gap-2">
-        <Users className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
-        <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-          Task session started
-        </p>
-      </div>
-      <p className="mt-2 text-sm text-zinc-800 dark:text-zinc-200">
-        {joined.length > 0 ? joined.join(", ") : "Team"} joined
-      </p>
-    </CardShell>
+    <WorkCard icon={Users} title={`${joined.length > 0 ? joined.join(", ") : "Team"} joined`} note="Task session started" />
   );
 });
 
-export const TaskOriginLinkCardView = memo(function TaskOriginLinkCardView({
+const TaskOriginLinkCardView = memo(function TaskOriginLinkCardView({
   card,
   onNavigateChannel,
 }: { card: TaskOriginLinkCard } & GoalTaskCardActions) {
   return (
-    <CardShell>
-      <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-        Task run
-      </p>
-      <p className="mt-2 text-sm text-zinc-800 dark:text-zinc-200">
-        Started #{card.taskSlug}
-      </p>
-      {onNavigateChannel ? (
-        <button
-          type="button"
-          onClick={() => onNavigateChannel(card.taskChannelId)}
-          className="mt-2 inline-flex items-center gap-1 font-mono text-[10px] text-violet-700 dark:text-violet-300"
-        >
-          Follow #{card.taskSlug}
-          <ExternalLink className="h-3 w-3" />
-        </button>
-      ) : null}
-    </CardShell>
+    <WorkCard
+      icon={ArrowRight}
+      title={`Started #${card.taskSlug}`}
+      note="Task run"
+      action={
+        <CardButton
+          icon={ExternalLink}
+          label="Follow"
+          onClick={onNavigateChannel && (() => onNavigateChannel(card.taskChannelId))}
+        />
+      }
+    />
   );
 });
 
-const OUTCOME_CLASS = {
-  completed: "bg-emerald-100/90 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
-  failed: "bg-red-100/90 text-red-700 dark:bg-red-500/15 dark:text-red-300",
-  cancelled: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300",
+const OUTCOMES = {
+  completed: { tone: "good", label: "Finished" },
+  failed: { tone: "bad", label: "Failed" },
+  cancelled: { tone: "neutral", label: "Stopped" },
 } as const;
 
-export const TaskSummaryCardView = memo(function TaskSummaryCardView({
+const TaskSummaryCardView = memo(function TaskSummaryCardView({
   card,
   onNavigateChannel,
 }: { card: TaskSummaryCard } & GoalTaskCardActions) {
   const channelId = card.taskChannelId;
   return (
-    <CardShell>
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-          Task {card.taskSlug ? `#${card.taskSlug}` : "session"}
-        </p>
-        <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold capitalize ${OUTCOME_CLASS[card.outcome]}`}>
-          {card.outcome}
-        </span>
-      </div>
-      {card.summary ? (
-        <p className="mt-2 text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">{card.summary}</p>
-      ) : null}
-      {channelId && onNavigateChannel ? (
-        <button
-          type="button"
-          onClick={() => onNavigateChannel(channelId)}
-          className="mt-2 inline-flex items-center gap-1 font-mono text-[10px] text-violet-700 dark:text-violet-300"
-        >
-          Open task channel
-          <ExternalLink className="h-3 w-3" />
-        </button>
-      ) : null}
-    </CardShell>
+    <WorkCard
+      icon={SquareKanban}
+      title={`Task ${card.taskSlug ? `#${card.taskSlug}` : "session"}`}
+      chip={<Chip tone={OUTCOMES[card.outcome].tone}>{OUTCOMES[card.outcome].label}</Chip>}
+      action={
+        <CardButton
+          icon={ExternalLink}
+          label="Open chat"
+          onClick={channelId && onNavigateChannel ? () => onNavigateChannel(channelId) : undefined}
+        />
+      }
+    >
+      {card.summary ? <p className="text-small text-mute">{card.summary}</p> : null}
+    </WorkCard>
   );
 });
 
-export const ScheduleCardView = memo(function ScheduleCardView({
+const ScheduleCardView = memo(function ScheduleCardView({
   card,
   onNavigateChannel,
 }: { card: ScheduleCard } & GoalTaskCardActions) {
   const nextRun = formatScheduleTime(card.nextRunAt);
   const listedJobs = card.jobs.slice(0, 4);
+  const channelId = card.channelId;
   const title =
     card.action === "listed"
       ? `${card.jobs.length} ${card.jobs.length === 1 ? "schedule" : "schedules"}`
       : card.name ?? "Schedule";
+  const note = [
+    scheduleActionLabel(card),
+    card.cronExpression,
+    card.cronExpression && nextRun ? `next ${nextRun}` : "",
+    card.cronExpression && card.runCount ? `runs ${card.runCount}` : "",
+  ];
 
   return (
-    <CardShell
-      footer={
-        card.channelId && onNavigateChannel ? (
-          <button
-            type="button"
-            onClick={() => onNavigateChannel(card.channelId!)}
-            className="inline-flex items-center gap-1 font-mono text-[10px] text-violet-700 dark:text-violet-300"
-          >
-            Open channel
-            <ExternalLink className="h-3 w-3" />
-          </button>
-        ) : null
+    <WorkCard
+      icon={Clock}
+      title={title}
+      note={note.filter(Boolean).join(", ")}
+      chip={card.status ? <Chip>{sentence(formatGoalStatusLabel(card.status))}</Chip> : null}
+      action={
+        <CardButton
+          icon={ExternalLink}
+          label="Open channel"
+          onClick={channelId && onNavigateChannel ? () => onNavigateChannel(channelId) : undefined}
+        />
       }
     >
-      <div className="flex items-start gap-2.5">
-        <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-amber-100/80 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
-          <Clock className="h-3.5 w-3.5" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-              {scheduleActionLabel(card)}
-            </p>
-            {card.status ? (
-              <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold capitalize text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-                {card.status}
-              </span>
-            ) : null}
-          </div>
-          <p className="mt-1 truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-            {title}
-          </p>
-          {card.cronExpression ? (
-            <p className="mt-1 font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-              {card.cronExpression}
-              {nextRun ? ` · next ${nextRun}` : ""}
-              {card.runCount ? ` · runs ${card.runCount}` : ""}
-            </p>
-          ) : null}
-          {card.prompt ? (
-            <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-zinc-700 dark:text-zinc-300">
-              {card.prompt}
-            </p>
-          ) : null}
-          {listedJobs.length > 0 ? (
-            <ul className="mt-2 space-y-1.5">
-              {listedJobs.map((job) => (
-                <li key={job.id} className="flex min-w-0 items-center gap-2 text-xs">
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
-                  <span className="min-w-0 flex-1 truncate text-zinc-800 dark:text-zinc-200">
-                    {job.name}
-                  </span>
-                  <span className="shrink-0 font-mono text-[10px] text-zinc-400 dark:text-zinc-500">
-                    {job.cronExpression}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-      </div>
-    </CardShell>
+      {card.prompt ? <p className="line-clamp-2 text-small text-mute">{card.prompt}</p> : null}
+      {listedJobs.length > 0 ? (
+        <ul className="space-y-1 text-small">
+          {listedJobs.map((job) => (
+            <li key={job.id} className="flex min-w-0 items-center gap-2">
+              <span className="min-w-0 flex-1 truncate">{job.name}</span>
+              <span className="shrink-0 font-mono text-label text-faint">{job.cronExpression}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </WorkCard>
   );
 });
 
@@ -458,46 +364,40 @@ export const TaskNudgeCardView = memo(function TaskNudgeCardView({
 
   const config = {
     unblocked: {
-      title: "Unblocked",
+      title: "Ready",
       icon: Zap,
-      tone: "emerald" as const,
+      tone: "good" as const,
       description: nudge.completedDependencyTitle
-        ? `Dependency “${nudge.completedDependencyTitle}” completed · ready to start`
-        : "All dependencies completed · ready to start",
+        ? `“${nudge.completedDependencyTitle}” is done, so this can start`
+        : "Everything it waited for is done",
     },
     stalled: {
       title: "Stalled",
       icon: AlertTriangle,
-      tone: "amber" as const,
+      tone: "bad" as const,
       description: "No progress update while in progress",
     },
     idle: {
-      title: "Pending",
+      title: "Waiting",
       icon: Clock,
       tone: "neutral" as const,
-      description: "Pending and unblocked · ready to start",
+      description: "Nothing blocks it, so it can start",
     },
     moved: {
-      title: "Moved",
+      title: nudge.status ? statusLabel(nudge.status) : "Moved",
       icon: ArrowRight,
-      tone: "violet" as const,
-      description: nudge.previousStatus && nudge.status
-        ? `Moved from ${goalTaskColumnLabel(nudge.previousStatus)} → ${goalTaskColumnLabel(nudge.status)}`
-        : "Task status updated.",
+      tone: "neutral" as const,
+      description: nudge.previousStatus ? `Moved from ${statusLabel(nudge.previousStatus)}` : "Task moved",
     },
   }[nudge.reason];
 
-  const Icon = config.icon;
-
   return (
-    <TaskEventShell
+    <WorkCard
+      icon={config.icon}
+      title={nudge.taskTitle}
+      note={config.description}
+      chip={<Chip tone={config.tone}>{config.title}</Chip>}
       action={<ViewBoardButton onOpenTasksTab={onOpenTasksTab} />}
-      icon={Icon}
-      tone={config.tone}
-    >
-      <p className={TASK_EVENT_EYEBROW_CLASS}>{config.title}</p>
-      <p className={`mt-0.5 ${TASK_EVENT_TITLE_CLASS}`}>{nudge.taskTitle}</p>
-      <p className={`mt-1 leading-4 ${TASK_EVENT_META_CLASS}`}>{config.description}</p>
-    </TaskEventShell>
+    />
   );
 });

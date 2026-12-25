@@ -107,20 +107,13 @@ export function buildUnifiedDiffRows(text: string): UnifiedDiffRow[] {
   return rows;
 }
 
-function rowClasses(kind: PatchLineKind): string {
-  switch (kind) {
-    case "add":
-      return "border-l-[3px] border-emerald-500/70 bg-emerald-500/[0.1] text-emerald-950 dark:bg-emerald-500/15 dark:text-emerald-100/95";
-    case "del":
-      return "border-l-[3px] border-red-500/70 bg-red-500/[0.09] text-red-950 dark:bg-red-500/15 dark:text-red-100/95";
-    case "hunk":
-      return "border-l-[3px] border-violet-500/55 bg-foreground/[0.06] text-foreground/80 dark:border-violet-400/45";
-    case "meta":
-      return "border-l-[3px] border-transparent text-foreground/45";
-    default:
-      return "border-l-[3px] border-transparent text-foreground/[0.82]";
-  }
-}
+const ROW_CLASS: Record<PatchLineKind, string> = {
+  add: "bg-good text-good-ink",
+  del: "bg-bad text-bad-ink",
+  hunk: "text-mute",
+  meta: "text-faint",
+  ctx: "text-mute",
+};
 
 /** Heuristic: show structured diff only when body looks like a unified patch. */
 export function looksLikeUnifiedDiff(text: string): boolean {
@@ -143,18 +136,18 @@ export function UnifiedDiffView({ text }: { text: string }) {
   );
 
   return (
-    <div className="min-w-0 font-mono text-[11px] leading-[1.45]">
+    <div className="trace-step-text-sm min-w-0 overflow-hidden rounded-[14px] border border-line bg-card py-1.5 font-mono text-label leading-5">
       {displayRows.map((row, i) => {
-        const display = row.text.length === 0 ? " " : row.text;
+        const sign = row.kind === "add" ? "+" : row.kind === "del" ? "−" : "";
+        const code = sign || row.text.startsWith(" ") ? row.text.slice(1) : row.text;
         return (
-          <div
-            key={i}
-            className={`grid grid-cols-[2rem_1fr] gap-x-0 sm:grid-cols-[2.25rem_1fr] ${rowClasses(row.kind)}`}
-          >
-            <span className="shrink-0 border-r border-foreground/[0.06] py-0.5 pr-1.5 pl-1 text-right tabular-nums text-foreground/35">
-              {row.gutter ?? ""}
+          <div key={i} className={`flex ${ROW_CLASS[row.kind]}`}>
+            <span className="w-8 shrink-0 pr-2 text-right tabular-nums">{row.gutter ?? ""}</span>
+            <span className="w-4 shrink-0">{sign}</span>
+            {/* A long line wraps with a hanging indent. */}
+            <span className="min-w-0 flex-1 pr-3 pl-[4ch] -indent-[4ch] break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {code || " "}
             </span>
-            <span className="min-w-0 whitespace-pre-wrap break-all py-0.5 pr-3 pl-1.5">{display}</span>
           </div>
         );
       })}

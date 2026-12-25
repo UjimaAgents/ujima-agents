@@ -1,16 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, Square, Terminal } from "lucide-react";
+import { Square } from "lucide-react";
 import type { ShellJobDetail } from "@ujima/api-schema";
-import {
-  TERMINAL_COMMAND_ROW,
-  TERMINAL_CWD,
-  TERMINAL_PANEL,
-  TERMINAL_PROMPT,
-  TERMINAL_SECTION,
-} from "./terminal-chrome";
-import { ExpandableOutput } from "./expandable-output";
+import { Button } from "@/components/ui/button";
+import { ToolPane } from "./primitives";
 import { usePolling } from "@/hooks/use-polling";
 import { clientFetchJson, clientFetchVoid } from "@/lib/client-api";
 
@@ -116,78 +110,34 @@ export function BackgroundShellJobPane({
   };
 
   const showRunning = snapshot?.status === "running";
-  const tone =
-    snapshot?.status === "error" || loadError ? "error" : "default";
-  const hasOutputContent = Boolean(
-    loadError ||
-    combined.trim().length > 0 ||
-    showRunning ||
-    snapshot?.status === "exited" ||
-    snapshot?.error
-  );
+  const exited =
+    snapshot?.status === "exited" ? (snapshot.exitCode != null ? `Finished (exit ${snapshot.exitCode})` : "Finished") : null;
+  const output =
+    loadError || combined || (showRunning ? "Waiting for output…" : exited);
 
   return (
-    <div className={`${TERMINAL_PANEL} ${className}`}>
-      <div
-        className={`${TERMINAL_SECTION} flex items-start justify-between gap-2 border-b border-violet-500/[0.06] px-2 py-1 dark:border-white/10`}
-      >
-        <div className="min-w-0 flex-1">
-          <div className={`${TERMINAL_CWD} flex items-center gap-1.5`}>
-            <Terminal className="h-3.5 w-3.5 shrink-0 text-foreground/45" />
-            <span>{cwd}</span>
-          </div>
-          <div className={`${TERMINAL_COMMAND_ROW} flex items-start gap-1.5`}>
-            <span className={TERMINAL_PROMPT}>$ </span>
-            <span className="break-all">{commandLine}</span>
-          </div>
-        </div>
-        {showRunning ? (
-          <button
-            type="button"
-            onClick={() => void handleStop()}
-            disabled={stopping}
-            className="mt-1 flex shrink-0 items-center gap-1 rounded-md border border-red-500/25 bg-red-500/[0.08] px-2 py-1 text-[10px] font-semibold text-red-700 transition hover:bg-red-500/[0.14] disabled:opacity-50 dark:border-red-400/20 dark:bg-red-500/10 dark:text-red-300"
-          >
-            {stopping ? (
-              <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
-            ) : (
-              <Square className="h-3 w-3 fill-current" aria-hidden />
-            )}
+    <ToolPane
+      className={className}
+      storageKey={`bgshell:${jobId}`}
+      tone={snapshot?.status === "error" || loadError ? "error" : "default"}
+      title={`$ ${commandLine}`}
+      meta={cwd}
+      footer={
+        showRunning ? (
+          <Button kind="card" size="sm" busy={stopping} onClick={() => void handleStop()} className="w-full">
+            <Square className="fill-current" aria-hidden />
             Stop
-          </button>
-        ) : null}
-      </div>
-      {hasOutputContent ? (
-        <ExpandableOutput storageKey={`bgshell:${jobId}`}>
-          <div
-            className={`px-3 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words ${
-              tone === "error"
-                ? "text-red-700 dark:text-red-300/90"
-                : "text-foreground/85"
-            }`}
-          >
-            {loadError ? (
-              <span className="text-red-700 dark:text-red-300/90">{loadError}</span>
-            ) : combined ? (
-              combined
-            ) : showRunning ? (
-              <span className="text-foreground/45">Waiting for output…</span>
-            ) : snapshot?.status === "exited" ? (
-              <span className="text-foreground/45">
-                {snapshot.exitCode != null
-                  ? `Finished (exit ${snapshot.exitCode})`
-                  : "Finished"}
-              </span>
-            ) : null}
-            {snapshot?.error ? (
-              <div className="mt-2 border-t border-foreground/10 pt-2 text-red-700 dark:text-red-300/90">
-                {snapshot.error}
-              </div>
-            ) : null}
-            <div ref={bottomRef} className="h-px w-full shrink-0" aria-hidden />
-          </div>
-        </ExpandableOutput>
+          </Button>
+        ) : null
+      }
+    >
+      {output || snapshot?.error ? (
+        <>
+          {output}
+          {snapshot?.error ? <div className="mt-2 border-t border-line pt-2 text-bad-ink">{snapshot.error}</div> : null}
+          <div ref={bottomRef} className="h-px w-full shrink-0" aria-hidden />
+        </>
       ) : null}
-    </div>
+    </ToolPane>
   );
 }

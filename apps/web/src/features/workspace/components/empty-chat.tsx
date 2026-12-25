@@ -1,101 +1,78 @@
 "use client";
 
 import Link from "next/link";
-import { MessageSquare } from "lucide-react";
 import { useSearchParams } from "next/navigation";
+import { AgentFace, agentIndex } from "@/components/ui/agent-face";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import type { SelectedConversation } from "../types";
-import { useWorkspaceStore } from "../workspace-store";
+import { useWorkspaceStore, type WorkspaceMember } from "../workspace-store";
 import { POLICY_SETTINGS_HREF } from "../run-failure";
 
 export const FIRST_TASK_PROMPT =
   "Review this project and tell me the three most useful improvements to make first.";
 
-const NEXT_UP_LINK =
-  "font-medium text-violet-700 underline-offset-2 transition hover:underline dark:text-violet-300";
+const NEXT_UP_LINK = "font-bold text-accent-ink underline-offset-2 hover:underline";
 
 export function EmptyChat({
   conversation,
-  loading,
+  agents,
+  members,
   onUsePrompt,
 }: {
   conversation: SelectedConversation;
-  loading?: boolean;
+  /** The agents that read this conversation. */
+  agents: WorkspaceMember[];
+  members: WorkspaceMember[];
   /** Puts the prompt in the composer and focuses it; the user still presses send. */
   onUsePrompt?: (prompt: string) => void;
 }) {
   const searchParams = useSearchParams();
   const openCreateModal = useWorkspaceStore((state) => state.openCreateModal);
   const isAgent = conversation.type === "agent";
-  const justOnboarded = searchParams.get("onboarding") === "complete";
+  const picture = agents.length
+    ? agents.slice(0, 3).map((agent) => <AgentFace key={agent.id} name={agent.name} index={agentIndex(members, agent.id)} size={72} />)
+    : undefined;
 
-  if (isAgent && justOnboarded && !loading) {
+  if (isAgent && searchParams.get("onboarding") === "complete") {
     return (
-      <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-violet-100 dark:bg-violet-500/15">
-          <MessageSquare className="h-7 w-7 text-violet-600 dark:text-violet-300" />
-        </div>
-        <h3 className="mt-4 text-base font-semibold text-zinc-900 dark:text-white">
-          Your workspace is ready
-        </h3>
-        <p className="mt-2 text-sm text-zinc-500">Try this first task with {conversation.name}:</p>
-        <div className="mt-2 flex max-w-md flex-col items-center gap-3 rounded-xl border border-zinc-200 px-4 py-3 dark:border-zinc-800">
-          <p className="text-sm font-medium leading-6 text-zinc-700 dark:text-zinc-200">
-            &ldquo;{FIRST_TASK_PROMPT}&rdquo;
-          </p>
-          {onUsePrompt ? (
-            <button
-              type="button"
-              onClick={() => onUsePrompt(FIRST_TASK_PROMPT)}
-              className="inline-flex h-8 items-center rounded-lg bg-violet-600 px-3 text-xs font-semibold text-white transition hover:bg-violet-700"
-            >
-              Use this prompt
-            </button>
-          ) : null}
-        </div>
-        <div className="mt-6 max-w-md rounded-xl bg-zinc-50 px-5 py-4 text-left dark:bg-zinc-900">
-          <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Next up</p>
-          <ul className="mt-3 space-y-2 text-sm text-zinc-600 dark:text-zinc-300">
-            <li>
-              <Link href={POLICY_SETTINGS_HREF} className={NEXT_UP_LINK}>
-                Review safety and approval settings
-              </Link>
-            </li>
-            <li>
+      <EmptyState
+        picture={picture}
+        title="Your workspace is ready"
+        description={
+          <>
+            Try this first task with {conversation.name}:
+            <span className="mt-2 block font-bold text-ink">&ldquo;{FIRST_TASK_PROMPT}&rdquo;</span>
+            <span className="mt-4 block">
+              Next up: <Link href={POLICY_SETTINGS_HREF} className={NEXT_UP_LINK}>review safety and approval settings</Link>,{" "}
               <button type="button" onClick={() => openCreateModal("agent")} className={NEXT_UP_LINK}>
-                Add another agent
+                add another agent
               </button>{" "}
-              and try delegation
-            </li>
-            <li>
+              and try delegation, or{" "}
               <button type="button" onClick={() => openCreateModal("channel")} className={NEXT_UP_LINK}>
-                Create channels
+                create channels
               </button>{" "}
-              when your team needs them
-            </li>
-          </ul>
-        </div>
-      </div>
+              when your team needs them.
+            </span>
+          </>
+        }
+        action={onUsePrompt ? <Button onClick={() => onUsePrompt(FIRST_TASK_PROMPT)}>Use this prompt</Button> : undefined}
+      />
     );
   }
+
+  const names = new Intl.ListFormat("en").format(agents.map((agent) => agent.name));
   return (
-    <div className="flex h-full flex-col items-center justify-center px-6">
-      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-zinc-100 dark:bg-zinc-800">
-        <MessageSquare className="h-7 w-7 text-zinc-400" />
-      </div>
-      <h3 className="mt-4 text-sm font-semibold text-zinc-900 dark:text-white">
-        {loading
-          ? "Loading conversation…"
-          : isAgent
-            ? `Start a conversation with ${conversation.name}`
-            : `Welcome to #${conversation.name}`}
-      </h3>
-      <p className="mt-1 text-xs text-zinc-500 max-w-xs text-center">
-        {loading
-          ? "Loading messages…"
-          : isAgent
-            ? "Send a message or assign a task to get started."
-            : "Send a message to start the conversation."}
-      </p>
-    </div>
+    <EmptyState
+      picture={picture}
+      title="Nothing here yet"
+      description={
+        isAgent
+          ? `Send ${conversation.name} a message or a task to get started.`
+          : agents.length
+            ? `${names} ${agents.length === 1 ? "listens" : "listen"} in #${conversation.name}. Write @ and a name to give ${agents.length === 1 ? "that agent" : "one of them"} work.`
+            : "Send a message to start the conversation."
+      }
+    />
   );
 }

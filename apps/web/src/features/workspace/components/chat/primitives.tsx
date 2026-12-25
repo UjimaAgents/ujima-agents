@@ -1,21 +1,9 @@
+import type { ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { TERMINAL_PANEL, TERMINAL_SECTION } from "./terminal-chrome";
+import { Chip } from "@/components/ui/parts";
+import { ExpandableOutput } from "./expandable-output";
 
-/** Reusable avatar colors — consistent across channel, DM, and agent views. */
-const AVATAR_COLORS = [
-  "bg-violet-500",
-  "bg-blue-500",
-  "bg-emerald-500",
-  "bg-amber-500",
-  "bg-rose-500",
-  "bg-cyan-500",
-  "bg-fuchsia-500",
-  "bg-orange-500",
-] as const;
-
-export function getAvatarColor(index: number) {
-  return AVATAR_COLORS[index % AVATAR_COLORS.length];
-}
+export const getAvatarColor: (index: number) => string = () => "bg-fill-strong text-ink";
 
 export function getInitials(name: string) {
   return name
@@ -25,65 +13,17 @@ export function getInitials(name: string) {
     .slice(0, 2);
 }
 
-/* ── Status badge (Active, Idle, Offline, etc.) ────────────────────── */
 export type StatusVariant = "active" | "idle" | "offline" | "error";
-
-const STATUS_STYLES: Record<StatusVariant, string> = {
-  active:
-    "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400",
-  idle: "bg-amber-100 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400",
-  offline:
-    "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-500",
-  error: "bg-red-100 text-red-700 dark:bg-red-500/10 dark:text-red-400",
-};
-
-export function StatusBadge({
-  variant,
-  label,
-}: {
-  variant: StatusVariant;
-  label: string;
-}) {
-  return (
-    <span
-      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${STATUS_STYLES[variant]}`}
-    >
-      {label}
-    </span>
-  );
-}
-
-/* ── Tag badge (Planning, Analysis, Completed, etc.) ───────────────── */
 export type TagVariant = "planning" | "analysis" | "completed" | "default";
 
-const TAG_STYLES: Record<TagVariant, string> = {
-  planning:
-    "bg-amber-100 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400",
-  analysis:
-    "bg-violet-100 text-violet-700 dark:bg-violet-500/10 dark:text-violet-400",
-  completed:
-    "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400",
-  default:
-    "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400",
-};
-
-export function TagBadge({
-  variant = "default",
-  label,
-}: {
-  variant?: TagVariant;
-  label: string;
-}) {
-  return (
-    <span
-      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${TAG_STYLES[variant]}`}
-    >
-      {label}
-    </span>
-  );
+export function StatusBadge({ variant, label }: { variant: StatusVariant; label: string }) {
+  return <Chip tone={variant === "active" ? "good" : variant === "error" ? "bad" : "neutral"}>{label}</Chip>;
 }
 
-/* ── Avatar (single member) ────────────────────────────────────────── */
+export function TagBadge({ variant = "default", label }: { variant?: TagVariant; label: string }) {
+  return <Chip tone={variant === "completed" ? "good" : "neutral"}>{label}</Chip>;
+}
+
 export function Avatar({
   name,
   colorIndex = 0,
@@ -93,73 +33,86 @@ export function Avatar({
   colorIndex?: number;
   size?: "xs" | "sm" | "md" | "lg";
 }) {
-  const dims = size === "xs" ? "h-5 w-5 text-[8px]" : size === "sm" ? "h-7 w-7 text-[10px]" : size === "lg" ? "h-12 w-12 text-sm" : "h-9 w-9 text-xs";
+  const dims = { xs: "size-6 text-label", sm: "size-7 text-label", md: "size-9 text-small", lg: "size-12 text-base" };
   return (
-    <div
-      className={`${dims} shrink-0 rounded-lg flex items-center justify-center text-white font-bold ${getAvatarColor(colorIndex)}`}
-    >
+    <div className={`${dims[size]} flex shrink-0 items-center justify-center rounded-xl font-bold ${getAvatarColor(colorIndex)}`}>
       {getInitials(name)}
     </div>
   );
 }
 
-/* ── Terminal-style tool pane shell (shared header/body frame) ─────── */
+/** The one frame for what a tool read, ran or changed: a header line, then the output, folded when long. */
 export function ToolPane({
   className = "",
-  sectionClassName = "",
-  header,
+  title,
+  meta,
+  tone = "default",
+  storageKey,
+  footer,
   children,
 }: {
   className?: string;
-  sectionClassName?: string;
-  header: React.ReactNode;
-  children?: React.ReactNode;
+  title: ReactNode;
+  meta?: ReactNode;
+  tone?: "default" | "error";
+  /** Stable identity: keeps the output open across virtualized unmounts. */
+  storageKey?: string;
+  footer?: ReactNode;
+  children?: ReactNode;
 }) {
   return (
-    <div className={`${TERMINAL_PANEL} ${className}`}>
-      <div className={`${TERMINAL_SECTION} ${sectionClassName}`}>{header}</div>
-      {children}
+    <div className={`trace-step-text-sm overflow-hidden rounded-field border border-line bg-soft text-left font-mono text-label leading-relaxed text-ink ${className}`}>
+      <div className="px-3 py-2">
+        <div className="font-medium break-all">{title}</div>
+        {meta ? <div className="break-all text-faint">{meta}</div> : null}
+      </div>
+      {children ? (
+        <ExpandableOutput storageKey={storageKey}>
+          <div className={`px-3 pb-2 break-words whitespace-pre-wrap ${tone === "error" ? "text-bad-ink" : ""}`}>{children}</div>
+        </ExpandableOutput>
+      ) : null}
+      {footer ? <div className="px-3 pb-3 font-sans">{footer}</div> : null}
     </div>
   );
 }
 
-/* ── Expandable trace row (shared by run panel & skill pane) ───────── */
 export function Chevron({ open }: { open: boolean }) {
-  return open ? (
-    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-foreground/45" />
-  ) : (
-    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-foreground/45" />
-  );
+  const Icon = open ? ChevronDown : ChevronRight;
+  return <Icon className="size-4 shrink-0 text-faint" aria-hidden="true" />;
 }
 
-const ROW_BUTTON_CLASS =
-  "trace-step-text flex min-h-5 w-full flex-wrap items-center gap-2 text-foreground/70 hover:text-foreground/90 text-left transition-colors";
-
+/** One step: a sentence, what it came to, and its output below. Without `onToggle` there is nothing to open. */
 export function ExpandableRow({
   expanded,
   onToggle,
   header,
   trailing,
-  indent = false,
-  className = "",
   children,
 }: {
   expanded: boolean;
-  onToggle: (e: React.MouseEvent) => void;
-  header: React.ReactNode;
-  trailing?: React.ReactNode;
-  indent?: boolean;
-  className?: string;
-  children?: React.ReactNode;
+  onToggle?: (e: React.MouseEvent) => void;
+  header: ReactNode;
+  trailing?: ReactNode;
+  children?: ReactNode;
 }) {
+  const line = (
+    <>
+      <span className="line-clamp-2 min-w-0 flex-1 font-bold break-words">{header}</span>
+      {trailing ? <span className="shrink-0 text-small text-faint">{trailing}</span> : null}
+    </>
+  );
+  const className = "trace-step-text flex w-full items-start gap-2 text-left text-sub leading-snug";
   return (
-    <div className={`animate-in fade-in duration-200 ${indent ? "pl-2" : ""} ${className}`}>
-      <button type="button" onClick={onToggle} className={ROW_BUTTON_CLASS}>
-        <span className="flex-1 min-w-0 truncate text-left">{header}</span>
-        {trailing && <span className="shrink-0 ml-auto mr-1.5">{trailing}</span>}
-        <Chevron open={expanded} />
-      </button>
-      {expanded ? children : null}
+    <div className="animate-in">
+      {onToggle ? (
+        <button type="button" onClick={onToggle} aria-expanded={expanded} className={className}>
+          {line}
+          <Chevron open={expanded} />
+        </button>
+      ) : (
+        <div className={className}>{line}</div>
+      )}
+      {expanded && children ? <div className="mt-2">{children}</div> : null}
     </div>
   );
 }
@@ -169,7 +122,7 @@ export function RunningFigureIndicator() {
     <svg
       viewBox="0 0 24 24"
       aria-hidden="true"
-      className="h-4 w-4 shrink-0 text-violet-600 dark:text-violet-400"
+      className="h-4 w-4 shrink-0 text-accent-ink"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"

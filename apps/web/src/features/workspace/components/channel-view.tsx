@@ -1,31 +1,30 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useChatScrollToBottom } from "../hooks/use-chat-scroll-to-bottom";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { File, FileArchive, FileAudio, FileImage, FileText, FileVideo, Loader2, Square, Terminal } from "lucide-react";
+import { FileText, Loader2, SquareKanban, Terminal, Users, WifiOff } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import type { BootstrapResponse } from "@ujima/api-schema";
 import type { SelectedConversation } from "../types";
 import { useConversationSync } from "../use-conversation-sync";
 import type { ConversationMessageMetadata } from "../conversation-transport";
-import { DragHandle, WORKSPACE_MAIN_GRID_TRANSITION } from "./workspace-shell";
+import { DragHandle } from "./workspace-shell";
+import { HistoryButtons } from "./history-buttons";
 import { TerminalDrawer } from "./chat/terminal-drawer";
-import {
-  ChatTabs,
-  ChatMessageList,
-  ChatInput,
-  ChangesTab,
-  CollapsibleHeaderActions,
-  DetailsSidebar,
-  ChatMessage,
-  ApprovalQueue,
-  type ChatTab,
-  type ChatMessageData,
-} from "./chat";
+import { ChatMessageList, ChatInput, ChangesTab, ChatMessage, ApprovalQueue, type ChatMessageData } from "./chat";
+import { ChatMenu } from "./chat/chat-menu";
+import { ActivityList, FilesList, RunningNow } from "./channel-panels";
 import { ChannelMembersTab } from "./channel-members-tab";
 import { ChannelWorkflowsTab } from "@/features/workflows/channel-workflows-tab";
 import { CultureTab } from "@/features/settings/shared/culture-tab";
+import { AgentFace, MemberFace, agentIndex } from "@/components/ui/agent-face";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Card, PageHeader, SidePanel } from "@/components/ui/frame";
+import { MenuItem } from "@/components/ui/menu";
+import { Notice } from "@/components/ui/notice";
+import { Segmented } from "@/components/ui/parts";
 import {
   getDirectMessageThreadId,
   parseConfiguredProviderModelValue,
@@ -34,14 +33,8 @@ import {
   type ReasoningEffort,
   type RunState,
 } from "@ujima/shared/browser";
-import {
-  isAgentOnlyThread,
-  selectActiveAgentChats,
-  useWorkspaceStore,
-  type ActiveJob,
-} from "../workspace-store";
+import { isAgentOnlyThread, useWorkspaceStore } from "../workspace-store";
 import { EmptyChat } from "./empty-chat";
-import { InlineNotice } from "./inline-notice";
 import {
   PROVIDER_SETTINGS_HREF,
   failureNeedsProviderSettings,
@@ -49,10 +42,12 @@ import {
 } from "../run-failure";
 import { connectionNotice, sendBlockedReason } from "../connection-status";
 import { TypingIndicator } from "./typing-indicator";
-import { ActivityRow } from "./activity-row";
 import { ChannelGoalsBoard } from "./channel-goals-board";
 import { ListSkeleton } from "./list-skeleton";
-import { EmptyState } from "@/components/ui/empty-state";
+import { useFaceState } from "../hooks/use-face-state";
+import { roleTitle } from "@/features/team/role-title";
+import { useRunSteps } from "../hooks/use-run-steps";
+import { MessageSteps } from "./chat/message-steps";
 import { useApprovalResolution } from "../hooks/use-approval-resolution";
 import { useThreadQuestions } from "../hooks/use-thread-questions";
 import { useActiveTerminalJobs } from "../hooks/use-active-terminal-jobs";
@@ -63,146 +58,15 @@ import { pendingApprovalVisibleInChannelView, queueApprovals } from "../approval
 import { summarizeFileChanges } from "../change-summary";
 import { ReasoningTracePanel } from "./reasoning-trace-panel";
 import { QuestionCard } from "./chat/question-card";
-import {
-  buildTabCounts,
-  collectConversationAttachments,
-  countMessageAttachments,
-  countSemanticActivityEvents,
-  isSidebarActivityEvent,
-  isLiveRun,
-} from "../feed-selectors";
+import { countMessageAttachments, isLiveRun } from "../feed-selectors";
 import { buildReasoningTraceSteps } from "../reasoning-trace";
 import type { Member, ShellApprovalMode } from "@ujima/shared/browser";
 
-const CHANNEL_TABS: ChatTab[] = [
-  { id: "conversation", label: "Conversation" },
-  { id: "members", label: "Members" },
-  { id: "approvals", label: "Approvals" },
-  { id: "tasks", label: "Tasks" },
-  { id: "workflows", label: "Workflows" },
-  { id: "culture", label: "Culture" },
-  { id: "files", label: "Files" },
-  { id: "activity", label: "Activity" },
-];
-const MAX_ACTIVITY_ROWS = 100;
-const ACTIVITY_PAGE_SIZE = 50;
 const EMPTY_ACTIVITY_EVENTS = [] as ReturnType<typeof useConversationSync>["activity"];
 const EMPTY_RUNS = [] as RunState[];
 
-type ActivityFilter = "all" | "runs" | "tools" | "approvals";
-
-const ACTIVITY_FILTER_MATCHERS: Record<Exclude<ActivityFilter, "all">, (type: string) => boolean> = {
-  runs: (type) => type.startsWith("run_") || type.startsWith("member_alert"),
-  tools: (type) => type.startsWith("tool_") || type === "run_chunk",
-  approvals: (type) => type.startsWith("approval_"),
-};
-
-function calendarDayLabel(iso: string): string {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return "Unknown date";
-  const now = new Date();
-  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const dayDiff = Math.round((startOfDay(now) - startOfDay(parsed)) / (24 * 60 * 60 * 1000));
-  if (dayDiff <= 0) return "Today";
-  if (dayDiff === 1) return "Yesterday";
-  return new Intl.DateTimeFormat(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    year: parsed.getFullYear() === now.getFullYear() ? undefined : "numeric",
-  }).format(parsed);
-}
-
-const AGENT_TABS: ChatTab[] = [
-  { id: "conversation", label: "Conversation" },
-  { id: "approvals", label: "Approvals" },
-  { id: "tasks", label: "Tasks" },
-  { id: "workflows", label: "Workflows" },
-  { id: "activity", label: "Activity" },
-];
-
-interface FloatingStatusRailProps {
-  channels: BootstrapResponse["channels"];
-  members: BootstrapResponse["members"];
-  currentThreadId?: string;
-  activeTerminals: ActiveJob[];
-  onOpenChat: (threadId: string, name: string) => void;
-  onOpenTerminal: () => void;
-}
-
-function FloatingStatusRail({
-  channels,
-  members,
-  currentThreadId,
-  activeTerminals,
-  onOpenChat,
-  onOpenTerminal,
-}: FloatingStatusRailProps) {
-  const { globalActiveRuns, pendingApprovals, activity } = useWorkspaceStore(
-    useShallow((state) => ({
-      globalActiveRuns: state.globalActiveRuns,
-      pendingApprovals: state.pendingApprovals,
-      activity: state.activity,
-    })),
-  );
-  const activeAgentChats = useMemo(
-    () => selectActiveAgentChats({
-      channels,
-      members,
-      globalActiveRuns,
-      pendingApprovals,
-      activity,
-    }, currentThreadId),
-    [activity, channels, currentThreadId, globalActiveRuns, members, pendingApprovals],
-  );
-
-  if (activeAgentChats.length === 0 && activeTerminals.length === 0) return null;
-
-  return (
-    <div className="relative z-20 flex shrink-0 flex-nowrap gap-2 overflow-x-auto px-3 pb-1.5 pt-1 animate-in slide-in-from-bottom-2 duration-300">
-      {activeAgentChats.map((chat) => (
-        <button
-          key={chat.threadId}
-          type="button"
-          onClick={() => onOpenChat(chat.threadId, chat.name)}
-          className="flex max-w-[min(32rem,calc(100vw-1.5rem))] shrink-0 items-center gap-2 rounded-full border border-zinc-200 bg-white px-3.5 py-1.5 text-xs text-zinc-800 shadow-lg transition hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-        >
-          <span className="relative flex h-2 w-2">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-          </span>
-          <span className="min-w-0">
-            <span className="block truncate font-medium">
-              {chat.name} {chat.agents.length > 1 ? "are" : "is"} chatting
-            </span>
-            {chat.activityText ? (
-              <span className="live-activity-shimmer block truncate text-xs leading-tight">
-                {chat.activityText}
-              </span>
-            ) : null}
-          </span>
-          {chat.pendingApprovals > 0 ? (
-            <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-xs font-bold text-zinc-950">
-              {chat.pendingApprovals} approval{chat.pendingApprovals === 1 ? "" : "s"}
-            </span>
-          ) : null}
-        </button>
-      ))}
-      {activeTerminals.length > 0 ? (
-        <button
-          type="button"
-          onClick={onOpenTerminal}
-          className="flex shrink-0 items-center gap-2 rounded-full border border-zinc-200 bg-white/90 px-3.5 py-1.5 text-xs font-semibold text-zinc-800 shadow-lg backdrop-blur-sm transition hover:bg-white dark:border-zinc-800 dark:bg-zinc-900/90 dark:text-zinc-200"
-        >
-          <Terminal className="h-3.5 w-3.5 animate-pulse text-zinc-500 dark:text-zinc-400" />
-          <span>
-            {activeTerminals.length} {activeTerminals.length === 1 ? "Terminal" : "Terminals"}
-          </span>
-        </button>
-      ) : null}
-    </div>
-  );
-}
+/** The side panel next to the conversation. Run details has its own state in the store. */
+type Panel = "people" | "work" | "files" | "activity";
 
 interface ChannelViewProps {
   bootstrap: BootstrapResponse;
@@ -252,7 +116,6 @@ export function ChannelView({
     useApprovalResolution(organizationId);
   const [resolvingQuestions, setResolvingQuestions] = useState<Record<string, boolean>>({});
   const [questionErrors, setQuestionErrors] = useState<Record<string, string>>({});
-  const [stoppingRunId, setStoppingRunId] = useState<string | undefined>();
   const replyDraftKey = `${bootstrap.organization?.id ?? ""}:${conversation.type}:${conversation.id}`;
   const [replyTo, setReplyTo] = useState<ChatMessageData | null>(null);
   const isHydrated = useIsHydrated();
@@ -265,7 +128,11 @@ export function ChannelView({
   const listRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const feed = useConversationSync(bootstrap, conversation);
-  const activeTab = useWorkspaceStore((state) => state.activeTab);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [terminalsOpen, setTerminalsOpen] = useState(false);
+  const [confirmingClear, setConfirmingClear] = useState(false);
+  const [commandError, setCommandError] = useState<string | undefined>();
+  const faceState = useFaceState();
   const showDetails = useWorkspaceStore((state) => state.showDetails);
   const detailsWidth = useWorkspaceStore((state) => state.detailsWidth);
   const detailsTab = useWorkspaceStore((state) => state.detailsTab);
@@ -289,7 +156,6 @@ export function ChannelView({
   }, [replyDraftKey, replyRestored, replyTo]);
 
   const {
-    setActiveTab,
     setShowDetails,
     openDetailsForAgentMessage,
     setDetailsWidth,
@@ -298,7 +164,6 @@ export function ChannelView({
     upsertRun,
   } = useWorkspaceStore(
     useShallow((state) => ({
-      setActiveTab: state.setActiveTab,
       setShowDetails: state.setShowDetails,
       openDetailsForAgentMessage: state.openDetailsForAgentMessage,
       setDetailsWidth: state.setDetailsWidth,
@@ -313,10 +178,6 @@ export function ChannelView({
   }, [conversation.id, conversation.type]);
 
   const memberById = useMemo(() => new Map(members.map((member) => [member.id, member])), [members]);
-  const memberIndexById = useMemo(
-    () => new Map(members.map((member, index) => [member.id, index])),
-    [members],
-  );
   const channelById = useMemo(
     () => new Map(channels.map((channel) => [channel.id, channel])),
     [channels],
@@ -388,7 +249,6 @@ export function ChannelView({
       currentThreadId ? state.composerReasoningEffortByThread[currentThreadId] : undefined,
     );
   const setComposerReasoningEffort = useWorkspaceStore((state) => state.setComposerReasoningEffort);
-  const [isTerminalDrawerOpen, setIsTerminalDrawerOpen] = useState(false);
   const openWorkflowRunDrawer = useWorkspaceStore((s) => s.openWorkflowRunDrawer);
   const [stopError, setStopError] = useState<string | undefined>(undefined);
 
@@ -401,6 +261,7 @@ export function ChannelView({
       })),
     [members],
   );
+  const openPanel: Panel | "run" | null = showDetails ? "run" : panel;
   const reasoningTraceVisible = showDetails;
   const liveThreadRuns = useMemo(() => {
     if (!currentThreadId) return EMPTY_RUNS;
@@ -411,8 +272,9 @@ export function ChannelView({
     }
     return [...byId.values()];
   }, [currentThreadId, feed.runs, globalActiveRuns]);
-  // The panel and the "responding" line both read this trace.
-  const traceNeeded = reasoningTraceVisible || liveThreadRuns.length > 0;
+  // The panel, the working line and the steps of each answer all read this trace.
+  const hasRunMessages = useMemo(() => feed.messages.some((message) => message.streamRunId), [feed.messages]);
+  const traceNeeded = reasoningTraceVisible || liveThreadRuns.length > 0 || hasRunMessages;
   const traceActivity = useDeferredValue(traceNeeded ? feed.activity : EMPTY_ACTIVITY_EVENTS);
   const traceRuns = useDeferredValue(traceNeeded ? feed.runs : EMPTY_RUNS);
   const traceSteps = useMemo(() => {
@@ -444,26 +306,18 @@ export function ChannelView({
     [hasLiveRuns, traceSteps],
   );
 
-  const approvalsSource = activeTab === "conversation" || activeTab === "approvals" ? feed.approvals : null;
   const visibleApprovals = useMemo(
-    () =>
-      approvalsSource
-        ? queueApprovals(approvalsSource.filter((approval) => approval.status === "pending"))
-        : [],
-    [approvalsSource],
+    () => queueApprovals(feed.approvals.filter((approval) => approval.status === "pending")),
+    [feed.approvals],
   );
   const pendingThreadApprovals = useMemo(
     () =>
-      activeTab === "conversation"
-        ? visibleApprovals.filter((approval) =>
-            pendingApprovalVisibleInChannelView(approval, conversation, currentThreadId, feed.runs),
-          )
-        : [],
-    [activeTab, conversation, currentThreadId, feed.runs, visibleApprovals],
+      visibleApprovals.filter((approval) =>
+        pendingApprovalVisibleInChannelView(approval, conversation, currentThreadId, feed.runs),
+      ),
+    [conversation, currentThreadId, feed.runs, visibleApprovals],
   );
 
-  const tabs = isAgent ? AGENT_TABS : CHANNEL_TABS;
-  const tabIds = useMemo(() => new Set(tabs.map((tab) => tab.id)), [tabs]);
   const messageVirtualizer = useVirtualizer({
     count: feed.messages.length,
     getScrollElement: () => listRef.current,
@@ -501,21 +355,6 @@ export function ChannelView({
     ].join(":");
   }, [feed.messages]);
 
-  const pendingApprovalIds = useMemo(
-    () => pendingThreadApprovals.map((a) => a.id).join(","),
-    [pendingThreadApprovals],
-  );
-
-  const { scrollToLatest, handleScroll, newMessageCount } = useChatScrollToBottom({
-    listRef,
-    bottomRef,
-    feed,
-    latestMessageSignal,
-    pendingApprovalIds,
-    conversationKey: `${conversation.id}:${conversation.type}`,
-    virtualizerTotalSize: messageVirtualizer.getTotalSize(),
-  });
-
   const waitingInputRunIds = useMemo(
     () => liveThreadRuns.filter((run) => run.status === "waiting_for_input").map((run) => run.id),
     [liveThreadRuns],
@@ -524,13 +363,24 @@ export function ChannelView({
     () => feed.runs.map((run) => `${run.id}:${run.status}:${run.endedAt ?? ""}:${run.summary}`).join("|"),
     [feed.runs],
   );
-  const typingRuns = activeTab === "conversation" ? liveThreadRuns : EMPTY_RUNS;
-  const activeStep = useMemo(() => {
-    const running = typingRuns.find((r) => r.status === "running");
-    const s = running?.step;
-    if (!s || s.toLowerCase() === "running") return undefined;
-    return s;
-  }, [typingRuns]);
+  // While someone works, the line is about them; runs that wait for you show as cards.
+  const { pendingQuestions, activeQuestionIndex, setActiveQuestionIndex, removeQuestion } =
+    useThreadQuestions({
+      currentThreadId,
+      organizationId,
+      waitingInputRunIds,
+      refreshSignal: questionRefreshSignal,
+    });
+  // A run with an open approval or question waits, even if a stale copy still says "running".
+  const typingRuns = useMemo(() => {
+    const asked = new Set([...pendingThreadApprovals, ...pendingQuestions].map((prompt) => prompt.runId));
+    const working = liveThreadRuns.filter((run) => run.status === "running" && !asked.has(run.id));
+    return working.length
+      ? working
+      : liveThreadRuns.map((run) =>
+          run.status === "running" && asked.has(run.id) ? { ...run, status: "waiting_for_input" as const } : run,
+        );
+  }, [liveThreadRuns, pendingQuestions, pendingThreadApprovals]);
   const typingStartedAt = useMemo(
     () => typingRuns.map((run) => run.startedAt).filter(Boolean).sort()[0],
     [typingRuns],
@@ -576,40 +426,30 @@ export function ChannelView({
     return resolved;
   }, [memberById, typingRuns]);
   const typingLabel = useMemo(() => {
-    if (activeTab !== "conversation" || !typingRuns.length) return undefined;
-    const memberName =
-      typingMembers[0]?.name ?? typingRuns[0]?.agentId ?? conversation.name;
+    if (!typingRuns.length) return undefined;
+    const name = typingMembers[0]?.name ?? (isAgent ? conversation.name : typingRuns[0].agentId);
     if (typingRuns.length > 1) {
-      const visibleNames = typingMembers.slice(0, 3).map((member) => member.name);
-      const hiddenCount = typingRuns.length - visibleNames.length;
-      const tail = hiddenCount > 0 ? ` and ${hiddenCount} more` : "";
-      return `${visibleNames.join(", ")}${tail} are responding`;
+      const names = typingMembers.slice(0, 3).map((member) => member.name);
+      const hidden = typingRuns.length - names.length;
+      return `${names.join(", ")}${hidden > 0 ? ` and ${hidden} more` : ""} are working`;
     }
-    if (typingRuns[0].status === "waiting_for_approval") {
-      return `${memberName} is waiting for approval`;
-    }
-    if (typingRuns[0].status === "waiting_for_input") {
-      return `${memberName} is waiting for your answer`;
-    }
-    return isAgent
-      ? `${conversation.name} is responding`
-      : `${memberName} is responding`;
-  }, [activeTab, conversation.name, isAgent, typingMembers, typingRuns]);
-  const typingMember = useMemo(
-    () => typingMembers[0] ?? (isAgent ? memberById.get(conversation.id) : undefined),
-    [conversation.id, isAgent, memberById, typingMembers],
-  );
-  const typingColorIndex = useMemo(
-    () => Math.max(memberIndexById.get(typingMember?.id ?? "") ?? 0, 0),
-    [memberIndexById, typingMember?.id],
-  );
-  const { pendingQuestions, activeQuestionIndex, setActiveQuestionIndex, removeQuestion } =
-    useThreadQuestions({
-      currentThreadId,
-      organizationId,
-      waitingInputRunIds,
-      refreshSignal: questionRefreshSignal,
-    });
+    if (typingRuns[0].status === "waiting_for_approval") return `${name} is waiting for your approval`;
+    if (typingRuns[0].status === "waiting_for_input") return `${name} is waiting for your answer`;
+    return `${name} is working`;
+  }, [conversation.name, isAgent, typingMembers, typingRuns]);
+  const activeQuestion = pendingQuestions[activeQuestionIndex];
+  const hasPrompts = pendingThreadApprovals.length > 0 || Boolean(activeQuestion);
+  // A new approval or question scrolls into view like a new message.
+  const pendingPromptIds = [...pendingThreadApprovals.map((approval) => approval.id), activeQuestion?.id].join(",");
+  const { scrollToLatest, handleScroll, newMessageCount } = useChatScrollToBottom({
+    listRef,
+    bottomRef,
+    feed,
+    latestMessageSignal,
+    pendingApprovalIds: pendingPromptIds,
+    conversationKey: `${conversation.id}:${conversation.type}`,
+    virtualizerTotalSize: messageVirtualizer.getTotalSize(),
+  });
   const mentionSuggestions = useMemo(() => (
     members
       .filter((member) => member.id !== bootstrap.auth.member?.id)
@@ -644,16 +484,11 @@ export function ChannelView({
   const stopRuns = useCallback(async () => {
     const runIds = [...stoppableRunIds];
     if (runIds.length === 0) return;
-    setStoppingRunId(runIds[0]);
     setStopError(undefined);
-    try {
-      const results = await Promise.allSettled(runIds.map((runId) => stopAgentRun(runId)));
-      const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
-      if (failure) {
-        setStopError(failure.reason instanceof Error ? failure.reason.message : "Unable to stop the run.");
-      }
-    } finally {
-      setStoppingRunId(undefined);
+    const results = await Promise.allSettled(runIds.map((runId) => stopAgentRun(runId)));
+    const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+    if (failure) {
+      setStopError(failure.reason instanceof Error ? failure.reason.message : "Unable to stop the run.");
     }
   }, [stopAgentRun, stoppableRunIds]);
   const answerQuestion = useCallback(
@@ -686,24 +521,24 @@ export function ChannelView({
     },
     [removeQuestion],
   );
-  const handleTabChange = useCallback(
-    (tab: string) => {
-      setActiveTab(tab as typeof activeTab);
+  const showPanel = useCallback(
+    (next: Panel | "run") => {
+      setPanel(next === "run" ? null : next);
+      // Only a choice for or against Run details counts as the user's wish to open or keep it closed.
+      setShowDetails(next === "run", next === "run" ? { userIntent: true } : undefined);
     },
-    [setActiveTab],
+    [setShowDetails],
   );
-  const openAgentChat = useCallback((threadId: string, name: string) => {
-    handleTabChange("conversation");
-    onSelectConversation?.({
-      type: "channel",
-      id: threadId,
-      name,
-    });
-  }, [handleTabChange, onSelectConversation]);
-
-  const handleOpenTasksTab = useCallback(() => {
-    handleTabChange("tasks");
-  }, [handleTabChange]);
+  const closePanel = () => {
+    if (showDetails) setShowDetails(false, { userIntent: true });
+    setPanel(null);
+  };
+  const togglePanel = (next: Panel) => (openPanel === next ? closePanel() : showPanel(next));
+  const openAgentChat = useCallback(
+    (threadId: string, name: string) => onSelectConversation?.({ type: "channel", id: threadId, name }),
+    [onSelectConversation],
+  );
+  const openWork = useCallback(() => showPanel("work"), [showPanel]);
 
   const handleNavigateChannel = useCallback(
     (channelId: string, fallbackName?: string) => {
@@ -731,23 +566,34 @@ export function ChannelView({
 
   const handleComposerCommand = useCallback(
     async (command: string) => {
+      setCommandError(undefined);
       await feedRef.current.archiveConversation(command as "summarize" | "clear");
       setReplyTo(null);
       scrollToLatest("auto");
     },
     [scrollToLatest],
   );
+  /** The same command, from the menu. The composer shows its own errors. */
+  const runMenuCommand = async (command: "summarize" | "clear") => {
+    try {
+      await handleComposerCommand(command);
+      setConfirmingClear(false);
+    } catch (error) {
+      setCommandError(error instanceof Error ? error.message : "Unable to run command.");
+    }
+  };
 
   const handleSend = useCallback(
     (content: string, attachmentIds?: string[], metadata?: ConversationMessageMetadata) => {
-      if (isAgent) {
+      // Below this width a panel covers the chat, so it only opens by itself when there is room.
+      if (isAgent && !panel && window.matchMedia("(min-width: 1280px)").matches) {
         openDetailsForAgentMessage();
       }
       const promise = feedRef.current.sendMessage(content, replyToRef.current?.id, attachmentIds, metadata);
       setReplyTo(null);
       return promise;
     },
-    [isAgent, openDetailsForAgentMessage],
+    [isAgent, openDetailsForAgentMessage, panel],
   );
 
   const [composerPrefill, setComposerPrefill] = useState<{ content: string; nonce: number } | undefined>(undefined);
@@ -792,204 +638,380 @@ export function ChannelView({
     },
     [currentThreadId, setComposerReasoningEffort],
   );
-  const openChangesTab = useCallback(() => {
-    setDetailsTab("Changes");
-    setShowDetails(true, { userIntent: true });
-  }, [setDetailsTab, setShowDetails]);
-
-  const semanticActivityCount = useMemo(
-    () => countSemanticActivityEvents(feed.activity),
-    [feed.activity],
+  const openRunDetails = useCallback(() => showPanel("run"), [showPanel]);
+  const runSteps = useRunSteps({
+    organizationId,
+    threadId: currentThreadId,
+    conversationName: conversation.name,
+    conversationType: conversation.type,
+    members: traceMembers,
+    liveSteps: traceSteps,
+  });
+  // A run that works now shows its steps in the working line, not on its messages.
+  const workingRunIds = typingRuns.filter((run) => run.status === "running").map((run) => run.id).join(",");
+  const workingSteps = useMemo(
+    () => workingRunIds.split(",").flatMap((runId) => runSteps.get(runId) ?? []),
+    [runSteps, workingRunIds],
   );
-  const attachmentCount = useMemo(
-    () => countMessageAttachments(feed.messages),
+  const lineByRun = useMemo(() => {
+    const working = new Set(workingRunIds.split(","));
+    return new Map(
+      [...runSteps]
+        .filter(([runId]) => !working.has(runId))
+        .map(([runId, steps]) => [runId, <MessageSteps key={runId} steps={steps} onOpenDetails={openRunDetails} />]),
+    );
+  }, [openRunDetails, runSteps, workingRunIds]);
+  /** A run can write several messages: its steps go on the last one. */
+  const lastMessageByRun = useMemo(
+    () =>
+      new Map(
+        feed.messages.flatMap((message) =>
+          message.kind === "agent" && message.streamRunId ? [[message.streamRunId, message.id] as const] : [],
+        ),
+      ),
     [feed.messages],
   );
 
-  const resolvedChannelMemberCount = useMemo(() => {
-    const activeMemberIds = new Set(members.map((member) => member.id));
-    return channelMemberIds.filter((memberId) => activeMemberIds.has(memberId)).length;
-  }, [channelMemberIds, members]);
+  /** Says that a run went on with the fallback model of its provider. */
+  const fallbackLine = (runId: string) => {
+    const run = [...liveThreadRuns, ...feed.runs].find((item) => item.id === runId && item.fallbackModel);
+    if (!run?.fallbackModel) return null;
+    return (
+      <p key={runId} className="py-1.5 text-center text-small text-mute">
+        The usual model did not answer. {memberById.get(run.agentId)?.name ?? "The agent"}{" "}
+        {isLiveRun(run) ? "continues on" : "used"}{" "}
+        <strong className="text-ink">{run.fallbackModel.slice(run.fallbackModel.indexOf("/") + 1)}</strong>.
+      </p>
+    );
+  };
 
-  const tabCounts = useMemo(
-    () =>
-      buildTabCounts({
-        activityCount: semanticActivityCount,
-        approvals: feed.approvals,
-        attachmentCount,
-        runs: feed.runs,
-      }),
-    [attachmentCount, feed.approvals, feed.runs, semanticActivityCount],
+  const openChangesTab = useCallback(() => {
+    setDetailsTab("Changes");
+    showPanel("run");
+  }, [setDetailsTab, showPanel]);
+
+  const attachmentCount = useMemo(() => countMessageAttachments(feed.messages), [feed.messages]);
+  const channelPeople = useMemo(
+    () => channelMemberIds.map((id) => memberById.get(id)).filter((member) => member !== undefined),
+    [channelMemberIds, memberById],
   );
-  const tabsWithCounts = useMemo(
-    () =>
-      tabs.map((tab) => ({
-        ...tab,
-        count:
-          tab.id === "approvals"
-            ? tabCounts.approvals
-            : tab.id === "files"
-              ? tabCounts.files
-              : tab.id === "activity"
-                ? tabCounts.activity
-                : tab.id === "members"
-                  ? resolvedChannelMemberCount
-                  : tab.id === "tasks"
-                    ? tabCounts.tasks
-                    : undefined,
-        countVariant:
-          tab.id === "approvals" && tabCounts.approvals > 0 ? ("warning" as const) : ("default" as const),
-      })),
-    [
-      resolvedChannelMemberCount,
-      tabCounts.activity,
-      tabCounts.approvals,
-      tabCounts.files,
-      tabCounts.tasks,
-      tabs,
-    ],
+  const listeners = isAgent ? (agentMember ? [agentMember] : []) : channelPeople.filter((member) => member.kind === "agent");
+  const showNewMessages = newMessageCount > 0;
+  const changedFiles = openPanel === "run" ? summarizeFileChanges(traceSteps).files : 0;
+  const roleLine = agentMember
+    ? [roleTitle(agentMember.roleName, []), reasoningModelSelection?.model && `on ${reasoningModelSelection.model}`]
+        .filter(Boolean)
+        .join(", ")
+    : undefined;
+  const headerButton = "aria-pressed:bg-tint-strong! aria-pressed:text-accent-ink!";
+  const approvalQueue = (approvals: typeof visibleApprovals) => (
+    <ApprovalQueue approvals={approvals} resolving={resolvingApprovals} errors={approvalErrors} onResolve={resolveApproval} />
   );
-  const conversationAttachmentsSource = activeTab === "files" ? feed.messages : null;
-  const conversationAttachments = useMemo(
-    () => (conversationAttachmentsSource ? collectConversationAttachments(conversationAttachmentsSource) : []),
-    [conversationAttachmentsSource],
-  );
-
-  const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
-  const [activityLimit, setActivityLimit] = useState(ACTIVITY_PAGE_SIZE);
-
-  const visibleActivity = useMemo(() => {
-    if (activeTab !== "activity") return EMPTY_ACTIVITY_EVENTS;
-    const base = feed.activity.filter(isSidebarActivityEvent);
-    const filtered =
-      activityFilter === "all"
-        ? base
-        : base.filter((event) => ACTIVITY_FILTER_MATCHERS[activityFilter](event.type));
-    return filtered.slice(-MAX_ACTIVITY_ROWS).reverse();
-  }, [activeTab, feed.activity, activityFilter]);
-
-  const activityPage = useMemo(
-    () => visibleActivity.slice(0, activityLimit),
-    [visibleActivity, activityLimit],
-  );
-
-  const activityDayGroups = useMemo(() => {
-    const groups: { label: string; events: typeof activityPage }[] = [];
-    for (const event of activityPage) {
-      const label = calendarDayLabel(event.timestamp);
-      const last = groups[groups.length - 1];
-      if (last && last.label === label) last.events.push(event);
-      else groups.push({ label, events: [event] });
-    }
-    return groups;
-  }, [activityPage]);
-
-  useLayoutEffect(() => {
-    if (!tabIds.has(activeTab)) {
-      setActiveTab("conversation");
-    }
-  }, [activeTab, setActiveTab, tabIds]);
-
-  const detailsCol = showDetails ? `${Math.max(detailsWidth, 33)}%` : "0px";
-  const activeQuestion = pendingQuestions[activeQuestionIndex];
-  const hasBlockingPrompts = pendingThreadApprovals.length > 0 || Boolean(activeQuestion);
-  const showNewMessages = activeTab === "conversation" && newMessageCount > 0;
-  const newMessagesLabel = newMessageCount === 1 ? "1 new message" : `${newMessageCount} new messages`;
 
   return (
-    <div
-      data-chat-font-size={chatFontSize}
-      className={`grid flex-1 min-h-0 overflow-hidden bg-white dark:bg-[#09090b] ${WORKSPACE_MAIN_GRID_TRANSITION}`}
-      style={{ gridTemplateColumns: `minmax(0, 1fr) minmax(0, ${detailsCol})` }}
-    >
-      <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
-        <ChatTabs
-          tabs={tabsWithCounts}
-          activeTab={activeTab}
-          onTabChange={handleTabChange}
-        />
-        {activeTab === "conversation" ? (
-          <div className="relative flex flex-1 min-h-0 flex-col" aria-busy={Boolean(feed.archiving)}>
-            {feed.archiving ? (
-              <div className="pointer-events-none absolute inset-x-3 top-3 z-30 flex justify-center">
-                <div
-                  role="status"
-                  aria-live="polite"
-                  className="pointer-events-auto flex w-full max-w-md items-start gap-3 rounded-xl border border-violet-200 bg-white/95 px-3 py-2.5 text-sm shadow-lg shadow-violet-500/10 backdrop-blur dark:border-violet-500/30 dark:bg-zinc-900/95"
+    <>
+      {/* Keeps the name readable next to a wide panel, and places the drag handle of Run details. */}
+      <Card className="[&>header>div:has(>h1)]:min-w-40 [&~aside>[data-side]]:absolute [&~aside>[data-side]]:inset-y-8 [&~aside>[data-side]]:left-0">
+        <PageHeader
+          leading={<HistoryButtons />}
+          title={
+            isAgent && agentMember ? (
+              <span className="flex items-center gap-2.5">
+                <AgentFace name={agentMember.name} index={agentIndex(members, agentMember.id)} state={faceState(agentMember.id)} size={36} />
+                <span className="truncate">{conversation.name}</span>
+              </span>
+            ) : currentChannel ? (
+              `#${conversation.name}`
+            ) : (
+              conversation.name
+            )
+          }
+          // A side panel leaves no room for it next to the buttons.
+          description={openPanel ? undefined : isAgent ? roleLine : currentChannel?.topic}
+          actions={
+            <>
+              {currentChannel ? (
+                <button
+                  type="button"
+                  aria-label={`People, ${channelPeople.length}`}
+                  aria-pressed={openPanel === "people"}
+                  onClick={() => togglePanel("people")}
+                  className="flex h-11 items-center gap-1 rounded-full px-2 hover:bg-fill aria-pressed:bg-tint-strong max-md:hidden"
                 >
-                  <Loader2
-                    className="mt-0.5 h-4 w-4 shrink-0 text-violet-600 motion-safe:animate-spin dark:text-violet-400"
-                    aria-hidden="true"
-                  />
-                  <div className="min-w-0">
-                    <p className="font-semibold text-zinc-800 dark:text-zinc-100">
-                      {feed.archiving === "clear" ? "Clearing conversation" : "Summarizing conversation"}
-                    </p>
-                    <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                      Working through the transcript. You can keep reading while it runs.
-                    </p>
-                  </div>
+                  {channelPeople.slice(0, 5).map((member) => (
+                    <MemberFace key={member.id} member={member} members={members} state={faceState(member.id)} size={30} />
+                  ))}
+                  {channelPeople.length > 5 ? <span className="text-label text-mute">+{channelPeople.length - 5}</span> : null}
+                  {channelPeople.length === 0 ? <Users className="size-5 text-mute" aria-hidden="true" /> : null}
+                </button>
+              ) : null}
+              <Button kind="soft" aria-pressed={openPanel === "work"} onClick={() => togglePanel("work")} className={`max-md:px-3 ${headerButton}`}>
+                <SquareKanban aria-hidden="true" />
+                <span className="max-md:sr-only">Work</span>
+                {liveThreadRuns.length > 0 ? (
+                  <span className="font-normal text-mute max-md:hidden">{liveThreadRuns.length} running</span>
+                ) : null}
+              </Button>
+              {!isAgent || attachmentCount > 0 ? (
+                <Button kind="soft" aria-pressed={openPanel === "files"} onClick={() => togglePanel("files")} className={`max-md:hidden ${headerButton}`}>
+                  <FileText aria-hidden="true" />
+                  Files
+                  {attachmentCount > 0 ? <span className="font-normal text-mute">{attachmentCount}</span> : null}
+                </Button>
+              ) : null}
+              <ChatMenu
+                chatFontSize={chatFontSize}
+                onChatFontSizeChange={setChatFontSize}
+                agent={
+                  isAgent && agentMember && onMemberUpdated
+                    ? {
+                        orgId: organizationId ?? "",
+                        member: agentMember,
+                        providers: bootstrap.providers,
+                        onMemberUpdated,
+                        goalMode,
+                        reasoningProvider: reasoningModelSelection?.provider,
+                        reasoningModel: reasoningModelSelection?.model,
+                        reasoningEffort: composerReasoningEffort,
+                        onReasoningEffortChange: handleReasoningEffortChange,
+                      }
+                    : undefined
+                }
+                approval={
+                  !isAgent && onOrgShellApprovalModeChange
+                    ? { value: orgShellApprovalMode, onChange: onOrgShellApprovalModeChange }
+                    : undefined
+                }
+                edit={
+                  isAgent
+                    ? onOpenAgentEditor && { label: `Edit ${conversation.name}`, onClick: onOpenAgentEditor }
+                    : currentChannel && { label: "Edit channel", href: "/settings/organization?tab=channels" }
+                }
+                phoneItems={
+                  currentChannel || attachmentCount > 0 ? (
+                    <>
+                      {currentChannel ? (
+                        <MenuItem icon={<Users />} onClick={() => showPanel("people")}>
+                          People
+                        </MenuItem>
+                      ) : null}
+                      <MenuItem icon={<FileText />} onClick={() => showPanel("files")}>
+                        Files
+                      </MenuItem>
+                    </>
+                  ) : undefined
+                }
+                onActivity={() => showPanel("activity")}
+                onRunDetails={openRunDetails}
+                onTerminals={() => setTerminalsOpen(true)}
+                onSummarize={isReadOnly ? undefined : () => void runMenuCommand("summarize")}
+                onClear={
+                  isReadOnly
+                    ? undefined
+                    : () => {
+                        setCommandError(undefined);
+                        setConfirmingClear(true);
+                      }
+                }
+              />
+            </>
+          }
+        />
+
+        <div data-chat-font-size={chatFontSize} className="flex min-h-0 flex-1 flex-col" aria-busy={Boolean(feed.archiving)}>
+          <ChatMessageList ref={listRef} onScroll={handleScroll} className="px-3.5! md:px-6!">
+            <div className="mx-auto flex min-h-full w-full max-w-200 flex-col justify-end">
+              {feed.loading && feed.messages.length === 0 ? (
+                <ListSkeleton variant="conversation" />
+              ) : feed.messages.length > 0 ? (
+                <div className="relative w-full shrink-0" style={{ height: `${messageVirtualizer.getTotalSize()}px` }}>
+                  {virtualMessageRows.map((virtualRow) => {
+                    const message = feed.messages[virtualRow.index];
+                    if (!message) return null;
+                    return (
+                      <div
+                        key={message.id}
+                        data-index={virtualRow.index}
+                        ref={messageVirtualizer.measureElement}
+                        className="absolute left-0 top-0 w-full pb-1"
+                        style={{ transform: `translateY(${virtualRow.start}px)` }}
+                      >
+                        {message.streamRunId && lastMessageByRun.get(message.streamRunId) === message.id
+                          ? fallbackLine(message.streamRunId)
+                          : null}
+                        <ChatMessage
+                          message={message}
+                          organizationId={organizationId}
+                          members={members}
+                          onOpenTasksTab={openWork}
+                          onNavigateChannel={handleNavigateChannel}
+                          onOpenWorkflowRun={openWorkflowRunDrawer}
+                          colorIndex={agentIndex(members, message.senderId ?? "")}
+                          onReply={setReplyTo}
+                          steps={
+                            message.streamRunId && lastMessageByRun.get(message.streamRunId) === message.id
+                              ? lineByRun.get(message.streamRunId)
+                              : undefined
+                          }
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
-              </div>
-            ) : null}
-            <ChatMessageList ref={listRef} onScroll={handleScroll} className="pt-3">
-            {feed.loading && feed.messages.length === 0 ? (
-              <ListSkeleton variant="conversation" />
-            ) : feed.messages.length > 0 ? (
-              <>
-                  <div
-                    className="relative w-full"
-                    style={{ height: `${messageVirtualizer.getTotalSize()}px` }}
-                  >
-                    {virtualMessageRows.map((virtualRow) => {
-                      const message = feed.messages[virtualRow.index];
-                      if (!message) return null;
-                      return (
-                        <div
-                          key={message.id}
-                          data-index={virtualRow.index}
-                          ref={messageVirtualizer.measureElement}
-                          className="absolute left-0 top-0 w-full pb-1"
-                          style={{
-                            transform: `translateY(${virtualRow.start}px)`,
-                          }}
-                        >
-                          <ChatMessage
-                            message={message}
-                            organizationId={organizationId}
-                            members={members}
-                            onOpenTasksTab={handleOpenTasksTab}
-                            onNavigateChannel={handleNavigateChannel}
-                            onOpenWorkflowRun={openWorkflowRunDrawer}
-                            colorIndex={Math.max(memberIndexById.get(message.senderId ?? "") ?? 0, 0)}
-                            onReply={setReplyTo}
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {typingLabel ? (
-                    <TypingIndicator
-                      label={typingLabel}
-                      name={typingMember?.name ?? conversation.name}
-                      colorIndex={typingColorIndex}
-                      names={typingMembers.map((member) => member.name)}
-                      activeStep={activeStep}
-                      startedAt={typingStartedAt}
-                      tokenUsage={typingTokenUsage}
-                      changeSummary={liveChangeSummary}
-                      onOpenChanges={openChangesTab}
+              ) : hasPrompts || typingLabel ? null : (
+                <EmptyChat
+                  conversation={conversation}
+                  agents={listeners}
+                  members={members}
+                  onUsePrompt={isReadOnly ? undefined : prefillComposer}
+                />
+              )}
+              {typingRuns.filter((run) => !lastMessageByRun.has(run.id)).map((run) => fallbackLine(run.id))}
+              {/* A run that waits for you shows as its card, not as a working line. */}
+              {typingLabel && !(feed.loading && feed.messages.length === 0) && !(hasPrompts && typingRuns.every((run) => run.status !== "running")) ? (
+                <TypingIndicator
+                  label={typingLabel}
+                  typing={typingMembers}
+                  members={members}
+                  steps={workingSteps}
+                  onOpenDetails={openRunDetails}
+                  startedAt={typingRuns[0].status === "running" ? typingStartedAt : undefined}
+                  tokenUsage={typingTokenUsage}
+                  changeSummary={liveChangeSummary}
+                  onOpenChanges={openChangesTab}
+                />
+              ) : null}
+              {hasPrompts ? (
+                <div className="space-y-2 py-2">
+                  {approvalQueue(pendingThreadApprovals)}
+                  {activeQuestion ? (
+                    <QuestionCard
+                      key={activeQuestion.id}
+                      question={activeQuestion}
+                      resolving={!!resolvingQuestions[activeQuestion.id]}
+                      error={questionErrors[activeQuestion.id]}
+                      activeQuestionIndex={activeQuestionIndex}
+                      totalQuestions={pendingQuestions.length}
+                      onIndexChange={setActiveQuestionIndex}
+                      onAnswer={answerQuestion}
                     />
                   ) : null}
-                </>
-              ) : (
-                <EmptyChat conversation={conversation} onUsePrompt={isReadOnly ? undefined : prefillComposer} />
-              )}
-              <div ref={bottomRef} className="h-px" />
-            </ChatMessageList>
+                </div>
+              ) : null}
+              <div ref={bottomRef} className="h-px shrink-0" />
+            </div>
+          </ChatMessageList>
+
+          <div className="mx-auto flex w-full max-w-200 shrink-0 flex-col items-center gap-2 px-3.5 empty:hidden md:px-0">
+            {showNewMessages ? (
+              <Button kind="soft" size="xs" onClick={() => scrollToLatest("smooth")}>
+                {newMessageCount === 1 ? "1 new message" : `${newMessageCount} new messages`}
+              </Button>
+            ) : null}
+            {activeTerminals.length > 0 ? (
+              <Button kind="soft" size="xs" onClick={() => setTerminalsOpen(true)}>
+                <Terminal aria-hidden="true" />
+                {activeTerminals.length === 1 ? "1 command running" : `${activeTerminals.length} commands running`}
+              </Button>
+            ) : null}
+            {feed.archiving ? (
+              <Notice
+                className="w-full"
+                leading={<Loader2 className="size-5.5 shrink-0 text-mute motion-safe:animate-spin" aria-hidden="true" />}
+                title={feed.archiving === "clear" ? "Clearing conversation" : "Summarizing conversation"}
+                body="Working through the transcript. You can keep reading while it runs."
+              />
+            ) : null}
+            {connectionCopy ? (
+              <Notice
+                className="w-full"
+                icon={WifiOff}
+                title={feed.connection === "offline" ? "Ujima does not answer" : connectionCopy.title}
+                body={
+                  feed.connection === "offline"
+                    ? "Your draft is safe. Check that Ujima runs on this computer."
+                    : connectionCopy.body
+                }
+                actions={
+                  feed.connection === "offline" ? (
+                    <Button size="sm" onClick={feed.reconnect}>
+                      Connect again
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ) : null}
+            {feed.error ? (
+              <Notice
+                kind="bad"
+                className="w-full"
+                leading={
+                  feed.errorDetail?.agentId && failedAgentName ? (
+                    <AgentFace name={failedAgentName} index={agentIndex(members, feed.errorDetail.agentId)} />
+                  ) : undefined
+                }
+                title={
+                  feed.errorDetail
+                    ? `${failedAgentName ?? "The agent"} could not finish`
+                    : "Something went wrong in this conversation"
+                }
+                body={feed.error}
+                actions={
+                  <>
+                    {failureNeedsProviderSettings(feed.errorDetail?.errorCode) ? (
+                      <Button kind="card" size="sm" href={PROVIDER_SETTINGS_HREF}>
+                        Open provider settings
+                      </Button>
+                    ) : null}
+                    {retryContent && !isReadOnly ? (
+                      <Button size="sm" busy={retrying} disabled={Boolean(composerSendBlocked)} onClick={() => void retryFailedRun()}>
+                        Try again
+                      </Button>
+                    ) : null}
+                  </>
+                }
+                onDismiss={feed.dismissError}
+              />
+            ) : null}
+            {[stopError, confirmingClear ? undefined : commandError].map((error) =>
+              error ? <Notice key={error} kind="bad" className="w-full" title={error} /> : null,
+            )}
           </div>
-        ) : activeTab === "members" ? (
-          currentChannel ? (
+          <div className="mx-auto w-full max-w-206 shrink-0 pb-3">
+            <ChatInput
+              organizationId={organizationId}
+              goalMode={goalMode}
+              onGoalModeChange={onGoalModeChange}
+              scheduleMode={scheduleMode}
+              onScheduleModeChange={setScheduleMode}
+              readOnly={isReadOnly}
+              reasoningProvider={reasoningModelSelection?.provider}
+              reasoningModelValue={reasoningModelSelection?.model}
+              reasoningEffort={composerReasoningEffort}
+              onReasoningEffortChange={handleReasoningEffortChange}
+              onCommand={handleComposerCommand}
+              placeholder={
+                isAgent
+                  ? `Message ${conversation.name}, or type / for commands`
+                  : `Message #${conversation.name}, or @ an agent`
+              }
+              prefill={composerPrefill}
+              sendBlockedReason={composerSendBlocked}
+              mentionSuggestions={mentionSuggestions}
+              replyTo={replyTo}
+              draftKey={replyDraftKey}
+              onCancelReply={handleCancelReply}
+              stoppableRunIds={stoppableRunIds}
+              onStopRuns={stopRuns}
+              onSend={handleSend}
+            />
+          </div>
+        </div>
+      </Card>
+
+      {openPanel === "people" && currentChannel ? (
+        <SidePanel title="People" onClose={closePanel}>
+          <div className="-mx-4 shrink-0">
             <ChannelMembersTab
               key={currentThreadId ?? conversation.id}
               organizationId={organizationId}
@@ -997,337 +1019,87 @@ export function ChannelView({
               members={members}
               onSaved={setChannelMemberIds}
             />
-          ) : feed.loading ? (
-            <TabPanel><ListSkeleton variant="member" /></TabPanel>
-          ) : (
-            <TabEmpty label="Channel unavailable." />
-          )
-        ) : activeTab === "approvals" ? (
-          feed.loading ? (
-            <TabPanel><ListSkeleton variant="card" /></TabPanel>
-          ) : visibleApprovals.length > 0 ? (
-            <TabPanel>
-              <ApprovalQueue
-                approvals={visibleApprovals}
-                resolving={resolvingApprovals}
-                errors={approvalErrors}
-                onResolve={resolveApproval}
-              />
-            </TabPanel>
-          ) : (
-            <TabEmpty label="No approvals." />
-          )
-        ) : activeTab === "tasks" ? (
-          organizationId ? (
-            <TabPanel>
-              <ChannelGoalsBoard
-                key={currentThreadId ?? conversation.id}
-                channelId={currentThreadId ?? conversation.id}
-                members={members}
-              />
-            </TabPanel>
-          ) : (
-            <TabEmpty label="No organization context available." />
-          )
-        ) : activeTab === "workflows" ? (
-          organizationId ? (
-            <TabPanel>
-              <ChannelWorkflowsTab
-                channelId={conversation.id}
-                threadId={currentThreadId ?? conversation.id}
-              />
-            </TabPanel>
-          ) : (
-            <TabEmpty label="No organization context available." />
-          )
-        ) : activeTab === "culture" ? (
-          (conversation.type === "channel" || conversation.type === "agent") && organizationId ? (
-            <TabPanel>
+          </div>
+          {organizationId ? (
+            <div className="shrink-0">
               <CultureTab organizationId={organizationId} channelId={conversation.id} members={traceMembers} />
-            </TabPanel>
-          ) : (
-            <TabEmpty label="Culture is only available in channels and DMs." />
-          )
-        ) : activeTab === "files" ? (
-          feed.loading ? (
-            <TabPanel><ListSkeleton variant="file" /></TabPanel>
-          ) : conversationAttachments.length > 0 ? (
-            <TabPanel>
-              <div className="space-y-2">
-                {conversationAttachments.map((attachment) => {
-                  const Icon = getAttachmentIcon(attachment.category);
-                  return (
-                    <a
-                      key={attachment.id}
-                      href={`/api/attachments/${encodeURIComponent(attachment.id)}?organizationId=${encodeURIComponent(organizationId ?? "")}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex items-center gap-3 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 transition hover:border-violet-500/40 hover:bg-white dark:border-zinc-800 dark:bg-zinc-900/50 dark:hover:bg-zinc-900"
-                    >
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-violet-500/10 text-violet-600 dark:text-violet-300">
-                        <Icon className="h-5 w-5" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                          {attachment.filename}
-                        </p>
-                        <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
-                          {attachment.messageName} · {formatAttachmentSize(attachment.sizeBytes)}
-                        </p>
-                      </div>
-                    </a>
-                  );
-                })}
-              </div>
-            </TabPanel>
-          ) : (
-            <TabEmpty label="No attachments." />
-          )
-        ) : (
-          feed.loading ? (
-            <TabPanel><ListSkeleton variant="activity" /></TabPanel>
-          ) : visibleActivity.length > 0 ? (
-            <TabPanel>
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1" role="group" aria-label="Filter activity">
-                    {(["all", "runs", "tools", "approvals"] as const).map((filter) => (
-                      <button
-                        key={filter}
-                        type="button"
-                        aria-pressed={activityFilter === filter}
-                        onClick={() => {
-                          setActivityFilter(filter);
-                          setActivityLimit(ACTIVITY_PAGE_SIZE);
-                        }}
-                        className={`rounded-md border px-2.5 py-1 text-[11px] font-medium capitalize transition-colors ${
-                          activityFilter === filter
-                            ? "border-violet-300 bg-violet-50 text-violet-700 dark:border-violet-500/40 dark:bg-violet-500/10 dark:text-violet-300"
-                            : "border-zinc-200 text-zinc-500 hover:text-zinc-800 hover:border-zinc-300 dark:border-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 dark:hover:border-zinc-700"
-                        }`}
-                      >
-                        {filter}
-                      </button>
-                    ))}
-                  </div>
-                  <span className="text-[10px] text-zinc-400">
-                    Showing {activityPage.length} of {visibleActivity.length}
-                  </span>
-                </div>
-                {activityDayGroups.map((group) => (
-                  <div key={group.label} className="space-y-2">
-                    <p className="sticky top-0 z-[1] bg-background px-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                      {group.label}
-                    </p>
-                    {group.events.map((event) => (
-                      <ActivityRow
-                        key={event.event_id}
-                        event={event}
-                        onOpenTask={() => handleOpenTasksTab()}
-                      />
-                    ))}
-                  </div>
-                ))}
-                {activityPage.length < visibleActivity.length ? (
-                  <div className="flex justify-center pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setActivityLimit((limit) => limit + ACTIVITY_PAGE_SIZE)}
-                      className="rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-900"
-                    >
-                      Show more ({visibleActivity.length - activityPage.length} earlier)
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-            </TabPanel>
-          ) : (
-            <TabEmpty label="No activity." />
-          )
-        )}
-        <FloatingStatusRail
-          channels={channels}
-          members={members}
-          currentThreadId={currentThreadId}
-          activeTerminals={activeTerminals}
-          onOpenChat={openAgentChat}
-          onOpenTerminal={() => setIsTerminalDrawerOpen(true)}
-        />
-        {showNewMessages ? (
-          <div className="shrink-0 px-3 pb-2">
-            <div className="flex justify-center">
-              <button
-                type="button"
-                onClick={() => scrollToLatest("smooth")}
-                className="inline-flex items-center rounded-full border border-zinc-200/50 bg-white/30 px-3 py-1 text-[11px] font-semibold text-violet-600 shadow-sm backdrop-blur-sm transition hover:bg-white/50 dark:border-zinc-800/50 dark:bg-[#09090b]/30 dark:text-violet-400"
-              >
-                ({newMessagesLabel})
-              </button>
             </div>
-          </div>
-        ) : null}
-        {hasBlockingPrompts ? (
-          <div className="shrink-0 px-3 pt-1.5 pb-2">
-            <div className="space-y-2">
-              {stoppableRunIds.length > 0 ? (
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => void stopRuns()}
-                    disabled={!!stoppingRunId}
-                    className="inline-flex h-7 items-center gap-1.5 rounded-md bg-red-600 px-2.5 text-[11px] font-semibold text-white shadow-lg shadow-red-500/20 transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <Square className="h-3 w-3 fill-current" />
-                    {stoppingRunId ? "Stopping" : stoppableRunIds.length > 1 ? "Stop runs" : "Stop run"}
-                  </button>
-                </div>
-              ) : null}
-              {stopError ? (
-                <p className="text-[11px] text-red-500">{stopError}</p>
-              ) : null}
-              <ApprovalQueue
-                approvals={pendingThreadApprovals}
-                resolving={resolvingApprovals}
-                errors={approvalErrors}
-                onResolve={resolveApproval}
-              />
-              {activeQuestion ? (
-                <QuestionCard
-                  key={activeQuestion.id}
-                  question={activeQuestion}
-                  resolving={!!resolvingQuestions[activeQuestion.id]}
-                  error={questionErrors[activeQuestion.id]}
-                  activeQuestionIndex={activeQuestionIndex}
-                  totalQuestions={pendingQuestions.length}
-                  onIndexChange={setActiveQuestionIndex}
-                  onAnswer={answerQuestion}
-                />
-              ) : null}
-            </div>
-          </div>
-        ) : null}
-        {connectionCopy || feed.error ? (
-          <div className="shrink-0 space-y-2 px-6 pt-1.5">
-            {connectionCopy ? (
-              <InlineNotice
-                variant={connectionCopy.variant}
-                title={connectionCopy.title}
-                body={connectionCopy.body}
-                primaryAction={
-                  feed.connection === "offline" ? { label: "Reconnect", onClick: feed.reconnect } : undefined
-                }
-              />
-            ) : null}
-            {feed.error ? (
-              <InlineNotice
-                variant="error"
-                title={
-                  feed.errorDetail
-                    ? `${failedAgentName ?? "The agent"} couldn't finish`
-                    : "Something went wrong in this conversation"
-                }
-                body={feed.error}
-                primaryAction={
-                  retryContent && !isReadOnly
-                    ? {
-                        label: retrying ? "Retrying…" : "Retry",
-                        onClick: () => void retryFailedRun(),
-                        disabled: retrying || Boolean(composerSendBlocked),
-                      }
-                    : undefined
-                }
-                secondaryAction={
-                  failureNeedsProviderSettings(feed.errorDetail?.errorCode)
-                    ? { label: "Open provider settings", href: PROVIDER_SETTINGS_HREF }
-                    : undefined
-                }
-                onDismiss={feed.dismissError}
-              />
-            ) : null}
-          </div>
-        ) : null}
-        <div className="shrink-0 px-3 pt-1.5 pb-3">
-          <ChatInput
-            organizationId={organizationId}
-            goalMode={goalMode}
-            onGoalModeChange={onGoalModeChange}
-            scheduleMode={scheduleMode}
-            onScheduleModeChange={setScheduleMode}
-            readOnly={isReadOnly}
-            reasoningProvider={reasoningModelSelection?.provider}
-            reasoningModelValue={reasoningModelSelection?.model}
-            reasoningEffort={composerReasoningEffort}
-            onReasoningEffortChange={handleReasoningEffortChange}
-            onCommand={handleComposerCommand}
-            placeholder={
-              isAgent
-                ? `Message @${conversation.name} or type / for commands`
-                : `Message #${conversation.name} or @agent · type / for commands`
-            }
-            prefill={composerPrefill}
-            sendBlockedReason={composerSendBlocked}
-            mentionSuggestions={mentionSuggestions}
-            replyTo={replyTo}
-            draftKey={replyDraftKey}
-            onCancelReply={handleCancelReply}
-            stoppableRunIds={stoppableRunIds}
-            onStopRuns={stopRuns}
-            onSend={handleSend}
-            actions={
-              isAgent && agentMember && onMemberUpdated ? (
-                <CollapsibleHeaderActions
-                  key={`${conversation.type}:${conversation.id}`}
-                  kind="agent"
-                  chatFontSize={chatFontSize}
-                  onChatFontSizeChange={setChatFontSize}
-                  orgId={bootstrap.organization?.id ?? ""}
-                  agentMember={agentMember}
-                  providers={bootstrap.providers}
-                  orgShellApprovalMode={orgShellApprovalMode}
-                  goalMode={goalMode}
-                  onMemberUpdated={onMemberUpdated}
-                  onOpenAgentEditor={onOpenAgentEditor}
-                />
-              ) : conversation.type === "channel" && onOrgShellApprovalModeChange ? (
-                <CollapsibleHeaderActions
-                  key={`${conversation.type}:${conversation.id}`}
-                  kind="channel"
-                  chatFontSize={chatFontSize}
-                  onChatFontSizeChange={setChatFontSize}
-                  channelValue={orgShellApprovalMode}
-                  onChannelChange={onOrgShellApprovalModeChange}
-                />
-              ) : (
-                <CollapsibleHeaderActions
-                  key={`${conversation.type}:${conversation.id}`}
-                  kind="channel"
-                  chatFontSize={chatFontSize}
-                  onChatFontSizeChange={setChatFontSize}
-                  channelValue={"never" as ShellApprovalMode}
-                  onChannelChange={async () => undefined}
-                />
-              )
-            }
+          ) : null}
+        </SidePanel>
+      ) : openPanel === "work" ? (
+        <SidePanel
+          title="Work"
+          onClose={closePanel}
+          footer={
+            <Button kind="soft" href="/workspace?view=tasks" className="w-full">
+              Open the full board
+            </Button>
+          }
+        >
+          <RunningNow
+            channels={channels}
+            members={members}
+            threadId={currentThreadId}
+            runs={liveThreadRuns}
+            onOpenRun={() => showPanel("run")}
+            onOpenChat={openAgentChat}
           />
-        </div>
-      </div>
-
-      <div
-        className={`flex h-full min-h-0 min-w-0 overflow-hidden border-l border-zinc-200 dark:border-zinc-800 ${showDetails ? "" : "pointer-events-none"}`}
-        aria-hidden={!showDetails}
-      >
-        <DragHandle side="right" onResize={setDetailsWidth} />
-        <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
-          <DetailsSidebar
-            tabs={["Thinking trace", "Changes"]}
-            activeTab={detailsTab}
-            onTabChange={(tab) => setDetailsTab(tab as typeof detailsTab)}
-            onClose={() => setShowDetails(false, { userIntent: true })}
-          >
+          {organizationId ? (
+            <>
+              <div className="shrink-0">
+                <ChannelWorkflowsTab channelId={conversation.id} threadId={currentThreadId ?? conversation.id} />
+              </div>
+              <div className="shrink-0">
+                <ChannelGoalsBoard
+                  key={currentThreadId ?? conversation.id}
+                  channelId={currentThreadId ?? conversation.id}
+                  members={members}
+                />
+              </div>
+            </>
+          ) : null}
+        </SidePanel>
+      ) : openPanel === "files" ? (
+        <SidePanel
+          title="Files"
+          onClose={closePanel}
+          footer={<p className="text-small text-mute">Files that you or an agent add to the chat show here.</p>}
+        >
+          <FilesList messages={feed.messages} loading={feed.loading} organizationId={organizationId} />
+        </SidePanel>
+      ) : openPanel === "activity" ? (
+        <SidePanel title="Activity" onClose={closePanel}>
+          <ActivityList
+            activity={feed.activity}
+            loading={feed.loading}
+            members={members}
+            approvals={approvalQueue(visibleApprovals.filter((approval) => !pendingThreadApprovals.includes(approval)))}
+            onOpenTask={openWork}
+          />
+        </SidePanel>
+      ) : openPanel === "run" ? (
+        <SidePanel
+          title="Run details"
+          onClose={closePanel}
+          width={`${Math.max(detailsWidth, 33)}%`}
+          handle={<DragHandle side="right" onResize={setDetailsWidth} />}
+        >
+          <Segmented
+            label="Run details view"
+            className="w-full shrink-0"
+            options={[
+              { value: "Thinking trace", label: "Steps" },
+              { value: "Changes", label: changedFiles > 0 ? `Changes ${changedFiles}` : "Changes" },
+            ]}
+            value={detailsTab}
+            onChange={setDetailsTab}
+          />
+          {/* The trace scrolls its grandparent: the body of the panel. */}
+          <div data-chat-font-size={chatFontSize} className="shrink-0">
             {detailsTab === "Thinking trace" ? (
               <ReasoningTracePanel
                 key={currentThreadId ?? conversation.id}
-                organizationId={bootstrap.organization?.id}
+                organizationId={organizationId}
                 threadId={currentThreadId}
                 conversationName={conversation.name}
                 conversationType={conversation.type}
@@ -1339,46 +1111,31 @@ export function ChannelView({
             ) : (
               <ChangesTab steps={traceSteps} />
             )}
-          </DetailsSidebar>
-        </div>
-      </div>
+          </div>
+        </SidePanel>
+      ) : null}
+
       <TerminalDrawer
-        isOpen={isTerminalDrawerOpen}
-        onClose={() => setIsTerminalDrawerOpen(false)}
+        isOpen={terminalsOpen}
+        onClose={() => setTerminalsOpen(false)}
         jobs={activeTerminals}
         organizationId={organizationId ?? ""}
       />
-    </div>
+      <ConfirmDialog
+        isOpen={confirmingClear}
+        onClose={() => {
+          if (!feed.archiving) {
+            setConfirmingClear(false);
+            setCommandError(undefined);
+          }
+        }}
+        title="Clear conversation"
+        message="Older messages are summarized into one archive note and hidden from the thread. This can't be undone."
+        errorMessage={commandError}
+        confirmLabel="Clear"
+        busy={feed.archiving === "clear"}
+        onConfirm={() => runMenuCommand("clear")}
+      />
+    </>
   );
-}
-
-function TabPanel({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 pt-4">
-      {children}
-    </div>
-  );
-}
-
-function TabEmpty({ label }: { label: string }) {
-  return (
-    <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 pt-4">
-      <EmptyState title={label} />
-    </div>
-  );
-}
-
-function getAttachmentIcon(category: string) {
-  if (category === "image") return FileImage;
-  if (category === "document") return FileText;
-  if (category === "audio") return FileAudio;
-  if (category === "video") return FileVideo;
-  if (category === "archive") return FileArchive;
-  return File;
-}
-
-function formatAttachmentSize(sizeBytes: number): string {
-  if (sizeBytes < 1024) return `${sizeBytes} B`;
-  if (sizeBytes < 1024 * 1024) return `${(sizeBytes / 1024).toFixed(1)} KB`;
-  return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
 }

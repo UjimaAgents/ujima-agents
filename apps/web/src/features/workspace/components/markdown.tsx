@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { ASSET_REF_PATTERN, decodeAssetReference } from "@ujima/shared";
 import { marked } from "marked";
-import { markdownTerminalCodeBlockHtml } from "./chat/terminal-chrome";
 
 const SAFE_URL_PROTOCOLS = /^(https?:|mailto:)/i;
 const HTML_ESCAPE: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
@@ -18,15 +17,19 @@ export function sanitizeUrl(href: unknown): string {
 
 const EMPTY_MENTION_NAMES: string[] = [];
 const MAX_CACHE_SIZE = 50;
+function assetIcon(shapes: string): string {
+  return `<svg class="inline h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">${shapes}</svg>`;
+}
 const ASSET_REFERENCE_ICONS: Record<string, string> = {
-  folder: '<svg class="inline h-3.5 w-3.5 shrink-0 text-amber-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>',
-  file: '<svg class="inline h-3.5 w-3.5 shrink-0 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
-  mcp: '<svg class="inline h-3.5 w-3.5 shrink-0 text-emerald-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>',
-  skill: '<svg class="inline h-3.5 w-3.5 shrink-0 text-purple-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>',
-  task: '<svg class="inline h-3.5 w-3.5 shrink-0 text-rose-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 14l2 2 4-4"/></svg>',
-  culture: '<svg class="inline h-3.5 w-3.5 shrink-0 text-sky-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>',
+  folder: assetIcon('<path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/>'),
+  file: assetIcon('<path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/>'),
+  mcp: assetIcon('<path d="M5 12h14M12 5l7 7-7 7"/>'),
+  skill: assetIcon('<path d="M13 10V3L4 14h7v7l9-11h-7z"/>'),
+  task: assetIcon('<path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 14l2 2 4-4"/>'),
+  culture: assetIcon('<path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/>'),
 };
-const INLINE_TOKEN_CLASS = "inline-flex h-[1.6em] align-middle items-center gap-1 rounded-md bg-zinc-100 px-1.5 py-0 text-xs font-medium leading-none text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300";
+const FILE_TOKEN_CLASS =
+  "inline-flex items-center gap-1 rounded-[7px] border border-line bg-card px-1.5 align-middle text-label font-semibold text-ink";
 
 function getFromCache<K, V>(cache: Map<K, V>, key: K): V | undefined {
   const val = cache.get(key);
@@ -71,25 +74,26 @@ function createRenderer(mentionNames: string[]) {
   };
 
   renderer.code = function ({ text, lang }: { text: string; lang?: string }) {
-    return markdownTerminalCodeBlockHtml(h(text), h(lang ?? ""), Boolean(lang));
+    const label = lang ? `<span class="block px-4 pt-2 text-label text-faint">${h(lang)}</span>` : "";
+    return `<div class="my-2 overflow-hidden rounded-field border border-line bg-card text-ink">${label}<pre class="overflow-x-auto px-4 py-3 font-mono text-label leading-relaxed"><code>${h(text)}</code></pre></div>`;
   };
 
   renderer.codespan = function ({ text }: { text: string }) {
-    return `<code class="rounded-md bg-foreground/10 px-1.5 py-0.5 text-xs font-medium text-violet-700 dark:text-violet-300">${h(text)}</code>`;
+    return `<code class="rounded-[7px] bg-tint-strong px-1.5 py-0.5 font-mono text-label text-accent-ink">${h(text)}</code>`;
   };
 
   renderer.blockquote = function ({ tokens }: { tokens: unknown[] }) {
-    return `<blockquote class="my-1 border-l-2 border-foreground/18 pl-3 text-foreground/60">${this.parser.parse(tokens as never)}</blockquote>`;
+    return `<blockquote class="my-1 border-l-2 border-current/30 pl-3 opacity-80">${this.parser.parse(tokens as never)}</blockquote>`;
   };
 
   renderer.link = function ({ href, tokens }: { href: string; tokens: unknown[] }) {
-    return `<a href="${h(sanitizeUrl(href))}" class="text-violet-600 underline underline-offset-2 dark:text-violet-400" target="_blank" rel="noopener noreferrer">${this.parser.parseInline(tokens as never)}</a>`;
+    return `<a href="${h(sanitizeUrl(href))}" class="font-semibold text-accent-ink underline underline-offset-2" target="_blank" rel="noopener noreferrer">${this.parser.parseInline(tokens as never)}</a>`;
   };
 
   renderer.image = function ({ href, title, text }: { href: string; title: string | null; text: string }) {
     const safeUrl = sanitizeUrl(href);
     if (!safeUrl) return "";
-    return `<img src="${h(safeUrl)}" alt="${h(text)}" ${title ? `title="${h(title)}"` : ""} class="max-w-full my-4 rounded-lg border border-foreground/10 bg-foreground/5 shadow-sm inline-block" />`;
+    return `<img src="${h(safeUrl)}" alt="${h(text)}" ${title ? `title="${h(title)}"` : ""} class="my-3 inline-block max-w-full rounded-field border border-line" />`;
   };
 
   renderer.text = function ({ text }: { text: string }) {
@@ -107,7 +111,7 @@ export function highlightFileReferences(text: string): string {
     const name = path.split('/').pop() ?? path;
     const reference = `${h(kind)}:${h(path)}`;
     const fileRef = kind === 'file' || kind === 'folder' ? ` data-file-ref="${reference}"` : '';
-    return `<span class="${INLINE_TOKEN_CLASS} cursor-pointer hover:bg-zinc-200 dark:hover:bg-zinc-700"${fileRef} data-asset-ref="${reference}" title="${h(path)}">${icon}<span>${h(name)}</span></span>`;
+    return `<span class="${FILE_TOKEN_CLASS} cursor-pointer hover:bg-fill"${fileRef} data-asset-ref="${reference}" title="${h(path)}">${icon}<span>${h(name)}</span></span>`;
   });
 }
 
@@ -132,7 +136,7 @@ export function highlightMentions(text: string, mentionNames: string[]): string 
     const mentionEnd = mentionStart + 1 + name.length;
     result += h(text.slice(cursor, matchStart));
     result += h(prefix);
-    result += `<span class="${INLINE_TOKEN_CLASS}">@${h(name)}</span>`;
+    result += `<span class="font-bold">@${h(name)}</span>`;
     cursor = mentionEnd;
   }
   result += h(text.slice(cursor));
@@ -278,26 +282,26 @@ export function Markdown({
   return (
     <div
       onClick={handleClick}
-      className={`min-w-0 break-words text-sm leading-7 text-foreground [overflow-wrap:anywhere]
+      className={`min-w-0 break-words text-sm leading-6 [overflow-wrap:anywhere]
         [&_p]:my-2 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0
-        [&_h1]:mt-5 [&_h1]:mb-2 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:leading-tight
-        [&_h2]:mt-4 [&_h2]:mb-2 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:leading-tight
-        [&_h3]:mt-3 [&_h3]:mb-1.5 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:leading-tight
-        [&_h4]:mt-3 [&_h4]:mb-1.5 [&_h4]:text-sm [&_h4]:font-semibold [&_h4]:leading-tight
-        [&_h5]:mt-2 [&_h5]:mb-1 [&_h5]:text-xs [&_h5]:font-semibold [&_h5]:leading-tight [&_h5]:uppercase [&_h5]:tracking-wider
-        [&_h6]:mt-2 [&_h6]:mb-1 [&_h6]:text-xs [&_h6]:font-semibold [&_h6]:leading-tight [&_h6]:text-foreground/60
+        [&_h1]:mt-4 [&_h1]:mb-2 [&_h1]:text-section
+        [&_h2]:mt-4 [&_h2]:mb-2 [&_h2]:text-lg [&_h2]:font-extrabold
+        [&_h3]:mt-3 [&_h3]:mb-1.5 [&_h3]:text-base [&_h3]:font-extrabold
+        [&_h4]:mt-3 [&_h4]:mb-1.5 [&_h4]:font-bold
+        [&_h5]:mt-2 [&_h5]:mb-1 [&_h5]:font-bold
+        [&_h6]:mt-2 [&_h6]:mb-1 [&_h6]:font-bold [&_h6]:opacity-70
         [&_ul]:my-2 [&_ol]:my-2 [&_ul]:pl-5 [&_ol]:pl-5 [&_ul]:list-disc [&_ol]:list-decimal
-        [&_li]:my-0.5 [&_li]:pl-0 [&_li]:leading-7 [&_li>p]:my-0 [&_li>p]:inline
-        [&_li>ul]:mt-1 [&_li>ol]:mt-1 [&_li>ul]:pl-5 [&_li>ol]:pl-5
+        [&_li]:my-0.5 [&_li]:pl-0 [&_li>p]:my-0 [&_li>p]:inline
+        [&_li>ul]:mt-1 [&_li>ol]:mt-1
         [&_input[type='checkbox']]:mr-2 [&_input[type='checkbox']]:align-text-bottom
-        [&_hr]:my-3 [&_hr]:border-foreground/20
-        [&_strong]:font-semibold [&_em]:italic [&_a]:underline [&_a]:underline-offset-2 [&_code]:break-words
-        [&_kbd]:px-1.5 [&_kbd]:py-0.5 [&_kbd]:text-xs [&_kbd]:font-semibold [&_kbd]:bg-foreground/5 [&_kbd]:border [&_kbd]:border-foreground/15 [&_kbd]:rounded-md [&_kbd]:shadow-sm
-        [&_table]:w-full [&_table]:my-4 [&_table]:border-collapse [&_table]:text-left [&_table]:text-xs sm:[&_table]:text-sm
-        [&_thead]:bg-foreground/5 [&_thead]:font-semibold [&_thead]:text-foreground
-        [&_th]:px-4 [&_th]:py-2.5 [&_th]:border [&_th]:border-foreground/10 [&_th]:font-semibold [&_th]:align-bottom
-        [&_td]:px-4 [&_td]:py-2.5 [&_td]:border [&_td]:border-foreground/10 [&_td]:align-middle
-        [&_tr]:even:bg-foreground/[0.015] [&_tr]:hover:bg-foreground/[0.03]
+        [&_hr]:my-3 [&_hr]:border-line
+        [&_strong]:font-bold [&_em]:italic [&_a]:underline [&_a]:underline-offset-2 [&_code]:break-words
+        [&_kbd]:rounded-md [&_kbd]:border [&_kbd]:border-line [&_kbd]:bg-card [&_kbd]:px-1.5 [&_kbd]:text-label [&_kbd]:font-semibold
+        [&_table]:my-3 [&_table]:w-full [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:overflow-hidden
+        [&_table]:rounded-field [&_table]:border [&_table]:border-line [&_table]:bg-card [&_table]:text-left
+        [&_table]:text-small [&_table]:text-ink max-sm:[&_table]:block max-sm:[&_table]:overflow-x-auto
+        [&_th]:px-3.5 [&_th]:py-2.5 [&_th]:border-b [&_th]:border-line [&_th]:bg-soft [&_th]:font-semibold [&_th]:text-mute
+        [&_td]:px-3.5 [&_td]:py-2.5 [&_td]:border-b [&_td]:border-line [&_tr:last-child>td]:border-b-0
         ${className}`}
       dangerouslySetInnerHTML={{ __html: html }}
     />
@@ -322,7 +326,7 @@ export function MarkdownInline({
 
   return (
     <span
-      className={`break-words text-foreground [overflow-wrap:anywhere] ${className}`}
+      className={`break-words [overflow-wrap:anywhere] ${className}`}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );

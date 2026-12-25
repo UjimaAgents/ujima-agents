@@ -22,16 +22,7 @@ import { presenceToActivityState } from "./activity-state";
 
 export type WorkspaceChannel = BootstrapResponse["channels"][number];
 export type WorkspaceMember = BootstrapResponse["members"][number];
-export type WorkspaceTab =
-  | "conversation"
-  | "approvals"
-  | "files"
-  | "activity"
-  | "tasks"
-  | "workflows"
-  | "members"
-  | "culture";
-export type WorkspaceDetailsTab = "Thinking trace" | "Changes" | "Metadata";
+export type WorkspaceDetailsTab = "Thinking trace" | "Changes";
 export type ChatFontSize = "normal" | "large" | "xlarge" | "xxlarge" | "3xlarge" | "6xlarge";
 
 export const CHAT_FONT_SIZE_OPTIONS: { value: ChatFontSize; label: string }[] = [
@@ -63,7 +54,6 @@ export type CreateModalKind = "agent" | "channel";
 
 export interface WorkspaceState {
   sidebarWidth: number;
-  activeTab: WorkspaceTab;
   showDetails: boolean;
   detailsAutoOpenDismissed: boolean;
   detailsWidth: number;
@@ -93,7 +83,6 @@ export interface WorkspaceState {
   hydrateClientPersisted(): void;
   setSidebarWidth(width: number): void;
   setChatFontSize(size: ChatFontSize): void;
-  setActiveTab(tab: WorkspaceTab): void;
   setShowDetails(show: boolean, options?: { userIntent?: boolean }): void;
   openDetailsForAgentMessage(): void;
   setDetailsWidth(width: number): void;
@@ -154,7 +143,6 @@ const MAX_ACTIVITY_EVENTS = 1500;
 // via hydrateClientPersisted() to avoid a Next.js hydration mismatch.
 const EMPTY_ACTIVITY = {
   sidebarWidth: 18,
-  activeTab: "conversation" as WorkspaceTab,
   showDetails: false,
   detailsAutoOpenDismissed: false,
   detailsWidth: 40,
@@ -194,10 +182,6 @@ function shallowEqual(left: unknown, right: unknown): boolean {
   return true;
 }
 
-/** @deprecated alias kept for call-sites – delegates to shallowEqual */
-function sameRecord(left: unknown, right: unknown): boolean {
-  return shallowEqual(left, right);
-}
 
 function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
   if (!(key in record)) return record;
@@ -291,7 +275,7 @@ function mergeRuns(current: RunState[], incoming: RunState[]): RunState[] {
       next = next === current ? [...current, run] : [...next, run];
       continue;
     }
-    if (sameRecord(next[index], run)) continue;
+    if (shallowEqual(next[index], run)) continue;
     next = next === current ? [...current] : next;
     next[index] = run;
   }
@@ -458,13 +442,13 @@ export function mergeConversationUnreadCounts(
     }
   }
 
-  return sameRecord(next, current) ? current : next;
+  return shallowEqual(next, current) ? current : next;
 }
 
 function sameItems<T extends { id: string }>(current: T[], incoming: T[]): boolean {
   return (
     current.length === incoming.length &&
-    current.every((item, index) => item.id === incoming[index]?.id && sameRecord(item, incoming[index]))
+    current.every((item, index) => item.id === incoming[index]?.id && shallowEqual(item, incoming[index]))
   );
 }
 
@@ -573,8 +557,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       writeChatFontSize(chatFontSize);
       return state.chatFontSize === chatFontSize ? state : { chatFontSize };
     }),
-  setActiveTab: (activeTab) =>
-    set((state) => (state.activeTab === activeTab ? state : { activeTab })),
   setShowDetails: (showDetails, options) =>
     set((state) => {
       const userIntent = options?.userIntent === true;
@@ -657,18 +639,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       };
     }),
   replaceConversationUnreadCounts: (conversationUnreadCounts) =>
-    set((state) => (sameRecord(state.conversationUnreadCounts, conversationUnreadCounts) ? state : { conversationUnreadCounts })),
+    set((state) => (shallowEqual(state.conversationUnreadCounts, conversationUnreadCounts) ? state : { conversationUnreadCounts })),
   setSelectedConversation: (selectedConversation) =>
     set((state) => {
       if (!state.selectedConversation && !selectedConversation) return state;
       if (sameConversation(state.selectedConversation, selectedConversation)) {
-        // Metadata update (e.g. rename) for same thread/agent: keep active tab.
+        // Same thread and name: nothing to update.
         if (state.selectedConversation?.name === selectedConversation?.name) {
           return state;
         }
-        return { selectedConversation };
       }
-      return { selectedConversation, activeTab: "conversation" };
+      return { selectedConversation };
     }),
   setChannels: (channels) =>
     set((state) => (sameItems(state.channels, channels) ? state : { channels })),
