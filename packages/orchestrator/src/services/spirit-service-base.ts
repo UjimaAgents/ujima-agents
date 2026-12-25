@@ -21,6 +21,7 @@ import { ACTIVE_GOAL_STATUSES, goalModeEnabledFromMessage, pendingGoalTasksPromp
 import { scheduleModeEnabledFromMessage } from './schedule-prompt.js';
 import type { AgentLoopChunk } from './agent-loop.js';
 import { normalizeStepTokenUsage } from './token-usage.js';
+import { SILENT_TERMINATING_TOOLS } from './run-reply-guard.js';
 import { wrapAttachmentCapture } from '../utils/tool-output.js';
 import type { HumanPause } from './agent-loop.js';
 import type {
@@ -344,7 +345,7 @@ export class SpiritServiceBase {
    * terminator that a mid-run side-effect (mirror-loop guard, vacuous-ack
    * suppression) already wrote onto the run row. Without this step, the
    * freshly-computed `detected` value (which sees the model's original
-   * toolcall via result steps) would clobber the `channel.ack` that the
+   * toolcall via result steps) would clobber the `message.react` that the
    * mirror-suppress flow persisted earlier — and metrics would report a
    * publish that never actually went through.
    */
@@ -356,11 +357,7 @@ export class SpiritServiceBase {
     if (!runId) return detected;
     const persisted = this.repo.getRun(organizationId, runId);
     const persistedTerminator = persisted?.terminatingTool;
-    if (
-      persistedTerminator === 'channel.close' ||
-      persistedTerminator === 'channel.ack' ||
-      persistedTerminator === 'channel.pass'
-    ) {
+    if (persistedTerminator && SILENT_TERMINATING_TOOLS.has(persistedTerminator)) {
       return persistedTerminator;
     }
     return detected;

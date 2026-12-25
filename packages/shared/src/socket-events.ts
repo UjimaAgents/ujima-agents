@@ -3,6 +3,7 @@ import {
   ApprovalRequestSchema,
   ChannelSchema,
   IdSchema,
+  MessageReactionSchema,
   MessageSchema,
   RunStateSchema,
   TimestampSchema,
@@ -28,6 +29,7 @@ export const SocketEventNames = Object.freeze({
   channelMessage: 'channel:message',
   threadMessage: 'thread:message',
   dmMessage: 'dm:message',
+  messageReaction: 'message:reaction',
   approvalRequested: 'approval:requested',
   approvalResolved: 'approval:resolved',
   runStarted: 'run:started',
@@ -43,10 +45,6 @@ export const SocketEventNames = Object.freeze({
   channelArchived: 'channel.archived',
   toolCalled: 'tool:called',
   toolResult: 'tool:result',
-  agentPassed: 'agent:passed',
-  agentPassedWithText: 'agent:passed_with_text',
-  agentAck: 'agent:ack',
-  decisionVerification: 'decision:verification_result',
   wakeSuppressed: 'wake:suppressed',
   runSilentCompletion: 'run:silent_completion',
   runEmptyCompletion: 'run:empty_completion',
@@ -71,11 +69,8 @@ export const WorkflowNodeUpdatedEventSchema = z.object({
 export type WorkflowNodeUpdatedEvent = z.infer<typeof WorkflowNodeUpdatedEventSchema>;
 
 /**
- * Why an agent was woken. Drives mandatory-reply enforcement
- * (`channel.pass` is stripped from the tool
- * palette when `wakeReason === 'mention'`, so the model
- * structurally cannot opt out of replying) and observability
- * events.
+ * Why an agent was woken. Drives the reply rules in the prompt and
+ * observability events.
  *
  * `@all` expansions count as `mention` — the user opted into
  * "everyone respond" by typing `@all`. To reach this agent
@@ -112,6 +107,16 @@ export const DMMessageEventSchema = z.object({
   message: MessageSchema,
 });
 export type DMMessageEvent = z.infer<typeof DMMessageEventSchema>;
+
+export const MessageReactionEventSchema = z.object({
+  organizationId: IdSchema,
+  threadId: IdSchema,
+  channelId: IdSchema.optional(),
+  messageId: IdSchema,
+  /** All reactions on the message, not only the new one. */
+  reactions: z.array(MessageReactionSchema),
+});
+export type MessageReactionEvent = z.infer<typeof MessageReactionEventSchema>;
 
 export const ApprovalRequestedEventSchema = z.object({
   organizationId: IdSchema,
@@ -220,55 +225,8 @@ export type ToolResultEvent = z.infer<typeof ToolResultEventSchema>;
 /**
  * Read-all-speak-when-useful runtime events. See ujima_agents_runtime_plan.md.
  */
-export const ChannelPassReasonSchema = z.enum([
-  'not_addressed_to_me',
-  'already_handled',
-  'awaiting_human',
-  'out_of_scope',
-  'duplicate_reply',
-]);
-export type ChannelPassReason = z.infer<typeof ChannelPassReasonSchema>;
-
-export const AgentPassedEventSchema = z.object({
-  organizationId: IdSchema,
-  channelId: IdSchema.optional(),
-  threadId: IdSchema.optional(),
-  memberId: IdSchema,
-  runId: IdSchema,
-  reason: ChannelPassReasonSchema,
-  note: z.string().optional(),
-  occurredAt: TimestampSchema,
-});
-export type AgentPassedEvent = z.infer<typeof AgentPassedEventSchema>;
-
-export const AgentPassedWithTextEventSchema = z.object({
-  organizationId: IdSchema,
-  channelId: IdSchema.optional(),
-  threadId: IdSchema.optional(),
-  memberId: IdSchema,
-  runId: IdSchema,
-  droppedText: z.string(),
-  occurredAt: TimestampSchema,
-});
-export type AgentPassedWithTextEvent = z.infer<typeof AgentPassedWithTextEventSchema>;
-
-// `channel.ack` — silent terminator the agent calls when @mentioned
-// but has nothing new to add. Satisfies the mandatory-reply contract
-// without producing a wake-able channel message.
-export const AgentAckEventSchema = z.object({
-  organizationId: IdSchema,
-  channelId: IdSchema.optional(),
-  threadId: IdSchema.optional(),
-  memberId: IdSchema,
-  runId: IdSchema,
-  note: z.string().optional(),
-  occurredAt: TimestampSchema,
-});
-export type AgentAckEvent = z.infer<typeof AgentAckEventSchema>;
-
 // Mirror-loop guard tripped: model was about to repeat the prior
-// turn near-verbatim. Reply suppressed, run terminates as
-// channel.pass with reason=`mirror_chain_detected`. UI surfaces
+// turn near-verbatim. Reply suppressed, the run ends without a message. UI surfaces
 // "Agent X was about to repeat itself — silenced".
 export const MirrorSuppressedEventSchema = z.object({
   organizationId: IdSchema,
@@ -326,40 +284,6 @@ export const RunEmptyCompletionEventSchema = z.object({
 });
 export type RunEmptyCompletionEvent = z.infer<typeof RunEmptyCompletionEventSchema>;
 
-/**
- * Shadow-mode verification result for a `channel.pass` decision.
- * Emitted alongside every pass so we can collect a labeled dataset
- * (verified=true vs verified=false) BEFORE enforcing — Google
- * engineer principle: instrument first, then act. No runtime
- * action is taken on `verified=false` until the data justifies it.
- */
-export const DecisionVerificationFailureSchema = z.enum([
-  'not_addressed_to_me_but_self_was_mentioned',
-  'not_addressed_to_me_but_name_referenced',
-  'not_addressed_to_me_in_direct_message',
-  'already_handled_but_no_prior_responder',
-  'already_handled_cited_message_not_found',
-  'already_handled_quoted_text_not_present',
-  'duplicate_reply_but_no_prior_self_message',
-  'duplicate_reply_cited_message_not_found',
-  'awaiting_human_but_last_message_was_human',
-]);
-export type DecisionVerificationFailure = z.infer<typeof DecisionVerificationFailureSchema>;
-
-export const DecisionVerificationEventSchema = z.object({
-  organizationId: IdSchema,
-  channelId: IdSchema.optional(),
-  threadId: IdSchema.optional(),
-  memberId: IdSchema,
-  runId: IdSchema,
-  decision: z.enum(['channel.pass']),
-  claimedReason: z.string().min(1),
-  verified: z.boolean(),
-  failureKinds: z.array(DecisionVerificationFailureSchema).default([]),
-  occurredAt: TimestampSchema,
-});
-export type DecisionVerificationEvent = z.infer<typeof DecisionVerificationEventSchema>;
-
 export const MemberMustReplyFailedEventSchema = z.object({
   organizationId: IdSchema,
   runId: IdSchema,
@@ -376,6 +300,7 @@ export const SocketEventSchemas = Object.freeze({
   [SocketEventNames.channelMessage]: ChannelMessageEventSchema,
   [SocketEventNames.threadMessage]: ThreadMessageEventSchema,
   [SocketEventNames.dmMessage]: DMMessageEventSchema,
+  [SocketEventNames.messageReaction]: MessageReactionEventSchema,
   [SocketEventNames.approvalRequested]: ApprovalRequestedEventSchema,
   [SocketEventNames.approvalResolved]: ApprovalResolvedEventSchema,
   [SocketEventNames.runStarted]: RunEventSchema,
@@ -391,10 +316,6 @@ export const SocketEventSchemas = Object.freeze({
   [SocketEventNames.channelArchived]: ChannelUpdatedEventSchema,
   [SocketEventNames.toolCalled]: ToolCalledEventSchema,
   [SocketEventNames.toolResult]: ToolResultEventSchema,
-  [SocketEventNames.agentPassed]: AgentPassedEventSchema,
-  [SocketEventNames.agentPassedWithText]: AgentPassedWithTextEventSchema,
-  [SocketEventNames.agentAck]: AgentAckEventSchema,
-  [SocketEventNames.decisionVerification]: DecisionVerificationEventSchema,
   [SocketEventNames.wakeSuppressed]: WakeSuppressedEventSchema,
   [SocketEventNames.runSilentCompletion]: RunSilentCompletionEventSchema,
   [SocketEventNames.runEmptyCompletion]: RunEmptyCompletionEventSchema,

@@ -79,8 +79,9 @@ const LEGACY_DEFAULT_ROLE_TOOL_SET = new Set<string>([
   'memory.write',
 ]);
 const REMOVED_CHAT_TOOL_REPLACEMENTS: Record<string, string | null> = {
-  'channel.pass': 'channel.close',
-  'channel.ack': 'channel.close',
+  'channel.close': 'message.react',
+  'channel.pass': 'message.react',
+  'channel.ack': 'message.react',
   'channel.post': null,
   'channel.dm': null,
   'channel.handoff': null,

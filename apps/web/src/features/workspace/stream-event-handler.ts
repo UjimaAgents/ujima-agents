@@ -1,6 +1,8 @@
 import {
   ApprovalRequestSchema,
+  MessageReactionEventSchema,
   MessageSchema,
+  type MessageReaction,
   RunChunkEventSchema,
   RunStateSchema,
   RunTokenUsageEventSchema,
@@ -47,6 +49,7 @@ export interface StreamEventActions {
     expectedConversationKey?: string,
   ): void;
   removeMessage(id: string): void;
+  setMessageReactions(messageId: string, reactions: MessageReaction[]): void;
   /** `detail` is set when the error comes from a failed run (enables Retry / settings links). */
   setConversationError(message: string | undefined, detail?: RunFailureDetail): void;
   setLoading(loading: boolean): void;
@@ -81,6 +84,11 @@ export function handleStreamEvent(
       if (message.senderKind === "agent") {
         actions.setConversationError(undefined);
       }
+      return;
+    }
+    case "message:reaction": {
+      const parsed = MessageReactionEventSchema.safeParse(envelope.payload);
+      if (parsed.success) actions.setMessageReactions(parsed.data.messageId, parsed.data.reactions);
       return;
     }
     case "approval:requested":
@@ -166,10 +174,6 @@ export function handleStreamEvent(
       actions.appendActivity(toolToActivity(envelope.event, envelope.payload));
       return;
     }
-    case "agent:passed":
-    case "agent:passed_with_text":
-    case "agent:ack":
-    case "decision:verification_result":
     case "wake:suppressed":
     case "run:silent_completion":
     case "run:empty_completion":
@@ -293,6 +297,7 @@ export function messageToChatMessage(message: Message, members: Member[]): ChatM
     outputTokens: message.outputTokens,
     ...(message.metadata?.taskNudge ? { taskNudge: message.metadata.taskNudge } : {}),
     ...(message.metadata?.traceOnly ? { traceOnly: true } : {}),
+    ...(message.metadata?.reactions ? { reactions: message.metadata.reactions } : {}),
     ...(message.metadata?.runId ? { streamRunId: message.metadata.runId } : {}),
     ...(messageModeTag(message.metadata) ? { tag: messageModeTag(message.metadata) } : {}),
     ...(message.metadata?.delegateMarker

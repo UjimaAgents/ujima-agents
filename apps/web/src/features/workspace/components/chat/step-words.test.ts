@@ -22,3 +22,8 @@ describe("summarizeSteps", () => {
     expect(summarizeSteps([op("search"), op("search")]).text).toBe("Searched 2 times");
   });
 });
+
+it("names the emoji of a reaction, from the output the daemon saves", () => {
+  const react = op("message", { toolName: "message.react", toolInput: { emoji: "👍" }, toolResult: { status: "reacted", emoji: "👍" } });
+  expect(summarizeSteps([react]).text).toBe("Reacted with 👍");
+});

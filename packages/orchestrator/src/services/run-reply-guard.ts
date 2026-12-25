@@ -16,7 +16,7 @@ export function collectFiredToolNames(result: unknown): Set<string> {
 
 /**
  * Returns true when the generateText result already closed the current
- * thread via a visible reply/post/handoff or a silent pass/ack. `channel.dm`
+ * thread via a visible reply/post/handoff or a reaction. `channel.dm`
  * is intentionally excluded: it delivers to another DM thread and the agent
  * should keep going so it can close the loop where it was asked.
  */
@@ -37,27 +37,28 @@ export function runUsedThreadPublishingTool(result: unknown): boolean {
  *      the current thread.
  *   2. channel.handoff — also publishes a visible message
  *      (with the [HANDOFF]/[DONE] marker).
- *   3. channel.pass — explicit silence, lowest precedence so it
- *      never overrides a real publish.
- *
- * Without this, a sycophantic `channel.reply` + `channel.pass` in
- * the same step would non-deterministically pick either branch in
- * run.ts.
+ *   3. message.react — a reaction only, so it never overrides a
+ *      real publish.
  */
 const TERMINATOR_PRECEDENCE: readonly string[] = [
   'message',
   'channel.reply',
-  'channel.close',
   'channel.post',
   'channel.handoff',
-  // `channel.ack` and `channel.pass` are both silent terminators (no
-  // channel message published). Precedence places real publishes
-  // first; ack > pass because ack is the explicit "I saw it, nothing
-  // to add" affordance for mandatory-reply turns, while pass is the
-  // structured "I have a justification to stay silent" decision.
+  'message.react',
+  // Removed tools. Stored runs name them.
+  'channel.close',
   'channel.ack',
   'channel.pass',
 ];
+
+/** These end a turn without a message from the agent. */
+export const SILENT_TERMINATING_TOOLS: ReadonlySet<string> = new Set([
+  'message.react',
+  'channel.close',
+  'channel.ack',
+  'channel.pass',
+]);
 
 function pickTerminatingTool(names: Set<string>): string | null {
   for (const candidate of TERMINATOR_PRECEDENCE) {
@@ -93,15 +94,4 @@ export function findTerminatingToolFromRunSteps(steps: unknown): string | null {
     if (name) names.add(name);
   }
   return pickTerminatingTool(names);
-}
-
-/**
- * Did the run produce a `channel.pass` toolcall? The run-loop uses
- * this to detect "sycophantic pass" (pass + non-empty assistant text)
- * and to enforce the mandatory-reply contract: a `@mention`ed run
- * that ends with `channel.pass` is policy-rejected one level up, so
- * this should only fire for `wakeReason !== 'mention'` runs.
- */
-export function runUsedChannelPass(result: unknown): boolean {
-  return collectFiredToolNames(result).has('channel.pass');
 }

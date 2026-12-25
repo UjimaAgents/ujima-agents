@@ -35,7 +35,7 @@ describe('stepTerminatesRun', () => {
   it.each([
     { status: 'completed', result: 'noop' },
     { status: 'completed', result: { status: 'sent', message_sent: true } },
-    { status: 'completed', result: { status: 'mirror_suppressed', terminator: 'channel.ack' } },
+    { status: 'completed', result: { status: 'mirror_suppressed', terminator: 'message.react' } },
   ])('ends the run when the reply went out: %j', (output) => {
     expect(stepTerminatesRun(reply(output))).toBe(true);
   });

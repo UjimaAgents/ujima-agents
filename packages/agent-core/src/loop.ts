@@ -26,6 +26,8 @@ export {
 export const RUN_TERMINATING_TOOL_NAMES = new Set([
   'message',
   'channel.reply',
+  'message.react',
+  // Removed tools. Stored runs name them.
   'channel.close',
   'channel.post',
   'channel.handoff',
@@ -178,6 +180,7 @@ const TERMINATOR_BY_STATUS: Record<string, string> = {
   acked: 'channel.ack',
   acknowledged: 'channel.ack',
   closed: 'channel.close',
+  reacted: 'message.react',
   handoff_sent: 'channel.handoff',
 };
 

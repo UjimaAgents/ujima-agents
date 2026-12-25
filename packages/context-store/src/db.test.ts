@@ -462,4 +462,29 @@ describe('database migrations', () => {
     ]);
     after.close();
   });
+
+  it('migration 070 removes the old turn-ending tools from a stored team config', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ujima-db-migration-'));
+    tempDirs.push(dir);
+    const dbPath = join(dir, 'before-070.sqlite');
+    const before = openDatabase({ dbPath });
+    const config = JSON.stringify({
+      tools: { 'channel.close': { id: 'channel.close' } },
+      roles: [{ name: 'engineer', tools: ['channel.close', 'channel.pass', 'channel.ack', 'custom'] }],
+    });
+    before.exec(`
+      DELETE FROM schema_migrations WHERE id = '070_message_react_tool';
+      INSERT INTO workspace_settings (organization_id, key, value, updated_at)
+        VALUES ('org', 'team.config', '${config}', 'then');
+    `);
+    before.close();
+
+    const after = openDatabase({ dbPath });
+    const row = after.prepare("SELECT value FROM workspace_settings WHERE organization_id = 'org'").all()[0] as { value: string };
+    expect(JSON.parse(row.value)).toEqual({
+      tools: {},
+      roles: [{ name: 'engineer', tools: ['custom'] }],
+    });
+    after.close();
+  });
 });

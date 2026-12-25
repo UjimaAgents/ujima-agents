@@ -2,7 +2,6 @@ import {
   ChannelSchema,
   SocketEventNames,
   type Channel,
-  type ChannelPassReason,
   type Member,
   type Message,
   type MessageMention,
@@ -434,59 +433,25 @@ export class ConversationService {
   }
 
   /**
-   * Realtime emit for `channel.pass` tool execution. Called by the
-   * tool's `execute` method via the ConversationService instance
-   * passed into the tool context.
+   * Put a member's emoji on a message, once per member and emoji. A reaction
+   * is not a message: it wakes nobody and does not count as unread.
    */
-  emitAgentPassed(input: {
-    organizationId: string;
-    memberId: string;
-    runId: string;
-    channelId?: string;
-    threadId?: string;
-    reason: ChannelPassReason;
-    note?: string;
-  }): void {
-    this.realtime.emit(
-      SocketEventNames.agentPassed,
-      {
-        organizationId: input.organizationId,
-        channelId: input.channelId,
-        threadId: input.threadId,
-        memberId: input.memberId,
-        runId: input.runId,
-        reason: input.reason,
-        ...(input.note !== undefined ? { note: input.note } : {}),
-        occurredAt: new Date().toISOString(),
-      },
-    );
-  }
-
-  /**
-   * Silent ack from a mandatory-reply turn. No channel message
-   * published; the UI affordance shows "Agent X acknowledged"
-   * without producing wake-able text that would re-loop the chain.
-   */
-  emitAgentAck(input: {
-    organizationId: string;
-    memberId: string;
-    runId: string;
-    channelId?: string;
-    threadId?: string;
-    note?: string;
-  }): void {
-    this.realtime.emit(
-      SocketEventNames.agentAck,
-      {
-        organizationId: input.organizationId,
-        channelId: input.channelId,
-        threadId: input.threadId,
-        memberId: input.memberId,
-        runId: input.runId,
-        ...(input.note !== undefined ? { note: input.note } : {}),
-        occurredAt: new Date().toISOString(),
-      },
-    );
+  addReaction(input: { organizationId: string; messageId: string; memberId: string; emoji: string }): void {
+    const { organizationId, messageId, memberId, emoji } = input;
+    const message = this.repo.getMessage(organizationId, messageId);
+    if (!message) throw new Error(`Message not found: ${messageId}`);
+    this.requireThreadAccess(organizationId, message.threadId, memberId, 'read');
+    const reactions = message.metadata?.reactions ?? [];
+    if (reactions.some((r) => r.memberId === memberId && r.emoji === emoji)) return;
+    const next = [...reactions, { emoji, memberId, at: new Date().toISOString() }];
+    this.repo.updateMessage({ ...message, metadata: { ...message.metadata, reactions: next } });
+    this.realtime.emit(SocketEventNames.messageReaction, {
+      organizationId,
+      threadId: message.threadId,
+      channelId: message.channelId,
+      messageId,
+      reactions: next,
+    });
   }
 
   emitMirrorSuppressed(input: {
@@ -516,7 +481,7 @@ export class ConversationService {
   /**
    * Check whether an agent's posting-tool body would form a mirror
    * chain in the target thread, and if so emit the suppression
-   * event + persist the run's terminating tool as `channel.ack`.
+   * event + end the run like a reaction does, with no message.
    * Returns true when the caller should SKIP publishing.
    *
    * Centralised here so channel.reply / channel.post / channel.dm /
@@ -546,7 +511,7 @@ export class ConversationService {
     if (run) {
       this.repo.saveRun?.({
         ...run,
-        terminatingTool: 'channel.ack',
+        terminatingTool: 'message.react',
       });
     }
     this.emitMirrorSuppressed({
@@ -559,39 +524,6 @@ export class ConversationService {
       similarityScore: result.similarityScore,
     });
     return true;
-  }
-
-  /**
-   * Shadow-mode verification result for a `channel.pass` decision.
-   * Emitted as a `decision:verification_result` socket event for
-   * audit/metrics, no runtime enforcement.
-   */
-  emitDecisionVerification(input: {
-    organizationId: string;
-    memberId: string;
-    runId: string;
-    channelId?: string;
-    threadId?: string;
-    decision: 'channel.pass';
-    claimedReason: string;
-    verified: boolean;
-    failureKinds: readonly string[];
-  }): void {
-    this.realtime.emit(
-      SocketEventNames.decisionVerification,
-      {
-        organizationId: input.organizationId,
-        channelId: input.channelId,
-        threadId: input.threadId,
-        memberId: input.memberId,
-        runId: input.runId,
-        decision: input.decision,
-        claimedReason: input.claimedReason,
-        verified: input.verified,
-        failureKinds: [...input.failureKinds],
-        occurredAt: new Date().toISOString(),
-      },
-    );
   }
 
   sendMessage(input: {
@@ -668,8 +600,8 @@ export class ConversationService {
       // and the explicit mentions list is empty, do NOT inherit
       // the parent sender as a mention. The reply still publishes,
       // but the counterparty wakes as `channel-read` instead of
-      // `mention`, restoring `channel.pass` to the palette and
-      // letting them gracefully exit the chain. Without this, two
+      // `mention`, so they can
+      // end the chain with a reaction. Without this, two
       // agents auto-re-mention each other on every "noted" turn
       // and the loop never terminates.
       const explicitlyMentions = (input.mentions ?? []).length > 0;

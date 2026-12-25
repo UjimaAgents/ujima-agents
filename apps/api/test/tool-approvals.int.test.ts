@@ -261,7 +261,7 @@ describe('tool approvals, end to end', () => {
     await runAgent();
     const request = JSON.parse(requests[0]!) as { tools: { function: { name: string } }[] };
     const offered = request.tools.map((tool) => tool.function.name);
-    expect(offered).toEqual(expect.arrayContaining(['write', 'channel_reply', 'channel_close', 'question_ask']));
+    expect(offered).toEqual(expect.arrayContaining(['write', 'channel_reply', 'message_react', 'question_ask']));
     for (const name of ['shell', 'memory_write', 'search_catalog', 'get_connector_tools']) {
       expect(offered).not.toContain(name);
     }
@@ -305,7 +305,7 @@ describe('tool approvals, end to end', () => {
     for (const name of ['shel', 'filesystem']) {
       expect(() => saveRole({ withheldTools: [name] })).toThrow(`\\"${name}\\" is not a tool to withhold`);
     }
-    for (const name of ['channel.reply', 'channel.close', 'question.ask']) {
+    for (const name of ['channel.reply', 'message.react', 'question.ask']) {
       expect(() => saveRole({ withheldTools: [name] })).toThrow('cannot be withheld');
     }
   });

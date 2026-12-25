@@ -4,6 +4,7 @@ import type {
   ActivityEvent,
   ApprovalRequest,
   Message,
+  MessageReaction,
   ReasoningEffort,
   RunState,
 } from "@ujima/shared/browser";
@@ -111,6 +112,7 @@ export interface WorkspaceState {
   appendRunChunk(message: ChatMessageData | undefined, activity?: ActivityEvent, expectedConversationKey?: string): void;
   appendRunChunkBatch(items: { message?: ChatMessageData; activity?: ActivityEvent }[], expectedConversationKey?: string): void;
   removeMessage(id: string): void;
+  setMessageReactions(messageId: string, reactions: MessageReaction[]): void;
   replaceApprovals(approvals: ApprovalCardData[]): void;
   setPendingApprovals(approvals: ApprovalRequest[]): void;
   /** Adds a new request to `pendingApprovals`, or drops one that has an answer. */
@@ -289,13 +291,19 @@ function appendSequencedEvents(
   if (events.length === 0) return state;
   const seen = new Set(state.activity.map((event) => event.event_id));
   const stamped: ActivityEvent[] = [];
+  let current = state.activity;
   for (const event of events) {
+    // One tool call reports several results (waiting for approval, progress, the end): the last one counts.
+    if (event.type === "tool_result" && seen.has(event.event_id)) {
+      current = current.map((item) => (item.event_id === event.event_id ? { ...event, order: item.order } : item));
+      continue;
+    }
     if (seen.has(event.event_id)) continue;
     seen.add(event.event_id);
     stamped.push({ ...event, order: state.activitySequence + stamped.length });
   }
-  if (stamped.length === 0) return state;
-  let nextActivity = [...state.activity, ...stamped];
+  if (stamped.length === 0 && current === state.activity) return state;
+  let nextActivity = [...current, ...stamped];
   if (nextActivity.length > MAX_ACTIVITY_EVENTS) {
     nextActivity = nextActivity.slice(-MAX_ACTIVITY_EVENTS);
   }
@@ -761,6 +769,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
     }),
   removeMessage: (id) =>
     set((state) => ({ messages: state.messages.filter((message) => message.id !== id) })),
+  setMessageReactions: (messageId, reactions) =>
+    set((state) => ({
+      messages: state.messages.map((message) => (message.id === messageId ? { ...message, reactions } : message)),
+    })),
   replaceApprovals: (approvals) =>
     set((state) => {
       // The MCP approval sync owns non-workflow rows; workflow gates live in the
@@ -804,8 +816,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       // Clear the live counter as soon as the run leaves live status;
       // the persisted footer on the final message takes over.
       const clearTokens = !isLiveRun(run) && run.id in state.runTokenUsage;
+      // A reaction sends no message, so drop text that streamed before it.
+      const silent = !isLiveRun(run) && run.terminatingTool === "message.react";
       return {
         runs: mergeRuns(state.runs, [run]),
+        ...(silent ? { messages: state.messages.filter((m) => !m.id.startsWith(`stream:${run.id}:`)) } : {}),
         ...(clearTokens ? { runTokenUsage: omitKey(state.runTokenUsage, run.id) } : {}),
         ...appendSequencedEvents(state, [toActivity(run)]),
       };

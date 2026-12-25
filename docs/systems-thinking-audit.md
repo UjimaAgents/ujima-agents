@@ -82,7 +82,7 @@ High-signal events include:
 - tool lifecycle: `tool:called`, `tool:result`
 - approval lifecycle: `approval:requested`, `approval:resolved`
 - wake lifecycle: `member.alerted`, `member.alert_failed`, `wake:suppressed`, `member.must_reply_failed`
-- loop guards: `agent:mirror_suppressed`, `agent:ack`, `agent:passed`
+- loop guards: `agent:mirror_suppressed`, `message:reaction`
 - workflow lifecycle: `workflow:run_updated`, `workflow:node_updated`
 
 ### Audit and Trace Feedback

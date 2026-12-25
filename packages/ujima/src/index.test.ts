@@ -184,6 +184,21 @@ test('team config migration preserves existing providers and role tools', () => 
   expect((result.config.roles as { tools: string[] }[])[0]?.tools).toEqual([]);
 });
 
+test('a current config with the removed turn-ending tools gets message.react', () => {
+  const current = migrateAgentTeamConfig({ configVersion: 7, roles: [], tools: {} }).config;
+  const { config, migrated } = migrateAgentTeamConfig({
+    ...current,
+    tools: { 'channel.close': { id: 'channel.close' }, 'channel.ack': { id: 'channel.ack' } },
+    roles: [{ name: 'engineer', tools: ['channel.close', 'channel.pass', 'channel.ack'] }],
+  });
+  expect(migrated).toBe(true);
+  const tools = Object.keys(config.tools as Record<string, unknown>);
+  expect(tools).toContain('message.react');
+  expect(tools.filter((tool) => /channel\.(close|pass|ack)/.test(tool))).toEqual([]);
+  // A tool every agent has is not stored on the role.
+  expect((config.roles as { tools: string[] }[])[0]?.tools).toEqual([]);
+});
+
 test('every role prompt loads and works in any project folder', () => {
   const presets = listRoleIndustries().flatMap((group) => group.presets);
 

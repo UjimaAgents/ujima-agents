@@ -30,7 +30,7 @@ import { findToolApprovalRequiredError, findToolInputRequiredError } from './too
 import {
   findTerminatingTool,
   findTerminatingToolFromRunSteps,
-  runUsedChannelPass,
+  SILENT_TERMINATING_TOOLS,
   runUsedThreadPublishingTool,
 } from './run-reply-guard.js';
 import { stepHasFinalText, type AgentLoopChunk, type AgentLoopStep, type HumanPause } from './agent-loop.js';
@@ -360,40 +360,19 @@ export class AgentTurn {
         detectedTerminatingTool,
       );
       turn.backfillTokens(usage);
-      const usedPass = runUsedChannelPass(result) || terminatingTool === 'channel.pass';
       const finalThreadId = run.threadId;
       const channelId = finalThreadId
         ? this.host.repo.getThread(run.organizationId, finalThreadId)?.channelId
         : undefined;
       const wakeReason = (running.wakeReason ?? null) as WakeReason | null;
       const now = new Date().toISOString();
-      if (usedPass && text.length > 0) {
-        this.host.realtime.emit(
-          SocketEventNames.agentPassedWithText,
-          {
-            organizationId: run.organizationId,
-            channelId,
-            threadId: run.threadId,
-            memberId: run.agentId,
-            runId: run.id,
-            droppedText: text,
-            occurredAt: now,
-          },
-        );
-      }
 
-      if (terminatingTool === 'channel.pass') {
+      // Text the model wrote next to a reaction is not sent.
+      if (terminatingTool && SILENT_TERMINATING_TOOLS.has(terminatingTool) && !artifactFileToolCall) {
         const latestBeforeSilent = this.host.repo.getRun(run.organizationId, run.id);
         if (latestBeforeSilent?.status === 'cancelled') return latestBeforeSilent;
         this.host.persistSilentTrace(running, reasoningContent);
-        return this.host.completeSilentRun(running, 'passed', 'channel.pass', wakeReason);
-      }
-
-      if (terminatingTool === 'channel.ack') {
-        const latestBeforeSilent = this.host.repo.getRun(run.organizationId, run.id);
-        if (latestBeforeSilent?.status === 'cancelled') return latestBeforeSilent;
-        this.host.persistSilentTrace(running, reasoningContent);
-        return this.host.completeSilentRun(running, 'acked', 'channel.ack', wakeReason);
+        return this.host.completeSilentRun(running, 'reacted', terminatingTool, wakeReason);
       }
 
       if (!terminatingTool && text.length === 0 && !artifactFileToolCall) {

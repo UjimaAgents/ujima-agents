@@ -13,9 +13,8 @@
  *     that, after the model produces a reply, checks whether the
  *     reply (plus the prior N turns from the same agent or its
  *     immediate counterparty) form a vacuous-ack chain. When the
- *     chain trips, the run-loop converts the reply into a silent
- *     `channel.pass` with reason `mirror_chain_detected`, suppresses
- *     publish, and emits a UI affordance.
+ *     chain trips, the reply is not published, the turn ends without
+ *     a message, and `agent:mirror_suppressed` is emitted.
  *
  * Both pieces are intentionally simple — lexical and statistical
  * rather than LLM-mediated — because the loop they break is itself
@@ -117,7 +116,7 @@ export interface MirrorDetectionResult {
  * conversation is a vacuous-ack chain regardless of the exact tokens.
  *
  * Caller is responsible for the consequences (suppress publish,
- * record `channel.ack`, emit `mirror:suppressed`). This helper is a
+ * end the turn, emit `agent:mirror_suppressed`). This helper is a
  * pure function — no side effects, no I/O.
  */
 export function detectMirrorChain(input: MirrorDetectionInput): MirrorDetectionResult {

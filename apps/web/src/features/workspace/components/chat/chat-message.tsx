@@ -20,11 +20,13 @@ import {
   SELF_NOTE_SUMMARY_MARKER,
   hasAnyMessageMarker,
   type AttachmentCategory,
+  type MessageReaction,
 } from "@ujima/shared/browser";
 import type { BootstrapResponse } from "@ujima/api-schema";
 import { MessageActions } from "../message-actions";
 import { Markdown, MarkdownInline, normalizeCompactionSummaryMarkdown } from "../markdown";
 import { AttachmentGrid } from "./attachment-grid";
+import { MessageReactions } from "./message-reactions";
 import { TerminalPane } from "./terminal-pane";
 import { FilesystemToolPane } from "./filesystem-tool-pane";
 import { TokenCount } from "./chat-token-count";
@@ -109,11 +111,12 @@ export interface ChatMessageData {
   inputTokens?: number;
   outputTokens?: number;
   /**
-   * Trace-only reasoning record for a silent (channel.pass) turn — empty
+   * Trace-only reasoning record for a turn without a reply — empty
    * `content`. Kept in the store for the reasoning trace but filtered out
    * of the rendered timeline so it doesn't show as a blank bubble.
    */
   traceOnly?: boolean;
+  reactions?: MessageReaction[];
   taskNudge?: TaskNudgeData;
 }
 
@@ -129,7 +132,7 @@ export function BubbleRow({ face, header, children }: { face: ReactNode; header:
       <div className="col-start-2 row-start-1 flex min-w-0 flex-wrap items-center gap-x-2 text-small text-faint sm:pl-4.5">
         {header}
       </div>
-      <div className="col-start-1 row-start-1 sm:row-start-2">{face}</div>
+      <div className="col-start-1 row-start-1 self-start sm:row-start-2 sm:self-auto">{face}</div>
       <div className="col-span-2 min-w-0 sm:col-span-1 sm:col-start-2">{children}</div>
     </div>
   );
@@ -356,6 +359,7 @@ export const ChatMessage = memo(function ChatMessage({
   const attachments = message.attachments?.length ? (
     <AttachmentGrid attachments={message.attachments} organizationId={organizationId ?? ""} />
   ) : null;
+  const reactions = message.reactions?.length ? <MessageReactions reactions={message.reactions} members={members} /> : null;
   const tokens =
     message.kind === "agent" && (message.inputTokens ?? 0) + (message.outputTokens ?? 0) > 0 ? (
       <p className="mt-1 flex items-center gap-1 text-label text-faint sm:pl-4.5">
@@ -424,6 +428,7 @@ export const ChatMessage = memo(function ChatMessage({
         {tag}
         {cards}
         {attachments}
+        {reactions}
         {message.pending ? (
           <p className="flex items-center gap-1.5 text-label text-faint">
             <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
@@ -463,6 +468,7 @@ export const ChatMessage = memo(function ChatMessage({
             {attachments}
           </div>
         ) : null}
+        {reactions}
         {tokens}
         {message.detail ? <p className="mt-0.5 text-small text-mute sm:pl-4.5">{message.detail}</p> : null}
       </BubbleRow>

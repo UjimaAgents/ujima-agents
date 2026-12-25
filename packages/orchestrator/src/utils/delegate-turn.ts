@@ -14,7 +14,7 @@ export const DELEGATE_TURN_USER_MESSAGE = [
   '<delegate_turn>',
   'You are a subagent handling one bounded agent.delegate task. Stay narrow, do the job directly, and use the fewest tools needed.',
   'Do not delegate again.',
-  'Do not call channel.reply or channel.close.',
+  'Do not call channel.reply or message.react.',
   'Return only final assistant text. No preamble, no explanation, no extra formatting.',
   '</delegate_turn>',
 ].join('\n');

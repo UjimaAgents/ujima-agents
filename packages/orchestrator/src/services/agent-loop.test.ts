@@ -7,8 +7,8 @@ import {
 } from './agent-loop.js';
 
 describe('stepTerminatesRun', () => {
-  it('stops when the SDK exposes channel.pass as a dynamic call', () => {
-    expect(stepTerminatesRun({ dynamicToolCalls: [{ toolName: 'channel.pass' }] })).toBe(true);
+  it('stops when the SDK exposes message.react as a dynamic call', () => {
+    expect(stepTerminatesRun({ dynamicToolCalls: [{ toolName: 'message.react' }] })).toBe(true);
   });
 
   it('does not stop for ordinary tool results', () => {

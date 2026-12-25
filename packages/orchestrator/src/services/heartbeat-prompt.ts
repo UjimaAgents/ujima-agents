@@ -16,7 +16,7 @@ You are running in heartbeat mode. Your task is to:
 2. If you have a real update, insight, or concern — post it with
    channel.reply.
 3. If everything is fine and there's nothing to report — **stay silent**:
-   call channel.close with reason "ack" and write no text.
+   call message.react and write no text.
    Do not post acknowledgements, confirmations, or "all clear" messages.
 
 Being silent is the expected behavior. Only speak up when you have

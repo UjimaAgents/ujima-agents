@@ -121,6 +121,7 @@ export function useConversationSync(
   const receiveMessage = useWorkspaceStore((state) => state.receiveMessage);
   const appendRunChunkBatchToStore = useWorkspaceStore((state) => state.appendRunChunkBatch);
   const removeMessage = useWorkspaceStore((state) => state.removeMessage);
+  const setMessageReactions = useWorkspaceStore((state) => state.setMessageReactions);
   const replaceApprovals = useWorkspaceStore((state) => state.replaceApprovals);
   const replaceRuns = useWorkspaceStore((state) => state.replaceRuns);
   const upsertApproval = useWorkspaceStore((state) => state.upsertApproval);
@@ -264,6 +265,7 @@ export function useConversationSync(
           appendActivity,
           receiveMessage,
           removeMessage,
+          setMessageReactions,
           setConversationError: (message, detail) =>
             setError(
               message
@@ -344,6 +346,7 @@ export function useConversationSync(
     queueRunChunk,
     receiveMessage,
     removeMessage,
+    setMessageReactions,
     resetConversationFeed,
     setLoading,
     setMemberActivity,
@@ -534,7 +537,7 @@ export function useConversationSync(
       ? archivingState.mode
       : null;
 
-  // Trace-only records (silent channel.pass reasoning with empty content)
+  // Trace-only records (the reasoning of a turn without a reply)
   // stay in the store for the reasoning trace but must not render as blank
   // bubbles in the timeline.
   const visibleMessages = useMemo(

@@ -6,14 +6,22 @@ export const MESSAGE_TITLES: Record<string, string> = {
   "channel.reply": "Replied",
   "channel.dm": "Sent a direct message",
   "channel.post": "Posted a message",
-  "channel.close": "Closed a thread",
-  "channel.pass": "Stood down",
-  "channel.ack": "Acknowledged",
+  "message.react": "Reacted",
+  // Removed tools, in stored runs.
+  "channel.close": "Ended without a reply",
+  "channel.pass": "Ended without a reply",
+  "channel.ack": "Ended without a reply",
   "channel.handoff": "Handed off",
   "memory.write": "Wrote to memory",
   "memory.recall": "Recalled from memory",
   "memory.forget": "Forgot a memory",
 };
+
+/** The words for one message step, with the emoji of a reaction. */
+export function messageTitle(op: AggregatedOperation): string | undefined {
+  const emoji = op.toolName === "message.react" && (op.toolResult as { emoji?: unknown } | undefined)?.emoji;
+  return typeof emoji === "string" ? `Reacted with ${emoji}` : MESSAGE_TITLES[op.toolName ?? ""];
+}
 
 export function isTestCommand(command = ""): boolean {
   return /^\s*((npm|pnpm|yarn|bun)( run)? test|((bunx|npx) )?(vitest|jest)|pytest|node --test|(go|cargo|deno) test)\b/.test(command);
@@ -49,7 +57,7 @@ export function summarizeSteps(operations: AggregatedOperation[]): { text: strin
     const editing = type === "edit" && ofType.some((op) => op.status === "running");
     return [editing ? words.replace("edited", "editing") : words];
   });
-  const text = (only && MESSAGE_TITLES[only.toolName ?? ""]) || parts.join(", ") || "used tools";
+  const text = (only && messageTitle(only)) || parts.join(", ") || "used tools";
   return {
     text: text.charAt(0).toUpperCase() + text.slice(1),
     failed: operations.filter((op) => op.status === "failed").length,

@@ -12,9 +12,9 @@ body: |
 ## no-chitchat
 description: No "let me check on that" replies — only substantive responses.
 body: |
-  In customer-escalation channels, do not post acknowledgements like "I'm looking into this" or "I'll get back to you". Either reply with concrete information, status, or a question — or call channel.close with reason "ack" to silently mark you have seen the message.
+  In customer-escalation channels, do not post acknowledgements like "I'm looking into this" or "I'll get back to you". Either reply with concrete information, status, or a question — or call message.react to show you have seen the message.
 
 ## thirty-minute-pulse
 description: Status update every 30 min on any unresolved escalation.
 body: |
-  When you take ownership of an unresolved customer issue, schedule a self-followup every 30 minutes. On each wake, either post a substantive update (channel.reply with what's changed) or call channel.close with reason "ack" and the note "still working on X — next check at HH:MM".
+  When you take ownership of an unresolved customer issue, schedule a self-followup every 30 minutes. On each wake, either post a substantive update (channel.reply with what's changed) or call message.react to show that you are still on it.

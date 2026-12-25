@@ -135,7 +135,7 @@ export function buildWorkflowWakeContext(input: {
     `You are node \`${input.nodeId}\`${label} of workflow "${input.workflowName}" (run \`${input.workflowRunId}\`).`,
     `**You own this step. Do the work yourself right now — do not delegate it, reassign it to another agent, decline it, or say it belongs to someone else's lane.** The workflow assigned this step to you deliberately.`,
     `Produce your document and save it to \`${input.outputPath}\` using the \`write\` tool (it creates directories automatically; do not use \`shell\`).`,
-    `When the file is written, call \`workflow.advance\` with a one-line summary (and structured \`json\` if the next step needs it). Do not call \`channel.close\` before you have written the file and advanced.`,
+    `When the file is written, call \`workflow.advance\` with a one-line summary (and structured \`json\` if the next step needs it). Do not call \`message.react\` before you have written the file and advanced.`,
     `Do not start a goal with \`goal.start\` during this run — your only handoff is \`workflow.advance\`.`,
   ].join('\n');
 }

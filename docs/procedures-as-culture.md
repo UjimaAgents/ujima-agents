@@ -128,7 +128,7 @@ Procedures live in Zone 1 (cacheable) and sort by `name` (not `createdAt`) so an
 
 ## Conflict policy
 
-**Additive, not override.** All applicable scopes' procedures apply simultaneously. If two contradict, the agent treats it as ambiguity and asks via `channel.reply` or `channel.pass(reason: 'needs-clarification')`. The prelude line ("pick the more specific scope and continue") shortcuts the freeze.
+**Additive, not override.** All applicable scopes' procedures apply simultaneously. If two contradict, the agent treats it as ambiguity and asks via `channel.reply` or a `question.ask`. The prelude line ("pick the more specific scope and continue") shortcuts the freeze.
 
 The exception: **org procedures marked `enforced: true` are LAW**. They cannot be violated even if a lower scope's procedure pulls the other way. Rendered at the top of Zone 1 above all other procedures so the model sees them first. Cap at 2-3 per org — reserved for safety / compliance ("never share customer data", "no shell commands without approval").
 

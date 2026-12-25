@@ -934,10 +934,8 @@ describe('SpiritService run path', () => {
     expect(messages[0].metadata).toEqual({ runId, runProgress: true });
   });
 
-  // L12 — sycophantic pass: when the model calls channel.pass AND
-  // also emits assistant prose, the runtime drops the prose, emits
-  // agent.passed_with_text for audit, and completes silent.
-  it('drops assistant text and emits agent.passed_with_text when channel.pass fires alongside prose (L12)', async () => {
+  // Text next to a reaction is not sent. `channel.pass` is a removed tool that old stored runs name.
+  it.each(['message.react', 'channel.pass'])('drops assistant text when %s fires alongside prose', async (toolId) => {
     const organizationId = 'org-1';
     const runId = 'run-pass-1';
     const agentId = 'Quinn Mason';
@@ -981,12 +979,12 @@ describe('SpiritService run path', () => {
           threadId,
           agentId,
           toolCallId: 'tool-call-pass-1',
-          toolId: 'channel.pass',
+          toolId,
           action: 'message',
           resourceType: 'message',
           resourcePath: '',
-          input: { reason: 'not_addressed_to_me' },
-          output: { status: 'passed', reason: 'not_addressed_to_me' },
+          input: { emoji: '👍' },
+          output: { status: toolId === 'message.react' ? 'reacted' : 'passed' },
           status: 'ok',
           createdAt: '2026-05-04T19:07:09.071Z',
         },
@@ -1017,13 +1015,13 @@ describe('SpiritService run path', () => {
       { publishMessage: (message: any) => messages.push(message.content) } as never,
       {
         generateRunReply: async (input: any) => {
-          const textAfterPassStep = { text: 'channel.pass accepted — I was not addressed.' };
-          await input.onStepFinish?.(textAfterPassStep, [textAfterPassStep]);
+          const textStep = { text: 'Reacted, nothing to add.' };
+          await input.onStepFinish?.(textStep, [textStep]);
           return {
-            // Sycophantic: prose after a persisted channel.pass.
-            text: textAfterPassStep.text,
+            // Prose after the stored call.
+            text: textStep.text,
             toolResults: [],
-            steps: [textAfterPassStep],
+            steps: [textStep],
           };
         },
       } as never,
@@ -1036,14 +1034,9 @@ describe('SpiritService run path', () => {
     const result = await createRunFromState(service, run);
 
     expect(result.status).toBe('completed');
-    expect(result.terminatingTool).toBe('channel.pass');
+    expect(result.terminatingTool).toBe(toolId);
     // Prose was dropped; channel got nothing.
     expect(messages).toEqual([]);
-    // Audit event fired with the dropped text preserved.
-    const audit = emitted.find((e) => e.event === 'agent:passed_with_text');
-    expect(audit).toBeDefined();
-    expect(audit?.payload.droppedText).toBe('channel.pass accepted — I was not addressed.');
-    // Silent-completion event also fired.
     expect(emitted.some((e) => e.event === 'run:silent_completion')).toBe(true);
   });
 

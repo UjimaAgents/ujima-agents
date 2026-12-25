@@ -104,7 +104,6 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
 
   const wakeReplyPolicy = resolveWakeReplyPolicy({
     threadId,
-    wakeReason,
     dmPeerIsAgent: !isDelegateTurn && isAgentOnlyDmThread(
       threadId,
       (memberId) => repo.getMember(organizationId, memberId)?.kind === AGENT_KIND,

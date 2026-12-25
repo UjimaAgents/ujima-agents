@@ -83,7 +83,7 @@ function toolStepToOperation(step: TraceStepData): AggregatedOperation {
   if (toolName === "agent.delegate") {
     return { ...base, type: "delegate", toolName, detail: step.detail || "" };
   }
-  if (toolName === "message" || toolName.startsWith("channel.")) {
+  if (toolName === "message" || toolName === "message.react" || toolName.startsWith("channel.")) {
     return { ...base, type: "message", toolName, detail: step.detail || toolName };
   }
   return { ...base, type: "tool", toolName, detail: step.detail || "" };

@@ -2,14 +2,13 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
-  ChannelPassReasonSchema,
   getDirectMessageThreadId,
   normalizeDmChannelRef,
   resolveDmPeerMemberId,
 } from '@ujima/shared';
 import type { AgentTeamHandle } from '@ujima/framework';
 import type { ApiRepository } from '../services/repository-reader.js';
-import { verifyChannelPass } from '../utils/decision-verifier.js';
+import { isTraceOnlyMessage } from '../utils/message-visibility.js';
 import type { OrchestratorTool, ToolExecutionContext } from './types.js';
 import {
   resolveAttachmentRefs,
@@ -88,6 +87,15 @@ const ChannelReplySchema = z.object({
   attachments: ChannelAttachmentsSchema,
 });
 
+const MessageReactSchema = z.object({
+  emoji: z.string().min(1).describe('One emoji. Any emoji that fits.'),
+  message_id: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('The message to react to. Leave it out for the message that woke you.'),
+});
+
 const ChannelListSchema = z.object({
   scope: z.enum(['mine', 'all']).default('mine'),
 });
@@ -99,130 +107,6 @@ const ChannelReadSchema = z.object({
   cursor: z.string().optional(),
   limit: z.number().int().min(1).max(100).default(50),
 });
-
-const ChannelCloseReasonSchema = z.union([z.literal('ack'), ChannelPassReasonSchema]);
-const ChannelCloseSchema = z
-  .object({
-    reason: ChannelCloseReasonSchema.describe(
-      'ack = you were addressed but have no useful reply. Other reasons stand down silently and terminate the current session.',
-    ),
-    note: z.string().max(280).optional(),
-    cited_message_ids: z
-      .array(z.string().min(1))
-      .max(5)
-      .optional()
-      .describe('Message ids from <thread-state> that justify already_handled or duplicate_reply.'),
-    quoted_text: z.string().max(200).optional(),
-  })
-  .refine(
-    (value) =>
-      !(value.reason === 'already_handled' || value.reason === 'duplicate_reply') ||
-      (typeof value.note === 'string' && value.note.trim().length > 0),
-    {
-      message:
-        'channel.close reason "already_handled" or "duplicate_reply" requires a non-empty note',
-      path: ['note'],
-    },
-  )
-  .refine(
-    (value) =>
-      !(value.reason === 'already_handled' || value.reason === 'duplicate_reply') ||
-      (Array.isArray(value.cited_message_ids) && value.cited_message_ids.length > 0),
-    {
-      message:
-        'channel.close reason "already_handled" or "duplicate_reply" requires cited_message_ids referencing the message(s) that already covered this',
-      path: ['cited_message_ids'],
-    },
-  );
-
-type ChannelCloseReason = z.infer<typeof ChannelCloseReasonSchema>;
-
-type CloseThreadContext = Pick<ToolExecutionContext, 'invocation' | 'repo' | 'conversations'>;
-
-function closeThread(ctx: CloseThreadContext, input: {
-  reason: ChannelCloseReason;
-  note?: string;
-  citedMessageIds?: string[];
-  quotedText?: string;
-}) {
-  const { invocation, repo, conversations } = ctx;
-  const run = repo.getRun(invocation.organizationId, invocation.runId);
-  const threadId = invocation.threadId ?? run?.threadId;
-  const channelId = threadId
-    ? repo.getThread(invocation.organizationId, threadId)?.channelId
-    : undefined;
-
-  if (run?.sourceMessageId) {
-    const source = repo.getMessage(invocation.organizationId, run.sourceMessageId);
-    const addressed = (source?.mentions ?? []).includes(invocation.memberId);
-    if (addressed && input.reason !== 'ack') {
-      return {
-        status: 'rejected' as const,
-        error:
-          'channel.close with a stand-down reason is not allowed when you were explicitly addressed. Use channel.reply for visible content, or channel.close reason "ack" when no visible reply helps.',
-      };
-    }
-  }
-
-  if (run) {
-    repo.saveRun({
-      ...run,
-      terminatingTool: 'channel.close',
-    });
-  }
-
-  if (input.reason === 'ack') {
-    void conversations.emitAgentAck({
-      organizationId: invocation.organizationId,
-      memberId: invocation.memberId,
-      runId: invocation.runId,
-      channelId,
-      threadId,
-      note: input.note,
-    });
-    return { status: 'closed', reason: input.reason, note: input.note };
-  }
-
-  void conversations.emitAgentPassed({
-    organizationId: invocation.organizationId,
-    memberId: invocation.memberId,
-    runId: invocation.runId,
-    channelId,
-    threadId,
-    reason: input.reason,
-    note: input.note,
-  });
-
-  if (threadId) {
-    const agentMember = repo.getMember(invocation.organizationId, invocation.memberId);
-    const verificationResult = verifyChannelPass(
-      {
-        organizationId: invocation.organizationId,
-        agentId: invocation.memberId,
-        agentName: agentMember?.name,
-        threadId,
-        reason: input.reason,
-        citedMessageIds: input.citedMessageIds,
-        quotedText: input.quotedText,
-        sourceMessageId: run?.sourceMessageId ?? undefined,
-      },
-      repo,
-    );
-    void conversations.emitDecisionVerification({
-      organizationId: invocation.organizationId,
-      memberId: invocation.memberId,
-      runId: invocation.runId,
-      channelId,
-      threadId,
-      decision: 'channel.pass',
-      claimedReason: input.reason,
-      verified: verificationResult.verified,
-      failureKinds: verificationResult.failureKinds,
-    });
-  }
-
-  return { status: 'closed', reason: input.reason, note: input.note };
-}
 
 function resolveChannelId(
   team: AgentTeamHandle,
@@ -481,7 +365,7 @@ export const channelReplyTool: OrchestratorTool<typeof ChannelReplySchema> = {
         body,
       });
       if (suppressed) {
-        return { status: 'mirror_suppressed', terminator: 'channel.ack' };
+        return { status: 'mirror_suppressed', terminator: 'message.react' };
       }
     }
     const resolveResult = await resolveAndPinAttachments(
@@ -586,9 +470,18 @@ export const channelReadTool: OrchestratorTool<typeof ChannelReadSchema> = {
     }),
 };
 
-export const channelCloseTool: OrchestratorTool<typeof ChannelCloseSchema> = {
-  id: 'channel.close',
-  schema: ChannelCloseSchema,
+/** One emoji as a person sees it: also flags, keycaps and joined emoji. */
+function isSingleEmoji(value: string): boolean {
+  return (
+    value.length <= 32 &&
+    [...new Intl.Segmenter().segment(value)].length === 1 &&
+    /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(value)
+  );
+}
+
+export const messageReactTool: OrchestratorTool<typeof MessageReactSchema> = {
+  id: 'message.react',
+  schema: MessageReactSchema,
   toInvocation: (args) => ({
     action: 'message',
     resourceType: 'message',
@@ -596,16 +489,29 @@ export const channelCloseTool: OrchestratorTool<typeof ChannelCloseSchema> = {
     input: args,
   }),
   execute: ({ invocation, repo, conversations }) => {
-    const parsed = ChannelCloseSchema.parse(invocation.input);
-    return closeThread(
-      { invocation, repo, conversations },
-      {
-        reason: parsed.reason,
-        note: parsed.note?.trim() || undefined,
-        citedMessageIds: parsed.cited_message_ids,
-        quotedText: parsed.quoted_text,
-      },
-    );
+    const { organizationId, memberId, runId } = invocation;
+    const emoji = String(invocation.input.emoji).trim();
+    if (!isSingleEmoji(emoji)) {
+      return { status: 'rejected', error: 'emoji must be exactly one emoji character, not a word or a sentence.' };
+    }
+    const run = repo.getRun(organizationId, runId);
+    const requested = typeof invocation.input.message_id === 'string' ? invocation.input.message_id : undefined;
+    let target = requested ?? run?.sourceMessageId;
+    if (target) {
+      const message = repo.getMessage(organizationId, target);
+      // A heartbeat or schedule wakes with a message that nobody sees.
+      if (!requested && (!message || message.kind === 'system' || isTraceOnlyMessage(message))) {
+        target = undefined;
+      } else {
+        try {
+          conversations.addReaction({ organizationId, messageId: target, memberId, emoji });
+        } catch (error) {
+          return { status: 'rejected', error: error instanceof Error ? error.message : String(error) };
+        }
+      }
+    }
+    if (run) repo.saveRun({ ...run, terminatingTool: 'message.react' });
+    return { status: 'reacted', emoji, ...(target ? { message_id: target } : {}) };
   },
 };
 

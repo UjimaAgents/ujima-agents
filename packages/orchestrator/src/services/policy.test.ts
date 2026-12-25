@@ -303,95 +303,16 @@ describe('checkToolPolicy', () => {
     });
   });
 
-  describe('mandatory-reply enforcement (L3)', () => {
-    function buildTeam(): AgentTeamHandle {
-      return loadAgentTeam({
-        name: 'Mention Org',
-        workspace: { root: workspaceRoot },
-        providers: {
-          openai: { kind: 'openai', defaultModel: 'gpt-5.4', models: ['gpt-5.4'] },
-        },
-        roles: [
-          {
-            name: 'engineer',
-            title: 'Engineer',
-            instructions: 'Reply when tagged.',
-            provider: 'openai',
-            model: 'gpt-5.4',
-            workspaceScopes: ['apps/web'],
-            tools: ['filesystem', 'channel.read', 'channel.reply'],
-            channels: ['general'],
-          },
-        ],
-        agents: [],
-        channels: [{ name: 'general', kind: 'general', topic: 'General' }],
-      } as Record<string, unknown>);
-    }
 
-    it('rejects channel.pass when wakeReason === mention', () => {
-      const team = buildTeam();
-      const result = checkToolPolicy(team, 'engineer', 'channel.pass', 'message', undefined, {
-        wakeReason: 'mention',
-      });
-      expect(result.allowed).toBe(false);
-      expect(result.reason).toMatch(/mandatory-reply/);
-    });
-
-    it('allows channel.pass for non-mention wake reasons', () => {
-      const team = buildTeam();
-      expect(
-        checkToolPolicy(team, 'engineer', 'channel.pass', 'message', undefined, {
-          wakeReason: 'channel-read',
-        }),
-      ).toEqual({ allowed: true, requiresApproval: false });
-      expect(
-        checkToolPolicy(team, 'engineer', 'channel.pass', 'message', undefined, {
-          wakeReason: 'dm',
-        }),
-      ).toEqual({ allowed: true, requiresApproval: false });
-      // Programmatic runs without wakeReason also pass through.
-      expect(
-        checkToolPolicy(team, 'engineer', 'channel.pass', 'message'),
-      ).toEqual({ allowed: true, requiresApproval: false });
-    });
-
-
-    it('keeps channel.reply available for mention runs (the contract IS to reply)', () => {
-      const team = buildTeam();
-      const result = checkToolPolicy(
-        team,
-        'engineer',
-        'channel.reply',
-        'message',
-        undefined,
-        { wakeReason: 'mention' },
-      );
-      expect(result.allowed).toBe(true);
-    });
-
-    // The gate must agree with the wake-time palette on peer-aware pass:
-    // agent↔agent DMs keep channel.pass (so the self-chatter loop can
-    // terminate); human DMs keep the forced-reply contract. The caller
-    // resolves `dmPeerIsAgent` from the authoritative member roster, so
-    // the gate simply honours that flag.
-    it('allows channel.pass in an agent↔agent DM (dmPeerIsAgent: true)', () => {
-      const team = buildTeam();
-      expect(
-        checkToolPolicy(team, 'engineer', 'channel.pass', 'message', undefined, {
-          threadId: 'dm:m-1:m-2',
-          dmPeerIsAgent: true,
-        }),
-      ).toEqual({ allowed: true, requiresApproval: false });
-    });
-
-    it('rejects channel.pass in a human DM (dmPeerIsAgent: false)', () => {
-      const team = buildTeam();
-      const result = checkToolPolicy(team, 'engineer', 'channel.pass', 'message', undefined, {
-        threadId: 'dm:m-1:m-9',
-        dmPeerIsAgent: false,
-      });
-      expect(result.allowed).toBe(false);
-      expect(result.reason).toMatch(/direct-message/);
-    });
+  it('allows message.react without approval, also for a role that does not list it', () => {
+    const team = loadAgentTeam({
+      name: 'React Org',
+      workspace: { root: workspaceRoot },
+      providers: { openai: { kind: 'openai', defaultModel: 'gpt-5.4', models: ['gpt-5.4'] } },
+      roles: [{ name: 'engineer', title: 'Engineer', instructions: 'Reply.', provider: 'openai', model: 'gpt-5.4', tools: [] }],
+      agents: [],
+      channels: [{ name: 'general', kind: 'general', topic: 'General' }],
+    } as Record<string, unknown>);
+    expect(checkToolPolicy(team, 'engineer', 'message.react', 'message')).toEqual({ allowed: true, requiresApproval: false });
   });
 });

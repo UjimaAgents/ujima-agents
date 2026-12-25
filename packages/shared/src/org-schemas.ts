@@ -297,6 +297,12 @@ export const WorkflowRunMarkerSchema = z.object({
 });
 export type WorkflowRunMarker = z.infer<typeof WorkflowRunMarkerSchema>;
 
+export const MessageReactionSchema = z.object({
+  emoji: z.string().min(1),
+  memberId: IdSchema,
+  at: TimestampSchema,
+});
+
 export const MessageMetadataSchema = z
   .object({
     goalMode: z.boolean().optional(),
@@ -381,6 +387,8 @@ export const MessageMetadataSchema = z
     compactedInto: IdSchema.optional(),
     /** Compaction sends the tool output of this message to the model in a short form. */
     toolOutputShortened: z.boolean().optional(),
+    /** Emoji that members put on this message with `message.react`. They are added, never removed. */
+    reactions: z.array(MessageReactionSchema).optional(),
     taskNudge: z
       .object({
         taskId: IdSchema,
@@ -396,6 +404,7 @@ export const MessageMetadataSchema = z
   })
   .optional();
 export type MessageMetadata = z.infer<typeof MessageMetadataSchema>;
+export type MessageReaction = z.infer<typeof MessageReactionSchema>;
 
 export const MessageSchema = z.object({
   id: IdSchema,
@@ -498,9 +507,8 @@ export const RunStateSchema = z.object({
   summary: z.string().default(""),
   startedAt: TimestampSchema,
   endedAt: TimestampSchema.optional(),
-  // Why this run was created. Drives mandatory-reply enforcement and
-  // observability. `mention` runs cannot terminate via `channel.pass`
-  // (policy rejects it). Persisted as a string so a
+  // Why this run was created. Drives the reply rules in the prompt and
+  // observability. Persisted as a string so a
   // future enum value doesn't break the schema parser on old rows.
   wakeReason: z.string().nullable().optional(),
   // The terminating tool the run ended with. One of the entries in

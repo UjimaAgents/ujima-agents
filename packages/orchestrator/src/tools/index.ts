@@ -1,6 +1,6 @@
 import type { OrchestratorTool } from './types.js';
 import {
-  channelCloseTool,
+  messageReactTool,
   channelListTool,
   channelReadTool,
   channelReplyTool,
@@ -43,7 +43,7 @@ import { skillReadTool } from './skill-read.js';
 
 export const ORCHESTRATOR_TOOLS = {
   'channel.reply': channelReplyTool,
-  'channel.close': channelCloseTool,
+  'message.react': messageReactTool,
   'channel.list': channelListTool,
   'channel.read': channelReadTool,
   'channel.set_member_mode': channelSetMemberModeTool,

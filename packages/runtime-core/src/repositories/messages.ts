@@ -143,8 +143,14 @@ export function updateMessage(db: DbHandle, message: Message): Message {
   // blob on update, matching the saveMessage path. Without this,
   // any edit / re-publish / compaction strips the idempotency
   // token and a subsequent retry would no longer dedupe.
+  // Reactions are only added. Keep those that the caller's older copy does not have.
+  const reactions = [...(getMessage(db, payload.organizationId, payload.id)?.metadata?.reactions ?? [])];
+  for (const added of payload.metadata?.reactions ?? []) {
+    if (!reactions.some((r) => r.memberId === added.memberId && r.emoji === added.emoji)) reactions.push(added);
+  }
+  const metadata = reactions.length ? { ...payload.metadata, reactions } : payload.metadata;
   const metadataBlob: Record<string, unknown> = {
-    ...(payload.metadata ?? {}),
+    ...(metadata ?? {}),
     ...(payload.clientMessageId ? { clientMessageId: payload.clientMessageId } : {}),
   };
 
@@ -186,7 +192,7 @@ export function updateMessage(db: DbHandle, message: Message): Message {
     payload.id,
   );
 
-  return payload;
+  return { ...payload, metadata };
 }
 
 export function getMessage(

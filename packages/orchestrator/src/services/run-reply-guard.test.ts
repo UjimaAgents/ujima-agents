@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   findTerminatingTool,
   findTerminatingToolFromRunSteps,
-  runUsedChannelPass,
   runUsedThreadPublishingTool,
 } from './run-reply-guard.js';
 
@@ -73,17 +72,5 @@ describe('failed terminating tools', () => {
     expect(
       findTerminatingToolFromRunSteps([{ toolId: 'channel.reply', status: 'ok', output: failed.result }]),
     ).toBeNull();
-  });
-});
-
-describe('runUsedChannelPass', () => {
-  it('detects a pass call', () => {
-    expect(
-      runUsedChannelPass({
-        text: '',
-        toolResults: [],
-        steps: [{ toolCalls: [{ toolName: 'channel.pass' }] }],
-      }),
-    ).toBe(true);
   });
 });

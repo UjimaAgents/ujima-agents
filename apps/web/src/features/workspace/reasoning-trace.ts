@@ -737,14 +737,13 @@ function deriveToolLine(
       parsed.body,
     );
   }
-  if (toolName === "channel.pass") {
-    return messageDetail(
-      `stood down${parsed.reason ? `: ${parsed.reason}` : ""}`,
-      parsed.note,
-    );
+  if (toolName === "message.react") {
+    const emoji = callBody?.toolCall?.args?.emoji;
+    return messageDetail(typeof emoji === "string" ? `reacted with ${emoji}` : "reacted");
   }
-  if (toolName === "channel.ack") {
-    return messageDetail("acknowledged", parsed.note);
+  // Removed tools, in stored runs.
+  if (toolName === "channel.close" || toolName === "channel.pass" || toolName === "channel.ack") {
+    return messageDetail("ended without a reply", parsed.note);
   }
   if (toolName === "channel.handoff") {
     return messageDetail("handed off", parsed.body);
@@ -838,10 +837,10 @@ function runChunkEventToStep(input: ReasoningTraceInput, event: ActivityEvent): 
   const body = event.payload as RunChunkEvent | undefined;
   const actorId = body?.agentId ?? event.publisher;
   const actor = resolveMember(input, actorId);
-  const label = body?.kind === "reasoning" ? "reasoning" : "text";
+  const label = body?.kind === "reasoning" ? "thought about it" : "wrote";
   return {
     id: event.event_id,
-    title: `${actor.name} · ${label}`,
+    title: `${actor.name} ${label}`,
     detail: body?.delta ?? "",
     time: formatTimestamp(event.timestamp),
     duration: "—",
@@ -945,6 +944,8 @@ function formatStructuredToolDetail(
     name === "channel.dm" ||
     name === "channel.reply" ||
     name === "channel.post" ||
+    name === "message.react" ||
+    name === "channel.close" ||
     name === "channel.pass" ||
     name === "channel.ack" ||
     name === "channel.handoff"

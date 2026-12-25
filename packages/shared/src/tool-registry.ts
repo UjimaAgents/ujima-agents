@@ -46,9 +46,10 @@ export const TOOL_REGISTRY: Record<string, ToolEntry> = {
   'procedure.view':       { id: 'procedure.view',       status: 'deprecated', alias: 'procedure' },
 
   // ── Channel ───────────────────────────────────────────────
-  'channel.close': {
-    id: 'channel.close', status: 'active', alwaysAvailable: true, workerBlocked: true,
+  'message.react': {
+    id: 'message.react', status: 'active', alwaysAvailable: true, workerBlocked: true,
   },
+  'channel.close': { id: 'channel.close', status: 'removed' },
   'channel.pass': { id: 'channel.pass', status: 'removed' },
   'channel.ack': { id: 'channel.ack', status: 'removed' },
   'channel.reply': {
@@ -173,7 +174,7 @@ export function filterDeprecatedToolIds(toolIds: readonly string[]): string[] {
 }
 
 /** Without these an agent cannot answer, end its turn or ask a person. */
-const NEVER_WITHHELD_TOOL_IDS = ['channel.reply', 'channel.close', 'question.ask'];
+const NEVER_WITHHELD_TOOL_IDS = ['channel.reply', 'message.react', 'question.ask'];
 
 /**
  * The `withheldTools` of a role: tools that its agents do not get. A name that

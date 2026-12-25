@@ -90,7 +90,7 @@ function messageToModelMessages(
   if (role === 'assistant') {
     return [{ role: 'assistant', content: message.content }];
   }
-  const text = [message.content.trim(), usedToolsLine(message)].filter(Boolean).join('\n');
+  const text = [message.content.trim(), usedToolsLine(message), reactionsLine(message, speakerNames)].filter(Boolean).join('\n');
   if (!text && !message.attachments.length) return [];
   const speaker = speakerNames?.get(message.senderId) ?? message.senderId;
   return [{ role: 'user', content: buildUserContent(message, `From ${speaker} (${message.senderKind}):\n${text}`) }];
@@ -104,6 +104,12 @@ function usedToolsLine(message: Message): string {
       .filter((name) => !name.startsWith('card.') && !RUN_TERMINATING_TOOL_NAMES.has(name)),
   );
   return names.size ? `(used tools: ${[...names].join(', ')})` : '';
+}
+
+function reactionsLine(message: Message, speakerNames: ReadonlyMap<string, string> | undefined): string {
+  const reactions = message.metadata?.reactions ?? [];
+  if (!reactions.length) return '';
+  return `(reactions: ${reactions.map((r) => `${r.emoji} ${speakerNames?.get(r.memberId) ?? r.memberId}`).join(', ')})`;
 }
 
 function buildCompactionMemoryContext(content: string): string {

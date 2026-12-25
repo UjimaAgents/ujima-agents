@@ -121,10 +121,10 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
     pathScopes: [],
     requiresApproval: false,
   },
-  'channel.close': {
-    id: 'channel.close',
-    name: 'Channel Close',
-    description: 'Silently stand down and end the current turn. Use only when there is nothing else to do; if you still have work to do, keep working instead of closing.',
+  'message.react': {
+    id: 'message.react',
+    name: 'Message React',
+    description: 'Put one emoji on a message instead of writing a reply, and end your turn. Choose any emoji that fits, for thanks, news you have nothing to add to, or a point already covered. Without a message to react to, it just ends your turn.',
     actions: ['message'],
     pathScopes: [],
     requiresApproval: false,

@@ -22,7 +22,7 @@ const TOOL_NAME_LABELS: Record<string, string> = {
   "goal.task.update": "Updating task",
   "question.ask": "Asking question",
   "channel.reply": "Replying",
-  "channel.close": "Closing thread",
+  "message.react": "Reacting",
   "channel.recall": "Recalling context",
   "channel.read": "Reading messages",
   "channel.list": "Listing channels",
@@ -58,6 +58,8 @@ function operationLabel(event: ActivityEvent): string | undefined {
       if (result?.isError === true) return "Tool error";
       if (objOrUndefined(result?.result)?.status === "waiting_for_approval") return "Approval required";
       const toolName = objOrUndefined(payload?.toolCall)?.toolName ?? result?.toolName;
+      const emoji = objOrUndefined(result?.result)?.emoji;
+      if (toolName === "message.react") return typeof emoji === "string" ? `Reacted with ${emoji}` : "Reacted";
       return typeof toolName === "string" ? `${toolNameToLabel(toolName)} done` : "Tool finished";
     }
     case "approval_requested":

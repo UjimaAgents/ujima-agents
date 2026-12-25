@@ -1918,6 +1918,10 @@ const MIGRATIONS: Migration[] = [
       if (hasTable(db, "runs")) db.exec("ALTER TABLE runs ADD COLUMN fallback_model TEXT");
     },
   },
+  {
+    id: "070_message_react_tool",
+    up: migrateStoredTeamConfigTools,
+  },
 ];
 
 export interface DbOptions {
@@ -2074,8 +2078,10 @@ function hasTable(db: DbHandle, table: string): boolean {
 }
 
 const TOOL_ID_REWRITES: Record<string, string | null> = {
-  "channel.pass": "channel.close",
-  "channel.ack": "channel.close",
+  // Replaced by message.react, which every agent has, so nothing is stored for them.
+  "channel.close": null,
+  "channel.pass": null,
+  "channel.ack": null,
   "channel.post": null,
   "channel.dm": null,
   "channel.handoff": null,
@@ -2084,7 +2090,7 @@ const TOOL_ID_REWRITES: Record<string, string | null> = {
 
 const BASELINE_AGENT_TOOL_IDS = new Set([
   "procedure",
-  "channel.close",
+  "message.react",
   "channel.reply",
   "channel.recall",
   "channel.read",

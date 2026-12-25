@@ -58,7 +58,7 @@ A connector that runs on your computer is a program with the full access of your
 
 Set `workspaceScopes` on its role. File tools cannot read or write outside those folders, also not through a symbolic link.
 
-To take tools away, set `withheldTools` on the role, for example `["shell", "write"]`, or fill in **Withheld tools** when you edit the agent. Every agent with that role loses them, also in workflows and for calls that wait for an approval. No approval or policy gives them back. An agent always keeps `channel.reply`, `channel.close`, and `question.ask`, and Ujima rejects names it does not know.
+To take tools away, set `withheldTools` on the role, for example `["shell", "write"]`, or fill in **Withheld tools** when you edit the agent. Every agent with that role loses them, also in workflows and for calls that wait for an approval. No approval or policy gives them back. An agent always keeps `channel.reply`, `message.react`, and `question.ask`, and Ujima rejects names it does not know.
 
 Withhold every tool that leads to the same result:
 

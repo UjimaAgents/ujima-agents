@@ -98,11 +98,13 @@ async function createTeam(
     },
   });
   tempDirs.push(base.archiveRoot);
+  const realtime = noopRealtime();
+  const emit = vi.spyOn(realtime, 'emit');
   const services = createApiServices({
     teamStore: base.teamStore,
     repo: base.repo,
     workspaces: { get: () => undefined },
-    realtime: noopRealtime(),
+    realtime,
     permissions: createPermissionMiddleware({}),
     buildPermissionContext: (input) => ({
       agent: {
@@ -156,7 +158,7 @@ async function createTeam(
     });
     return (result.output as { result: Record<string, unknown> }).result;
   };
-  return { ...base, services, requests: model.requests, runs, settled, startParentRun, delegate };
+  return { ...base, services, emit, requests: model.requests, runs, settled, startParentRun, delegate };
 }
 
 const lastText = (request: ModelRequest) => JSON.stringify(request.messages.slice(-6));
@@ -186,6 +188,56 @@ describe('waking agents from a channel post', () => {
     });
     await team.settled();
     expect(team.runs().map((run) => run.agentId).sort()).toEqual(EIGHT_AGENTS);
+  });
+});
+
+describe('message.react', () => {
+  const react = (emoji: string): ModelReply => ({ tool: 'message_react', args: { emoji } });
+  const thank = (team: Awaited<ReturnType<typeof createTeam>>) =>
+    team.services.conversations.postToChannel({
+      organizationId: team.organizationId,
+      senderId: team.ownerId,
+      channelId: 'general',
+      body: '@ava thanks!',
+    });
+
+  it('answers a mention with an emoji, ends the turn and wakes nobody', async () => {
+    const team = await createTeam(['ava', 'ben'], () => react('🙌'));
+    const posted = thank(team);
+    await team.settled();
+
+    expect(team.runs().map((run) => [run.agentId, run.status, run.terminatingTool])).toEqual([
+      ['ava', 'completed', 'message.react'],
+    ]);
+    expect(team.requests).toHaveLength(1);
+    const visible = team.repo
+      .listMessages(team.organizationId, 'general', undefined, 100)
+      .data.filter((message) => !message.metadata?.traceOnly);
+    expect(visible.map((message) => message.id)).toEqual([posted.id]);
+    expect(visible[0].metadata?.reactions).toEqual([{ emoji: '🙌', memberId: 'ava', at: expect.any(String) }]);
+    expect(team.emit.mock.calls.filter(([event]) => event === 'message:reaction')).toHaveLength(1);
+
+    // The same emoji again is stored once, and an older copy of the message does not drop it.
+    team.services.conversations.addReaction({
+      organizationId: team.organizationId,
+      messageId: posted.id,
+      memberId: 'ava',
+      emoji: '🙌',
+    });
+    team.repo.updateMessage(posted);
+    expect(team.repo.getMessage(team.organizationId, posted.id)?.metadata?.reactions).toHaveLength(1);
+    expect(team.emit.mock.calls.filter(([event]) => event === 'message:reaction')).toHaveLength(1);
+  });
+
+  it('lets the agent try again when the emoji is a word', async () => {
+    let calls = 0;
+    const team = await createTeam(['ava'], () => react(calls++ === 0 ? 'thanks' : '🇬🇭'));
+    const posted = thank(team);
+    await team.settled();
+
+    expect(team.requests).toHaveLength(2);
+    expect(lastText(team.requests[1])).toContain('exactly one emoji');
+    expect(team.repo.getMessage(team.organizationId, posted.id)?.metadata?.reactions?.map((r) => r.emoji)).toEqual(['🇬🇭']);
   });
 });
 
@@ -433,7 +485,7 @@ describe('scheduled jobs', () => {
 
   it.each<[string, ModelReply]>([
     ['writes nothing', ''],
-    ['closes the turn', { tool: 'channel_close', args: { reason: 'ack' } }],
+    ['closes the turn', { tool: 'message_react', args: { emoji: '👍' } }],
   ])('runs the chosen agent with the heartbeat prompt and stays silent when it %s', async (_name, reply) => {
     const team = await createTeam(['ava', 'ben'], () => reply);
     const before = visible(team);

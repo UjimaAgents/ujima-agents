@@ -61,6 +61,7 @@ function makeActions() {
     flushRunChunks: (key) => calls.push(`flush:${key}`),
     receiveMessage: (tempId, message) => calls.push(`message:${tempId ?? "-"}:${message.id}`),
     removeMessage: (id) => calls.push(`remove:${id}`),
+    setMessageReactions: (id) => calls.push(`reactions:${id}`),
     setConversationError: (message) => calls.push(`error:${message ?? "-"}`),
     setLoading: (loading) => calls.push(`loading:${loading}`),
     setMemberActivity: (memberId, activity) => calls.push(`memberActivity:${memberId}:${activity}`),
@@ -88,6 +89,24 @@ describe("handleStreamEvent", () => {
       actions,
     );
     expect(calls).toEqual(["flush:org:thread", "message:-:m1", "error:-"]);
+  });
+
+  it("sets the reactions of a message without receiving a message", () => {
+    const { actions, calls } = makeActions();
+    handleStreamEvent(
+      {
+        type: "socket",
+        event: "message:reaction",
+        payload: {
+          organizationId: "org",
+          threadId: "thread",
+          messageId: "m1",
+          reactions: [{ emoji: "👍", memberId: "ava", at: "2026-08-21T00:00:00.000Z" }],
+        },
+      },
+      actions,
+    );
+    expect(calls).toEqual(["flush:org:thread", "reactions:m1"]);
   });
 
   it("upserts approvals from approval events", () => {

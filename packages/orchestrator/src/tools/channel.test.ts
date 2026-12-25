@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  channelCloseTool,
   channelListTool,
   channelReadTool,
   channelReplyTool,
+  messageReactTool,
 } from './channel.js';
 import { ALWAYS_AVAILABLE_AGENT_TOOLS } from './index.js';
 
@@ -177,7 +177,6 @@ describe('ALWAYS_AVAILABLE_AGENT_TOOLS', () => {
       [
         'agent.delegate',
         'agent.manage',
-        'channel.close',
         'channel.list',
         'channel.read',
         'channel.recall',
@@ -192,6 +191,7 @@ describe('ALWAYS_AVAILABLE_AGENT_TOOLS', () => {
         'memory.forget',
         'memory.recall',
         'memory.write',
+        'message.react',
         'mcp',
         'question.ask',
         'schedule',
@@ -223,71 +223,43 @@ describe('ALWAYS_AVAILABLE_AGENT_TOOLS', () => {
 
 });
 
-// L13 — `already_handled` and `duplicate_reply` reasons require a
-// non-empty `note`, so the model has to demonstrate it actually
-// checked rather than collapsing every silence to
-// `not_addressed_to_me`.
-describe('channelCloseTool schema refine (L13)', () => {
-  it('rejects reason="already_handled" without a note', () => {
-    const parsed = channelCloseTool.schema.safeParse({ reason: 'already_handled' });
-    expect(parsed.success).toBe(false);
-  });
-
-  it('accepts reason="already_handled" with a real note AND citation', () => {
-    const parsed = channelCloseTool.schema.safeParse({
-      reason: 'already_handled',
-      note: 'agent-2 just posted the same answer in this thread',
-      cited_message_ids: ['msg-agent2-reply-001'],
-    });
-    expect(parsed.success).toBe(true);
-  });
-
-  it('rejects reason="already_handled" when cited_message_ids is missing (hallucination guard)', () => {
-    const parsed = channelCloseTool.schema.safeParse({
-      reason: 'already_handled',
-      note: 'agent-2 just posted the same answer in this thread',
-      // No cited_message_ids — the schema requires it for this reason
-      // so the model has to ground the claim in a real message id.
-    });
-    expect(parsed.success).toBe(false);
-  });
-
-  it('accepts reason="not_addressed_to_me" without a note', () => {
-    const parsed = channelCloseTool.schema.safeParse({ reason: 'not_addressed_to_me' });
-    expect(parsed.success).toBe(true);
-  });
-
-  it('emits the actual validated stand-down reason', async () => {
-    let emittedReason: string | undefined;
-    const result = await channelCloseTool.execute({
-      invocation: {
-        organizationId: 'org-1',
-        runId: 'run-1',
-        memberId: 'agent-1',
-        toolCallId: 'call-1',
-        toolId: 'channel.close',
-        action: 'message',
-        resourceType: 'message',
-        input: { reason: 'out_of_scope', note: 'This belongs to another role.' },
-        threadId: 'thread-1',
-      } as never,
+describe('message.react', () => {
+  const react = (emoji: string, sourceMessageId: string | undefined) => {
+    const added: string[] = [];
+    let terminatingTool: string | undefined;
+    const result = messageReactTool.execute({
+      invocation: { organizationId: 'org-1', runId: 'run-1', memberId: 'agent-1', input: { emoji } } as never,
       repo: {
-        getRun: () => ({ id: 'run-1', threadId: 'thread-1', sourceMessageId: null }),
-        saveRun: () => undefined,
-        getThread: () => ({ channelId: 'general' }),
-        getMember: () => ({ id: 'agent-1', name: 'Agent One' }),
+        getRun: () => ({ id: 'run-1', sourceMessageId }),
+        saveRun: (run: { terminatingTool?: string }) => (terminatingTool = run.terminatingTool),
+        getMessage: (_org: string, id: string) =>
+          ({ id, kind: 'human', metadata: id === 'hidden' ? { traceOnly: true } : {} }),
       } as never,
       team: {} as never,
-      conversations: {
-        emitAgentPassed: (input: { reason: string }) => {
-          emittedReason = input.reason;
-        },
-        emitDecisionVerification: () => undefined,
-      } as never,
+      conversations: { addReaction: (input: { messageId: string }) => added.push(input.messageId) } as never,
     });
+    return { result, added, terminatingTool: () => terminatingTool };
+  };
 
-    expect(emittedReason).toBe('out_of_scope');
-    expect(result).toMatchObject({ status: 'closed', reason: 'out_of_scope' });
+  it.each(['👍', '🇬🇭', '👩🏽‍💻', '1️⃣', '❤'])('takes the emoji %s and ends the turn', (emoji) => {
+    const run = react(emoji, 'msg-1');
+    expect(run.result).toEqual({ status: 'reacted', emoji, message_id: 'msg-1' });
+    expect(run.added).toEqual(['msg-1']);
+    expect(run.terminatingTool()).toBe('message.react');
+  });
+
+  it.each(['ok', '1', '👍👍', 'good 👍'])('rejects "%s" and leaves the turn open', (emoji) => {
+    const run = react(emoji, 'msg-1');
+    expect(run.result).toMatchObject({ status: 'rejected' });
+    expect(run.added).toEqual([]);
+    expect(run.terminatingTool()).toBeUndefined();
+  });
+
+  it.each([undefined, 'hidden'])('ends quietly when there is no message to react to (%s)', (sourceMessageId) => {
+    const run = react('👍', sourceMessageId);
+    expect(run.result).toEqual({ status: 'reacted', emoji: '👍' });
+    expect(run.added).toEqual([]);
+    expect(run.terminatingTool()).toBe('message.react');
   });
 });
 

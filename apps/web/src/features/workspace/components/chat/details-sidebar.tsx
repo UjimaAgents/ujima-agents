@@ -81,7 +81,7 @@ export const TraceStep = memo(function TraceStep({
       output={step.skillRead.output}
       status={step.status}
     />
-  ) : step.toolName?.startsWith("memory.") || step.toolName?.startsWith("channel.") || step.toolName === "message" ? (
+  ) : step.toolName?.startsWith("memory.") || step.toolName?.startsWith("channel.") || step.toolName === "message" || step.toolName === "message.react" ? (
     <SemanticToolPane
       op={{
         id: step.id,
@@ -96,7 +96,7 @@ export const TraceStep = memo(function TraceStep({
       }}
     />
   ) : step.detail.trim() ? (
-    <TraceMarkdown content={step.detail} tone="text-foreground/75" />
+    <TraceMarkdown content={step.detail} tone="text-ink" />
   ) : null;
 
   return (
@@ -126,7 +126,7 @@ export const TraceStep = memo(function TraceStep({
                 <summary className="cursor-pointer list-none text-label leading-snug text-faint">
                   Thinking
                 </summary>
-                <TraceMarkdown content={step.reasoning} tone="text-foreground/60" />
+                <TraceMarkdown content={step.reasoning} tone="text-mute" />
               </details>
             ) : null}
             {body ? <div className="mt-2">{body}</div> : null}
@@ -155,7 +155,9 @@ function getTraceOperationType(step: TraceStepData): AggregatedOperation["type"]
   if (toolName.startsWith("self.procedure.")) return "procedure";
   if (toolName === "schedule") return "schedule";
   if (toolName === "agent.delegate") return "delegate";
-  if (toolName === "message" || toolName.startsWith("channel.")) return "message";
+  if (toolName === "message" || toolName === "message.react" || toolName.startsWith("channel.")) return "message";
+  // What the agent wrote or thought has no tool. A run status line has no text.
+  if (!toolName && step.detail.trim()) return "message";
   return "tool";
 }
 
@@ -175,6 +177,8 @@ function splitTraceTitle(title: string): {subject: string; remainder: string} {
     " created ",
     " ran ",
     " finished ",
+    " wrote",
+    " thought about it",
   ];
 
   for (const separator of separators) {

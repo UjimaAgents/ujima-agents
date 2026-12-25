@@ -18,7 +18,7 @@ describe('HEARTBEAT_SYSTEM_PROMPT', () => {
 
   it('names the tools that exist for posting and for staying silent', () => {
     expect(HEARTBEAT_SYSTEM_PROMPT).toContain('channel.reply');
-    expect(HEARTBEAT_SYSTEM_PROMPT).toContain('channel.close');
+    expect(HEARTBEAT_SYSTEM_PROMPT).toContain('message.react');
     expect(HEARTBEAT_SYSTEM_PROMPT).not.toContain('channel.post');
   });
 
