@@ -32,7 +32,7 @@ import { resolveAnthropicAccessToken } from './claude-code-auth.js';
 export function toModelMessages(
   messages: Message[],
   selfId?: string,
-  options: { includeReasoning?: boolean; speakerNames?: ReadonlyMap<string, string> } = {},
+  options: { speakerNames?: ReadonlyMap<string, string> } = {},
 ): ModelMessage[] {
   return sanitizeModelMessages(filterVisibleMessages(messages)
     .filter(
@@ -40,7 +40,7 @@ export function toModelMessages(
         (message.kind !== 'system'
           || isCompactionSummarySystemMessage(message)),
     )
-    .flatMap((message) => messageToModelMessages(message, selfId, options)));
+    .flatMap((message) => messageToModelMessages(message, selfId, options.speakerNames)));
 }
 
 /** Display name per member id, for `toModelMessages`. */
@@ -54,7 +54,7 @@ export function speakerNames(
 function messageToModelMessages(
   message: Message,
   selfId: string | undefined,
-  { includeReasoning, speakerNames }: NonNullable<Parameters<typeof toModelMessages>[2]>,
+  speakerNames: ReadonlyMap<string, string> | undefined,
 ): ModelMessage[] {
   if (message.kind === 'system') {
     return [
@@ -82,22 +82,9 @@ function messageToModelMessages(
     }
     return messageToolCallsToModelMessages(
       message.content,
-      includeReasoning ? message.reasoningContent : undefined,
       completedToolCalls,
+      message.metadata?.toolOutputShortened === true,
     );
-  }
-
-  const reasoning = includeReasoning ? message.reasoningContent?.trim() : undefined;
-  if (role === 'assistant' && reasoning) {
-    return [
-      {
-        role: 'assistant',
-        content: [
-          { type: 'reasoning' as const, text: reasoning },
-          { type: 'text' as const, text: message.content },
-        ],
-      },
-    ];
   }
 
   if (role === 'assistant') {

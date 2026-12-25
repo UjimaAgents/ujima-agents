@@ -168,7 +168,7 @@ describe('toModelMessages', () => {
     ]);
   });
 
-  it('omits reasoning by default and keeps it when asked', () => {
+  it('leaves stored reasoning out of the replay', () => {
     const messages: Message[] = [
       {
         id: 'agent-1',
@@ -190,15 +190,6 @@ describe('toModelMessages', () => {
       {
         role: 'assistant',
         content: 'Done.',
-      },
-    ]);
-    expect(toModelMessages(messages, 'agent-1', { includeReasoning: true })).toEqual([
-      {
-        role: 'assistant',
-        content: [
-          { type: 'reasoning', text: 'private trace' },
-          { type: 'text', text: 'Done.' },
-        ],
       },
     ]);
   });

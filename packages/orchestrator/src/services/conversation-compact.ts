@@ -15,7 +15,7 @@ import {
 } from './conversation-summary.js';
 import { isCompactedSourceMessage } from '../utils/message-visibility.js';
 import { collectCursorPages } from '../utils/cursor-pages.js';
-import { completedRunSteps, extractToolCallIdsFromMessages } from '../utils/run-transcript.js';
+import { completedRunSteps, extractToolCallIdsFromMessages, shortenToolOutput } from '../utils/run-transcript.js';
 
 export const SELF_NOTE_COMPACTION_BATCH_SIZE = 100;
 export const SELF_NOTE_RECENT_RAW_COUNT = 15;
@@ -87,12 +87,11 @@ export async function compactConversationIfNeeded(
   const channel = thread?.channelId ? ctx.repo.getChannel(organizationId, thread.channelId) : null;
   if (channel?.kind === 'self') return;
 
-  if (!conversationNeedsCompaction(
-    ctx.repo,
-    organizationId,
-    threadId,
-    ctx.contextWindowTokens(organizationId, threadId),
-  )) return;
+  const needsCompaction = () =>
+    conversationNeedsCompaction(ctx.repo, organizationId, threadId, ctx.contextWindowTokens(organizationId, threadId));
+  if (!needsCompaction()) return;
+  shortenOldToolOutput(ctx.repo, organizationId, threadId);
+  if (!needsCompaction()) return;
 
   await compactConversationUntilDone(ctx, {
     organizationId,
@@ -110,8 +109,6 @@ export function conversationNeedsCompaction(
   contextWindowTokens = DEFAULT_CONTEXT_WINDOW_TOKENS,
 ): boolean {
   const estimatedChars = repo.countUncompactedMessageChars?.(organizationId, threadId);
-  // Use actual token counts when available (stamped by persistMessageTokens),
-  // falling back to an estimate from char length for older messages.
   const threshold = Math.floor(contextWindowTokens * 0.7);
   if (estimatedChars !== undefined && Math.ceil(estimatedChars / 4) <= threshold) return false;
   const rawMessages = listAllThreadMessages(repo, organizationId, threadId)
@@ -125,45 +122,68 @@ export function estimatePromptReplayTokens(
   organizationId: string,
   messages: readonly Message[],
 ): number {
-  const knownToolCallIds = extractToolCallIdsFromMessages(messages);
-  let total = 0;
-  for (const message of messages) {
-    if (message.inputTokens !== undefined || message.outputTokens !== undefined) {
-      total += message.inputTokens ?? 0;
-      total += message.outputTokens ?? 0;
-      continue;
-    }
-    total += estimateTokensForValue(message.content);
-    if (message.toolCalls.length > 0) total += estimateTokensForValue(message.toolCalls);
-    if (message.reasoningContent) total += estimateTokensForValue(message.reasoningContent);
+  // An agent replays only its own tool work, so the largest share counts.
+  const toolTokens = new Map<string, number>();
+  for (const { message, input, output } of replayedToolWork(repo, organizationId, messages)) {
+    const tokens = estimateTokensForValue(input) + estimateTokensForValue(output);
+    toolTokens.set(message.senderId, (toolTokens.get(message.senderId) ?? 0) + tokens);
   }
+  const text = messages.reduce((total, message) => total + estimateTokensForValue(message.content), 0);
+  return text + Math.max(0, ...toolTokens.values());
+}
 
-  const runIds = new Set(
-    messages
-      .map((message) => message.metadata?.runId)
-      .filter((runId): runId is string => typeof runId === 'string' && runId.length > 0),
+/** The tool calls on the messages, then the steps of their runs that no message carries. */
+function replayedToolWork(
+  repo: Pick<CompactionContext['repo'], 'listRunSteps'>,
+  organizationId: string,
+  messages: readonly Message[],
+): { message: Message; input: unknown; output: unknown }[] {
+  const knownToolCallIds = extractToolCallIdsFromMessages(messages);
+  const lastMessageOfRun = new Map<string, Message>();
+  for (const message of messages) {
+    if (message.metadata?.runId && message.senderKind === 'agent') lastMessageOfRun.set(message.metadata.runId, message);
+  }
+  const work = messages.flatMap((message) =>
+    message.toolCalls.map((call) => ({ message, input: call.args as unknown, output: call.result })),
   );
-  for (const runId of runIds) {
+  for (const [runId, message] of lastMessageOfRun) {
     for (const step of completedRunSteps(repo.listRunSteps?.(organizationId, runId) ?? [])) {
-      if (knownToolCallIds.has(step.toolCallId)) continue;
-      total += estimateTokensForValue(step.input);
-      if (step.output !== undefined) total += estimateTokensForValue(step.output);
+      if (!knownToolCallIds.has(step.toolCallId)) work.push({ message, input: step.input, output: step.output });
     }
   }
-  return total;
+  return work.map((item) =>
+    item.message.metadata?.toolOutputShortened ? { ...item, output: shortenToolOutput(item.output) } : item,
+  );
+}
+
+/** Newest tool output of each agent that stays whole when older output is shortened. */
+const TOOL_OUTPUT_KEEP_TOKENS = 40_000;
+
+/**
+ * Marks old tool output, so that the prompt replays it in a short form. The
+ * stored output stays whole, and the mark keeps the prompt the same between turns.
+ */
+function shortenOldToolOutput(repo: CompactionContext['repo'], organizationId: string, threadId: string): void {
+  const messages = listAllThreadMessages(repo, organizationId, threadId);
+  const outputTokens = new Map<Message, number>();
+  for (const { message, output } of replayedToolWork(repo, organizationId, messages)) {
+    outputTokens.set(message, (outputTokens.get(message) ?? 0) + estimateTokensForValue(output));
+  }
+  const kept = new Map<string, number>();
+  for (const message of messages.reverse()) {
+    const tokens = outputTokens.get(message);
+    if (!tokens || message.metadata?.toolOutputShortened) continue;
+    const total = (kept.get(message.senderId) ?? 0) + tokens;
+    kept.set(message.senderId, total);
+    if (total > TOOL_OUTPUT_KEEP_TOKENS) {
+      repo.updateMessage({ ...message, metadata: { ...message.metadata, toolOutputShortened: true } });
+    }
+  }
 }
 
 function estimateTokensForValue(value: unknown): number {
-  return Math.ceil(stringifyForTokenEstimate(value).length / 4);
-}
-
-function stringifyForTokenEstimate(value: unknown): string {
-  if (typeof value === 'string') return value;
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value ?? '');
-  }
+  const text = typeof value === 'string' ? value : JSON.stringify(value) ?? '';
+  return Math.ceil(text.length / 4);
 }
 
 const DEFAULT_CONTEXT_WINDOW_TOKENS = 128_000;

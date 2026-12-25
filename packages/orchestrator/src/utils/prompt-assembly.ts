@@ -12,17 +12,16 @@ export function buildPromptMessages(input: {
   contextMessages?: readonly ModelMessage[];
   currentRequestMessage?: Message | null;
   currentRequest?: ModelMessage;
-  includeReasoning?: boolean;
   speakerNames?: ReadonlyMap<string, string>;
 }): ModelMessage[] {
-  const { currentMemberId, includeReasoning, speakerNames } = input;
+  const { currentMemberId, speakerNames } = input;
   const knownToolCallIds = extractToolCallIdsFromMessages(input.historyMessages);
   const timeline = [
     ...input.historyMessages.map((message) => ({
       // A summary covers what came before every message that is still here.
       createdAt: isCompactionSummarySystemMessage(message) ? '' : message.createdAt,
       id: message.id,
-      messages: toModelMessages([message], currentMemberId, { includeReasoning, speakerNames }),
+      messages: toModelMessages([message], currentMemberId, { speakerNames }),
     })),
     ...sortByCreatedAt(
       completedRunSteps(input.runSteps ?? [])
@@ -43,9 +42,7 @@ export function buildPromptMessages(input: {
   // before the fresh source request.
   if (input.contextMessages?.length) out.push(...input.contextMessages);
   if (input.currentRequestMessage) {
-    out.push(
-      ...toModelMessages([input.currentRequestMessage], currentMemberId, { includeReasoning, speakerNames }),
-    );
+    out.push(...toModelMessages([input.currentRequestMessage], currentMemberId, { speakerNames }));
   } else if (input.currentRequest) {
     out.push(input.currentRequest);
   }

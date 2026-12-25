@@ -19,6 +19,7 @@ import {
 } from '../utils/system-prompt-builder.js';
 import { buildThreadStateBlock } from '../utils/thread-state.js';
 import { selectPromptContextMessages } from '../utils/prompt-context.js';
+import { shortenToolOutput } from '../utils/run-transcript.js';
 import { speakerNames } from '../utils/to-model-messages.js';
 import { buildPromptMessages } from '../utils/prompt-assembly.js';
 import { isMirrorFragileModel } from './mirror-guard.js';
@@ -63,12 +64,15 @@ export function visibleHistoryRunSteps(input: {
 }): RunStep[] {
   const seen = new Set<string>();
   const runIds = new Set<string>();
+  const shortened = new Set<string>();
   const steps: RunStep[] = [];
   for (const message of input.historyMessages) {
     const runId = message.metadata?.runId;
     // Another agent's steps would replay as this agent's own tool calls.
     if (!runId || runId === input.currentRunId || message.senderId !== input.agentId) continue;
     runIds.add(runId);
+    if (message.metadata?.toolOutputShortened) shortened.add(runId);
+    else shortened.delete(runId);
   }
   // Crashed runs can persist tool steps before publishing progress messages.
   // Recover recent interrupted same-thread runs so next wake keeps context.
@@ -83,7 +87,7 @@ export function visibleHistoryRunSteps(input: {
     for (const step of input.repo.listRunSteps(input.organizationId, runId)) {
       if (seen.has(step.toolCallId)) continue;
       seen.add(step.toolCallId);
-      steps.push(step);
+      steps.push(shortened.has(runId) ? { ...step, output: shortenToolOutput(step.output) } : step);
     }
   }
   return steps;

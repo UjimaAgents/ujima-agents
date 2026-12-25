@@ -13,7 +13,7 @@ import {
   type Message,
   type RunStep,
 } from "@ujima/shared";
-import {completedRunSteps, extractToolCallIdsFromMessages} from "../utils/run-transcript.js";
+import {compactValue, completedRunSteps, extractToolCallIdsFromMessages} from "../utils/run-transcript.js";
 
 export {
   CONVERSATION_ARCHIVE_MARKER,
@@ -26,7 +26,6 @@ export {
   SELF_NOTE_SUMMARY_MARKER,
 } from "@ujima/shared";
 
-const SUMMARY_VALUE_MAX_CHARS = 2_000;
 const SUMMARY_EXCERPT_MAX_CHARS = 6_000;
 const SUMMARY_BULLET_MAX_CHARS = 300;
 const SUMMARY_MAX_OUTPUT_TOKENS = 15_000;
@@ -436,22 +435,6 @@ function summaryTranscriptEntries(
   return entries
     .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id))
     .map((entry) => entry.text);
-}
-
-function compactValue(value: unknown): string {
-  let text: string;
-  if (typeof value === "string") text = value;
-  else {
-    try {
-      text = JSON.stringify(value);
-    } catch {
-      text = String(value ?? "");
-    }
-  }
-  const normalized = text.replace(/\s+/g, " ").trim();
-  if (normalized.length <= SUMMARY_VALUE_MAX_CHARS) return normalized;
-  const half = Math.floor(SUMMARY_VALUE_MAX_CHARS / 2);
-  return `${normalized.slice(0, half)} … ${normalized.slice(-half)}`;
 }
 
 function toolCallTranscript(message: Message): string {
