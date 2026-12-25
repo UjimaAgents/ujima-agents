@@ -1,6 +1,6 @@
 # 10x Ujima With Less Code
 
-**Status:** built on the local branch `feat/ten-x-less-code`, not pushed. One row is open: S11.
+**Status:** built on the local branch `feat/ten-x-less-code`, not pushed.
 **Owner:** unassigned
 **Requested by:** Precious Vincent
 **Created:** 2026-12-25
@@ -16,7 +16,7 @@ All owner decisions follow the recommendation in the table below. All rows are d
 
 | Row | State |
 |---|---|
-| S11: the `tools` list of a role only adds tools, so it cannot withhold one | **Open, owner decision.** Recommended: a new role field `withheldTools` that can never hold the reply, close and question tools. |
+| S11: the `tools` list of a role only adds tools, so it cannot withhold one | Done, as the owner decided: a new role field `withheldTools`, which can never hold the reply, close and question tools. |
 | M7: expired events are never removed | Closed: nothing uses the queue any more. Its empty table stays. |
 
 Rows found during the work, also done: S10 (short forms such as `rm -r -f` and `git push -f` ask too), R23 (the daemon stops when its terminal is gone), M15 (the database is saved on shutdown under Bun), M16 (`ujima init` stops when the config file is missing), M17 (an unused provider field), private conversations reach only their members, browser setup accepts the addresses that Docker uses, and agents made in the browser get the project folder.
@@ -46,7 +46,7 @@ About 19,200 of the removed production lines come from the owner decisions O4, O
 
 | "Done when" | Result |
 |---|---|
-| Safety and "Agents finish the work" rows fixed or closed | Yes, except S11 |
+| Safety and "Agents finish the work" rows fixed or closed | Yes |
 | An addressed message starts one run | Yes |
 | At least 50% fewer input tokens at full price per turn | Yes by calculation: about 85% fewer over 5 steps on Claude |
 | Under 200 KB of role data per workspace page | Yes, 75 KB |
@@ -55,12 +55,10 @@ About 19,200 of the removed production lines come from the owner decisions O4, O
 
 ### Known limits
 
-- A connector that runs on this computer gets its path arguments unchecked, so workspace scopes do not limit it.
+- A connector that runs on this computer gets its path arguments unchecked, so workspace scopes do not limit it. This stays: Ujima cannot know which arguments are paths or what else the program opens. Connector calls need approval by default.
 - Connector sign-in was tested with a provider written for the test, not with a real one. It needs a provider with dynamic client registration and PKCE. Tokens are plain-text files that only the owner's user can read, like all other secrets.
-- The fallback model does not cover summaries and automatic reviews.
 - Not reviewed by anyone: the plugin registry, the procedure and skill tools, the inside of the workflow engine, and Windows and Unicode paths. Docker and real model providers were not run.
 - A database upgraded by this branch (migrations 065 to 069) cannot go back to an earlier version.
-- Reloading a page that holds an unsent draft logs a React hydration error. The draft is kept. This is older than the branch.
 
 ## What "10x" can and cannot mean
 

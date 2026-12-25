@@ -17,6 +17,8 @@ Ujima runs on your computer as your user. The API and web UI listen only on `127
 | Fetch a web page or search the web | Runs |
 | Call a connector (MCP) tool | Needs approval, unless you set another rule in **Settings → MCPs** |
 
+If your team config imports other files, an agent can change those without asking, and Ujima runs them when it loads the config. Keep the config in one file, or turn on approval for writes.
+
 Agents change files directly, so keep the project in Git and review the diff. To approve each change first, turn on **Require approval for writes** under **Settings → Policies**, or set `policies.requireApprovalForWrites` in the [team config](configuration.md). It is off in new organizations. Organizations created with version 0.0.72 or earlier may have it on, because those versions saved it as on but did not apply it.
 
 A tool call that contains `rm -rf /`, `git push --force`, `DROP TABLE`, or one of a few similar patterns always asks first. This is a short list of text patterns, so do not rely on it to catch every harmful command.
