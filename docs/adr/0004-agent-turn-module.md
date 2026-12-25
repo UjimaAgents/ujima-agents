@@ -12,7 +12,7 @@ The Spirit run cluster — `spirit-service-base.ts` → `spirit-agent-run.ts` �
 
 Recompose the cluster into one deep **Agent turn** module (term now canonical in `CONTEXT.md`) whose interface is a single `executeTurn(input)`; the turn prelude (model/palette/prompt/context assembly), step publication, the terminal state machine, and the cancellation guard live behind it. Replay, RunEmitter (rooms math unified with `RunStatePersister`), and PromptSuffix become internal seams private to its implementation.
 
-The public `SpiritService` facade keeps its seven externally-called methods unchanged: `createRun`, `handleAlert`, `resumeAfterInput`, `resumeAfterApproval`, `setRunCompletedHook`, `buildMcpToolDefinitionsRouted`, `bootstrapAll`. The inheritance chain dissolves into composition.
+The public `SpiritService` facade keeps its seven externally-called methods unchanged: `createRun`, `handleAlert`, `resumeAfterInput`, `resumeAfterApproval`, `setRunCompletedHook`, `buildMcpToolDefinitionsRouted`, `bootstrapAll`. The inheritance chain dissolves into composition. (2026-12-25: `buildMcpToolDefinitionsRouted` is gone, see the amendment in ADR 0003.)
 
 Composition-root late-binding closures that throw "not wired" until assigned (`createDelegateRun`, `resumeRun`, `wakeMember`, the MCP tool resolver) become explicit wire-time ports on the services context, so ordering hazards are type errors instead of runtime throws.
 
