@@ -1,9 +1,10 @@
 "use client";
 
+import { MemberFace } from "@/components/ui/agent-face";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Notice } from "@/components/ui/notice";
 import { Loading } from "@/components/ui/parts";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChartColumn } from "lucide-react";
 import { TokenUsageResponseSchema, type TokenUsageResponse } from "@ujima/api-schema";
 import { useSettingsPage } from "@/features/settings/shared/settings-workspace-context";
@@ -53,19 +54,16 @@ export function TokenUsageTab({ orgId }: { orgId: string }) {
     const agents = sumBy(usage, "memberId")
       .map((total) => ({ ...total, label: names.get(total.id) ?? total.id }))
       .sort((a, b) => b.inputTokens + b.outputTokens - (a.inputTokens + a.outputTokens));
-    return [agents, sumBy(usage, "day")];
+    const days = sumBy(usage, "day").map((total) => ({ ...total, label: utcDay(total.id, { weekday: "long", day: "numeric" }) }));
+    return [agents, days];
   }, [members, report]);
 
   if (error) return <Notice kind="bad" title={error} />;
   if (!report) return <Loading />;
 
   return (
-    <div className="space-y-6">
-      <p className="text-sm text-zinc-600 dark:text-zinc-400">
-        Tokens recorded on agent replies since {report.since}, in UTC days. As under each reply, input is the size of the
-        last model call and output is the whole reply, so a provider bill can be higher. Ujima has no model prices, so
-        this page cannot show costs.
-      </p>
+    <>
+      <p className="-mt-3 text-mute">Since {utcDay(report.since, { day: "numeric", month: "long" })}. Days are in UTC.</p>
       {report.usage.length === 0 ? (
         <EmptyState
           icon={ChartColumn}
@@ -74,40 +72,77 @@ export function TokenUsageTab({ orgId }: { orgId: string }) {
         />
       ) : (
         <>
-          <TokenTable caption="Tokens per agent" heading="Agent" rows={byAgent} />
-          <TokenTable caption="Tokens per day" heading="Day" rows={byDay} />
+          <TokenTable
+            caption="Usage by agent"
+            heading="Agent"
+            rows={byAgent}
+            leading={(row) => {
+              const member = members.find((item) => item.id === row.id);
+              return member ? <MemberFace member={member} members={members} size={26} /> : null;
+            }}
+          />
+          <TokenTable caption="Usage by day" heading="Day" rows={byDay} />
+          <p className="text-small text-mute">
+            Input is the size of the last model call of an answer. Output is the whole answer. The bill of your provider can be higher. Ujima
+            has no model prices, so this page cannot show costs.
+          </p>
         </>
       )}
-    </div>
+    </>
   );
 }
 
-function TokenTable({ caption, heading, rows }: { caption: string; heading: string; rows: TokenTotal[] }) {
+/** A day such as "2026-12-24", which the report counts in UTC. */
+function utcDay(day: string, format: Intl.DateTimeFormatOptions): string {
+  const date = new Date(day);
+  return Number.isNaN(date.getTime()) ? day : date.toLocaleDateString("en-GB", { ...format, timeZone: "UTC" });
+}
+
+const CELL = "border-t border-line px-2.5 py-2.5 md:px-4";
+
+function TokenTable({
+  caption,
+  heading,
+  rows,
+  leading,
+}: {
+  caption: string;
+  heading: string;
+  rows: TokenTotal[];
+  leading?: (row: TokenTotal) => ReactNode;
+}) {
   return (
-    <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
-      <table className="min-w-full text-left text-sm">
-        <caption className="px-4 py-3 text-left text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-          {caption}
-        </caption>
-        <thead className="border-y border-zinc-200 bg-zinc-50 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
-          <tr>
-            <th scope="col" className="px-4 py-3">{heading}</th>
-            <th scope="col" className="px-4 py-3 text-right">Input</th>
-            <th scope="col" className="px-4 py-3 text-right">Output</th>
-            <th scope="col" className="px-4 py-3 text-right">Total</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-zinc-200 text-zinc-700 dark:divide-zinc-800 dark:text-zinc-300">
-          {rows.map((row) => (
-            <tr key={row.id}>
-              <th scope="row" className="px-4 py-3 font-medium text-zinc-900 dark:text-zinc-100">{row.label}</th>
-              {[row.inputTokens, row.outputTokens, row.inputTokens + row.outputTokens].map((value, index) => (
-                <td key={index} className="px-4 py-3 text-right tabular-nums">{value.toLocaleString()}</td>
+    <section className="flex flex-col gap-2.5">
+      <h2 className="text-section" aria-hidden="true">{caption}</h2>
+      <div className="overflow-x-auto rounded-group border border-line">
+        <table className="min-w-full text-left text-sub">
+          <caption className="sr-only">{caption}</caption>
+          <thead className="bg-soft text-label text-faint">
+            <tr>
+              {[heading, "Input", "Output", "Total"].map((title, index) => (
+                <th key={title} scope="col" className={`px-2.5 py-2 font-medium md:px-4 ${index > 0 ? "text-right" : ""}`}>
+                  {title}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.id}>
+                <th scope="row" className={`${CELL} font-bold`}>
+                  <span className="flex items-center gap-2.5">
+                    {leading?.(row)}
+                    {row.label}
+                  </span>
+                </th>
+                {[row.inputTokens, row.outputTokens, row.inputTokens + row.outputTokens].map((value, index) => (
+                  <td key={index} className={`${CELL} text-right tabular-nums`}>{value.toLocaleString()}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
