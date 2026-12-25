@@ -570,6 +570,9 @@ function canonicalizeApprovalScope(scope: string, family: boolean): string {
 
   const filesystem = parseFilesystemScope(scope) ?? parseWorkspaceWriteScope(scope);
   if (filesystem) {
+    // A stored exact grant is already canonical. Reading it again would drop its
+    // details and turn "this exact edit" into "any edit to this file".
+    if (!family && scope.startsWith('filesystem:') && scope.includes('"details":')) return scope;
     const operation = scope.startsWith('write:')
       ? 'write'
       : scope.startsWith('edit:')

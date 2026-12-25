@@ -225,7 +225,7 @@ export const INITIAL_DRAFT: OnboardingDraft = {
     { id: "provider-default", name: "openai", apiKey: "" },
   ],
   policies: {
-    requireApprovalForWrites: true,
+    requireApprovalForWrites: false,
     shellApprovalMode: "always_review",
     workspaceBoundaryMode: "hard",
   },

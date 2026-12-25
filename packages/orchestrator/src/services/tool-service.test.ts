@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 import { loadAgentTeam } from '@ujima/framework';
 import { ApprovalRequestSchema } from '@ujima/shared';
 import { agentManageTool } from '../tools/agent-manage.js';
@@ -365,6 +368,55 @@ function engineerService(options: {
     call({ toolId: 'shell', action: 'execute', resourceType: 'shell', resourcePath: root, input: { command, cwd: root } });
   return { service, call, shell, requested, reviewed };
 }
+
+describe('approval for file writes', () => {
+  let root = '';
+  afterEach(() => rm(root, { recursive: true, force: true }));
+  const calls: Record<string, Record<string, unknown>> = {
+    write: { content: 'new' },
+    edit: { oldString: 'old', newString: 'new' },
+    multiedit: { edits: [{ oldString: 'old', newString: 'new' }] },
+    download: { url: 'https://example.com/a.txt' },
+  };
+  const fileCall = (toolId: string, resourcePath: string) => ({
+    toolId,
+    action: 'write',
+    resourceType: 'file',
+    resourcePath,
+    input: calls[toolId],
+  });
+
+  it('asks before every tool that writes a file, and leaves the file alone', async () => {
+    root = await mkdtemp(join(tmpdir(), 'ujima-writes-'));
+    await writeFile(join(root, 'a.txt'), 'old');
+    const { call, requested } = engineerService({ root, policies: { requireApprovalForWrites: true } });
+    for (const toolId of Object.keys(calls)) {
+      const result = await call(fileCall(toolId, 'a.txt'));
+      expect(result.output).toMatchObject({ status: 'waiting_for_approval' });
+    }
+    expect(requested).toHaveLength(4);
+    expect(await readFile(join(root, 'a.txt'), 'utf8')).toBe('old');
+  });
+
+  it('does not ask when the setting is off, or for a goal file', async () => {
+    root = await mkdtemp(join(tmpdir(), 'ujima-writes-'));
+    const off = engineerService({ root, policies: { requireApprovalForWrites: false } });
+    expect((await off.call(fileCall('write', 'a.txt'))).ok).toBe(true);
+    const on = engineerService({ root, policies: { requireApprovalForWrites: true } });
+    expect((await on.call(fileCall('write', '.ujima-goals/g/plan.md'))).ok).toBe(true);
+    expect((await on.call(fileCall('write', '.ujima-goals/../b.txt'))).ok).toBe(false);
+    await symlink(root, join(root, '.ujima-goals/g/link'));
+    expect((await on.call(fileCall('write', '.ujima-goals/g/link/b.txt'))).ok).toBe(false);
+    await rm(join(root, '.ujima-goals'), { recursive: true });
+    await symlink(root, join(root, '.ujima-goals'));
+    expect((await on.call(fileCall('write', '.ujima-goals/b.txt'))).ok).toBe(false);
+  });
+
+  it('defaults to off for a team that does not set it', async () => {
+    root = await mkdtemp(join(tmpdir(), 'ujima-writes-'));
+    expect((await engineerService({ root }).call(fileCall('write', 'a.txt'))).ok).toBe(true);
+  });
+});
 
 describe('agent.manage approvals', () => {
   const manage = (input: Record<string, unknown>) => ({

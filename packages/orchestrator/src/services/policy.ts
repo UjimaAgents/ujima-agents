@@ -1,10 +1,10 @@
-import { relative, sep } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import type { AgentTeamHandle } from '@ujima/framework';
 import type { ShellApprovalMode, ToolAction, SpiritRole, WakeReason } from '@ujima/shared';
 import { resolveWorkspaceAccess } from '@ujima/shared';
 import { isSensitiveWorkspacePath } from '@ujima/shared/workspace-file-filters';
 import { canonicalWorkspacePath } from '@ujima/shared/workspace';
-import { isInScopeFileTool } from '../path-scoped-tools.js';
+import { isPathScopedToolId } from '../path-scoped-tools.js';
 import { ALWAYS_AVAILABLE_AGENT_TOOLS } from '../tools/index.js';
 import { buildPassDenialReason, resolveWakeReplyPolicy } from '../utils/wake-reply-policy.js';
 
@@ -212,7 +212,6 @@ export function checkToolPolicy(
     return { allowed: true, requiresApproval: false };
   }
 
-  let inScopeFileAccess = false;
   if (resourcePath) {
     if (
       (action === 'write' || toolId === 'write' || toolId === 'edit' || toolId === 'multiedit') &&
@@ -242,8 +241,6 @@ export function checkToolPolicy(
         reason: `Reading "${resourcePath}" requires approval because it may contain secrets`,
       };
     }
-
-    inScopeFileAccess = isInScopeFileTool(toolId, action);
   }
 
   if (toolId === 'shell' && action === 'execute') {
@@ -256,16 +253,16 @@ export function checkToolPolicy(
   return {
     allowed: true,
     requiresApproval:
-      !inScopeFileAccess &&
-      action !== 'read' &&
-      toolId !== 'write' &&
-      toolId !== 'edit' &&
-      toolId !== 'multiedit',
+      action === 'write' && isPathScopedToolId(toolId)
+        ? team.config.policies.requireApprovalForWrites
+        : action !== 'read',
   };
 }
 
 function isGoalArtifactPath(workspaceRoot: string, resourcePath: string): boolean {
-  const candidate = canonicalWorkspacePath(workspaceRoot, resourcePath);
-  const goalRoot = canonicalWorkspacePath(workspaceRoot, '.ujima-goals');
+  const root = canonicalWorkspacePath(workspaceRoot, '.');
+  const candidate = canonicalWorkspacePath(root, resourcePath);
+  // Not resolved further: a link named .ujima-goals must not exempt the folder it points to.
+  const goalRoot = join(root, '.ujima-goals');
   return candidate === goalRoot || candidate.startsWith(`${goalRoot}${sep}`);
 }

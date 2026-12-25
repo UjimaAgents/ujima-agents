@@ -154,7 +154,7 @@ export function createStarterAgentTeamConfig({
     channels: normalizeChannels([DEFAULT_GENERAL_CHANNEL]),
     tools: normalizeTools(tools),
     policies: PolicySchema.parse({
-      requireApprovalForWrites: true,
+      requireApprovalForWrites: false,
       shellApprovalMode: 'always_review',
       workspaceBoundaryMode: 'hard',
     }),
@@ -202,7 +202,7 @@ export function createEmptyWorkspaceTeamConfig({
     channels: normalizeChannels([DEFAULT_GENERAL_CHANNEL]),
     tools: normalizeTools(tools),
     policies: PolicySchema.parse({
-      requireApprovalForWrites: true,
+      requireApprovalForWrites: false,
       shellApprovalMode: 'always_review',
       workspaceBoundaryMode: 'hard',
     }),

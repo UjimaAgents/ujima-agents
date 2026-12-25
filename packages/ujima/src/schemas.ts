@@ -27,7 +27,7 @@ export const ProviderConfigSchema = z.object({
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
 
 const PolicySchemaBase = z.object({
-  requireApprovalForWrites: z.boolean().default(true),
+  requireApprovalForWrites: z.boolean().default(false),
   requireApprovalForShell: z.boolean().optional(),
   shellApprovalMode: ShellApprovalModeSchema.optional(),
   workspaceBoundaryMode: z.enum(['hard']).default('hard'),
@@ -101,7 +101,7 @@ export const AgentTeamConfigSchema = z.object({
   channels: z.array(ChannelConfigSchema).default([]),
   tools: z.record(ToolCapabilitySchema).default({}),
   policies: PolicySchema.default({
-    requireApprovalForWrites: true,
+    requireApprovalForWrites: false,
     shellApprovalMode: 'always_review',
     workspaceBoundaryMode: 'hard',
   }),

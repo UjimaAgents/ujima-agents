@@ -35,6 +35,7 @@ import {
   approvalWaitResult,
   buildToolApprovalScope,
   enrichToolApprovalScopeForRequest,
+  type ApprovalRequester,
   type ToolInvocationInput,
   type ToolInvocationResult,
   type ToolService,
@@ -63,20 +64,6 @@ function toolCallArgsForClient(inv: ToolInvocationInput): Record<string, unknown
     resourceType: inv.resourceType,
     ...(inv.resourcePath !== undefined ? { resourcePath: inv.resourcePath } : {}),
   };
-}
-
-export interface ApprovalRequester {
-  requestApproval(input: {
-    organizationId: string;
-    runId: string;
-    toolCallId: string;
-    requestedBy: string;
-    resourceType: ToolInvocationInput["resourceType"];
-    resourcePath: string;
-    action: ToolInvocationInput["action"];
-    reason: string;
-    approvalScope?: string;
-  }): { id: string; toolCallId?: string };
 }
 
 export class ToolServiceImpl implements ToolService {

@@ -113,7 +113,7 @@ export interface ApprovalRequester {
     action: ToolAction;
     reason: string;
     approvalScope?: string;
-  }): { id: string };
+  }): { id: string; toolCallId?: string };
 }
 
 export type ApprovalWaitRecorder = (
@@ -320,7 +320,11 @@ export function createPermissionGatedToolService(
           reason: `Tool action requires approval;scope=${encodeURIComponent(displayScope)};note=${decision.reason}`,
           approvalScope,
         });
-        recordApprovalWait?.(input, approval.id);
+        // A repeat of a call that already waits shares its request. Only the first
+        // call is recorded, or the replay would run both on one approval.
+        if (!approval.toolCallId || approval.toolCallId === input.toolCallId) {
+          recordApprovalWait?.(input, approval.id);
+        }
         return approvalWaitResult(approval.id);
       }
 
