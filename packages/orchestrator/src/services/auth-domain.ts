@@ -3,7 +3,7 @@ import type { TeamStore } from './team-store.js';
 import { AuthService } from './auth.js';
 import { BootstrapService } from './bootstrap.js';
 import { PluginRegistryService } from './plugin-registry.js';
-import { DEFAULT_SKILL_URLS, OnboardingService } from './onboarding.js';
+import { OnboardingService } from './onboarding.js';
 import { WorkspaceService, type WorkspaceCatalog } from './workspace.js';
 
 export interface AuthDomainInput {
@@ -40,27 +40,8 @@ export function createAuthDomain(input: AuthDomainInput): AuthDomainOutput {
     );
   }
 
-  // Seed default skills for orgs missing any DEFAULT_SKILL_URLS entry.
   void (async () => {
-    if (!pluginRegistry) return;
-    for (const orgId of probeIds) {
-      for (const url of DEFAULT_SKILL_URLS) {
-        try {
-          const existing =
-            input.repo.getPluginInstallBySourceUrl?.(orgId, url) ?? null;
-          if (existing) continue;
-          await pluginRegistry.installFromUrl({
-            organizationId: orgId,
-            createdBy: '__startup_sweep__',
-            sourceUrl: url,
-          });
-        } catch (err) {
-          console.warn(
-            `[startup] failed to seed default skill from ${url} for org ${orgId}: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      }
-    }
+    for (const organizationId of probeIds) await onboarding.seedDefaultSkills(organizationId, '__startup_sweep__');
   })();
 
   const workspaces = new WorkspaceService(

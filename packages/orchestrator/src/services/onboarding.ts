@@ -32,10 +32,11 @@ import type { PluginRegistryService } from './plugin-registry.js';
  * These are best-effort: a network error or invalid URL is logged and
  * skipped rather than failing the onboarding request.
  */
-export const DEFAULT_SKILL_URLS: readonly string[] = [
+const DEFAULT_SKILL_URLS: readonly string[] = [
   'https://github.com/openai/skills/tree/main/skills/.curated/define-goal',
   'https://github.com/Vincent-presh/whats-next',
 ];
+const SEEDED_SKILLS_KEY = 'seeded_default_skills';
 
 export interface OnboardingInlineTeam {
   name?: string;
@@ -420,15 +421,25 @@ export class OnboardingService {
     return result;
   }
 
-  /** Install DEFAULT_SKILL_URLS into a freshly-created or existing org. */
+  /**
+   * Installs each default skill once per organization, so that a skill which a person removed stays removed.
+   * One that failed is tried again at the next start.
+   */
   async seedDefaultSkills(
     organizationId: string,
     createdBy: string,
   ): Promise<void> {
     if (!this.pluginRegistry) return;
+    const seeded = new Set(
+      JSON.parse(this.repo.getWorkspaceSetting(organizationId, SEEDED_SKILLS_KEY) ?? '[]') as string[],
+    );
     for (const url of DEFAULT_SKILL_URLS) {
+      if (seeded.has(url)) continue;
       try {
-        await this.pluginRegistry.installFromUrl({ organizationId, createdBy, sourceUrl: url });
+        if (!this.repo.getPluginInstallBySourceUrl(organizationId, url)) {
+          await this.pluginRegistry.installFromUrl({ organizationId, createdBy, sourceUrl: url });
+        }
+        this.repo.saveWorkspaceSetting(organizationId, SEEDED_SKILLS_KEY, JSON.stringify([...seeded.add(url)]));
       } catch (err) {
         // best-effort: log and continue — a bad URL or network hiccup
         // should never break org creation or the migration sweep.

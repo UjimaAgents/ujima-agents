@@ -10,6 +10,7 @@ import type { GoalSystemService, ParsedPlanTask } from './goal-system.js';
 import type { SpiritService } from './spirit.js';
 import type { RealtimeService } from './context.js';
 import { buildSystemMessage } from './message-factory.js';
+import { loadSkill } from './plugin-registry.js';
 import type {
   NotifyInitiatorInput,
   PostRunCardInput,
@@ -127,37 +128,13 @@ export class LiveWorkflowEffects implements WorkflowEffects {
     organizationId: string,
     skills: { skillName: string; arguments?: Record<string, unknown> }[],
   ): string[] {
-    if (!skills || skills.length === 0) return [];
-    const installed = this.deps.repo.listOrganizationSkillInstalls?.(organizationId) ?? [];
-    const blocks: string[] = [];
-    for (const ref of skills) {
-      const skill = installed.find((s) => s.commandName === ref.skillName);
-      if (!skill) continue;
-      const plugin = this.deps.repo.getPluginInstall?.(organizationId, skill.pluginInstallId);
-      if (!plugin) continue;
-      let markdown: string | null = null;
-      try {
-        markdown = readFileSync(resolve(plugin.localPath, skill.skillPath), 'utf8');
-      } catch {
-        markdown = null;
-      }
-      if (!markdown) continue;
-      const argsText =
-        ref.arguments && Object.keys(ref.arguments).length > 0 ? JSON.stringify(ref.arguments) : '';
-      blocks.push(
-        [
-          '<loaded_skill>',
-          `  <name>${skill.commandName}</name>`,
-          `  <description>${skill.description}</description>`,
-          `  <arguments>${argsText}</arguments>`,
-          '  <instructions>',
-          markdown.trim(),
-          '  </instructions>',
-          '</loaded_skill>',
-        ].join('\n'),
-      );
-    }
-    return blocks;
+    if (skills.length === 0) return [];
+    const installed = this.deps.repo.listOrganizationSkillInstalls(organizationId);
+    return skills.flatMap(({ skillName, arguments: args }) => {
+      const skill = installed.find((s) => s.commandName === skillName);
+      const hasArguments = args && Object.keys(args).length > 0;
+      return (skill && loadSkill(this.deps.repo, skill, hasArguments ? JSON.stringify(args) : '')) ?? [];
+    });
   }
 
   async raiseApproval(_input: RaiseApprovalInput): Promise<{ approvalRequestId: string }> {

@@ -296,6 +296,7 @@ export function createTransport(opts: TransportOptions): Transport {
           auth: services.auth,
           workspaces: services.workspaces,
           mcpRegistry: services.mcpRegistry,
+          pluginRegistry: services.pluginRegistry,
           repo: opts.apiServices.repo,
         });
 

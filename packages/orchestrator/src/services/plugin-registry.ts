@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { access, mkdir, readFile, readdir, rm } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { basename, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import {
   PluginInstallSchema,
@@ -13,9 +14,19 @@ import {
   type SkillInstall,
   type PluginSkillManifest,
 } from '@ujima/shared';
+import { isPathInsideRoot, realPathOf } from '@ujima/shared/workspace';
 import type { ApiRepository } from './repository-reader.js';
 
 const execFileAsync = promisify(execFile);
+const GIT_TIMEOUT_MS = 120_000;
+/** Git never waits for a password, and never waits forever for a server. */
+async function git(...args: string[]): Promise<void> {
+  try {
+    await execFileAsync('git', args, { timeout: GIT_TIMEOUT_MS, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  } catch (error) {
+    throw (error as { killed?: boolean }).killed ? new Error('The repository did not answer in time.') : error;
+  }
+}
 const now = () => new Date().toISOString();
 
 export interface PluginInstallInput {
@@ -26,11 +37,6 @@ export interface PluginInstallInput {
 
 export interface SkillInvocation {
   skill: SkillInstall;
-  content: string;
-}
-
-interface ParsedSkill {
-  manifest: PluginSkillManifest;
   content: string;
 }
 
@@ -98,13 +104,18 @@ interface ParsedPluginManifest {
   skillsDir?: string;
 }
 
-function normalizeRelativeDir(value: string): string | undefined {
-  const trimmed = value.trim().replace(/^\.\/+/, '').replace(/^\/+|\/+$/g, '');
-  if (!trimmed) return undefined;
-  if (trimmed.startsWith('..') || trimmed.includes('/../') || /[<>:"|?*]/.test(trimmed)) {
-    return undefined;
+/**
+ * Reads a file of a plugin. Null when it is missing or lies outside the plugin: a downloaded repository can
+ * hold links and paths that lead to private files of this computer.
+ */
+function readPluginFile(pluginRoot: string, file: string): string | null {
+  try {
+    const path = realPathOf(join(pluginRoot, file));
+    if (!isPathInsideRoot(realPathOf(pluginRoot), path) || !statSync(path).isFile()) return null;
+    return readFileSync(path, 'utf8');
+  } catch {
+    return null;
   }
-  return trimmed;
 }
 
 function readPluginManifest(source: string): ParsedPluginManifest {
@@ -141,7 +152,7 @@ function readPluginManifest(source: string): ParsedPluginManifest {
       })
       .filter((skill): skill is NonNullable<typeof skill> => skill !== null);
   } else if (typeof raw.skills === 'string') {
-    skillsDir = normalizeRelativeDir(raw.skills);
+    skillsDir = raw.skills.trim() || undefined;
   }
 
   return {
@@ -200,63 +211,48 @@ function normalizeTreeSourceUrl(sourceUrl: string): { cloneUrl: string; subdir: 
   return { cloneUrl: urlWithoutHash, subdir: '', ref: hashRef };
 }
 
-async function pathExists(path: string): Promise<boolean> {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function isCommitRef(ref: string): boolean {
   return /^[0-9a-f]{7,40}$/i.test(ref);
 }
 
 async function fetchRefCheckout(cloneUrl: string, targetDir: string, ref: string): Promise<void> {
-  await execFileAsync('git', ['init', targetDir], { env: process.env });
-  await execFileAsync('git', ['-C', targetDir, 'remote', 'add', 'origin', cloneUrl], { env: process.env });
-  await execFileAsync('git', ['-C', targetDir, 'fetch', '--depth', '1', 'origin', ref], { env: process.env });
-  await execFileAsync('git', ['-C', targetDir, 'checkout', 'FETCH_HEAD'], { env: process.env });
+  await git('init', targetDir);
+  await git('-C', targetDir, 'remote', 'add', '--', 'origin', cloneUrl);
+  await git('-C', targetDir, 'fetch', '--depth', '1', '--', 'origin', ref);
+  await git('-C', targetDir, 'checkout', 'FETCH_HEAD');
 }
 
-async function cloneRepository(sourceUrl: string, targetDir: string): Promise<string> {
-  await rm(targetDir, { recursive: true, force: true });
-  await mkdir(targetDir, { recursive: true });
+/** Returns the folder of the plugin inside the clone, and a name for a skill that has none. */
+async function cloneRepository(sourceUrl: string, targetDir: string): Promise<{ root: string; name: string }> {
   const { cloneUrl, ref, subdir } = normalizeTreeSourceUrl(sourceUrl);
+  // Git reads such a value as an option, and some options run a command.
+  if (cloneUrl.startsWith('-') || ref?.startsWith('-')) {
+    throw new Error('The repository address and the branch must not start with "-".');
+  }
 
   if (!ref) {
-    await execFileAsync('git', ['clone', '--depth', '1', cloneUrl, targetDir], { env: process.env });
+    await git('clone', '--depth', '1', '--', cloneUrl, targetDir);
   } else if (isCommitRef(ref)) {
     await fetchRefCheckout(cloneUrl, targetDir, ref);
   } else {
     try {
-      await execFileAsync(
-        'git',
-        ['clone', '--depth', '1', '--branch', ref, '--single-branch', cloneUrl, targetDir],
-        { env: process.env },
-      );
+      await git('clone', '--depth', '1', '--branch', ref, '--single-branch', '--', cloneUrl, targetDir);
     } catch {
       await fetchRefCheckout(cloneUrl, targetDir, ref);
     }
   }
 
-  return subdir ? join(targetDir, subdir) : targetDir;
+  return { root: join(targetDir, subdir), name: basename(subdir || cloneUrl, '.git') };
 }
 
-async function parseSkillFile(
-  filePath: string,
-  fallback?: PluginSkillManifest,
-): Promise<ParsedSkill | null> {
-  const raw = await readFile(filePath, 'utf8').catch(() => '');
-  if (!raw) return null;
+function parseSkill(raw: string, fallbackName: string, fallback?: PluginSkillManifest): PluginSkillManifest {
   const { data, body } = parseFrontmatter(raw);
-  const skillName = data.name || fallback?.name || filePath.split('/').at(-2) || 'skill';
+  const skillName = data.name || fallback?.name || fallbackName;
   const description =
     data.description ||
     fallback?.description ||
     deriveFallbackDescription(body, skillName);
-  const manifest = PluginSkillManifestSchema.parse({
+  return PluginSkillManifestSchema.parse({
     name: skillName,
     description,
     userInvocable: parseBool(data['user-invocable'], fallback?.userInvocable ?? true),
@@ -266,10 +262,6 @@ async function parseSkillFile(
     ),
     metadata: fallback?.metadata ?? {},
   });
-  return {
-    manifest,
-    content: body.trim(),
-  };
 }
 
 function toCommandName(pluginName: string, skillName: string, standalone: boolean): string {
@@ -277,11 +269,15 @@ function toCommandName(pluginName: string, skillName: string, standalone: boolea
   return `${slugify(pluginName)}:${slugify(skillName)}`;
 }
 
-function renderLoadedSkill(
+/** A skill as the agent reads it. Null when its file is gone. */
+export function loadSkill(
+  repo: Pick<ApiRepository, 'getPluginInstall'>,
   skill: SkillInstall,
-  instructions: string,
   argumentsText = '',
-): string {
+): string | null {
+  const plugin = repo.getPluginInstall(skill.organizationId, skill.pluginInstallId);
+  const instructions = plugin && readPluginFile(plugin.localPath, skill.skillPath);
+  if (!instructions) return null;
   return [
     '<loaded_skill>',
     `  <name>${skill.commandName}</name>`,
@@ -297,27 +293,16 @@ function renderLoadedSkill(
 
 async function listSkillCollectionSources(repoRoot: string, relativeDir: string): Promise<SkillSource[]> {
   const skillDirs = await readdir(join(repoRoot, relativeDir), { withFileTypes: true }).catch(() => []);
-  const candidates = skillDirs
+  return skillDirs
     .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
-    .map((entry) => ({
-      skillPath: join(relativeDir, entry.name, 'SKILL.md'),
-    }));
-
-  const verified: SkillSource[] = [];
-  for (const candidate of candidates) {
-    if (await pathExists(join(repoRoot, candidate.skillPath))) {
-      verified.push(candidate);
-    }
-  }
-  return verified;
+    .map((entry) => ({ skillPath: join(relativeDir, entry.name, 'SKILL.md') }))
+    .filter(({ skillPath }) => readPluginFile(repoRoot, skillPath) !== null);
 }
 
-async function readRepoPluginManifest(repoRoot: string): Promise<ParsedPluginManifest | null> {
-  for (const dir of ['.codex-plugin', '.claude-plugin'] as const) {
-    const manifestPath = join(repoRoot, dir, 'plugin.json');
-    if (await pathExists(manifestPath)) {
-      return readPluginManifest(await readFile(manifestPath, 'utf8'));
-    }
+function readRepoPluginManifest(repoRoot: string): ParsedPluginManifest | null {
+  for (const dir of ['.codex-plugin', '.claude-plugin']) {
+    const manifest = readPluginFile(repoRoot, join(dir, 'plugin.json'));
+    if (manifest) return readPluginManifest(manifest);
   }
   return null;
 }
@@ -327,31 +312,21 @@ interface MarketplaceEntry {
   pluginRoot: string;
 }
 
-async function readMarketplaceLocalPlugins(repoRoot: string): Promise<MarketplaceEntry[] | null> {
-  const marketplacePath = join(repoRoot, '.claude-plugin', 'marketplace.json');
-  if (!(await pathExists(marketplacePath))) return null;
+function readMarketplaceLocalPlugins(repoRoot: string): MarketplaceEntry[] {
+  const marketplace = readPluginFile(repoRoot, join('.claude-plugin', 'marketplace.json'));
+  if (!marketplace) return [];
+  const { plugins = [] } = JSON.parse(marketplace) as { plugins?: { name?: string; source?: unknown }[] };
 
-  const raw = JSON.parse(await readFile(marketplacePath, 'utf8')) as {
-    plugins?: { name?: string; source?: unknown }[];
-  };
-
-  const entries: MarketplaceEntry[] = [];
-  for (const plugin of raw.plugins ?? []) {
-    if (typeof plugin.source !== 'string' || !plugin.source.startsWith('./')) continue;
-    const relative = plugin.source.replace(/^\.\//, '');
-    const pluginRoot = join(repoRoot, relative);
-    if (!(await pathExists(pluginRoot))) continue;
-    entries.push({
-      name: typeof plugin.name === 'string' ? plugin.name : relative,
-      pluginRoot,
-    });
-  }
-
-  return entries.length > 0 ? entries : null;
+  return plugins.flatMap(({ name, source }) => {
+    if (typeof source !== 'string' || !source.startsWith('./')) return [];
+    const pluginRoot = join(repoRoot, source);
+    if (!isPathInsideRoot(realPathOf(repoRoot), realPathOf(pluginRoot))) return [];
+    return [{ name: typeof name === 'string' ? name : source.slice(2), pluginRoot }];
+  });
 }
 
 async function discoverSkillSources(repoRoot: string): Promise<{ manifest?: PluginManifest; sources: SkillSource[] }> {
-  const parsed = await readRepoPluginManifest(repoRoot);
+  const parsed = readRepoPluginManifest(repoRoot);
   if (parsed) {
     const { manifest, skillsDir } = parsed;
     const manifestSkills = new Map(
@@ -369,7 +344,7 @@ async function discoverSkillSources(repoRoot: string): Promise<{ manifest?: Plug
       if (sources.length === 0) continue;
       const resolved = sources.map((source) => ({
         ...source,
-        fallback: manifestSkills.get(slugify(source.skillPath.split('/').at(-2) ?? '')),
+        fallback: manifestSkills.get(slugify(source.skillPath.split(sep).at(-2) ?? '')),
       }));
       return { manifest, sources: resolved };
     }
@@ -377,7 +352,7 @@ async function discoverSkillSources(repoRoot: string): Promise<{ manifest?: Plug
     throw new Error('Plugin manifest found but no skills directory exists.');
   }
 
-  if (await pathExists(join(repoRoot, 'SKILL.md'))) {
+  if (readPluginFile(repoRoot, 'SKILL.md') !== null) {
     return { sources: [{ skillPath: 'SKILL.md' }] };
   }
 
@@ -400,6 +375,61 @@ async function discoverSkillSources(repoRoot: string): Promise<{ manifest?: Plug
   );
 }
 
+interface ReadPlugin {
+  pluginName: string;
+  version: string;
+  sourceUrl: string;
+  localPath: string;
+  skills: { commandName: string; skillPath: string; manifest: PluginSkillManifest }[];
+}
+
+/** Reads the plugin of a repository, or all plugins when the repository is a marketplace. */
+async function readPlugins(root: string, name: string, sourceUrl: string): Promise<ReadPlugin[]> {
+  try {
+    return [await readPlugin(root, name, sourceUrl)];
+  } catch (error) {
+    const entries = readMarketplaceLocalPlugins(root);
+    if (entries.length === 0) throw error;
+
+    const plugins: ReadPlugin[] = [];
+    const failures: string[] = [];
+    for (const entry of entries) {
+      try {
+        plugins.push(await readPlugin(entry.pluginRoot, entry.name, `${sourceUrl}::${entry.name}`));
+      } catch (err) {
+        failures.push(`${entry.name}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    if (plugins.length === 0) throw new Error(`Marketplace install failed: ${failures.slice(0, 3).join('; ')}`);
+    return plugins;
+  }
+}
+
+async function readPlugin(root: string, name: string, sourceUrl: string): Promise<ReadPlugin> {
+  const { manifest, sources } = await discoverSkillSources(root);
+  const skills = sources.flatMap(({ skillPath, fallback }) => {
+    const raw = readPluginFile(root, skillPath);
+    const folder = skillPath.split(sep).at(-2);
+    return raw ? [{ skillPath, folder, manifest: parseSkill(raw, folder ?? name, fallback) }] : [];
+  });
+  const [first] = skills;
+  if (!first) throw new Error('Skill files were found but none could be parsed.');
+
+  const single = !manifest && skills.length === 1;
+  const pluginName = manifest?.name ?? (single ? first.manifest.name : slugify(first.folder ?? name) || 'skill');
+  return {
+    pluginName,
+    version: manifest?.version ?? '0.0.0',
+    sourceUrl,
+    localPath: root,
+    skills: skills.map((skill) => ({
+      skillPath: skill.skillPath,
+      manifest: skill.manifest,
+      commandName: toCommandName(pluginName, skill.manifest.name, single),
+    })),
+  };
+}
+
 export class PluginRegistryService {
   constructor(
     private readonly repo: ApiRepository,
@@ -410,198 +440,116 @@ export class PluginRegistryService {
     return join(this.homeDir, 'plugins', 'cache');
   }
 
-  private async ensureDirs(): Promise<void> {
-    await mkdir(this.cacheDir, { recursive: true });
-  }
-
+  /**
+   * Every install gets a new folder and is stored only once all its files are read. So a failed update
+   * keeps the old version, and two installs never share or replace each other's files.
+   */
   async installFromUrl(input: PluginInstallInput): Promise<{ plugin: PluginInstall; skills: SkillInstall[] }> {
-    await this.ensureDirs();
-    const cloneDir = join(this.cacheDir, slugify(input.sourceUrl));
-    const repoRoot = await cloneRepository(input.sourceUrl, cloneDir);
-
+    await mkdir(this.cacheDir, { recursive: true });
+    const cloneDir = await mkdtemp(join(this.cacheDir, `${slugify(input.sourceUrl).slice(-80)}-`));
     try {
-      return await this.installPluginFromRoot(input, repoRoot, input.sourceUrl);
-    } catch (err) {
-      const marketplace = await readMarketplaceLocalPlugins(repoRoot);
-      if (marketplace) {
-        return this.installMarketplace(input, marketplace);
-      }
-      throw err;
+      const { root, name } = await cloneRepository(input.sourceUrl, cloneDir);
+      const plugins = await readPlugins(root, name, input.sourceUrl);
+      const { installed, replaced } = this.repo.transaction(() => this.savePlugins(input, plugins));
+      await this.removeUnusedClones(replaced);
+      const [first] = installed;
+      if (!first) throw new Error('No skills found in marketplace plugins.');
+      return { plugin: first.plugin, skills: installed.flatMap((entry) => entry.skills) };
+    } catch (error) {
+      await rm(cloneDir, { recursive: true, force: true });
+      throw error;
     }
   }
 
-  private listMarketplaceInstalls(organizationId: string, marketplaceUrl: string): PluginInstall[] {
-    return this.repo.listPluginInstalls(organizationId).filter(
-      (install) =>
-        install.sourceUrl === marketplaceUrl || install.sourceUrl.startsWith(`${marketplaceUrl}::`),
+  private savePlugins(input: PluginInstallInput, plugins: readonly ReadPlugin[]) {
+    const { organizationId, createdBy, sourceUrl } = input;
+    // The workspace can be deleted while Git downloads.
+    if (!this.repo.getOrganization(organizationId)) throw new Error('Workspace not found');
+    const replaced = this.repo
+      .listPluginInstalls(organizationId)
+      .filter((install) => install.sourceUrl === sourceUrl || install.sourceUrl.startsWith(`${sourceUrl}::`));
+    for (const install of replaced) this.repo.deletePluginInstall(organizationId, install.id);
+
+    const commandNames = new Set(
+      this.repo.listOrganizationSkillInstalls(organizationId).map((skill) => skill.commandName),
     );
-  }
-
-  private removeStaleMarketplaceInstalls(
-    organizationId: string,
-    marketplaceUrl: string,
-    keepSourceUrls: ReadonlySet<string>,
-  ): void {
-    for (const install of this.listMarketplaceInstalls(organizationId, marketplaceUrl)) {
-      if (!keepSourceUrls.has(install.sourceUrl)) {
-        this.repo.deletePluginInstall(organizationId, install.id);
-      }
-    }
-  }
-
-  private async installMarketplace(
-    input: PluginInstallInput,
-    entries: MarketplaceEntry[],
-  ): Promise<{ plugin: PluginInstall; skills: SkillInstall[] }> {
-    const plugins: PluginInstall[] = [];
-    const skills: SkillInstall[] = [];
-    const failures: string[] = [];
-
-    for (const entry of entries) {
-      try {
-        const result = await this.installPluginFromRoot(
-          input,
-          entry.pluginRoot,
-          `${input.sourceUrl}::${entry.name}`,
-        );
-        plugins.push(result.plugin);
-        skills.push(...result.skills);
-      } catch (err) {
-        failures.push(`${entry.name}: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-
-    if (skills.length === 0) {
-      throw new Error(
-        failures.length > 0
-          ? `Marketplace install failed: ${failures.slice(0, 3).join('; ')}`
-          : 'No skills found in marketplace plugins.',
-      );
-    }
-
-    this.removeStaleMarketplaceInstalls(
-      input.organizationId,
-      input.sourceUrl,
-      new Set(plugins.map((plugin) => plugin.sourceUrl)),
-    );
-
-    const plugin = plugins[0];
-    if (!plugin) {
-      throw new Error('No skills found in marketplace plugins.');
-    }
-    return { plugin, skills };
-  }
-
-  private async installPluginFromRoot(
-    input: PluginInstallInput,
-    repoRoot: string,
-    sourceUrl: string,
-  ): Promise<{ plugin: PluginInstall; skills: SkillInstall[] }> {
-    const { manifest, sources } = await discoverSkillSources(repoRoot);
-    const standalone = !manifest;
-
-    const parsedSources: { source: SkillSource; parsed: ParsedSkill }[] = [];
-    for (const source of sources) {
-      const parsed = await parseSkillFile(join(repoRoot, source.skillPath), source.fallback);
-      if (parsed) parsedSources.push({ source, parsed });
-    }
-
-    if (parsedSources.length === 0) {
-      throw new Error('Skill files were found but none could be parsed.');
-    }
-
-    const firstSkill = parsedSources[0]?.parsed.manifest.name;
-    const firstDirName = sources[0]?.skillPath.split('/').at(-2);
-    const pluginName =
-      manifest?.name ??
-      (standalone && parsedSources.length === 1 ? firstSkill : undefined) ??
-      slugify(firstDirName ?? basename(repoRoot) ?? 'skill') ??
-      'skill';
-    const pluginId = slugify(pluginName);
-
-    const existing = this.repo.getPluginInstallBySourceUrl(input.organizationId, sourceUrl);
-    if (existing) {
-      this.repo.deletePluginInstall(input.organizationId, existing.id);
-    }
-
-    const plugin = this.repo.savePluginInstall(
-      PluginInstallSchema.parse({
-        id: randomUUID(),
-        organizationId: input.organizationId,
-        pluginId,
-        pluginName,
-        version: manifest?.version ?? '0.0.0',
-        sourceUrl,
-        localPath: repoRoot,
-        status: 'installed',
-        createdBy: input.createdBy,
-        createdAt: now(),
-        updatedAt: now(),
-      }),
-    );
-
-    const installs: SkillInstall[] = [];
-    for (const { source, parsed } of parsedSources) {
-      const commandName = toCommandName(
-        pluginName,
-        parsed.manifest.name,
-        standalone && parsedSources.length === 1,
-      );
-      const skill = this.repo.saveOrganizationSkillInstall(
-        SkillInstallSchema.parse({
+    const timestamps = { createdAt: now(), updatedAt: now() };
+    const installed = plugins.map(({ skills, ...details }) => {
+      const plugin = this.repo.savePluginInstall(
+        PluginInstallSchema.parse({
           id: randomUUID(),
-          organizationId: input.organizationId,
-          pluginInstallId: plugin.id,
-          pluginId: plugin.pluginId,
-          pluginName: plugin.pluginName,
-          skillName: parsed.manifest.name,
-          commandName,
-          description: parsed.manifest.description,
-          userInvocable: parsed.manifest.userInvocable,
-          disableModelInvocation: parsed.manifest.disableModelInvocation,
-          skillPath: source.skillPath,
-          createdAt: now(),
-          updatedAt: now(),
+          organizationId,
+          pluginId: slugify(details.pluginName),
+          ...details,
+          status: 'installed',
+          createdBy,
+          ...timestamps,
         }),
       );
-      installs.push(skill);
-    }
-
-    return { plugin, skills: installs };
+      return {
+        plugin,
+        skills: skills.map(({ commandName: wanted, skillPath, manifest }) => {
+          let commandName = wanted;
+          for (let n = 2; commandNames.has(commandName); n += 1) commandName = `${wanted}-${n}`;
+          commandNames.add(commandName);
+          return this.repo.saveOrganizationSkillInstall(
+            SkillInstallSchema.parse({
+              id: randomUUID(),
+              organizationId,
+              pluginInstallId: plugin.id,
+              pluginId: plugin.pluginId,
+              pluginName: plugin.pluginName,
+              skillName: manifest.name,
+              commandName,
+              description: manifest.description,
+              userInvocable: manifest.userInvocable,
+              disableModelInvocation: manifest.disableModelInvocation,
+              skillPath,
+              ...timestamps,
+            }),
+          );
+        }),
+      };
+    });
+    return { installed, replaced };
   }
 
-  deleteSkill(organizationId: string, skillId: string): void {
-    const skill = this.repo.getOrganizationSkillInstall(organizationId, skillId);
-    if (!skill) {
-      throw new Error('Skill not found');
+  /** Deletes the files of removed plugins, except for a clone that another plugin or workspace still uses. */
+  async removeUnusedClones(removed: readonly PluginInstall[]): Promise<void> {
+    const cloneOf = ({ localPath }: PluginInstall) => {
+      if (!isPathInsideRoot(this.cacheDir, localPath)) return '';
+      return relative(this.cacheDir, localPath).split(sep)[0] ?? '';
+    };
+    const used = new Set(
+      this.repo.listOrganizations().flatMap(({ id }) => this.repo.listPluginInstalls(id)).map(cloneOf),
+    );
+    for (const clone of new Set(removed.map(cloneOf))) {
+      if (clone && !used.has(clone)) await rm(join(this.cacheDir, clone), { recursive: true, force: true });
     }
-    const { pluginInstallId } = skill;
+  }
+
+  async deleteSkill(organizationId: string, skillId: string): Promise<void> {
+    const { pluginInstallId } = this.requireSkill(organizationId, skillId);
     this.repo.deleteOrganizationSkillInstall(organizationId, skillId);
     const hasRemaining = this.repo
       .listOrganizationSkillInstalls(organizationId)
       .some((item) => item.pluginInstallId === pluginInstallId);
-    if (!hasRemaining) {
-      this.repo.deletePluginInstall(organizationId, pluginInstallId);
-    }
+    const plugin = this.repo.getPluginInstall(organizationId, pluginInstallId);
+    if (hasRemaining || !plugin) return;
+    this.repo.deletePluginInstall(organizationId, pluginInstallId);
+    await this.removeUnusedClones([plugin]);
   }
 
-  async getSkillInvocation(
-    organizationId: string,
-    skillId: string,
-    argumentsText = '',
-  ): Promise<SkillInvocation> {
+  getSkillInvocation(organizationId: string, skillId: string, argumentsText = ''): SkillInvocation {
+    const skill = this.requireSkill(organizationId, skillId);
+    const content = loadSkill(this.repo, skill, argumentsText);
+    if (!content) throw new Error('Skill file not found');
+    return { skill, content };
+  }
+
+  private requireSkill(organizationId: string, skillId: string): SkillInstall {
     const skill = this.repo.getOrganizationSkillInstall(organizationId, skillId);
-    if (!skill) {
-      throw new Error('Skill not found');
-    }
-    const plugin = this.repo.getPluginInstall(organizationId, skill.pluginInstallId);
-    if (!plugin) {
-      throw new Error('Plugin install not found');
-    }
-    const markdown = await readFile(resolve(plugin.localPath, skill.skillPath), 'utf8');
-    return {
-      skill,
-      content: renderLoadedSkill(skill, markdown, argumentsText),
-    };
+    if (!skill) throw new Error('Skill not found');
+    return skill;
   }
 }

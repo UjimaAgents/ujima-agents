@@ -62,6 +62,7 @@ describe('workspace routes', () => {
             repo,
             teamStore,
             workspaces: host.workspaces,
+            archiveRoot: homeDir,
             realtime,
             permissions: host.permissions,
             buildPermissionContext: () => ({}),
@@ -403,7 +404,12 @@ describe('workspace routes', () => {
           .filter((name) => host.db.raw.prepare(`SELECT 1 FROM ${name} WHERE organization_id = ?`).get(createdOrgId));
       expect(rowsLeft()).toEqual(expect.arrayContaining(['mcp_servers', 'provider_credentials', 'workflow_definitions']));
       vi.stubEnv('UJIMA_HOME', homeDir);
-      const folders = [createdOrgId, join('agent-generated', createdOrgId)].map((name) => join(homeDir, 'attachments', name));
+      const clone = join(homeDir, 'plugins', 'cache', 'tools-1');
+      const folders = [...[createdOrgId, join('agent-generated', createdOrgId)].map((name) => join(homeDir, 'attachments', name)), clone];
+      repo.savePluginInstall({
+        id: 'plugin-1', organizationId: createdOrgId, pluginId: 'tools', pluginName: 'tools', version: '1', sourceUrl: 'x',
+        localPath: join(clone, 'skills'), status: 'installed', createdBy: 'owner', createdAt: now, updatedAt: now,
+      });
       for (const folder of folders) await mkdir(folder, { recursive: true });
 
       const deleteResponse = await fetch(

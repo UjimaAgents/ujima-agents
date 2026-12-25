@@ -18,6 +18,7 @@ import {
   type AuthService,
   type WorkspaceService,
   type McpRegistryService,
+  type PluginRegistryService,
   canReadThread,
   listProceduresByScope,
 } from '@ujima/orchestrator';
@@ -49,6 +50,7 @@ export interface WorkspaceRoutesOptions {
   auth?: AuthService;
   workspaces?: WorkspaceService;
   mcpRegistry?: McpRegistryService;
+  pluginRegistry?: PluginRegistryService;
   repo?: ApiRepository;
 }
 
@@ -56,7 +58,7 @@ export function registerWorkspaceRoutes(
   _app: FastifyInstance,
   options: WorkspaceRoutesOptions,
 ): void {
-  const { host, auth, workspaces, mcpRegistry, repo } = options;
+  const { host, auth, workspaces, mcpRegistry, pluginRegistry, repo } = options;
   const app = _app.withTypeProvider<ZodTypeProvider>();
 
   function getOrganizationIdOrThrow(sessionToken: string | null | undefined): string {
@@ -354,8 +356,10 @@ export function registerWorkspaceRoutes(
       const { workspaceId } = req.params;
       const organizationId = organizationIdFromWorkspaceId(workspaceId) ?? '';
       const connectors = repo?.listMcpServers(organizationId) ?? [];
+      const plugins = repo?.listPluginInstalls(organizationId) ?? [];
       workspaces.deleteWorkspace(readSessionToken(req), workspaceId);
       for (const { id } of connectors) mcpRegistry?.stop(id);
+      await pluginRegistry?.removeUnusedClones(plugins);
       for (const folder of [organizationId, join('agent-generated', organizationId)]) {
         await rm(resolveAttachmentPath(folder), { recursive: true, force: true });
       }

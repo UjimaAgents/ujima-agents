@@ -123,7 +123,6 @@ export {
   toReadableEnglishTimestamp,
 } from './conversation-summary.js';
 export { OnboardingService, buildStarterTeam } from './onboarding.js';
-export { DEFAULT_SKILL_URLS } from './onboarding.js';
 export type {
   OnboardingInlineTeam,
   OnboardingInput,
