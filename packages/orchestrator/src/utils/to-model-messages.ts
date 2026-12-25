@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { isOneToOneThread, type Message, type ReasoningEffort, type SpiritRole } from "@ujima/shared";
+import { isKeylessProviderKind, isOneToOneThread, type Message, type ReasoningEffort, type SpiritRole } from "@ujima/shared";
 import { LLMError, selectLanguageModel } from '@ujima/llm';
 import { normalizeProviderKey, type AgentTeamHandle } from '@ujima/framework';
 import { generateText, streamText, tool } from 'ai';
@@ -348,7 +348,7 @@ export async function resolveSpiritModel(params: {
         providerName,
       ),
     });
-    if (!apiKey) return null;
+    if (!apiKey && !isKeylessProviderKind(provider.kind)) return null;
     let modelId = params.resolveModelId(
       { model: isFallback ? undefined : teamRole.model },
       provider,
@@ -373,7 +373,7 @@ export async function resolveSpiritModel(params: {
         kind: provider.kind,
         modelId,
         cwd: params.team.workspace.root,
-        apiKey,
+        apiKey: apiKey ?? undefined,
         baseUrl: provider.baseUrl,
         reasoningEffort: params.reasoningEffort,
       }),

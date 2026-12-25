@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { isKeylessProviderKind } from "@ujima/shared/browser";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { TextInput } from "@/components/ui/form-fields";
@@ -63,7 +64,7 @@ function ProviderFormModalActive({
   const isCodexMode = internalToken === "openai-codex";
   const isClaudeCodeMode = internalToken === "anthropic-claude-code";
   const canSave = Boolean(
-    internalToken && (apiKey.trim() || (isCodexMode && codexConnected) || (isClaudeCodeMode && claudeCodeConnected) || (isUpdate && baseUrl.trim() !== initialBaseUrl.trim())),
+    internalToken && (apiKey.trim() || isKeylessProviderKind(internalToken) || (isCodexMode && codexConnected) || (isClaudeCodeMode && claudeCodeConnected) || (isUpdate && baseUrl.trim() !== initialBaseUrl.trim())),
   );
 
   const handleClose = () => onClose();

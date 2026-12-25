@@ -1,5 +1,5 @@
 import { normalizeProviderKey, type AgentTeamHandle } from '@ujima/framework';
-import type { ProviderAuthMode } from '@ujima/shared';
+import { isKeylessProviderKind, type ProviderAuthMode } from '@ujima/shared';
 import { hasCodexAccessToken } from '../utils/codex-auth.js';
 import { hasClaudeCodeLogin } from '../utils/claude-code-auth.js';
 
@@ -33,6 +33,10 @@ function providerAuthMode(team: AgentTeamHandle, providerName: string): Provider
   return provider?.authMode ?? (providerName === 'openai-codex' ? 'chatgpt' as ProviderAuthMode : providerName === 'anthropic-claude-code' ? 'claude-code' as ProviderAuthMode : undefined);
 }
 
+function isKeylessProvider(team: AgentTeamHandle, providerName: string): boolean {
+  return isKeylessProviderKind(team.providers[providerName]?.kind ?? providerName);
+}
+
 export function listProviderStatuses(
   team: AgentTeamHandle,
   credentials: Record<string, boolean>,
@@ -51,7 +55,7 @@ export function listProviderStatuses(
         ? hasCodexAccessToken()
         : (authMode as string) === 'claude-code'
           ? hasClaudeCodeLogin()
-          : normalizedCredentials.has(normalizeProviderKey(name)),
+          : isKeylessProvider(team, name) || normalizedCredentials.has(normalizeProviderKey(name)),
       authMode,
       ...(baseUrl ? { baseUrl } : {}),
     });
@@ -77,7 +81,7 @@ export function validateProviderKeys(
   const missingProviders: string[] = [];
   for (const role of team.roles) {
     const provider = role.provider;
-    if (!provider || provider === 'ollama') {
+    if (!provider || isKeylessProvider(team, provider)) {
       continue;
     }
     const authMode = providerAuthMode(team, provider);

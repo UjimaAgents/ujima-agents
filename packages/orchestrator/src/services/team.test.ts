@@ -93,6 +93,18 @@ describe('validateProviderKeys', () => {
     ]);
   });
 
+  it('treats Ollama as ready without a saved key, but not a hosted provider', () => {
+    const team = makeCodexTeam(
+      { ollama: { kind: 'ollama' }, deepseek: { kind: 'deepseek' } },
+      [{ name: 'local', provider: 'ollama' }, { name: 'hosted', provider: 'deepseek' }],
+    );
+    expect(validateProviderKeys(team, {}).missingProviders).toEqual(['deepseek']);
+    expect(listProviderStatuses(team, {}).map(({ name, hasKey }) => [name, hasKey])).toEqual([
+      ['ollama', true],
+      ['deepseek', false],
+    ]);
+  });
+
   it('uses the local Codex login for openai-codex', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'ujima-codex-auth-'));
     try {

@@ -158,6 +158,30 @@ describe('resolveSpiritModel', () => {
     }
   });
 
+  it('uses a local Ollama provider that was saved without a key', async () => {
+    const team = buildTeam({
+      agentName: 'agent-1',
+      roleName: 'engineer',
+      rolePreferredProvider: 'ollama',
+      roleModel: 'llama3.1',
+      providers: { ollama: { kind: 'ollama' } },
+    });
+    const result = (await resolveSpiritModel({
+      organizationId: 'org-1',
+      memberId: 'agent-1',
+      role: 'worker',
+      member: { id: 'agent-1', name: 'agent-1' },
+      team,
+      getProviderCredential: () => null,
+      resolveProviderName: defaultResolveProviderName,
+      resolveModelId: defaultResolveModelId,
+    })) as unknown as { input: { kind: string; modelId: string; apiKey?: string } };
+
+    expect(result.input).toMatchObject({ kind: 'ollama', modelId: 'llama3.1' });
+    // An empty string would reach the SDK as a real (invalid) key.
+    expect(result.input.apiKey).toBeUndefined();
+  });
+
   it('throws when neither the preferred nor any fallback is usable', async () => {
     const team = buildTeam({
       agentName: 'agent-1',

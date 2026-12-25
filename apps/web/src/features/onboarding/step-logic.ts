@@ -1,3 +1,4 @@
+import { isKeylessProviderKind } from "@ujima/shared/browser";
 import { isSubscriptionProvider } from "@/features/providers/catalog";
 import { ONBOARDING_STEPS, type OnboardingDraft, type OnboardingStepId, type TeamProviderDraft } from "./types";
 
@@ -5,7 +6,7 @@ export const DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1";
 
 /** Providers that run on the user's machine and need a server URL instead of an API key. */
 export function providerUsesServerUrl(providerName: string): boolean {
-  return providerName === "ollama";
+  return isKeylessProviderKind(providerName);
 }
 
 export function providerNeedsApiKey(providerName: string): boolean {
