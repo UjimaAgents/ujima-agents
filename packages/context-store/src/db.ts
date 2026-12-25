@@ -1846,6 +1846,28 @@ const MIGRATIONS: Migration[] = [
       DROP TABLE threads_old;
     `,
   },
+  {
+    // Channel history had no index and sorted every message of the workspace.
+    // The new indexes start with organization_id, so they also cover the
+    // queries of the two they replace. Most message updates change only
+    // metadata; those no longer rewrite the search entry.
+    id: "066_message_history_indexes",
+    up: `
+      CREATE INDEX IF NOT EXISTS idx_messages_thread_history
+        ON messages(organization_id, thread_id, created_at, id);
+      CREATE INDEX IF NOT EXISTS idx_messages_channel_history
+        ON messages(organization_id, channel_id, created_at, id);
+      DROP INDEX IF EXISTS idx_messages_thread;
+      DROP INDEX IF EXISTS idx_messages_org;
+
+      DROP TRIGGER IF EXISTS messages_fts_au;
+      CREATE TRIGGER messages_fts_au AFTER UPDATE OF content ON messages
+      WHEN old.content IS NOT new.content BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, body) VALUES('delete', old.rowid, old.content);
+        INSERT INTO messages_fts(rowid, body) VALUES (new.rowid, new.content);
+      END;
+    `,
+  },
 ];
 
 export interface DbOptions {

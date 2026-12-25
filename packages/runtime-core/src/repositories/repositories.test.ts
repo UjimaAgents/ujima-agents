@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { MessageSchema, OrganizationSchema } from '@ujima/shared';
 import { openDatabase } from '@ujima/context-store';
 import type { SecretStore } from '../secret-store.js';
@@ -468,6 +468,65 @@ test('workspaces that share channel and member ids keep their own connectors and
 
   repo.deleteOrganizationData('org-2');
   expect(repo.getThread('org-1', 'general')?.memberIds).toEqual(['ava', 'owner']);
+});
+
+test('message history is read in index order, without sorting the workspace', () => {
+  const db = openDatabase({ dbPath: ':memory:' });
+  const repo = new Repository(db);
+  const prepare = vi.spyOn(db, 'prepare');
+  repo.listMessages('org-1', 'general');
+  repo.listChannelMessages('org-1', 'general');
+  repo.countUncompactedMessageChars('org-1', 'general');
+  const queries = prepare.mock.calls.map(([sql]) => sql);
+  prepare.mockRestore();
+
+  const plans = queries.map((sql) =>
+    (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map((step) => step.detail),
+  );
+  // The one sort left puts the finished page in reading order.
+  const page = (search: string) => [
+    expect.any(String),
+    expect.stringContaining(search),
+    expect.stringMatching(/^SCAN/),
+    'USE TEMP B-TREE FOR ORDER BY',
+  ];
+  expect(plans).toEqual([
+    page('(organization_id=? AND thread_id=?)'),
+    page('(organization_id=? AND channel_id=?)'),
+    [expect.stringContaining('(organization_id=? AND thread_id=?)')],
+  ]);
+});
+
+test('updating a message rewrites its search entry only when the text changes', () => {
+  const db = openDatabase({ dbPath: ':memory:' });
+  const repo = new Repository(db);
+  const message = MessageSchema.parse({
+    id: 'message-1',
+    organizationId: 'org-1',
+    threadId: 'general',
+    channelId: 'general',
+    senderId: 'owner',
+    senderKind: 'human',
+    kind: 'human',
+    content: 'apple',
+    createdAt: '2026-04-27T08:00:00.000Z',
+  });
+  const rowsWritten = (update: () => void) => {
+    const total = () => (db.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
+    const before = total();
+    update();
+    return total() - before;
+  };
+  const search = (text: string) =>
+    repo.searchChannelMessages('org-1', 'general', text).data.map((found) => found.id);
+  repo.saveMessage(message);
+
+  expect(rowsWritten(() => repo.updateMessage({ ...message, metadata: { goalMode: true } }))).toBe(1);
+  expect(search('apple')).toEqual(['message-1']);
+
+  repo.updateMessage({ ...message, content: 'banana' });
+  expect(search('apple')).toEqual([]);
+  expect(search('banana')).toEqual(['message-1']);
 });
 
 // Regression: paginators used to cursor only on `created_at`, so two rows
