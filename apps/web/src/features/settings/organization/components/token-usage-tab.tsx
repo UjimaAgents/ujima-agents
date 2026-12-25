@@ -1,10 +1,11 @@
 "use client";
 
+import { EmptyState } from "@/components/ui/empty-state";
+import { Notice } from "@/components/ui/notice";
+import { Loading } from "@/components/ui/parts";
 import { useEffect, useMemo, useState } from "react";
 import { ChartColumn } from "lucide-react";
 import { TokenUsageResponseSchema, type TokenUsageResponse } from "@ujima/api-schema";
-import { SettingsErrorAlert, SettingsLoading } from "@/features/settings/shared/settings-alert";
-import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-state";
 import { useSettingsPage } from "@/features/settings/shared/settings-workspace-context";
 import { clientFetchJson } from "@/lib/client-api";
 
@@ -55,8 +56,8 @@ export function TokenUsageTab({ orgId }: { orgId: string }) {
     return [agents, sumBy(usage, "day")];
   }, [members, report]);
 
-  if (error) return <SettingsErrorAlert message={error} />;
-  if (!report) return <SettingsLoading />;
+  if (error) return <Notice kind="bad" title={error} />;
+  if (!report) return <Loading />;
 
   return (
     <div className="space-y-6">
@@ -66,7 +67,7 @@ export function TokenUsageTab({ orgId }: { orgId: string }) {
         this page cannot show costs.
       </p>
       {report.usage.length === 0 ? (
-        <SettingsEmptyState
+        <EmptyState
           icon={ChartColumn}
           title="No token use yet"
           description="Totals appear here after an agent replies with a provider that reports tokens."

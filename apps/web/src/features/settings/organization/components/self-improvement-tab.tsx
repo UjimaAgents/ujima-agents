@@ -1,13 +1,11 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Notice } from "@/components/ui/notice";
+import { Group, Loading, Row, Tile } from "@/components/ui/parts";
 import { useCallback, useEffect, useRef, useState, memo } from "react";
 import { Sparkles, RefreshCw } from "lucide-react";
-import { SettingsErrorAlert, SettingsLoading } from "@/features/settings/shared/settings-alert";
-import {
-  SettingsSecondaryButton,
-} from "@/features/settings/shared/settings-buttons";
-import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-state";
-import { SettingsList, SettingsListRow, SettingsRowIcon } from "@/features/settings/shared/settings-list-row";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
 import { clientFetchJson } from "@/lib/client-api";
 
@@ -65,31 +63,31 @@ export const SelfImprovementTab = memo(function SelfImprovementTab() {
     void fetchReviews();
   }, [fetchReviews]);
 
-  if (loading) return <SettingsLoading />;
+  if (loading) return <Loading />;
 
   return (
     <div>
       <SettingsTabActions>
-        <SettingsSecondaryButton onClick={() => void fetchReviews()} disabled={loading}>
+        <Button kind="soft" size="sm" onClick={() => void fetchReviews()} disabled={loading}>
           <RefreshCw className="w-4 h-4" />
           Refresh
-        </SettingsSecondaryButton>
+        </Button>
       </SettingsTabActions>
 
-      {error && <SettingsErrorAlert message={error} onDismiss={() => setError(null)} />}
+      {error && <Notice kind="bad" title={error} onDismiss={() => setError(null)} />}
 
       {reviews.length === 0 && !error ? (
-        <SettingsEmptyState
+        <EmptyState
           icon={Sparkles}
           title="No self-improvement reviews yet"
           description="Self-improvement reviews are automatically created after heartbeat or post-turn runs. They record what your agents learned and changed."
         />
       ) : (
-        <SettingsList>
+        <Group>
           {reviews.map((review) => (
-            <SettingsListRow
+            <Row
               key={review.id}
-              leading={<SettingsRowIcon icon={Sparkles} />}
+              leading={<Tile icon={Sparkles} />}
               primary={
                 <div>
                   <div className="flex items-center gap-2">
@@ -107,7 +105,7 @@ export const SelfImprovementTab = memo(function SelfImprovementTab() {
               }
             />
           ))}
-        </SettingsList>
+        </Group>
       )}
     </div>
   );

@@ -10,10 +10,12 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@fontsource-variable/nunito": "^5.3.1",
+    "@fontsource/dm-mono": "^5.3.1",
     "@tanstack/react-virtual": "^3.13.24",
-    "@xyflow/react": "^12.8.2",
     "@ujima/api-schema": "workspace:*",
     "@ujima/shared": "workspace:*",
+    "@xyflow/react": "^12.8.2",
     "lucide-react": "^1.8.0",
     "marked": "^18.0.3",
     "next": "16.2.4",

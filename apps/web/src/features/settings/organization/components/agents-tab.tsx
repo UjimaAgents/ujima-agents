@@ -1,5 +1,10 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Notice } from "@/components/ui/notice";
+import { Group, Row } from "@/components/ui/parts";
 import { Bot, PencilLine, Plus, Trash2 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import type {
@@ -15,18 +20,9 @@ import type {
   UpdateAgentHandler,
 } from "@/features/team/agent-mutations";
 import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
-import { SettingsErrorAlert } from "@/features/settings/shared/settings-alert";
 import { AgentEditorModal } from "@/features/workspace/components/sidebar/agent-editor-modal";
 import { CreateAgentModal } from "@/features/workspace/components/sidebar/create-agent-modal";
 import { Avatar } from "@/features/workspace/components/chat/primitives";
-import {
-  SettingsDestructiveButton,
-  SettingsPrimaryButton,
-  SettingsSecondaryButton,
-} from "@/features/settings/shared/settings-buttons";
-import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-state";
-import { SettingsList, SettingsListRow } from "@/features/settings/shared/settings-list-row";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
 import { normalizeProviderKey } from "@/features/providers/catalog";
 
@@ -151,7 +147,7 @@ export function AgentsTab({
   const agentRow = (member: Member, idx: number, retired?: boolean) => {
     const role = teamSettings?.roles.find((r) => r.name === member.roleName);
     return (
-      <SettingsListRow
+      <Row
         key={member.id}
         className={retired ? "opacity-60" : undefined}
         leading={<Avatar name={member.name} colorIndex={idx} size="sm" />}
@@ -177,14 +173,14 @@ export function AgentsTab({
         actions={
           retired ? undefined : (
             <>
-              <SettingsSecondaryButton onClick={() => setEditingAgent(member)}>
+              <Button kind="soft" size="sm" onClick={() => setEditingAgent(member)}>
                 <PencilLine className="h-3.5 w-3.5" />
                 Edit
-              </SettingsSecondaryButton>
-              <SettingsDestructiveButton onClick={() => setDeleteTarget(member)}>
+              </Button>
+              <Button kind="soft" size="sm" onClick={() => setDeleteTarget(member)}>
                 <Trash2 className="h-3.5 w-3.5" />
                 Delete
-              </SettingsDestructiveButton>
+              </Button>
             </>
           )
         }
@@ -195,31 +191,31 @@ export function AgentsTab({
   return (
     <>
       <SettingsTabActions>
-        <SettingsPrimaryButton onClick={() => setShowCreate(true)}>
+        <Button onClick={() => setShowCreate(true)}>
           <Plus className="h-4 w-4" />
           Add agent
-        </SettingsPrimaryButton>
+        </Button>
       </SettingsTabActions>
 
-      {error ? <SettingsErrorAlert message={error} /> : null}
+      {error ? <Notice kind="bad" title={error} /> : null}
 
       {activeAgents.length === 0 && retiredAgents.length === 0 ? (
-        <SettingsEmptyState
+        <EmptyState
           icon={Bot}
           title="No agents"
           action={
-            <SettingsPrimaryButton onClick={() => setShowCreate(true)}>
+            <Button onClick={() => setShowCreate(true)}>
               <Plus className="h-4 w-4" />
               Add agent
-            </SettingsPrimaryButton>
+            </Button>
           }
         />
       ) : (
         <div className="space-y-6">
           {activeAgents.length > 0 ? (
-            <SettingsList>
+            <Group>
               {activeAgents.map((member, idx) => agentRow(member, idx))}
-            </SettingsList>
+            </Group>
           ) : null}
 
           {retiredAgents.length > 0 ? (
@@ -227,9 +223,9 @@ export function AgentsTab({
               <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
                 Retired
               </p>
-              <SettingsList>
+              <Group>
                 {retiredAgents.map((member, idx) => agentRow(member, idx, true))}
-              </SettingsList>
+              </Group>
             </div>
           ) : null}
         </div>

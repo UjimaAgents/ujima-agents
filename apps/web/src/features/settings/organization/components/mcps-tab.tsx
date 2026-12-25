@@ -1,5 +1,10 @@
 "use client";
 
+import { Button, IconButton } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Notice } from "@/components/ui/notice";
+import { Chip, Group, Row, Section, Tile } from "@/components/ui/parts";
 import { ChevronDown, ChevronRight, Lightbulb, Plug, Plus, Trash2, Upload } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, memo } from "react";
@@ -11,20 +16,9 @@ import type {
 } from "@ujima/api-schema";
 import type { AgentMcpAttachment, McpServerPublic, Member } from "@ujima/shared";
 import { Select } from "@/components/ui/select";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
 import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
 import { useSettingsPage } from "@/features/settings/shared/settings-workspace-context";
-import { SettingsErrorAlert } from "@/features/settings/shared/settings-alert";
-import {
-  SettingsBadge,
-  SettingsGhostIconButton,
-  SettingsPrimaryButton,
-  SettingsSecondaryButton,
-} from "@/features/settings/shared/settings-buttons";
-import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-state";
-import { SettingsList, SettingsListRow, SettingsRowIcon } from "@/features/settings/shared/settings-list-row";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
-import { SettingsSection } from "@/features/settings/shared/settings-section";
 import {
   INACTIVE_ATTACHMENT_NOTE,
   attachServerToAgent,
@@ -52,9 +46,9 @@ const SUBTABS: { key: Subtab; label: string }[] = [
 ];
 
 function statusVariant(status: string) {
-  if (status === "active") return "success" as const;
-  if (status === "error") return "warning" as const;
-  return "default" as const;
+  if (status === "active") return "good" as const;
+  if (status === "error") return "bad" as const;
+  return "neutral" as const;
 }
 
 export const McpsTab = memo(function McpsTab({
@@ -304,19 +298,19 @@ export const McpsTab = memo(function McpsTab({
     <>
       {subtab === "servers" ? (
         <SettingsTabActions>
-          <SettingsSecondaryButton onClick={() => setShowImport(true)}>
+          <Button kind="soft" size="sm" onClick={() => setShowImport(true)}>
             <Upload className="h-3.5 w-3.5" />
             Import
-          </SettingsSecondaryButton>
-          <SettingsPrimaryButton onClick={() => setFormServer("new")}>
+          </Button>
+          <Button onClick={() => setFormServer("new")}>
             <Plus className="h-4 w-4" />
             Add
-          </SettingsPrimaryButton>
+          </Button>
         </SettingsTabActions>
       ) : null}
 
       {error || catalog.error ? (
-        <SettingsErrorAlert message={error ?? catalog.error ?? ""} />
+        <Notice kind="bad" title={error ?? catalog.error ?? ""} />
       ) : null}
       {recoveryNotice ? (
         <p className="text-sm text-amber-600 dark:text-amber-400">{recoveryNotice}</p>
@@ -346,34 +340,34 @@ export const McpsTab = memo(function McpsTab({
       </div>
 
       {subtab === "tools" ? (
-        <SettingsSection
+        <Section
           title="Tools"
           description="Every MCP tool across all servers, filterable by class, server, or agent. Click any row to assign it to agents."
         >
           <ToolsSubtab orgId={orgId} agents={agents} catalog={catalog} />
-        </SettingsSection>
+        </Section>
       ) : null}
 
       {subtab === "agents" ? (
-        <SettingsSection
+        <Section
           title="Agents"
           description="What tools each agent can actually call. Grant individual tools to keep the prompt palette small."
         >
           <AgentsSubtab orgId={orgId} agents={agents} catalog={catalog} />
-        </SettingsSection>
+        </Section>
       ) : null}
 
       {subtab === "channels" ? (
-        <SettingsSection
+        <Section
           title="Channels"
           description="MCPs attached at the channel level. Every agent in the channel inherits these via the §17.5.3 union step at spawn time. Per-agent attachments still win on conflict."
         >
           <ChannelsSubtab orgId={orgId} catalog={catalog} />
-        </SettingsSection>
+        </Section>
       ) : null}
 
       {subtab === "defaults" ? (
-        <SettingsSection
+        <Section
           title="Org-wide defaults"
           description="What happens by default when a tool of each risk class is called and no explicit rule matches."
         >
@@ -381,46 +375,46 @@ export const McpsTab = memo(function McpsTab({
             value={catalog.riskDefaults}
             onSave={catalog.saveRiskDefaults}
           />
-        </SettingsSection>
+        </Section>
       ) : null}
 
       {subtab === "servers" ? (
         <>
-          <SettingsSection
+          <Section
             title="MCP servers"
             description="Add or import Model Context Protocol servers for your organization."
           >
             {servers.length === 0 ? (
-              <SettingsEmptyState
+              <EmptyState
                 icon={Plug}
                 title="No MCP servers"
                 description="Add or import servers to get started."
                 action={
-                  <SettingsPrimaryButton onClick={() => setFormServer("new")}>
+                  <Button onClick={() => setFormServer("new")}>
                     <Plus className="h-4 w-4" />
                     Add server
-                  </SettingsPrimaryButton>
+                  </Button>
                 }
               />
             ) : (
-              <SettingsList>
+              <Group>
                 {servers.map((server) => {
                   const tools = toolsByServer[server.id];
                   const expanded = expandedToolsId === server.id;
                   return (
                     <div key={server.id} className="space-y-1">
-                      <SettingsListRow
-                        leading={<SettingsRowIcon icon={Plug} />}
+                      <Row
+                        leading={<Tile icon={Plug} />}
                         primary={server.name}
                         secondary={
                           <span className="flex flex-wrap items-center gap-1.5">
-                            <SettingsBadge variant={statusVariant(server.status)}>{server.status}</SettingsBadge>
-                            <SettingsBadge>{server.transport}</SettingsBadge>
+                            <Chip tone={statusVariant(server.status)}>{server.status}</Chip>
+                            <Chip>{server.transport}</Chip>
                             {server.signIn === "needed" ? (
-                              <SettingsBadge variant="warning">Needs sign-in</SettingsBadge>
+                              <Chip>Needs sign-in</Chip>
                             ) : null}
                             {server.signIn === "signed_in" ? (
-                              <SettingsBadge variant="success">Signed in</SettingsBadge>
+                              <Chip tone="good">Signed in</Chip>
                             ) : null}
                             <span>
                               {(catalog.catalogByServer[server.id]?.toolCount ?? toolCounts[server.id]) != null
@@ -448,31 +442,31 @@ export const McpsTab = memo(function McpsTab({
                               </button>
                             ) : null}
                             {server.signIn ? (
-                              <SettingsSecondaryButton
+                              <Button kind="soft" size="sm"
                                 disabled={busy === `sign-in:${server.id}`}
                                 onClick={() =>
                                   void (server.signIn === "needed" ? signIn(server.id) : signOut(server.id))
                                 }
                               >
                                 {server.signIn === "needed" ? "Sign in" : "Sign out"}
-                              </SettingsSecondaryButton>
+                              </Button>
                             ) : null}
-                            <SettingsSecondaryButton onClick={() => setFormServer(server)}>
+                            <Button kind="soft" size="sm" onClick={() => setFormServer(server)}>
                               Edit
-                            </SettingsSecondaryButton>
-                            <SettingsSecondaryButton
+                            </Button>
+                            <Button kind="soft" size="sm"
                               disabled={busy === `test:${server.id}`}
                               onClick={() => void testServer(server.id)}
                             >
                               {busy === `test:${server.id}` ? "…" : "Test"}
-                            </SettingsSecondaryButton>
-                            <SettingsGhostIconButton
-                              title="Delete server"
+                            </Button>
+                            <IconButton
+                              label="Delete server"
                               disabled={busy === `delete:${server.id}`}
                               onClick={() => setDeleteTarget(server.id)}
                             >
                               <Trash2 className="h-4 w-4" />
-                            </SettingsGhostIconButton>
+                            </IconButton>
                           </>
                         }
                       />
@@ -492,20 +486,20 @@ export const McpsTab = memo(function McpsTab({
                     </div>
                   );
                 })}
-              </SettingsList>
+              </Group>
             )}
-          </SettingsSection>
+          </Section>
 
-          <SettingsSection
+          <Section
             title="Agent attachments"
             description="Coarse-grained: attach a whole MCP server to an agent. For finer control use the Tools or Agents tab."
             className="border-t border-zinc-200 pt-8 dark:border-zinc-800"
             actions={
               activeAgentId && servers.length > 0 ? (
-                <SettingsPrimaryButton onClick={() => setShowAttach(true)}>
+                <Button onClick={() => setShowAttach(true)}>
                   <Plus className="h-4 w-4" />
                   Attach
-                </SettingsPrimaryButton>
+                </Button>
               ) : null
             }
           >
@@ -527,7 +521,7 @@ export const McpsTab = memo(function McpsTab({
                 {attachments.length === 0 ? (
                   <p className="text-sm text-zinc-500 dark:text-zinc-400">No servers attached.</p>
                 ) : (
-                  <SettingsList>
+                  <Group>
                     {attachments.map((attachment) => {
                       const server = servers.find((s) => s.id === attachment.mcpServerId);
                       const inactive = isInactiveAttachment(
@@ -537,40 +531,40 @@ export const McpsTab = memo(function McpsTab({
                         ),
                       );
                       return (
-                        <SettingsListRow
+                        <Row
                           key={attachment.id}
                           primary={server ? serverLabel(server) : attachment.mcpServerId}
                           secondary={inactive ? INACTIVE_ATTACHMENT_NOTE : undefined}
-                          badge={inactive ? <SettingsBadge variant="warning">Inactive</SettingsBadge> : undefined}
+                          badge={inactive ? <Chip>Inactive</Chip> : undefined}
                           actions={
                             <>
                               {inactive ? (
-                                <SettingsSecondaryButton
+                                <Button kind="soft" size="sm"
                                   disabled={busy === `attach:${attachment.mcpServerId}`}
                                   onClick={() => void reattachServer(attachment.mcpServerId)}
                                 >
                                   Re-attach
-                                </SettingsSecondaryButton>
+                                </Button>
                               ) : null}
-                              <SettingsSecondaryButton
+                              <Button kind="soft" size="sm"
                                 disabled={busy === `detach:${attachment.mcpServerId}`}
                                 onClick={() => void detachServer(attachment.mcpServerId)}
                               >
                                 Detach
-                              </SettingsSecondaryButton>
+                              </Button>
                             </>
                           }
                         />
                       );
                     })}
-                  </SettingsList>
+                  </Group>
                 )}
               </>
             )}
-          </SettingsSection>
+          </Section>
 
           {!fetchingSuggestions && suggestedMcpWorkspaces.length > 0 ? (
-            <SettingsSection
+            <Section
               title="Suggestions from other workspaces"
               description="MCP servers found in other workspaces that haven't been added here."
               className="border-t border-zinc-200 pt-8 dark:border-zinc-800"
@@ -592,44 +586,44 @@ export const McpsTab = memo(function McpsTab({
                         <span className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">
                           {ws.name}
                         </span>
-                        <SettingsSecondaryButton
+                        <Button kind="soft" size="sm"
                           onClick={() => {
                             setSuggestionImportJson(buildBulkImportJson(ws.mcps));
                           }}
                         >
                           <Upload className="h-3.5 w-3.5" />
                           Sync all
-                        </SettingsSecondaryButton>
+                        </Button>
                       </div>
-                      <SettingsList>
+                      <Group>
                         {ws.mcps.map((mcp) => (
-                          <SettingsListRow
+                          <Row
                             key={mcp.id}
-                            leading={<SettingsRowIcon icon={Plug} />}
+                            leading={<Tile icon={Plug} />}
                             primary={mcp.name}
                             secondary={
                               <span className="flex flex-wrap items-center gap-1.5">
-                                <SettingsBadge>{mcp.transport}</SettingsBadge>
-                                {mcp.category ? <SettingsBadge>{mcp.category}</SettingsBadge> : null}
+                                <Chip>{mcp.transport}</Chip>
+                                {mcp.category ? <Chip>{mcp.category}</Chip> : null}
                               </span>
                             }
                             actions={
-                              <SettingsSecondaryButton
+                              <Button kind="soft" size="sm"
                                 onClick={() => {
                                   setSuggestionImportJson(buildImportJson(mcp));
                                 }}
                               >
                                 Import
-                              </SettingsSecondaryButton>
+                              </Button>
                             }
                           />
                         ))}
-                      </SettingsList>
+                      </Group>
                     </div>
                   ))}
                 </div>
               ) : null}
-            </SettingsSection>
+            </Section>
           ) : null}
         </>
       ) : null}

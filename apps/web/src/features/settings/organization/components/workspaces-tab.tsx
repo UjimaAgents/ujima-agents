@@ -1,18 +1,15 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Notice } from "@/components/ui/notice";
+import { Group, Loading, Row } from "@/components/ui/parts";
 import { useCallback, useEffect, useRef, useState, useMemo, memo } from "react";
 import { useRouter } from "next/navigation";
 import { Copy, FolderKanban, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { switchToWorkspace } from "@/features/workspace/switch-workspace";
-import { SettingsErrorAlert, SettingsLoading } from "@/features/settings/shared/settings-alert";
-import {
-  SettingsPrimaryButton,
-  SettingsSecondaryButton,
-} from "@/features/settings/shared/settings-buttons";
-import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-state";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
-import { SettingsList, SettingsListRow } from "@/features/settings/shared/settings-list-row";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
 import {
   WorkspaceCreateModal,
   type WorkspaceCreateSubmitInput,
@@ -141,48 +138,48 @@ export const WorkspacesTab = memo(function WorkspacesTab({
   }, [workspaces, currentWorkspaceRoot]);
 
   if (loading) {
-    return <SettingsLoading label="Loading workspaces…" />;
+    return <Loading label="Loading workspaces…" />;
   }
 
   return (
     <>
       <SettingsTabActions>
-        <SettingsSecondaryButton
+        <Button kind="soft" size="sm"
           disabled={refreshing}
           onClick={() => void handleRefresh()}
           title="Refresh list"
         >
           <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
           Refresh
-        </SettingsSecondaryButton>
-        <SettingsPrimaryButton onClick={() => setCreateOpen(true)}>
+        </Button>
+        <Button onClick={() => setCreateOpen(true)}>
           <Plus className="h-4 w-4" />
           New workspace
-        </SettingsPrimaryButton>
+        </Button>
       </SettingsTabActions>
 
-      {error ? <SettingsErrorAlert message={error} /> : null}
+      {error ? <Notice kind="bad" title={error} /> : null}
 
       {sortedWorkspaces.length === 0 && !error ? (
-        <SettingsEmptyState
+        <EmptyState
           icon={FolderKanban}
           title="No workspaces yet"
           action={
-            <SettingsPrimaryButton onClick={() => setCreateOpen(true)}>
+            <Button onClick={() => setCreateOpen(true)}>
               <Plus className="h-4 w-4" />
               New workspace
-            </SettingsPrimaryButton>
+            </Button>
           }
         />
       ) : (
-        <SettingsList>
+        <Group>
           {sortedWorkspaces.map((ws) => {
             const current = isCurrentWorkspace(ws.root_path, currentWorkspaceRoot, ws.is_current);
             const busy = switchingId === ws.id;
             const isDeleting = deletingId === ws.id;
 
             return (
-              <SettingsListRow
+              <Row
                 key={ws.id}
                 leading={<FolderKanban className="h-4 w-4 text-violet-600 dark:text-violet-400" />}
                 primary={ws.label || ws.id}
@@ -197,7 +194,7 @@ export const WorkspacesTab = memo(function WorkspacesTab({
                 actions={
                   <div className="flex gap-2">
                     {!current ? (
-                      <SettingsSecondaryButton
+                      <Button kind="soft" size="sm"
                         disabled={Boolean(switchingId) || Boolean(deletingId)}
                         onClick={() => void handleSwitch(ws.id)}
                       >
@@ -205,7 +202,7 @@ export const WorkspacesTab = memo(function WorkspacesTab({
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : null}
                         Switch
-                      </SettingsSecondaryButton>
+                      </Button>
                     ) : null}
                     <button
                       type="button"
@@ -236,7 +233,7 @@ export const WorkspacesTab = memo(function WorkspacesTab({
               />
             );
           })}
-        </SettingsList>
+        </Group>
       )}
 
       <WorkspaceCreateModal

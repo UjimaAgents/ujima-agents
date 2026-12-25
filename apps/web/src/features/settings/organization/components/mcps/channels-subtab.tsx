@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import { Check, Hash, Plug, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -14,7 +15,6 @@ import type {
 } from "@ujima/api-schema";
 import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
 import { useSettingsPage } from "@/features/settings/shared/settings-workspace-context";
-import { SettingsSecondaryButton } from "@/features/settings/shared/settings-buttons";
 import { INACTIVE_ATTACHMENT_NOTE, isInactiveAttachment } from "./agent-attachments";
 import type { UseMcpCatalog } from "./use-mcp-catalog";
 import { SegmentedRadio } from "./segmented-radio";
@@ -352,12 +352,12 @@ export function ChannelsSubtab({ orgId, catalog }: Props) {
                     </p>
                   </div>
                   {inactive ? (
-                    <SettingsSecondaryButton
+                    <Button kind="soft" size="sm"
                       disabled={busy === `attach:${attachment.mcpServerId}`}
                       onClick={() => void handleAttach(attachment.mcpServerId)}
                     >
                       Re-attach
-                    </SettingsSecondaryButton>
+                    </Button>
                   ) : null}
                   <SegmentedRadio
                     ariaLabel="Attachment tier"

@@ -1,20 +1,14 @@
 "use client";
 
+import { Button, IconButton } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Notice } from "@/components/ui/notice";
+import { Group, Row, Section, Tile } from "@/components/ui/parts";
 import { useMemo, useState, useCallback, memo } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Lightbulb, Package, Plus, Search, Trash2, Upload } from "lucide-react";
 import type { BootstrapResponse } from "@ujima/api-schema";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
 import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
-import { SettingsErrorAlert } from "@/features/settings/shared/settings-alert";
-import {
-  SettingsDestructiveButton,
-  SettingsGhostIconButton,
-  SettingsPrimaryButton,
-  SettingsSecondaryButton,
-} from "@/features/settings/shared/settings-buttons";
-import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-state";
-import { SettingsList, SettingsListRow, SettingsRowIcon } from "@/features/settings/shared/settings-list-row";
-import { SettingsSection } from "@/features/settings/shared/settings-section";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
 import { useWorkspaceSuggestions } from "../hooks/useWorkspaceSuggestions";
 
@@ -236,15 +230,15 @@ export const PluginsTab = memo(function PluginsTab({ bootstrap, createdBy }: { b
   return (
     <>
       <SettingsTabActions>
-        <SettingsPrimaryButton onClick={() => void install()} disabled={installing || !sourceUrl.trim()}>
+        <Button onClick={() => void install()} disabled={installing || !sourceUrl.trim()}>
           <Plus className="h-4 w-4" />
           Install
-        </SettingsPrimaryButton>
+        </Button>
       </SettingsTabActions>
 
-      {error ? <SettingsErrorAlert message={error} /> : null}
+      {error ? <Notice kind="bad" title={error} /> : null}
 
-      <SettingsSection title="Install skill from repo">
+      <Section title="Install skill from repo">
         <div className="flex gap-2">
           <input
             value={sourceUrl}
@@ -252,18 +246,18 @@ export const PluginsTab = memo(function PluginsTab({ bootstrap, createdBy }: { b
             placeholder="owner/repo, marketplace URL, or plugin folder URL"
             className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-none ring-0 placeholder:text-zinc-400 focus:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
           />
-          <SettingsSecondaryButton onClick={() => void install()} disabled={installing || !sourceUrl.trim()}>
+          <Button kind="soft" size="sm" onClick={() => void install()} disabled={installing || !sourceUrl.trim()}>
             Install
-          </SettingsSecondaryButton>
+          </Button>
         </div>
-      </SettingsSection>
+      </Section>
 
-      <SettingsSection
+      <Section
         title={sectionTitle}
         description="Available to the agent prompt and, when user-invocable, as slash commands."
       >
         {installedSkills.length === 0 ? (
-          <SettingsEmptyState icon={Package} title="No skills installed" description="Install a skill repo to get started." />
+          <EmptyState icon={Package} title="No skills installed" description="Install a skill repo to get started." />
         ) : (
           <>
             <div className="relative mb-4">
@@ -280,7 +274,7 @@ export const PluginsTab = memo(function PluginsTab({ bootstrap, createdBy }: { b
             </div>
 
             {filteredSkills.length === 0 ? (
-              <SettingsEmptyState
+              <EmptyState
                 icon={Search}
                 title="No matching skills"
                 description={`Nothing matched "${searchQuery.trim()}". Try a different search.`}
@@ -305,10 +299,10 @@ export const PluginsTab = memo(function PluginsTab({ bootstrap, createdBy }: { b
                     </span>
                   </div>
                   {selectedSkillIds.length > 0 ? (
-                    <SettingsDestructiveButton onClick={() => setPendingBulkDelete(true)}>
+                    <Button kind="soft" size="sm" onClick={() => setPendingBulkDelete(true)}>
                       <Trash2 className="h-3.5 w-3.5" />
                       Delete Selected
-                    </SettingsDestructiveButton>
+                    </Button>
                   ) : null}
                 </div>
 
@@ -336,9 +330,9 @@ export const PluginsTab = memo(function PluginsTab({ bootstrap, createdBy }: { b
                   </div>
                 ) : null}
 
-                <SettingsList>
+                <Group>
                   {visibleSkills.map((skill) => (
-                    <SettingsListRow
+                    <Row
                       key={skill.id}
                       leading={
                         <div className="flex items-center gap-3">
@@ -354,23 +348,23 @@ export const PluginsTab = memo(function PluginsTab({ bootstrap, createdBy }: { b
                             }}
                             className="h-4 w-4 cursor-pointer rounded border-zinc-300 text-zinc-600 focus:ring-zinc-500 dark:border-zinc-700 dark:bg-zinc-900"
                           />
-                          <SettingsRowIcon icon={Package} />
+                          <Tile icon={Package} />
                         </div>
                       }
                       primary={skill.commandName}
                       secondary={skill.description || skill.pluginName}
                       actions={
-                        <SettingsGhostIconButton
-                          title="Delete skill"
+                        <IconButton
+                          label="Delete skill"
                           disabled={busy === `delete:${skill.id}`}
                           onClick={() => setPendingDelete({ id: skill.id, commandName: skill.commandName })}
                         >
                           <Trash2 className="h-4 w-4" />
-                        </SettingsGhostIconButton>
+                        </IconButton>
                       }
                     />
                   ))}
-                </SettingsList>
+                </Group>
                 {filteredSkills.length > SKILLS_PAGE_SIZE ? (
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                     <p className="text-xs text-zinc-500 dark:text-zinc-400">
@@ -378,23 +372,23 @@ export const PluginsTab = memo(function PluginsTab({ bootstrap, createdBy }: { b
                       {searchQuery.trim() ? ` (${installedSkills.length} total)` : ""}
                     </p>
                     <div className="flex items-center gap-2">
-                      <SettingsSecondaryButton
+                      <Button kind="soft" size="sm"
                         disabled={safePage === 0}
                         onClick={() => setPage((current) => Math.max(0, current - 1))}
                       >
                         <ChevronLeft className="h-4 w-4" />
                         Previous
-                      </SettingsSecondaryButton>
+                      </Button>
                       <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
                         Page {safePage + 1} of {pageCount}
                       </span>
-                      <SettingsSecondaryButton
+                      <Button kind="soft" size="sm"
                         disabled={safePage >= pageCount - 1}
                         onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))}
                       >
                         Next
                         <ChevronRight className="h-4 w-4" />
-                      </SettingsSecondaryButton>
+                      </Button>
                     </div>
                   </div>
                 ) : searchQuery.trim() ? (
@@ -406,10 +400,10 @@ export const PluginsTab = memo(function PluginsTab({ bootstrap, createdBy }: { b
             )}
           </>
         )}
-      </SettingsSection>
+      </Section>
 
       {!fetchingSuggestions && suggestedPluginWorkspaces.length > 0 ? (
-        <SettingsSection
+        <Section
           title="Suggestions from other workspaces"
           description="Plugins and skills found in other workspaces that haven't been installed here."
           className="border-t border-zinc-200 pt-8 dark:border-zinc-800"
@@ -431,7 +425,7 @@ export const PluginsTab = memo(function PluginsTab({ bootstrap, createdBy }: { b
                     <span className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">
                       {ws.name}
                     </span>
-                    <SettingsSecondaryButton
+                    <Button kind="soft" size="sm"
                       onClick={async () => {
                         for (const p of ws.pluginInstalls) {
                           await installFromSuggestion(p.sourceUrl);
@@ -441,15 +435,15 @@ export const PluginsTab = memo(function PluginsTab({ bootstrap, createdBy }: { b
                     >
                       <Upload className="h-3.5 w-3.5" />
                       Sync all
-                    </SettingsSecondaryButton>
+                    </Button>
                   </div>
                   {ws.pluginInstalls.map((plugin) => {
                     const isExpanded = expandedPluginWorkspace === `${ws.id}::${plugin.id}`;
                     const wsSkills = ws.skillInstalls.filter((s) => s.pluginId === plugin.pluginId);
                     return (
                       <div key={plugin.id} className="mb-2 last:mb-0">
-                        <SettingsListRow
-                          leading={<SettingsRowIcon icon={Package} />}
+                        <Row
+                          leading={<Tile icon={Package} />}
                           primary={plugin.pluginName}
                           secondary={
                             <span className="text-xs text-zinc-400">{plugin.sourceUrl}</span>
@@ -471,12 +465,12 @@ export const PluginsTab = memo(function PluginsTab({ bootstrap, createdBy }: { b
                                   )}
                                 </button>
                               ) : null}
-                              <SettingsSecondaryButton
+                              <Button kind="soft" size="sm"
                                 disabled={suggestionInstalling === plugin.sourceUrl}
                                 onClick={() => void installFromSuggestion(plugin.sourceUrl)}
                               >
                                 {suggestionInstalling === plugin.sourceUrl ? "…" : "Install"}
-                              </SettingsSecondaryButton>
+                              </Button>
                             </div>
                           }
                         />
@@ -516,7 +510,7 @@ export const PluginsTab = memo(function PluginsTab({ bootstrap, createdBy }: { b
               ))}
             </div>
           ) : null}
-        </SettingsSection>
+        </Section>
       ) : null}
 
       <ConfirmDialog

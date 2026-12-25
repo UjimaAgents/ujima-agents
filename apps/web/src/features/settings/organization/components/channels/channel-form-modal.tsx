@@ -1,9 +1,9 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import { Modal } from "@/components/ui/modal";
 import { ChannelFormFields, normalizeChannelName } from "@/features/team/channel-form-fields";
-import { SettingsPrimaryButton } from "@/features/settings/shared/settings-buttons";
 
 export function ChannelFormModal(props: {
   isOpen: boolean;
@@ -80,9 +80,9 @@ function ChannelFormModalActive({
           >
             Cancel
           </button>
-          <SettingsPrimaryButton disabled={saving || !name.trim()} onClick={() => void handleSubmit()}>
+          <Button disabled={saving || !name.trim()} onClick={() => void handleSubmit()}>
             {saving ? "Saving…" : mode === "create" ? "Create" : "Save"}
-          </SettingsPrimaryButton>
+          </Button>
         </div>
       </div>
     </Modal>

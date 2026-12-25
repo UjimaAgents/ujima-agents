@@ -1,11 +1,11 @@
 "use client";
 
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Loader2, Plus, Search, Trash2, Workflow } from "lucide-react";
 import type { WorkflowDefinition } from "@ujima/shared";
 import { EmptyState } from "@/components/ui/empty-state";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
 import { deleteWorkflow, listWorkflows } from "./use-workflows";
 
 export function WorkflowsList() {
@@ -147,14 +147,14 @@ export function WorkflowsList() {
       )}
 
       <ConfirmDialog
-        open={Boolean(targetDeleteId)}
+        isOpen={Boolean(targetDeleteId)}
         onClose={() => setTargetDeleteId(null)}
         onConfirm={confirmDelete}
         title="Delete Workflow"
-        description="Are you sure you want to delete this workflow? This action cannot be undone."
+        message="Are you sure you want to delete this workflow? This action cannot be undone."
         confirmLabel="Delete Workflow"
         cancelLabel="Cancel"
-        variant="danger"
+        danger
       />
     </div>
   );

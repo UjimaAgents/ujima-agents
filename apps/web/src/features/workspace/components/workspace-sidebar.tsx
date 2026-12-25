@@ -1,5 +1,6 @@
 "use client";
 
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   Check,
   ChevronDown,
@@ -48,7 +49,6 @@ import {
   type WorkspaceCreateSubmitInput,
 } from "../../settings/organization/components/workspaces/workspace-create-modal";
 import { createWorkspaceApi } from "../workspace-api";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
 import { clientFetchJson, clientFetchVoid } from "@/lib/client-api";
 
 interface WorkspaceSchedule {

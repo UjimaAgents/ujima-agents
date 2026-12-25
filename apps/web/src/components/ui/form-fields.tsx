@@ -1,10 +1,12 @@
+import { AlertTriangle } from "lucide-react";
 import type { InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from "react";
 
-const INPUT_BASE_CLASS =
-  "w-full rounded-lg border border-zinc-200 bg-white px-4 py-2.5 text-sm text-zinc-900 outline-none transition placeholder:text-zinc-400 focus:border-violet-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100";
+const FIELD_CLASS =
+  "w-full rounded-field border bg-card text-ink outline-none focus:border-accent focus:ring-1 focus:ring-accent disabled:opacity-60";
 
-const TEXTAREA_BASE_CLASS =
-  "w-full rounded-lg border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-900 outline-none transition placeholder:text-zinc-400 focus:border-violet-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100";
+function fieldClass(error: boolean | undefined) {
+  return `${FIELD_CLASS} ${error ? "border-bad-ink" : "border-line"}`;
+}
 
 export function FieldShell({
   label,
@@ -13,21 +15,22 @@ export function FieldShell({
   error,
   children,
 }: {
-  label: string;
+  label: ReactNode;
   htmlFor: string;
   hint?: ReactNode;
   error?: string;
   children: ReactNode;
 }) {
   return (
-    <div className="block">
-      <label className="text-sm font-semibold text-zinc-900 dark:text-zinc-100" htmlFor={htmlFor}>
+    <div className="min-w-0">
+      <label className="mb-1.5 ml-1 block font-bold" htmlFor={htmlFor}>
         {label}
+        {hint ? <span className="block text-small font-normal text-mute">{hint}</span> : null}
       </label>
-      {hint ? <span className="mt-1 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{hint}</span> : null}
-      <div className="mt-3">{children}</div>
+      {children}
       {error ? (
-        <p className="mt-2 text-xs font-medium text-red-600 dark:text-red-400" role="alert">
+        <p role="alert" className="mx-1 mt-1.5 flex items-center gap-1.5 text-sub font-semibold text-bad-ink">
+          <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
           {error}
         </p>
       ) : null}
@@ -35,28 +38,10 @@ export function FieldShell({
   );
 }
 
-export function TextInput({
-  className = "",
-  error,
-  ...props
-}: InputHTMLAttributes<HTMLInputElement> & { error?: boolean }) {
-  return (
-    <input
-      {...props}
-      className={`${INPUT_BASE_CLASS} ${error ? "border-red-300 focus:border-red-500 dark:border-red-500/60" : ""} ${className}`.trim()}
-    />
-  );
+export function TextInput({ className = "", error, ...props }: InputHTMLAttributes<HTMLInputElement> & { error?: boolean }) {
+  return <input {...props} aria-invalid={error || undefined} className={`h-11.5 px-4 ${fieldClass(error)} ${className}`} />;
 }
 
-export function TextArea({
-  className = "",
-  error,
-  ...props
-}: TextareaHTMLAttributes<HTMLTextAreaElement> & { error?: boolean }) {
-  return (
-    <textarea
-      {...props}
-      className={`${TEXTAREA_BASE_CLASS} ${error ? "border-red-300 focus:border-red-500 dark:border-red-500/60" : ""} ${className}`.trim()}
-    />
-  );
+export function TextArea({ className = "", error, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement> & { error?: boolean }) {
+  return <textarea {...props} aria-invalid={error || undefined} className={`block px-4 py-3 ${fieldClass(error)} ${className}`} />;
 }

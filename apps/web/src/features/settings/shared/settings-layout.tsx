@@ -1,65 +1,144 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { SettingsNav, type SettingsNavGroup } from "./settings-nav";
+import {
+  Activity,
+  Bell,
+  BookOpen,
+  Building2,
+  ChartColumn,
+  ChevronLeft,
+  Clock,
+  Layers,
+  MessageSquare,
+  Package,
+  Plug,
+  Server,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Users,
+} from "lucide-react";
+import { PersonFace } from "@/components/ui/agent-face";
+import { AppFrame, Card, NavGroup, NavItem, PageHeader } from "@/components/ui/frame";
 
-const SettingsTabActionsContext = createContext<{
-  setActions: (node: ReactNode) => void;
-} | null>(null);
+const SETTINGS_PATH = "/settings/organization";
 
+const GROUPS = [
+  {
+    title: "Organization",
+    items: [
+      { id: "general", label: "General", icon: SlidersHorizontal },
+      { id: "workspaces", label: "Workspaces", icon: Layers, description: "Each workspace has its own folder, team and channels" },
+      { id: "culture", label: "Culture", icon: BookOpen, description: "Rules that every agent reads" },
+      { id: "policies", label: "Policies", icon: ShieldCheck, description: "What agents may do without you" },
+    ],
+  },
+  {
+    title: "Team",
+    items: [
+      { id: "agents", label: "Agents", icon: Users },
+      { id: "channels", label: "Channels", icon: MessageSquare },
+      { id: "org-chart", label: "Org chart", icon: Building2, description: "Who hands work to whom" },
+    ],
+  },
+  {
+    title: "Connections",
+    items: [
+      { id: "providers", label: "Providers", icon: Server, description: "Where the models of your agents run" },
+      { id: "mcps", label: "Connectors", icon: Plug },
+      { id: "plugins", label: "Plugins", icon: Package },
+      { id: "notifications", label: "Notifications", icon: Bell },
+    ],
+  },
+  {
+    title: "Automation",
+    items: [
+      { id: "schedules", label: "Schedules", icon: Clock },
+      { id: "heartbeats", label: "Heartbeats", icon: Activity },
+      { id: "self-improvement", label: "Self-improvement", icon: Sparkles },
+      { id: "token-usage", label: "Token use", icon: ChartColumn },
+    ],
+  },
+] as const;
+
+export type SettingsTabId = (typeof GROUPS)[number]["items"][number]["id"];
+const TABS: readonly { id: SettingsTabId; label: string; description?: string }[] = GROUPS.flatMap((group) => [...group.items]);
+
+/** The tab that the URL names, or undefined when it names none. */
+export function settingsTab(value: string | null): SettingsTabId | undefined {
+  return TABS.find((tab) => tab.id === value)?.id;
+}
+
+const HeaderActions = createContext<(node: ReactNode) => void>(() => undefined);
+
+/** Puts the main buttons of a tab in the page header. */
 export function SettingsTabActions({ children }: { children: ReactNode }) {
-  const ctx = useContext(SettingsTabActionsContext);
+  const setActions = useContext(HeaderActions);
   useEffect(() => {
-    if (!ctx) return;
-    ctx.setActions(children);
-    return () => ctx.setActions(null);
-  }, [children, ctx]);
+    setActions(children);
+    return () => setActions(null);
+  }, [children, setActions]);
   return null;
 }
 
-function flatNavItems<T extends string>(groups: SettingsNavGroup<T>[]) {
-  return groups.flatMap((g) => g.items);
-}
-
-function labelForTab<T extends string>(groups: SettingsNavGroup<T>[], activeTab: T) {
-  return flatNavItems(groups).find((item) => item.id === activeTab)?.label ?? String(activeTab);
-}
-
-export function SettingsLayout<T extends string>({
-  groups,
-  activeTab,
-  onTabChange,
+/** Settings and profile: the list on the left, one page on the right. Without a page, a phone shows the list. */
+export function SettingsLayout({
+  page,
+  workspaceName,
+  personName,
   children,
 }: {
-  groups: SettingsNavGroup<T>[];
-  activeTab: T;
-  onTabChange: (tab: T) => void;
+  page: SettingsTabId | "profile" | undefined;
+  workspaceName: string;
+  personName: string;
   children: ReactNode;
 }) {
-  const activeLabel = labelForTab(groups, activeTab);
-  const [headerActions, setHeaderActions] = useState<ReactNode>(null);
+  const [actions, setActions] = useState<ReactNode>(null);
+  const shown = page ?? "general";
+  const tab = TABS.find((item) => item.id === shown);
 
   return (
-    <SettingsTabActionsContext.Provider value={{ setActions: setHeaderActions }}>
-      <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
-        <div className="flex flex-row">
-          <aside className="w-48 shrink-0 border-r border-zinc-200 bg-zinc-50/80 p-3 sm:w-52 sm:p-4 dark:border-zinc-800 dark:bg-zinc-900/40">
-            <SettingsNav groups={groups} activeTab={activeTab} onTabChange={onTabChange} />
-          </aside>
-
-          <div className="min-w-0 flex-1 p-4 sm:p-5 lg:p-6">
-            <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
-                {activeLabel}
-              </h2>
-              {headerActions ? (
-                <div className="flex flex-wrap items-center justify-end gap-2">{headerActions}</div>
-              ) : null}
+    <HeaderActions.Provider value={setActions}>
+      <AppFrame
+        navLabel="Settings"
+        phoneView={page ? "page" : "nav"}
+        nav={
+          <>
+            <NavItem icon={ChevronLeft} label={<strong>{workspaceName}</strong>} href="/workspace" />
+            {GROUPS.map((group) => (
+              <NavGroup key={group.title} title={group.title}>
+                {group.items.map((item) => (
+                  <NavItem
+                    key={item.id}
+                    icon={item.icon}
+                    label={item.label}
+                    href={`${SETTINGS_PATH}?tab=${item.id}`}
+                    active={item.id === shown}
+                  />
+                ))}
+              </NavGroup>
+            ))}
+            <div className="mt-auto">
+              <NavItem leading={<PersonFace name={personName} size={26} />} label="Profile" href="/profile" active={shown === "profile"} />
             </div>
-            <div className="space-y-6">{children}</div>
+          </>
+        }
+      >
+        <Card>
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            <div className="w-full max-w-230">
+              <PageHeader
+                title={tab?.label ?? "Profile"}
+                description={tab?.description}
+                back={{ href: SETTINGS_PATH, label: "All settings", phoneOnly: true }}
+                actions={actions}
+              />
+            </div>
+            <div className="flex w-full max-w-230 flex-1 flex-col gap-6 px-3.5 pt-3 pb-8 md:px-6">{children}</div>
           </div>
-        </div>
-      </div>
-    </SettingsTabActionsContext.Provider>
+        </Card>
+      </AppFrame>
+    </HeaderActions.Provider>
   );
 }

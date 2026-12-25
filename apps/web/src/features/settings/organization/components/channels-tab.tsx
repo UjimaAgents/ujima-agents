@@ -1,18 +1,14 @@
 "use client";
 
+import { Button, IconButton } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Notice } from "@/components/ui/notice";
+import { Group, Row } from "@/components/ui/parts";
 import { Hash, PencilLine, Plus, Trash2 } from "lucide-react";
 import { useState, useCallback, useMemo, memo } from "react";
 import type { OrganizationSettingsResponse } from "@ujima/api-schema";
 import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
-import { SettingsErrorAlert } from "@/features/settings/shared/settings-alert";
-import {
-  SettingsGhostIconButton,
-  SettingsPrimaryButton,
-  SettingsSecondaryButton,
-} from "@/features/settings/shared/settings-buttons";
-import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-state";
-import { SettingsList, SettingsListRow } from "@/features/settings/shared/settings-list-row";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
 import { ChannelFormModal } from "./channels/channel-form-modal";
 
@@ -98,37 +94,37 @@ export const ChannelsTab = memo(function ChannelsTab({
   return (
     <>
       <SettingsTabActions>
-        <SettingsPrimaryButton onClick={() => setFormMode("create")}>
+        <Button onClick={() => setFormMode("create")}>
           <Plus className="h-4 w-4" />
           Add
-        </SettingsPrimaryButton>
+        </Button>
       </SettingsTabActions>
 
-      {error ? <SettingsErrorAlert message={error} /> : null}
+      {error ? <Notice kind="bad" title={error} /> : null}
 
       {groupChannels.length === 0 ? (
-          <SettingsEmptyState
+          <EmptyState
             icon={Hash}
             title="No channels"
             description="Create channels for your team to collaborate."
             action={
-              <SettingsPrimaryButton onClick={() => setFormMode("create")}>
+              <Button onClick={() => setFormMode("create")}>
                 <Plus className="h-4 w-4" />
                 Add channel
-              </SettingsPrimaryButton>
+              </Button>
             }
           />
         ) : (
-          <SettingsList>
+          <Group>
             {groupChannels.map((channel) => (
-              <SettingsListRow
+              <Row
                 key={channel.id}
                 leading={<Hash className="h-4 w-4 text-zinc-400" />}
                 primary={`#${channel.name}`}
                 secondary={channel.topic || "—"}
                 actions={
                   <>
-                    <SettingsSecondaryButton
+                    <Button kind="soft" size="sm"
                       onClick={() => {
                         setEditingChannel(channel);
                         setFormMode("edit");
@@ -136,20 +132,20 @@ export const ChannelsTab = memo(function ChannelsTab({
                     >
                       <PencilLine className="h-3.5 w-3.5" />
                       Edit
-                    </SettingsSecondaryButton>
+                    </Button>
                     {channel.kind !== "general" ? (
-                      <SettingsGhostIconButton
-                        title="Delete channel"
+                      <IconButton
+                        label="Delete channel"
                         onClick={() => setDeleteTarget(channel)}
                       >
                         <Trash2 className="h-4 w-4" />
-                      </SettingsGhostIconButton>
+                      </IconButton>
                     ) : null}
                   </>
                 }
               />
             ))}
-          </SettingsList>
+          </Group>
         )}
 
       <ChannelFormModal

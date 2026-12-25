@@ -776,7 +776,8 @@ function ArtifactFilePreview({ artifact }: { artifact: ArtifactFileView }) {
       <Modal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        contentClassName="max-w-6xl p-0 border-0 shadow-none !bg-[#232323]"
+        title={artifact.name}
+        contentClassName="max-w-6xl"
       >
         <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] bg-white/[0.04] px-5 py-3 text-zinc-400">
           <div className="flex min-w-0 items-center gap-2">

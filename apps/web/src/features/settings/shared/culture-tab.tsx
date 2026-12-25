@@ -1,19 +1,13 @@
 "use client";
 
+import { Button, IconButton } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Notice } from "@/components/ui/notice";
+import { Chip, Group, Row, Section, Tile } from "@/components/ui/parts";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BookText, PencilLine, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import { FieldShell, TextArea, TextInput } from "@/components/ui/form-fields";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
-import { SettingsErrorAlert } from "@/features/settings/shared/settings-alert";
-import {
-  SettingsBadge,
-  SettingsGhostIconButton,
-  SettingsPrimaryButton,
-  SettingsSecondaryButton,
-} from "@/features/settings/shared/settings-buttons";
-import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-state";
-import { SettingsList, SettingsListRow, SettingsRowIcon } from "@/features/settings/shared/settings-list-row";
-import { SettingsSection } from "@/features/settings/shared/settings-section";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
 import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
 
@@ -234,18 +228,18 @@ export const CultureTab = memo(function CultureTab({ organizationId, channelId, 
   return (
     <div className="space-y-6">
       <SettingsTabActions>
-        <SettingsPrimaryButton onClick={beginAdd} disabled={Boolean(editing)}>
+        <Button onClick={beginAdd} disabled={Boolean(editing)}>
           <Sparkles className="h-4 w-4" />
           Add procedure
-        </SettingsPrimaryButton>
+        </Button>
       </SettingsTabActions>
 
       {error ? (
-        <SettingsErrorAlert message={error} onDismiss={() => setError(null)} />
+        <Notice kind="bad" title={error} onDismiss={() => setError(null)} />
       ) : null}
 
       {editing ? (
-        <SettingsSection
+        <Section
           title={editing.existing ? "Edit procedure" : "New procedure"}
           description={helperName}
         >
@@ -323,43 +317,43 @@ export const CultureTab = memo(function CultureTab({ organizationId, channelId, 
           ) : null}
 
           <div className="flex flex-wrap items-center gap-2">
-            <SettingsPrimaryButton
+            <Button
               onClick={() => void submit()}
               disabled={busy}
             >
               {busy ? "Saving…" : editing.existing ? "Save changes" : "Create"}
-            </SettingsPrimaryButton>
-            <SettingsSecondaryButton onClick={cancelEdit}>
+            </Button>
+            <Button kind="soft" size="sm" onClick={cancelEdit}>
               Cancel
-            </SettingsSecondaryButton>
+            </Button>
           </div>
-        </SettingsSection>
+        </Section>
       ) : null}
 
-      <SettingsSection
+      <Section
         title="Procedures"
         description={isOrg ? "Workspace rules and norms." : "Channel-specific norms."}
       >
         {loading ? (
           <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading…</p>
         ) : sortedItems.length === 0 ? (
-          <SettingsEmptyState
+          <EmptyState
             icon={BookText}
             title={`No ${isOrg ? "workspace" : "channel"} culture yet`}
             description="Add one procedure or LAW to make this culture explicit."
             action={!editing ? (
-              <SettingsPrimaryButton onClick={beginAdd}>
+              <Button onClick={beginAdd}>
                 <Sparkles className="h-4 w-4" />
                 Add procedure
-              </SettingsPrimaryButton>
+              </Button>
             ) : undefined}
           />
         ) : (
-          <SettingsList>
+          <Group>
             {sortedItems.map((item) => (
-              <SettingsListRow
+              <Row
                 key={item.name}
-                leading={<SettingsRowIcon icon={Sparkles} />}
+                leading={<Tile icon={Sparkles} />}
                 primary={<span className="font-mono">{item.name}</span>}
                 secondary={
                   <div className="space-y-1">
@@ -374,35 +368,35 @@ export const CultureTab = memo(function CultureTab({ organizationId, channelId, 
                 badge={
                   <div className="flex flex-wrap items-center gap-1.5">
                     {item.enforced ? (
-                      <SettingsBadge variant="warning">
+                      <Chip>
                         <ShieldCheck className="h-3 w-3" />
                         LAW
-                      </SettingsBadge>
+                      </Chip>
                     ) : null}
-                    <SettingsBadge variant="violet">v{item.version}</SettingsBadge>
+                    <Chip>v{item.version}</Chip>
                   </div>
                 }
                 actions={
                   <>
-                    <SettingsSecondaryButton
+                    <Button kind="soft" size="sm"
                       onClick={() => void beginEdit(item.name)}
                     >
                       <PencilLine className="h-3.5 w-3.5" />
                       Edit
-                    </SettingsSecondaryButton>
-                    <SettingsGhostIconButton
-                      title="Remove procedure"
+                    </Button>
+                    <IconButton
+                      label="Remove procedure"
                       onClick={() => setPendingRemove(item.name)}
                     >
                       <Trash2 className="h-4 w-4" />
-                    </SettingsGhostIconButton>
+                    </IconButton>
                   </>
                 }
               />
             ))}
-          </SettingsList>
+          </Group>
         )}
-      </SettingsSection>
+      </Section>
 
       <ConfirmDialog
         isOpen={Boolean(pendingRemove)}

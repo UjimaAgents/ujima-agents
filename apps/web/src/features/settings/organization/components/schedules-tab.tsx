@@ -1,16 +1,12 @@
 "use client";
 
+import { Button, IconButton } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Notice } from "@/components/ui/notice";
+import { Chip, Group, Loading, Row, Tile } from "@/components/ui/parts";
 import { useCallback, useEffect, useRef, useState, memo } from "react";
 import { Clock, Play, Pause, Trash2, RefreshCw } from "lucide-react";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
-import { SettingsErrorAlert, SettingsLoading } from "@/features/settings/shared/settings-alert";
-import {
-  SettingsBadge,
-  SettingsGhostIconButton,
-  SettingsSecondaryButton,
-} from "@/features/settings/shared/settings-buttons";
-import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-state";
-import { SettingsList, SettingsListRow, SettingsRowIcon } from "@/features/settings/shared/settings-list-row";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
 import { clientFetchJson, clientFetchVoid } from "@/lib/client-api";
 
@@ -35,10 +31,10 @@ function formatDate(iso?: string) {
 }
 
 function statusVariant(status: Schedule["status"]) {
-  if (status === "active") return "success" as const;
-  if (status === "paused") return "warning" as const;
-  if (status === "failed") return "warning" as const;
-  return "default" as const;
+  if (status === "active") return "good" as const;
+  if (status === "paused") return "neutral" as const;
+  if (status === "failed") return "bad" as const;
+  return "neutral" as const;
 }
 
 export const SchedulesTab = memo(function SchedulesTab() {
@@ -102,35 +98,35 @@ export const SchedulesTab = memo(function SchedulesTab() {
     }
   }, [deleteTarget]);
 
-  if (loading) return <SettingsLoading label="Loading schedules…" />;
+  if (loading) return <Loading label="Loading schedules…" />;
 
   return (
     <>
       <SettingsTabActions>
-        <SettingsSecondaryButton onClick={() => void fetchSchedules()}>
+        <Button kind="soft" size="sm" onClick={() => void fetchSchedules()}>
           <RefreshCw className="h-3.5 w-3.5" />
           Refresh
-        </SettingsSecondaryButton>
+        </Button>
       </SettingsTabActions>
 
       <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
         Create schedules with <code className="rounded bg-zinc-100 px-1 font-mono text-xs dark:bg-zinc-800">/schedule</code> in chat.
       </p>
 
-      {error ? <SettingsErrorAlert message={error} /> : null}
+      {error ? <Notice kind="bad" title={error} /> : null}
 
       {schedules.length === 0 && !error ? (
-          <SettingsEmptyState
+          <EmptyState
             icon={Clock}
             title="No schedules"
             description="Type /schedule in a channel to create one."
           />
         ) : (
-          <SettingsList>
+          <Group>
             {schedules.map((schedule) => (
-              <SettingsListRow
+              <Row
                 key={schedule.id}
-                leading={<SettingsRowIcon icon={Clock} />}
+                leading={<Tile icon={Clock} />}
                 primary={schedule.name}
                 secondary={
                   <span className="flex flex-col gap-0.5">
@@ -143,7 +139,7 @@ export const SchedulesTab = memo(function SchedulesTab() {
                     ) : null}
                   </span>
                 }
-                badge={<SettingsBadge variant={statusVariant(schedule.status)}>{schedule.status}</SettingsBadge>}
+                badge={<Chip tone={statusVariant(schedule.status)}>{schedule.status}</Chip>}
                 actions={
                   <>
                     <button
@@ -159,17 +155,17 @@ export const SchedulesTab = memo(function SchedulesTab() {
                         <Play className="h-4 w-4" />
                       )}
                     </button>
-                    <SettingsGhostIconButton
-                      title="Delete schedule"
+                    <IconButton
+                      label="Delete schedule"
                       onClick={() => setDeleteTarget(schedule)}
                     >
                       <Trash2 className="h-4 w-4" />
-                    </SettingsGhostIconButton>
+                    </IconButton>
                   </>
                 }
               />
             ))}
-          </SettingsList>
+          </Group>
         )}
 
       <ConfirmDialog

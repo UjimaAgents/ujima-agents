@@ -1,9 +1,9 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import { useMemo, useState } from "react";
 import { Modal } from "@/components/ui/modal";
 import { FieldShell, TextInput } from "@/components/ui/form-fields";
-import { SettingsPrimaryButton } from "@/features/settings/shared/settings-buttons";
 import { Select } from "@/components/ui/select";
 import { normalizeProviderKey } from "@/features/providers/catalog";
 import { clientFetchJson } from "@/lib/client-api";
@@ -371,7 +371,7 @@ function WorkspaceCreateModalActive({
           >
             Cancel
           </button>
-          <SettingsPrimaryButton
+          <Button
             disabled={saving || !name.trim() || !rootPath.trim()}
             onClick={() => void handleSubmit()}
           >
@@ -382,7 +382,7 @@ function WorkspaceCreateModalActive({
               : isSubmittingDuplicate
                 ? "Duplicate workspace"
                 : "Create workspace"}
-          </SettingsPrimaryButton>
+          </Button>
         </div>
       </div>
     </Modal>

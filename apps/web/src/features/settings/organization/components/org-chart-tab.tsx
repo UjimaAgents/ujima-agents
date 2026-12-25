@@ -1,9 +1,9 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import { useMemo, useState, useCallback, memo } from "react";
 import type { OrganizationSettingsResponse } from "@ujima/api-schema";
 import { OrgChartFields } from "@/features/team/org-chart-fields";
-import { SettingsPrimaryButton } from "@/features/settings/shared/settings-buttons";
 import { clientFetchJson } from "@/lib/client-api";
 
 type Member = NonNullable<OrganizationSettingsResponse["members"]>[number];
@@ -94,9 +94,9 @@ export const OrgChartTab = memo(function OrgChartTab({
       />
 
       <div className="mt-4 flex items-center gap-3 border-t border-zinc-200 pt-4 dark:border-zinc-800">
-        <SettingsPrimaryButton disabled={saving} onClick={() => void handleSave()}>
+        <Button disabled={saving} onClick={() => void handleSave()}>
           {saving ? "Saving…" : "Save"}
-        </SettingsPrimaryButton>
+        </Button>
         {success ? (
           <span className="text-sm text-emerald-600 dark:text-emerald-400">Saved</span>
         ) : null}

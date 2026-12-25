@@ -1,3 +1,4 @@
+import { Chip } from "@/components/ui/parts";
 import {
   CalendarClock,
   CircleUserRound,
@@ -7,8 +8,7 @@ import {
 } from "lucide-react";
 import { redirect } from "next/navigation";
 import { LogoutButton } from "@/components/logout-button";
-import { SettingsBadge, SettingsSecondaryButton } from "@/features/settings/shared/settings-buttons";
-import { SettingsPageHeader } from "@/features/settings/shared/settings-page-header";
+import { SettingsLayout } from "@/features/settings/shared/settings-layout";
 import { DaemonUnavailablePanel } from "@/features/system/daemon-unavailable-panel";
 import { getServerBootstrap } from "@/server/ujima-daemon";
 
@@ -32,8 +32,7 @@ export default async function ProfilePage() {
   const lastSeenAt = session?.lastSeenAt ? formatDate(session.lastSeenAt) : "Unavailable";
 
   return (
-    <main className="mx-auto max-w-5xl space-y-6">
-      <SettingsPageHeader bootstrap={bootstrap} />
+    <SettingsLayout page="profile" workspaceName={organizationName} personName={member.name}>
 
       <section className="space-y-6">
         <div className="flex flex-col gap-4 border-b border-zinc-200 pb-5 dark:border-zinc-800 md:flex-row md:items-end md:justify-between">
@@ -55,10 +54,9 @@ export default async function ProfilePage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <SettingsBadge variant="violet">{member.roleName}</SettingsBadge>
-            <SettingsBadge variant="success">{member.presence}</SettingsBadge>
-            <SettingsBadge>{organizationName}</SettingsBadge>
-            <SettingsSecondaryButton>{bootstrap.onboardingStatus}</SettingsSecondaryButton>
+            <Chip>{member.roleName}</Chip>
+            <Chip tone="good">{member.presence}</Chip>
+            <Chip>{organizationName}</Chip>
             <LogoutButton />
           </div>
         </div>
@@ -121,7 +119,7 @@ export default async function ProfilePage() {
           </ProfileSection>
         </div>
       </section>
-    </main>
+    </SettingsLayout>
   );
 }
 

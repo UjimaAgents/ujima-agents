@@ -1,12 +1,12 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
+import { Section } from "@/components/ui/parts";
 import { CircleUserRound, Mail, ShieldCheck } from "lucide-react";
 import { useState, useCallback, memo } from "react";
 import { FieldShell, TextInput } from "@/components/ui/form-fields";
 import type { BootstrapResponse } from "@ujima/api-schema";
 import { settingsFetchVoid } from "@/features/settings/shared/settings-api";
-import { SettingsPrimaryButton } from "@/features/settings/shared/settings-buttons";
-import { SettingsSection } from "@/features/settings/shared/settings-section";
 import { clientFetchJson } from "@/lib/client-api";
 
 export const GeneralTab = memo(function GeneralTab({
@@ -91,7 +91,7 @@ export const GeneralTab = memo(function GeneralTab({
 
   return (
     <div className="space-y-8">
-      <SettingsSection>
+      <Section>
         <FieldShell label="Workspace name" htmlFor="orgName">
           <TextInput
             id="orgName"
@@ -136,12 +136,12 @@ export const GeneralTab = memo(function GeneralTab({
         ) : null}
 
         <div className="flex items-center gap-3">
-          <SettingsPrimaryButton
+          <Button
             disabled={saving || !name.trim() || !root.trim() || !isDirty}
             onClick={() => void handleSave()}
           >
             {saving ? "Saving…" : "Save"}
-          </SettingsPrimaryButton>
+          </Button>
           {success ? (
             <span className="text-sm text-emerald-600 dark:text-emerald-400">Saved</span>
           ) : null}
@@ -149,15 +149,15 @@ export const GeneralTab = memo(function GeneralTab({
             <span className="text-sm text-red-600 dark:text-red-400">{error}</span>
           ) : null}
         </div>
-      </SettingsSection>
+      </Section>
 
-      <SettingsSection title="Owner">
+      <Section title="Owner">
         <div className="grid gap-3 sm:grid-cols-3">
           <InfoBox icon={CircleUserRound} label="Name" value={auth.member?.name ?? "—"} />
           <InfoBox icon={Mail} label="Email" value={auth.user?.email ?? "—"} />
           <InfoBox icon={ShieldCheck} label="Role" value={auth.member?.roleName ?? "—"} />
         </div>
-      </SettingsSection>
+      </Section>
     </div>
   );
 });

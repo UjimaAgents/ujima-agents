@@ -1,21 +1,6 @@
 "use client";
 
-import {
-  Activity,
-  Bell,
-  Building2,
-  ChartColumn,
-  Clock,
-  Layers,
-  MessageSquare,
-  Package,
-  Plug,
-  Server,
-  ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
-  Users,
-} from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import type {
   BootstrapResponse,
   OrganizationSettingsResponse,
@@ -24,14 +9,11 @@ import type {
 import type { McpServerPublic } from "@ujima/shared";
 import type { RolePresetTemplate } from "@/features/onboarding/types";
 import type { TeamSettingsSummary } from "@/features/team/role-instructions";
-import { SettingsLayout } from "@/features/settings/shared/settings-layout";
-import { SettingsPageHeader } from "@/features/settings/shared/settings-page-header";
+import { SettingsLayout, settingsTab } from "@/features/settings/shared/settings-layout";
 import {
   SettingsPageProvider,
   useSettingsPage,
 } from "@/features/settings/shared/settings-workspace-context";
-import { useSettingsTab } from "@/features/settings/shared/use-settings-tab";
-import type { SettingsNavGroup } from "@/features/settings/shared/settings-nav";
 import { GeneralTab } from "./general-tab";
 import { AgentsTab } from "./agents-tab";
 import { ChannelsTab } from "./channels-tab";
@@ -47,79 +29,6 @@ import { WorkspacesTab } from "./workspaces-tab";
 import { CultureTab } from "@/features/settings/shared/culture-tab";
 import { NotificationsTab } from "./notifications-tab";
 import { TokenUsageTab } from "./token-usage-tab";
-
-export type SettingsTabId =
-  | "general"
-  | "workspaces"
-  | "culture"
-  | "agents"
-  | "channels"
-  | "org-chart"
-  | "policies"
-  | "providers"
-  | "plugins"
-  | "schedules"
-  | "mcps"
-  | "notifications"
-  | "heartbeats"
-  | "self-improvement"
-  | "token-usage";
-
-const VALID_TABS: SettingsTabId[] = [
-  "general",
-  "workspaces",
-  "culture",
-  "agents",
-  "channels",
-  "org-chart",
-  "policies",
-  "providers",
-  "plugins",
-  "schedules",
-  "mcps",
-  "notifications",
-  "heartbeats",
-  "self-improvement",
-  "token-usage",
-];
-
-const NAV_GROUPS: SettingsNavGroup<SettingsTabId>[] = [
-  {
-    label: "Workspace",
-    items: [
-      { id: "general", label: "General", icon: SlidersHorizontal },
-      { id: "workspaces", label: "Workspaces", icon: Layers },
-      { id: "culture", label: "Culture", icon: Sparkles },
-      { id: "policies", label: "Policies", icon: ShieldCheck },
-    ],
-  },
-  {
-    label: "Team",
-    items: [
-      { id: "agents", label: "Agents & Roles", icon: Users },
-      { id: "channels", label: "Channels", icon: MessageSquare },
-      { id: "org-chart", label: "Org chart", icon: Building2 },
-    ],
-  },
-  {
-    label: "Integrations",
-    items: [
-      { id: "providers", label: "Providers", icon: Server },
-      { id: "plugins", label: "Plugins", icon: Package },
-      { id: "mcps", label: "MCPs", icon: Plug },
-      { id: "notifications", label: "Notifications", icon: Bell },
-    ],
-  },
-  {
-    label: "Runtime",
-    items: [
-      { id: "schedules", label: "Schedules", icon: Clock },
-      { id: "heartbeats", label: "Heartbeats", icon: Activity },
-      { id: "self-improvement", label: "Self-Improvement", icon: Sparkles },
-      { id: "token-usage", label: "Token use", icon: ChartColumn },
-    ],
-  },
-];
 
 export function OrganizationSettingsPage({
   bootstrap,
@@ -159,7 +68,8 @@ function OrganizationSettingsContent({
   bootstrap: BootstrapResponse;
   rolePresets: RolePresetTemplate[];
 }) {
-  const { activeTab, setActiveTab } = useSettingsTab(VALID_TABS, "general");
+  const page = settingsTab(useSearchParams().get("tab"));
+  const activeTab = page ?? "general";
   const {
     orgSettings,
     teamSettings,
@@ -195,13 +105,7 @@ function OrganizationSettingsContent({
   };
 
   return (
-    <>
-      <SettingsPageHeader bootstrap={bootstrap} />
-      <SettingsLayout
-        groups={NAV_GROUPS}
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-      >
+    <SettingsLayout page={page} workspaceName={organizationName} personName={auth.member?.name ?? ""}>
         {activeTab === "general" && (
           <GeneralTab
             orgId={orgId}
@@ -291,7 +195,6 @@ function OrganizationSettingsContent({
         {activeTab === "mcps" && (
           <McpsTab orgId={orgId} createdBy={createdBy} members={members} />
         )}
-      </SettingsLayout>
-    </>
+    </SettingsLayout>
   );
 }

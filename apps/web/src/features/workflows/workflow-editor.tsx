@@ -1,5 +1,6 @@
 "use client";
 
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import "@xyflow/react/dist/style.css";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -28,7 +29,6 @@ import { NODE_KIND_STYLES, workflowNodeTypes, type FlowNode } from "./nodes";
 import { NodeInspector } from "./node-inspector";
 import { flowToGraph, graphToFlow, inferPort } from "./graph-flow";
 import { createNode } from "./node-factory";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
 import {
   WorkflowApiError,
   createWorkflow,
@@ -465,17 +465,17 @@ function WorkflowEditorInner({ workflowId }: { workflowId: string }) {
       </div>
 
       <ConfirmDialog
-        open={confirmBackOpen}
+        isOpen={confirmBackOpen}
         onClose={() => setConfirmBackOpen(false)}
         onConfirm={() => {
           setConfirmBackOpen(false);
           router.push("/workflows");
         }}
         title="Unsaved Changes"
-        description="You have unsaved changes in this workflow editor. Are you sure you want to leave without saving?"
+        message="You have unsaved changes in this workflow editor. Are you sure you want to leave without saving?"
         confirmLabel="Discard & Leave"
         cancelLabel="Keep Editing"
-        variant="danger"
+        danger
       />
     </div>
   );

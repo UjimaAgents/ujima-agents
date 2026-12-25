@@ -1,5 +1,9 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Section } from "@/components/ui/parts";
 import { AlertTriangle, ShieldCheck, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, memo } from "react";
 import type { ShellApprovalMode } from "@ujima/shared/browser";
@@ -7,11 +11,7 @@ import { normalizeOrgShellApprovalMode } from "@ujima/shared/browser";
 import type { PolicyAllowRule } from "@ujima/api-schema";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PolicyApprovalFields } from "@/features/providers/policy-approval-fields";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
 import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
-import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-state";
-import { SettingsPrimaryButton, SettingsSecondaryButton } from "@/features/settings/shared/settings-buttons";
-import { SettingsSection } from "@/features/settings/shared/settings-section";
 
 export const PoliciesTab = memo(function PoliciesTab({
   orgId,
@@ -181,9 +181,9 @@ export const PoliciesTab = memo(function PoliciesTab({
       {dirty || success || error ? (
         <div className="mt-4 flex items-center gap-3 border-t border-zinc-200 pt-4 dark:border-zinc-800">
           {dirty ? (
-            <SettingsPrimaryButton disabled={saving} onClick={() => void handleSave()}>
+            <Button disabled={saving} onClick={() => void handleSave()}>
               {saving ? "Saving…" : "Save"}
-            </SettingsPrimaryButton>
+            </Button>
           ) : null}
           {success ? (
             <span className="text-sm text-emerald-600 dark:text-emerald-400">Saved</span>
@@ -196,7 +196,7 @@ export const PoliciesTab = memo(function PoliciesTab({
 
       <hr className="my-6 border-zinc-200 dark:border-zinc-800" />
 
-      <SettingsSection
+      <Section
         title="Policy Records"
         description="Permanent allow rules that grant tool access without approval. Revoke a rule to remove it."
       >
@@ -210,12 +210,12 @@ export const PoliciesTab = memo(function PoliciesTab({
           <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-400">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>{rulesError}</span>
-            <SettingsSecondaryButton onClick={() => void fetchRules()}>
+            <Button kind="soft" size="sm" onClick={() => void fetchRules()}>
               Retry
-            </SettingsSecondaryButton>
+            </Button>
           </div>
         ) : rules.length === 0 ? (
-          <SettingsEmptyState
+          <EmptyState
             icon={ShieldCheck}
             title="No permanent allow rules"
             description="Allow always and allow family rules granted during tool execution will appear here."
@@ -281,7 +281,7 @@ export const PoliciesTab = memo(function PoliciesTab({
             </table>
           </div>
         )}
-      </SettingsSection>
+      </Section>
 
       <ConfirmDialog
         isOpen={!!revokeTarget}
@@ -299,7 +299,6 @@ export const PoliciesTab = memo(function PoliciesTab({
             : ""
         }
         confirmLabel={revoking ? "Revoking\u2026" : "Revoke"}
-        variant="primary"
         busy={revoking}
         onConfirm={() => void handleRevoke()}
       />

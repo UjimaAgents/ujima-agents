@@ -1,5 +1,6 @@
 "use client";
 
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useEffect, useState } from "react";
 import { Modal } from "@/components/ui/modal";
 import { Avatar } from "../chat/primitives";
@@ -7,7 +8,6 @@ import { FieldShell, TextArea, TextInput } from "@/components/ui/form-fields";
 import { ProviderModelFields } from "@/components/ui/provider-model-fields";
 import { ChannelPicker } from "@/features/team/channel-picker";
 import { Select } from "@/components/ui/select";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
 import type { BootstrapResponse } from "@ujima/api-schema";
 import { listCustomRoleToolIds } from "@ujima/shared";
 import type { SelectedConversation } from "../../types";
@@ -360,7 +360,7 @@ export function AgentEditorModal({
         title="Discard changes?"
         message="You have unsaved changes to this agent. Closing now will discard them."
         confirmLabel="Discard"
-        variant="danger"
+        danger
         onConfirm={onClose}
       />
     </Modal>

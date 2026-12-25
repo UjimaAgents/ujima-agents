@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import { defaultModelForProvider, isKeylessProviderKind } from "@ujima/shared/browser";
 import { Modal } from "@/components/ui/modal";
@@ -17,7 +18,6 @@ import {
   type ProviderAuthModeUI,
 } from "@/features/providers/catalog";
 import { ProviderCredentialField } from "@/features/providers/provider-credential-field";
-import { SettingsPrimaryButton } from "@/features/settings/shared/settings-buttons";
 
 export function ProviderFormModal(props: {
   isOpen: boolean;
@@ -215,9 +215,9 @@ function ProviderFormModalActive({
           >
             Cancel
           </button>
-          <SettingsPrimaryButton disabled={saving || !canSave} onClick={() => void handleSave()}>
+          <Button disabled={saving || !canSave} onClick={() => void handleSave()}>
             {saving ? "Saving…" : "Save"}
-          </SettingsPrimaryButton>
+          </Button>
         </div>
       </div>
     </Modal>

@@ -1000,7 +1000,7 @@ export function ChannelView({
           ) : feed.loading ? (
             <TabPanel><ListSkeleton variant="member" /></TabPanel>
           ) : (
-            <TabEmpty context="members" label="Channel unavailable." />
+            <TabEmpty label="Channel unavailable." />
           )
         ) : activeTab === "approvals" ? (
           feed.loading ? (
@@ -1015,7 +1015,7 @@ export function ChannelView({
               />
             </TabPanel>
           ) : (
-            <TabEmpty context="approvals" label="No approvals." />
+            <TabEmpty label="No approvals." />
           )
         ) : activeTab === "tasks" ? (
           organizationId ? (
@@ -1027,7 +1027,7 @@ export function ChannelView({
               />
             </TabPanel>
           ) : (
-            <TabEmpty context="tasks" label="No organization context available." />
+            <TabEmpty label="No organization context available." />
           )
         ) : activeTab === "workflows" ? (
           organizationId ? (
@@ -1038,7 +1038,7 @@ export function ChannelView({
               />
             </TabPanel>
           ) : (
-            <TabEmpty context="generic" label="No organization context available." />
+            <TabEmpty label="No organization context available." />
           )
         ) : activeTab === "culture" ? (
           (conversation.type === "channel" || conversation.type === "agent") && organizationId ? (
@@ -1046,7 +1046,7 @@ export function ChannelView({
               <CultureTab organizationId={organizationId} channelId={conversation.id} members={traceMembers} />
             </TabPanel>
           ) : (
-            <TabEmpty context="generic" label="Culture is only available in channels and DMs." />
+            <TabEmpty label="Culture is only available in channels and DMs." />
           )
         ) : activeTab === "files" ? (
           feed.loading ? (
@@ -1081,7 +1081,7 @@ export function ChannelView({
               </div>
             </TabPanel>
           ) : (
-            <TabEmpty context="files" label="No attachments." />
+            <TabEmpty label="No attachments." />
           )
         ) : (
           feed.loading ? (
@@ -1142,7 +1142,7 @@ export function ChannelView({
               </div>
             </TabPanel>
           ) : (
-            <TabEmpty context="activity" label="No activity." />
+            <TabEmpty label="No activity." />
           )
         )}
         <FloatingStatusRail
@@ -1360,10 +1360,10 @@ function TabPanel({ children }: { children: ReactNode }) {
   );
 }
 
-function TabEmpty({ context, label }: { context?: "messages" | "members" | "approvals" | "tasks" | "files" | "activity" | "search" | "generic"; label?: string }) {
+function TabEmpty({ label }: { label: string }) {
   return (
     <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 pt-4">
-      <EmptyState context={context ?? "generic"} title={label} />
+      <EmptyState title={label} />
     </div>
   );
 }

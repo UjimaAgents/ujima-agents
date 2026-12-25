@@ -1,18 +1,13 @@
 "use client";
 
+import { Button, IconButton } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Notice } from "@/components/ui/notice";
+import { Chip, Group, Loading, Row, Tile } from "@/components/ui/parts";
 import { useCallback, useEffect, useMemo, useRef, useState, memo } from "react";
 import { ArrowUpRight, Clock, PencilLine, Pause, Play, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
-import { SettingsErrorAlert, SettingsLoading } from "@/features/settings/shared/settings-alert";
-import {
-  SettingsBadge,
-  SettingsGhostIconButton,
-  SettingsPrimaryButton,
-  SettingsSecondaryButton,
-} from "@/features/settings/shared/settings-buttons";
-import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-state";
-import { SettingsList, SettingsListRow, SettingsRowIcon } from "@/features/settings/shared/settings-list-row";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
 import { useSettingsPage } from "@/features/settings/shared/settings-workspace-context";
 import { visibleWorkspaceChannels } from "@/features/workspace/workspace-channels";
@@ -49,10 +44,10 @@ function formatDate(iso?: string) {
 }
 
 function statusVariant(status: Heartbeat["status"]) {
-  if (status === "active") return "success" as const;
-  if (status === "paused") return "warning" as const;
-  if (status === "failed") return "warning" as const;
-  return "default" as const;
+  if (status === "active") return "good" as const;
+  if (status === "paused") return "neutral" as const;
+  if (status === "failed") return "bad" as const;
+  return "neutral" as const;
 }
 
 export const HeartbeatsTab = memo(function HeartbeatsTab() {
@@ -145,45 +140,45 @@ export const HeartbeatsTab = memo(function HeartbeatsTab() {
     }
   }, [deleteTarget, fetchHeartbeats]);
 
-  if (loading) return <SettingsLoading />;
+  if (loading) return <Loading />;
 
   return (
     <div>
       <SettingsTabActions>
-        <SettingsSecondaryButton onClick={() => void fetchHeartbeats()} disabled={loading}>
+        <Button kind="soft" size="sm" onClick={() => void fetchHeartbeats()} disabled={loading}>
           <RefreshCw className="w-4 h-4" />
           Refresh
-        </SettingsSecondaryButton>
-        <SettingsPrimaryButton
+        </Button>
+        <Button
           disabled={availableChannels.length === 0}
           onClick={() => setFormState({ mode: "create" })}
         >
           <Plus className="w-4 h-4" />
           Add heartbeat
-        </SettingsPrimaryButton>
+        </Button>
       </SettingsTabActions>
 
-      {error && <SettingsErrorAlert message={error} onDismiss={() => setError(null)} />}
+      {error && <Notice kind="bad" title={error} onDismiss={() => setError(null)} />}
 
       {heartbeats.length === 0 && !error ? (
-        <SettingsEmptyState
+        <EmptyState
           icon={Clock}
           title="No heartbeats"
           description="Add a heartbeat to keep an agent checking in on a channel."
         />
       ) : (
-        <SettingsList>
+        <Group>
           {heartbeats.map((heartbeat) => {
             const channelName = heartbeat.channelId
               ? channelNameById.get(heartbeat.channelId) ?? heartbeat.channelId
               : "—";
 
             return (
-              <SettingsListRow
+              <Row
                 key={heartbeat.id}
-                leading={<SettingsRowIcon icon={Clock} />}
+                leading={<Tile icon={Clock} />}
                 primary={heartbeat.name}
-                badge={<SettingsBadge variant={statusVariant(heartbeat.status)}>{heartbeat.status}</SettingsBadge>}
+                badge={<Chip tone={statusVariant(heartbeat.status)}>{heartbeat.status}</Chip>}
                 secondary={
                   <div className="space-y-0.5 text-sm text-muted-foreground">
                     <div className="truncate">{heartbeat.prompt}</div>
@@ -204,8 +199,8 @@ export const HeartbeatsTab = memo(function HeartbeatsTab() {
                 }
                 actions={
                   <>
-                    <SettingsGhostIconButton
-                      title="Open trace"
+                    <IconButton
+                      label="Open trace"
                       disabled={!heartbeat.channelId}
                       onClick={() => {
                         if (!heartbeat.channelId) return;
@@ -213,31 +208,31 @@ export const HeartbeatsTab = memo(function HeartbeatsTab() {
                       }}
                     >
                       <ArrowUpRight className="w-4 h-4" />
-                    </SettingsGhostIconButton>
-                    <SettingsGhostIconButton
-                      title="Edit"
+                    </IconButton>
+                    <IconButton
+                      label="Edit"
                       onClick={() => setFormState({ mode: "edit", heartbeat })}
                     >
                       <PencilLine className="w-4 h-4" />
-                    </SettingsGhostIconButton>
-                    <SettingsGhostIconButton
-                      title={heartbeat.status === "active" ? "Pause" : "Resume"}
+                    </IconButton>
+                    <IconButton
+                      label={heartbeat.status === "active" ? "Pause" : "Resume"}
                       onClick={() => void toggleStatus(heartbeat)}
                     >
                       {heartbeat.status === "active" ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                    </SettingsGhostIconButton>
-                    <SettingsGhostIconButton
-                      title="Delete"
+                    </IconButton>
+                    <IconButton
+                      label="Delete"
                       onClick={() => setDeleteTarget(heartbeat)}
                     >
                       <Trash2 className="w-4 h-4" />
-                    </SettingsGhostIconButton>
+                    </IconButton>
                   </>
                 }
               />
             );
           })}
-        </SettingsList>
+        </Group>
       )}
 
       <HeartbeatFormModal

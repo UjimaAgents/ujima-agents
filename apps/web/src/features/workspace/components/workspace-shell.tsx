@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { GripVertical, MessageSquare } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   getDirectMessageThreadId,
   SocketEventNames,
@@ -87,9 +87,11 @@ export function WorkspaceShell(props: {
   bootstrap: BootstrapResponse;
   rolePresets: RolePresetTemplate[];
   teamSettings: WorkspaceTeamSettings;
-  initialConversation?: SelectedConversation;
+  /** A page with its own route, such as a workflow. */
+  children: React.ReactNode;
 }) {
-  const { bootstrap, initialConversation } = props;
+  const { bootstrap } = props;
+  const onWorkspaceRoute = usePathname() === "/workspace";
   const organizationId = bootstrap.organization?.id;
   useWorkflowApprovalsLive();
   const workflowRunDrawerId = useWorkspaceStore((s) => s.workflowRunDrawerId);
@@ -189,7 +191,6 @@ export function WorkspaceShell(props: {
       members: liveMembers,
     }) ??
     normalizeConversationSelection(openedWith, liveChannels, liveMembers) ??
-    initialConversation ??
     resolveDefaultConversation(liveChannels);
   const { type: resolvedType, id: resolvedId, name: resolvedName = "" } = resolved ?? {};
   // Keep one identity while channels and members change: a new one reloads the conversation.
@@ -200,7 +201,8 @@ export function WorkspaceShell(props: {
         : undefined,
     [resolvedType, resolvedId, resolvedName],
   );
-  const activeConversation = workspaceTasksActive || workspaceWorkflowsActive ? undefined : resolvedSelected;
+  const activeConversation =
+    workspaceTasksActive || workspaceWorkflowsActive || !onWorkspaceRoute ? undefined : resolvedSelected;
   useEffect(() => {
     activeConversationRef.current = activeConversation;
     // Back, Forward and deep links change the URL without a click.
@@ -248,8 +250,10 @@ export function WorkspaceShell(props: {
     setNavFuture(0);
     // Native history, not router.push: the page's server work must not run again
     // for a switch the client can already show. Next.js keeps useSearchParams in sync.
-    window.history.pushState(null, "", workspaceSearch(window.location.search, target));
-  }, []);
+    const search = workspaceSearch(window.location.search, target);
+    if (onWorkspaceRoute) window.history.pushState(null, "", search);
+    else router.push(`/workspace${search}`);
+  }, [onWorkspaceRoute, router]);
 
   // Persist the open-tab working set across reloads (per organization)
   const tabsStorageKey = `workspaceTabs:v1:${bootstrap.organization?.id ?? "none"}`;
@@ -787,7 +791,9 @@ export function WorkspaceShell(props: {
         ) : null}
 
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden relative">
-          {workspaceWorkflowsActive ? (
+          {!onWorkspaceRoute ? (
+            props.children
+          ) : workspaceWorkflowsActive ? (
             <div className="h-full overflow-y-auto bg-white dark:bg-zinc-950">
               <div className="mx-auto max-w-5xl p-6">
                 <WorkflowsList />

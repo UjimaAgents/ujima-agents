@@ -1,19 +1,14 @@
 "use client";
 
+import { Button, IconButton } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Notice } from "@/components/ui/notice";
+import { Chip, Group, Row, Tile } from "@/components/ui/parts";
 import { Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { useState, useCallback, useMemo, memo } from "react";
 import type { ProviderSecretsUpsertResponse, ProviderStatus } from "@ujima/api-schema";
 import { settingsFetch } from "@/features/settings/shared/settings-api";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
-import { SettingsErrorAlert } from "@/features/settings/shared/settings-alert";
-import {
-  SettingsBadge,
-  SettingsGhostIconButton,
-  SettingsPrimaryButton,
-  SettingsSecondaryButton,
-} from "@/features/settings/shared/settings-buttons";
-import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-state";
-import { SettingsList, SettingsListRow, SettingsRowIcon } from "@/features/settings/shared/settings-list-row";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
 import { normalizeProviderKey, providerLabelFromToken } from "@/features/providers/catalog";
 import { credentialStatusLabel } from "@/features/providers/provider-status-copy";
@@ -103,13 +98,13 @@ export const ProvidersTab = memo(function ProvidersTab({
   return (
     <>
       <SettingsTabActions>
-        <SettingsPrimaryButton onClick={() => setShowAdd(true)}>
+        <Button onClick={() => setShowAdd(true)}>
           <Plus className="h-4 w-4" />
           Add
-        </SettingsPrimaryButton>
+        </Button>
       </SettingsTabActions>
 
-      {error ? <SettingsErrorAlert message={error} /> : null}
+      {error ? <Notice kind="bad" title={error} /> : null}
       {testResult ? (
         <p
           className={`text-sm ${testResult.ok ? "text-emerald-600 dark:text-emerald-400" : "text-zinc-600 dark:text-zinc-400"}`}
@@ -119,60 +114,60 @@ export const ProvidersTab = memo(function ProvidersTab({
       ) : null}
 
       {configured.length === 0 ? (
-        <SettingsEmptyState
+        <EmptyState
           icon={Server}
           title="No providers configured"
           description="Add credentials for the LLM providers used by your team."
           action={
-            <SettingsPrimaryButton onClick={() => setShowAdd(true)}>
+            <Button onClick={() => setShowAdd(true)}>
               <Plus className="h-4 w-4" />
               Add provider
-            </SettingsPrimaryButton>
+            </Button>
           }
         />
       ) : (
-        <SettingsList>
+        <Group>
           {configured.map((provider) => {
             const statusLabel = credentialStatusLabel(provider.name, provider.hasKey, provider.authMode);
             const fallbackLabel = provider.fallbackModel && `Fallback: ${provider.fallbackModel}`;
             const secondary = [statusLabel, provider.baseUrl, fallbackLabel].filter(Boolean).join(" · ");
             return (
-              <SettingsListRow
+              <Row
                 key={provider.name}
-                leading={<SettingsRowIcon icon={Server} />}
+                leading={<Tile icon={Server} />}
                 primary={providerLabelFromToken(provider.name)}
                 secondary={secondary}
                 badge={
-                  <SettingsBadge variant={provider.hasKey ? "success" : "warning"}>
+                  <Chip tone={provider.hasKey ? "good" : "neutral"}>
                     {provider.hasKey ? (provider.authMode === "chatgpt" ? "Codex" : "Active") : "Needs login"}
-                  </SettingsBadge>
+                  </Chip>
                 }
                 actions={
                   <>
-                    <SettingsSecondaryButton
+                    <Button kind="soft" size="sm"
                       disabled={testingName === provider.name}
                       onClick={() => void testProvider(provider.name)}
                     >
                       {testingName === provider.name ? "…" : "Test"}
-                    </SettingsSecondaryButton>
-                    <SettingsGhostIconButton
-                      title="Edit provider"
+                    </Button>
+                    <IconButton
+                      label="Edit provider"
                       onClick={() => setEditTarget(provider)}
                     >
                       <Pencil className="h-4 w-4" />
-                    </SettingsGhostIconButton>
-                    <SettingsGhostIconButton
-                      title="Remove provider"
+                    </IconButton>
+                    <IconButton
+                      label="Remove provider"
                       onClick={() => setDeleteTarget(provider.name)}
                     >
                       <Trash2 className="h-4 w-4" />
-                    </SettingsGhostIconButton>
+                    </IconButton>
                   </>
                 }
               />
             );
           })}
-        </SettingsList>
+        </Group>
       )}
 
       <ProviderFormModal

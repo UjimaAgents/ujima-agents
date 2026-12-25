@@ -1,9 +1,9 @@
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { memo, useState } from "react";
 import Link from "next/link";
 import { Check, ShieldAlert, X } from "lucide-react";
 import { MarkdownInline } from "../markdown";
 import { shellInvocationDisplayLine, type ParsedFilesystemScope } from "@ujima/shared/browser";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
 import { FilesystemToolPane } from "./filesystem-tool-pane";
 import { TerminalPane } from "./terminal-pane";
 import { ExpandableOutput } from "./expandable-output";
@@ -432,7 +432,6 @@ export const ApprovalCard = memo(function ApprovalCard({
         title={confirmingGrant ? `${scopedLabelText(optionLabels[confirmingGrant])}?` : "Always allow?"}
         message={`${data.requestedBy} won't ask again for this. Change this anytime in Settings → Policies.`}
         confirmLabel="Always allow"
-        variant="primary"
         busy={resolving}
         onConfirm={() => {
           if (confirmingGrant) onResolve?.(data.id, confirmingGrant);

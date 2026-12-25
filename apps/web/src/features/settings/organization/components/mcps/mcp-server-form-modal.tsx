@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import type { CreateMcpServerRequest, UpdateMcpServerRequest } from "@ujima/api-schema";
 import type { McpServerPublic, McpServerStatus, McpTransport } from "@ujima/shared";
@@ -7,7 +8,6 @@ import { Modal } from "@/components/ui/modal";
 import { FieldShell, TextArea, TextInput } from "@/components/ui/form-fields";
 import { Select } from "@/components/ui/select";
 import { settingsFetch } from "@/features/settings/shared/settings-api";
-import { SettingsPrimaryButton } from "@/features/settings/shared/settings-buttons";
 import {
   formatSecretKeysHint,
   parseArgsInput,
@@ -393,9 +393,9 @@ function McpServerFormModalActive({
           >
             Cancel
           </button>
-          <SettingsPrimaryButton disabled={busy} onClick={() => void handleSave()}>
+          <Button disabled={busy} onClick={() => void handleSave()}>
             {busy ? "Saving…" : editingServer ? "Save" : "Add server"}
-          </SettingsPrimaryButton>
+          </Button>
         </div>
       </div>
     </Modal>

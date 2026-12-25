@@ -1,5 +1,6 @@
 "use client";
 
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import {
   ArrowRight,
@@ -23,7 +24,6 @@ import {
   Zap,
   X,
 } from "lucide-react";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
 import { AttachmentSchema, type AttachmentCategory } from "@ujima/shared/browser";
 import {
   clampReasoningEffortForProvider,
@@ -1226,7 +1226,6 @@ function ChatInputComponent({
           errorMessage={clearConfirmation ? error ?? undefined : undefined}
           confirmLabel="Clear"
           cancelLabel="Cancel"
-          variant="primary"
           busy={isCommanding}
           onConfirm={confirmClear}
         />

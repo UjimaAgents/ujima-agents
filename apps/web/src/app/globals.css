@@ -1,21 +1,99 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* The whole palette. A color has one name and changes with the theme, so no component needs `dark:`. */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --ground: #f4f4f5; /* behind every card */
+  --card: #ffffff; /* where you read */
+  --soft: #fafafa; /* table heads */
+  --fill: #f4f4f5; /* agent bubbles, soft buttons */
+  --fill-strong: #e4e4e7;
+  --line: #e4e4e7;
+  --ink: #18181b;
+  --mute: #52525c; /* second line of text */
+  --faint: #71717b; /* placeholders, times */
+  --accent: #7f22fe; /* the main button and your own words */
+  --accent-strong: #7008e7;
+  --accent-ink: #7008e7; /* violet text */
+  --tint: #f5f3ff;
+  --tint-strong: #ede9fe; /* selected, or needs you */
+  --good: #ecfdf5;
+  --good-ink: #006045;
+  --bad: #fef2f2;
+  --bad-ink: #9f0712;
+  --shadow: 0 1px 2px rgb(24 24 27 / 0.06), 0 8px 24px rgb(24 24 27 / 0.05);
+  color-scheme: light;
 }
 
 .dark {
-  --background: #09090b;
-  --foreground: #f4f4f5;
+  --ground: #09090b;
+  --card: #18181b;
+  --soft: #111113;
+  --fill: #27272a;
+  --fill-strong: #35353a;
+  --line: #2c2c31;
+  --ink: #f4f4f5;
+  --mute: #b4b4bd;
+  --faint: #9f9fa9;
+  --accent-strong: #8e51ff;
+  --accent-ink: #c4b4ff;
+  --tint: #231b38;
+  --tint-strong: #33245a;
+  --good: #0a2a20;
+  --good-ink: #5ee9b5;
+  --bad: #331013;
+  --bad-ink: #ffa2a2;
+  --shadow: 0 0 0 1px rgb(255 255 255 / 0.04);
+  color-scheme: dark;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: "Arial", "Helvetica", sans-serif;
-  --font-mono: "SFMono-Regular", "Consolas", "Liberation Mono", monospace;
+  --color-ground: var(--ground);
+  --color-card: var(--card);
+  --color-soft: var(--soft);
+  --color-fill: var(--fill);
+  --color-fill-strong: var(--fill-strong);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-mute: var(--mute);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-ink: var(--accent-ink);
+  --color-tint: var(--tint);
+  --color-tint-strong: var(--tint-strong);
+  --color-good: var(--good);
+  --color-good-ink: var(--good-ink);
+  --color-bad: var(--bad);
+  --color-bad-ink: var(--bad-ink);
+  /* Old names, used by screens that are not redesigned yet. */
+  --color-background: var(--card);
+  --color-foreground: var(--ink);
+
+  --font-sans: "Nunito Variable", "Avenir Next", "Helvetica Neue", sans-serif;
+  --font-mono: "DM Mono", Menlo, monospace;
+
+  --text-label: 13px;
+  --text-label--line-height: 17px;
+  --text-small: 14px;
+  --text-small--line-height: 19px;
+  --text-sub: 15px;
+  --text-sub--line-height: 21px;
+  --text-section: 19px;
+  --text-section--line-height: 25px;
+  --text-section--font-weight: 800;
+  --text-title: 25px;
+  --text-title--line-height: 32px;
+  --text-title--font-weight: 900;
+  --text-hero: 36px;
+  --text-hero--line-height: 43px;
+  --text-hero--font-weight: 900;
+
+  --radius-field: 16px;
+  --radius-group: 22px;
+  --radius-bubble: 28px;
+  --radius-panel: 32px;
+  --shadow-card: var(--shadow);
 
   --animate-approval-in: approval-in 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
   --animate-token-flip-up: token-flip-up 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
@@ -91,9 +169,18 @@
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--ground);
+  color: var(--ink);
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent-ink);
+  outline-offset: 2px;
+}
+
+::placeholder {
+  color: var(--faint);
+  opacity: 1;
 }
 
 .live-activity-shimmer {

@@ -1,10 +1,10 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import type { McpServerPublic } from "@ujima/shared";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
-import { SettingsPrimaryButton } from "@/features/settings/shared/settings-buttons";
 import { attachServerToAgent } from "./agent-attachments";
 import { serverLabel } from "./mcp-form-types";
 
@@ -74,9 +74,9 @@ export function McpAttachModal({
           >
             Cancel
           </button>
-          <SettingsPrimaryButton disabled={busy || !serverId} onClick={() => void attach()}>
+          <Button disabled={busy || !serverId} onClick={() => void attach()}>
             {busy ? "Attaching…" : "Attach"}
-          </SettingsPrimaryButton>
+          </Button>
         </div>
       </div>
     </Modal>

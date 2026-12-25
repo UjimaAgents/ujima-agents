@@ -1,11 +1,11 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import type { ImportMcpServersResponse } from "@ujima/api-schema";
 import { Modal } from "@/components/ui/modal";
 import { TextArea } from "@/components/ui/form-fields";
 import { settingsFetch } from "@/features/settings/shared/settings-api";
-import { SettingsPrimaryButton } from "@/features/settings/shared/settings-buttons";
 
 export function McpImportModal({
   isOpen,
@@ -90,9 +90,9 @@ export function McpImportModal({
         >
           Cancel
         </button>
-        <SettingsPrimaryButton disabled={busy || !importJson.trim()} onClick={() => void importServers()}>
+        <Button disabled={busy || !importJson.trim()} onClick={() => void importServers()}>
           {busy ? "Importing…" : "Import"}
-        </SettingsPrimaryButton>
+        </Button>
       </div>
     </Modal>
   );

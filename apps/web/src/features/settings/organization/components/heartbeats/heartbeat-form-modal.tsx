@@ -1,10 +1,10 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import { Modal } from "@/components/ui/modal";
 import { FieldShell, TextArea, TextInput } from "@/components/ui/form-fields";
 import { Select } from "@/components/ui/select";
-import { SettingsPrimaryButton } from "@/features/settings/shared/settings-buttons";
 
 export interface HeartbeatFormValues {
   name: string;
@@ -201,9 +201,9 @@ function HeartbeatFormModalActive({
           >
             Cancel
           </button>
-          <SettingsPrimaryButton disabled={saving || !canSave} onClick={() => void submit()}>
+          <Button disabled={saving || !canSave} onClick={() => void submit()}>
             {saving ? "Saving…" : mode === "create" ? "Create" : "Save"}
-          </SettingsPrimaryButton>
+          </Button>
         </div>
       </div>
     </Modal>
