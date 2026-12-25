@@ -302,7 +302,6 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     const model = await this.modelResolver({
       organizationId: input.organizationId,
       memberId: input.agentId,
-      role: 'worker',
       reasoningEffort,
     });
 

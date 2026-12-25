@@ -67,7 +67,6 @@ describe('resolveSpiritModel', () => {
     const result = (await resolveSpiritModel({
       organizationId: 'org-1',
       memberId: 'agent-1',
-      role: 'worker',
       member: { id: 'agent-1', name: 'agent-1' },
       team,
       getProviderCredential: getKey,
@@ -106,7 +105,6 @@ describe('resolveSpiritModel', () => {
       const result = (await resolveSpiritModel({
         organizationId: 'org-1',
         memberId: 'agent-1',
-        role: 'worker',
         member: { id: 'agent-1', name: 'agent-1', llm: 'openai', model: 'gpt-5.4-mini' },
         team,
         getProviderCredential: () => null,
@@ -142,7 +140,6 @@ describe('resolveSpiritModel', () => {
       const result = (await resolveSpiritModel({
         organizationId: 'org-1',
         memberId: 'agent-1',
-        role: 'worker',
         member: { id: 'agent-1', name: 'agent-1', llm: 'anthropic', model: 'claude-sonnet-4-6' },
         team,
         getProviderCredential: () => null,
@@ -169,7 +166,6 @@ describe('resolveSpiritModel', () => {
     const result = (await resolveSpiritModel({
       organizationId: 'org-1',
       memberId: 'agent-1',
-      role: 'worker',
       member: { id: 'agent-1', name: 'agent-1' },
       team,
       getProviderCredential: () => null,
@@ -197,7 +193,6 @@ describe('resolveSpiritModel', () => {
       resolveSpiritModel({
         organizationId: 'org-1',
         memberId: 'agent-1',
-        role: 'worker',
         member: { id: 'agent-1', name: 'agent-1' },
         team,
         getProviderCredential: getKey,
@@ -227,7 +222,6 @@ describe('resolveSpiritModel', () => {
     const result = (await resolveSpiritModel({
       organizationId: 'org-1',
       memberId: 'agent-1',
-      role: 'worker',
       member: { id: 'agent-1', name: 'agent-1', llm: 'google', model: 'gemini-3.1-pro' },
       team,
       getProviderCredential: getKey,
@@ -261,7 +255,6 @@ describe('resolveSpiritModel', () => {
     const result = (await resolveSpiritModel({
       organizationId: 'org-1',
       memberId: 'agent-1',
-      role: 'worker',
       member: { id: 'agent-1', name: 'agent-1', llm: 'google' },
       team,
       getProviderCredential: getKey,
@@ -296,7 +289,6 @@ describe('resolveSpiritModel', () => {
     const result = (await resolveSpiritModel({
       organizationId: 'org-1',
       memberId: 'agent-1',
-      role: 'worker',
       member: { id: 'agent-1', name: 'agent-1', llm: 'google' },
       team,
       getProviderCredential: getKey,
@@ -329,7 +321,6 @@ describe('resolveSpiritModel', () => {
       resolveSpiritModel({
         organizationId: 'org-1',
         memberId: 'agent-1',
-        role: 'worker',
         member: { id: 'agent-1', name: 'agent-1', llm: 'google' },
         team,
         getProviderCredential: getKey,
@@ -339,14 +330,5 @@ describe('resolveSpiritModel', () => {
         probeFallbackModel: probeOnly('deepseek'),
       }),
     ).rejects.toThrow();
-  });
-});
-
-describe('defaultResolveModelId', () => {
-  it('returns supervisorModel for supervisors when available, falls back to defaultModel', () => {
-    const provider = { defaultModel: 'opus', supervisorModel: 'haiku' };
-    expect(defaultResolveModelId({ model: 'opus' }, provider, 'supervisor')).toBe('haiku');
-    expect(defaultResolveModelId({}, { defaultModel: 'opus' }, 'supervisor')).toBe('opus');
-    expect(defaultResolveModelId({ model: 'opus' }, provider, 'worker')).toBe('opus');
   });
 });

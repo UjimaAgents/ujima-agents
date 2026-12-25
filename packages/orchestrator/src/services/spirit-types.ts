@@ -14,7 +14,6 @@ import type { AttachmentApprovalRequest } from '../tools/discovery-tools.js';
 export interface ModelResolverInput {
   organizationId: string;
   memberId: string;
-  role: SpiritRole;
   reasoningEffort?: ReasoningEffort;
   /** Summaries and reviews: prefer a cheap model from the same provider. */
   background?: boolean;

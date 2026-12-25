@@ -15,7 +15,7 @@ export function createSpiritModelResolver(
   teamStore: TeamStore,
   repo: ApiRepository,
 ): ModelResolver {
-  return ({ organizationId, memberId, role, reasoningEffort, background }) => {
+  return ({ organizationId, memberId, reasoningEffort, background }) => {
     const team = requireTeam(teamStore, organizationId);
     const member = repo.getMember(organizationId, memberId);
     if (!member) {
@@ -24,13 +24,12 @@ export function createSpiritModelResolver(
     return resolveSpiritModel({
       organizationId,
       memberId,
-      role,
       member,
       team,
       getProviderCredential: (orgId, key) => repo.getProviderCredential(orgId, key),
       resolveProviderName: defaultResolveProviderName,
-      resolveModelId: (teamRole, provider, spiritRole, memberModel) => {
-        const main = defaultResolveModelId(teamRole, provider, spiritRole, memberModel);
+      resolveModelId: (teamRole, provider, memberModel) => {
+        const main = defaultResolveModelId(teamRole, provider, memberModel);
         return background && main ? backgroundModelFor(provider, main) : main;
       },
       listConfiguredProviders: () => repo.listProviderCredentials(organizationId),

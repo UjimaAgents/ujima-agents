@@ -22,7 +22,6 @@ const modelIdFor = async (provider: Record<string, unknown>, model: string, back
   ((await resolverFor(provider, model)({
     organizationId: 'org-1',
     memberId: 'ada',
-    role: 'worker',
     background,
   })) as { modelId: string }).modelId;
 

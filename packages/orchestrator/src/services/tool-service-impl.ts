@@ -773,7 +773,6 @@ export class ToolServiceImpl implements ToolService {
         this.modelResolver({
           organizationId: input.invocation.organizationId,
           memberId: input.invocation.memberId,
-          role: "worker",
         }),
       );
 

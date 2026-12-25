@@ -1212,7 +1212,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     const { organizationId } = messages[0];
     return runOnBackgroundModel(
       (background) =>
-        spiritModelResolver({ organizationId, memberId: agent.id, role: 'worker', reasoningEffort: 'none', background }),
+        spiritModelResolver({ organizationId, memberId: agent.id, reasoningEffort: 'none', background }),
       (model) =>
         buildConversationSummaryViaLlm({
           messages,

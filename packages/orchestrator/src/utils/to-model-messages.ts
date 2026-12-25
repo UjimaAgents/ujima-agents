@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { isKeylessProviderKind, type Message, type ReasoningEffort, type SpiritRole } from "@ujima/shared";
+import { isKeylessProviderKind, type Message, type ReasoningEffort } from "@ujima/shared";
 import { normalizeToDottedToolName, RUN_TERMINATING_TOOL_NAMES } from '@ujima/agent-core';
 import { LLMError, selectLanguageModel } from '@ujima/llm';
 import { DEFAULT_TOOL_CATALOG, normalizeProviderKey, type AgentTeamHandle, type ProviderConfig } from '@ujima/framework';
@@ -266,7 +266,6 @@ function isCodexResponsesModel(model: LanguageModel): boolean {
 export async function resolveSpiritModel(params: {
   organizationId: string;
   memberId: string;
-  role: SpiritRole;
   member: { id: string; name: string; roleName?: string; llm?: string; model?: string };
   team: AgentTeamHandle;
   getProviderCredential: (orgId: string, key: string) => string | null;
@@ -274,8 +273,7 @@ export async function resolveSpiritModel(params: {
   reasoningEffort?: ReasoningEffort;
   resolveModelId: (
     teamRole: { model?: string },
-    provider: ProviderConfig & { supervisorModel?: string; supervisor_model?: string },
-    role: SpiritRole,
+    provider: ProviderConfig,
     memberModel?: string,
   ) => string | undefined;
   /**
@@ -356,7 +354,6 @@ export async function resolveSpiritModel(params: {
     let modelId = params.resolveModelId(
       { model: isFallback ? undefined : teamRole.model },
       provider,
-      params.role,
       isFallback ? undefined : params.member.model,
     );
     // On fallback the member/role model id is dropped (it won't exist on
@@ -501,17 +498,13 @@ export function makeProviderModelsInUseLookup(
   };
 }
 
-// Fix #7: Default model-ID resolver using the cheaper-tier picker (uses agent/member model first).
+// Default model-ID resolver: the member's own model first, then its role's, then the provider's.
 export function defaultResolveModelId(
   teamRole: { model?: string },
-  provider: { defaultModel?: string; supervisorModel?: string; supervisor_model?: string },
-  role: SpiritRole,
+  provider: { defaultModel?: string },
   memberModel?: string,
 ): string | undefined {
-  const baseModel = memberModel ?? teamRole.model ?? provider.defaultModel;
-  if (role !== 'supervisor') return baseModel;
-  const supervisorTier = provider.supervisorModel ?? provider.supervisor_model;
-  return supervisorTier ?? baseModel;
+  return memberModel ?? teamRole.model ?? provider.defaultModel;
 }
 
 // Fix #8: Shared tool-definition builder.
