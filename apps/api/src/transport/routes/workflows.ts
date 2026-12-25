@@ -84,16 +84,12 @@ function validate(
     (deps.repo.listOrganizationSkillInstalls?.(organizationId) ?? []).map((s) => s.commandName),
   );
   const toolIds = new Set(WORKFLOW_TOOL_CATALOG);
-  for (const server of deps.repo.listMcpServers(organizationId)) {
-    for (const tool of deps.repo.getMcpToolCache(organizationId, server.id)?.tools ?? []) {
-      toolIds.add(`mcp:${server.id}:${tool.name}`);
-    }
-  }
   const result = validateWorkflowGraph(normalizeWorkflowGraph(body), { agentIds, skillNames, toolIds });
   return result.issues.map((i) => ({ code: i.code, message: i.message }));
 }
 
 // Curated set of tools that make sense as agent sub-nodes in a workflow.
+// Connectors are not here: a step's agent already has the connectors attached to it.
 const WORKFLOW_TOOL_CATALOG = [
   'web_search',
   'fetch',
@@ -134,20 +130,7 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
         .filter((m) => m.kind === 'agent' && !m.retiredAt)
         .map((m) => ({ id: m.id, name: m.name, role: m.roleName }));
 
-      // Builtin tools + every MCP server's cached tools.
-      const tools: { id: string; label: string; group: string }[] = WORKFLOW_TOOL_CATALOG.map(
-        (id) => ({ id, label: id, group: 'builtin' }),
-      );
-      for (const server of deps.repo.listMcpServers(orgId)) {
-        const cache = deps.repo.getMcpToolCache(orgId, server.id);
-        for (const tool of cache?.tools ?? []) {
-          tools.push({
-            id: `mcp:${server.id}:${tool.name}`,
-            label: `${server.name} · ${tool.name}`,
-            group: server.name,
-          });
-        }
-      }
+      const tools = WORKFLOW_TOOL_CATALOG.map((id) => ({ id, label: id, group: 'builtin' }));
 
       const skills = (deps.repo.listOrganizationSkillInstalls?.(orgId) ?? []).map((s) => ({
         name: s.commandName,

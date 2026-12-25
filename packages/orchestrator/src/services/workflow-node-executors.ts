@@ -76,8 +76,11 @@ export interface TokenContext {
   outputs: Map<string, NodeOutput>;
 }
 
-/** Substitute every recognized `{{ ... }}` token. Unknown tokens are left. */
-export function resolveTokens(text: string, ctx: TokenContext): string {
+/**
+ * Substitute every recognized `{{ ... }}` token. Unknown tokens are left.
+ * With `inJson`, text is escaped so that a quote or line break in it stays inside its JSON string.
+ */
+export function resolveTokens(text: string, ctx: TokenContext, inJson = false): string {
   let result = text;
   for (const {raw, token} of extractWorkflowTokens(text)) {
     if (!token) continue;
@@ -100,7 +103,8 @@ export function resolveTokens(text: string, ctx: TokenContext): string {
         break;
       }
     }
-    result = result.split(raw).join(value);
+    const isJson = token.kind === 'node' && token.field === 'json';
+    result = result.split(raw).join(inJson && !isJson ? JSON.stringify(value).slice(1, -1) : value);
   }
   return result;
 }
@@ -196,12 +200,9 @@ export function resolveGoalHandoff(
   const title = resolveTokens(node.config.titleTemplate, ctx);
   let tasks: unknown[] = [];
   if (node.config.tasksFrom === 'template' && node.config.tasksTemplate) {
-    try {
-      const parsed = JSON.parse(resolveTokens(node.config.tasksTemplate, ctx));
-      if (Array.isArray(parsed)) tasks = parsed;
-    } catch {
-      tasks = [];
-    }
+    const parsed: unknown = JSON.parse(resolveTokens(node.config.tasksTemplate, ctx, true));
+    if (!Array.isArray(parsed)) throw new Error('the tasks template must be a JSON list');
+    tasks = parsed;
   } else {
     // Pull a `tasks` array from the most recent upstream json payload.
     for (const out of ctx.outputs.values()) {

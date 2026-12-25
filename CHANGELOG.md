@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Heartbeats that belong to a person pause and ask you to choose an agent.
 - A shell command can keep running after the agent's turn. Typing into it needs approval.
 - An agent's write to the team config or to `.git/` always needs approval, because those files can run commands.
+- Schedules follow standard cron. A day of the month together with a weekday runs on either of them, weekday `7` is Sunday, and steps such as `*/3` count days and months from 1. Check schedules that use these.
+- A workflow step no longer offers single connector tools. They never worked. The agent of a step uses the connectors attached to it.
 - Direct messages, with their runs, approvals, goals, schedules, workflows, and files, reach only the people in them.
 
 ### Fixed
@@ -55,6 +57,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Copying a workspace includes the changes made in the web UI.
 - The chat shows the model of an agent that uses the one of its role.
 - You can type a comma in the scopes and skills fields when you edit an agent.
+- Agents can no longer change the culture of the organization or of other agents by spelling the path in another way, and look-alike letters no longer open secret files on macOS without approval.
+- A plugin can no longer read files outside its own folder, or run a command through the name of a branch.
+- A failed plugin update keeps the installed version, and plugins with similar addresses no longer replace each other's files.
+- A default skill that you removed stays removed.
+- A workflow step that writes nothing no longer passes with the file of an earlier run.
+- A paused workflow sends at most three reminders, also with more than one workspace.
+- A goal step in a workflow keeps its tasks when the text holds quotes or line breaks, and fails when its template is wrong.
+- Agents can create an empty file.
 
 ### Removed
 

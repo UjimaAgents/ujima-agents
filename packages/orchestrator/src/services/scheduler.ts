@@ -72,7 +72,8 @@ export function parseCronExpression(expr: string): ((date: Date) => Date | null)
   const parts = expr.trim().split(/\s+/);
   if (parts.length !== 5) return null;
 
-  const fieldParsers = parts.map((part) => parseCronField(part));
+  // Days of the month and months count from 1, so `*/3` months are January, April, July and October.
+  const fieldParsers = parts.map((part, index) => parseCronField(part, index === 2 || index === 3 ? 1 : 0));
   if (fieldParsers.length !== 5 || fieldParsers.some((p) => p === null)) return null;
 
   const [minParser, hourParser, domParser, monthParser, dowParser] = fieldParsers as [
@@ -82,6 +83,9 @@ export function parseCronExpression(expr: string): ((date: Date) => Date | null)
     (value: number) => boolean,
     (value: number) => boolean,
   ];
+
+  // As in standard cron: with both a day of the month and a weekday, either one is enough.
+  const eitherDay = [parts[2], parts[4]].every((part) => !part?.startsWith('*'));
 
   return (from: Date): Date | null => {
     const candidate = new Date(from);
@@ -94,12 +98,13 @@ export function parseCronExpression(expr: string): ((date: Date) => Date | null)
       const month = candidate.getMonth() + 1;
       const dow = candidate.getDay();
 
+      const onDate = domParser(dom);
+      const onWeekday = dowParser(dow) || (dow === 0 && dowParser(7));
       if (
         minParser(min) &&
         hourParser(hour) &&
-        domParser(dom) &&
         monthParser(month) &&
-        dowParser(dow)
+        (eitherDay ? onDate || onWeekday : onDate && onWeekday)
       ) {
         return candidate;
       }
@@ -111,8 +116,8 @@ export function parseCronExpression(expr: string): ((date: Date) => Date | null)
   };
 }
 
-/** A comma list of `*`, `n` and `a-b`. `*` and `a-b` take an optional `/step`. */
-function parseCronField(field: string): ((value: number) => boolean) | null {
+/** A comma list of `*`, `n` and `a-b`. `*` and `a-b` take an optional `/step`. `*` starts at `lowest`. */
+function parseCronField(field: string, lowest: number): ((value: number) => boolean) | null {
   const items: ((value: number) => boolean)[] = [];
   for (const item of field.split(',')) {
     const match = /^(?:(\*)|(\d+)-(\d+))(?:\/(\d+))?$|^(\d+)$/.exec(item);
@@ -123,7 +128,7 @@ function parseCronField(field: string): ((value: number) => boolean) | null {
       continue;
     }
     const step = Number(stepText ?? 1);
-    const from = wildcard ? 0 : Number(low);
+    const from = wildcard ? lowest : Number(low);
     const to = wildcard ? Infinity : Number(high);
     if (step < 1 || from > to) return null;
     items.push((value) => value >= from && value <= to && (value - from) % step === 0);

@@ -47,6 +47,24 @@ describe('parseCronExpression', () => {
 });
 
 describe('computeNextCronRun', () => {
+  // 15 January 2025 is a Wednesday.
+  it.each([
+    ['0 9 * * 7', '2025-01-19'],
+    ['0 9 * * 0', '2025-01-19'],
+    ['0 9 * * 5-7', '2025-01-17'],
+    ['0 9 1 * 1', '2025-01-20'],
+    ['0 9 16 * 1', '2025-01-16'],
+    ['0 9 1 * *', '2025-02-01'],
+    ['0 9 */2 * 1', '2025-01-27'],
+    ['0 9 1 */3 *', '2025-04-01'],
+  ])('runs %s next on %s', (expression, date) => {
+    expect(computeNextCronRun(expression, new Date('2025-01-15T10:00:00'))).toEqual(new Date(`${date}T09:00:00`));
+  });
+
+  it('runs a range that ends on weekday 7 also on Sunday', () => {
+    expect(computeNextCronRun('0 9 * * 6-7', new Date('2025-01-18T10:00:00'))).toEqual(new Date('2025-01-19T09:00:00'));
+  });
+
   it('returns the next cron boundary strictly after the reference time', () => {
     const next = computeNextCronRun('0 9 * * *', new Date('2025-01-15T08:30:00'));
     expect(next).not.toBeNull();

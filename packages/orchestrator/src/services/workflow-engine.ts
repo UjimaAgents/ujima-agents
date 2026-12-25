@@ -119,6 +119,8 @@ export interface StartGoalInput {
 export interface StatOutputInput {
   organizationId: string;
   path: string;
+  /** A file that has not changed since then belongs to an earlier run, and does not count. */
+  since?: string;
 }
 
 export interface PrepareRunThreadInput {
@@ -329,10 +331,8 @@ const FINISHED_RUN_STATUSES = new Set(['completed', 'failed']);
 export class WorkflowEngineService {
   /** Serialize lifecycle decisions per run; idempotency is durable, ordering is local. */
   private readonly transitionTails = new Map<string, Promise<void>>();
-  /** Throttle for stuck-run reminders (in-memory; reset on restart is fine). */
-  private readonly lastReminderAt = new Map<string, number>();
-  /** How many reminders each stuck run has had, so we go quiet instead of flooding. */
-  private readonly reminderCount = new Map<string, number>();
+  /** Reminders sent per stuck run, so we go quiet instead of flooding (in-memory; reset on restart is fine). */
+  private readonly reminders = new Map<string, {organizationId: string; count: number; lastAt: number}>();
   private readonly reminderIntervalMs = 30 * 60 * 1000;
   /** After this many reminders the sweeper stays silent — the run view still shows it. */
   private readonly maxReminders = 3;
@@ -490,7 +490,9 @@ export class WorkflowEngineService {
     let sha: string | null = null;
     let size: number | null = null;
     if (outputPath) {
-      const stat = await this.effects.statOutput({organizationId: input.organizationId, path: outputPath});
+      const attempts = this.store.listWorkflowNodeRuns(nodeRun.workflowRunId).filter((nr) => nr.nodeId === nodeRun.nodeId);
+      const [since] = attempts.flatMap((attempt) => attempt.startedAt ?? []).sort();
+      const stat = await this.effects.statOutput({organizationId: input.organizationId, path: outputPath, since});
       if (stat) {
         sha = stat.sha256;
         size = stat.sizeBytes;
@@ -772,8 +774,8 @@ export class WorkflowEngineService {
       if (run.status === 'running') {
         await this.recoverRun(run);
       } else if (this.shouldRemind(run.id)) {
-        this.lastReminderAt.set(run.id, Date.now());
-        this.reminderCount.set(run.id, (this.reminderCount.get(run.id) ?? 0) + 1);
+        const count = (this.reminders.get(run.id)?.count ?? 0) + 1;
+        this.reminders.set(run.id, {organizationId, count, lastAt: Date.now()});
         const reason =
           run.status === 'awaiting_approval'
             ? 'still awaiting approval'
@@ -786,13 +788,10 @@ export class WorkflowEngineService {
         });
       }
     }
-    // Drop throttle entries for runs that have since gone terminal.
+    // Drop throttle entries for runs of this organization that have since gone terminal.
     const activeIds = new Set(runs.map((r) => r.id));
-    for (const id of [...this.lastReminderAt.keys()]) {
-      if (!activeIds.has(id)) {
-        this.lastReminderAt.delete(id);
-        this.reminderCount.delete(id);
-      }
+    for (const [id, reminder] of this.reminders) {
+      if (reminder.organizationId === organizationId && !activeIds.has(id)) this.reminders.delete(id);
     }
   }
 
@@ -821,9 +820,8 @@ export class WorkflowEngineService {
   }
 
   private shouldRemind(runId: string): boolean {
-    if ((this.reminderCount.get(runId) ?? 0) >= this.maxReminders) return false;
-    const last = this.lastReminderAt.get(runId) ?? 0;
-    return Date.now() - last >= this.reminderIntervalMs;
+    const {count = 0, lastAt = 0} = this.reminders.get(runId) ?? {};
+    return count < this.maxReminders && Date.now() - lastAt >= this.reminderIntervalMs;
   }
 
   // --- Dispatch -----------------------------------------------------------
@@ -999,9 +997,9 @@ export class WorkflowEngineService {
     this.store.transaction(() => this.store.saveWorkflowNodeRun(base));
 
     const tokenCtx: TokenContext = {input: run.input ?? '', workflowRunId: run.id, outputs};
-    const {title, tasks} = resolveGoalHandoff(node, tokenCtx);
 
     try {
+      const {title, tasks} = resolveGoalHandoff(node, tokenCtx);
       const {goalId} = await this.effects.startGoal({
         organizationId: run.organizationId,
         workflowRunId: run.id,

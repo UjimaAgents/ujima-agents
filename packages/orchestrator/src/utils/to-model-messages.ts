@@ -626,7 +626,8 @@ export function buildToolDefinitions(
   ctx: Omit<BuildToolDefContext, 'toolCallId' | 'toolId'>,
 ): ToolSet {
   return Object.fromEntries(
-    toolIds.filter((toolId) => toolId !== 'mcp').map((toolId) => [
+    // Connector tools are built elsewhere. Workflows saved by older versions can still name one here.
+    toolIds.filter((toolId) => toolId !== 'mcp' && !toolId.startsWith('mcp:')).map((toolId) => [
       toModelToolName(toolId),
       buildToolDefinition(
         ORCHESTRATOR_TOOLS[toolId] as OrchestratorTool | undefined,

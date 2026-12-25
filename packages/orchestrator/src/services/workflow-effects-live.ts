@@ -186,6 +186,8 @@ export class LiveWorkflowEffects implements WorkflowEffects {
       if (relativePath.startsWith('..') || isAbsolute(relativePath)) return null;
       const stat = statSync(abs);
       if (!stat.isFile()) return null;
+      // The change time also moves when a file is renamed. Clocks of file systems lag a little.
+      if (input.since && stat.ctimeMs < Date.parse(input.since) - 1000) return null;
       const realRoot = realpathSync(rootPath);
       const realPath = realpathSync(abs);
       if (realPath !== realRoot && !realPath.startsWith(`${realRoot}${sep}`)) return null;

@@ -481,6 +481,48 @@ describe('WorkflowEngineService', () => {
     expect(notifications.length).toBe(count);
   });
 
+  it('sweep keeps the reminder limit when another organization is swept in between', async () => {
+    const {effects, notifications} = makeEffects();
+    const engine = new WorkflowEngineService(store, effects);
+    const g = graph([trigger, gate('gate')], [edge('t', 'gate')]);
+    await engine.startRun({...START, inlineGraph: g, name: 'x'});
+    for (let tick = 0; tick < 5; tick++) {
+      await engine.sweep('org1');
+      await engine.sweep('org2');
+    }
+    expect(notifications).toHaveLength(1);
+  });
+
+  it('asks only for output written since the first attempt of the step', async () => {
+    const asked: StatOutputInput[] = [];
+    const {effects, spawns} = makeEffects({
+      statOutput: (input) => {
+        asked.push(input);
+        return null;
+      },
+    });
+    const engine = new WorkflowEngineService(store, effects);
+    const {workflowRunId} = await engine.startRun({...START, inlineGraph: graph([trigger, agent('pm')], [edge('t', 'pm')]), name: 'x'});
+    const finish = (attempt: number) =>
+      engine.onNodeComplete({organizationId: 'org1', workflowRunId, nodeRunId: spawns[attempt]!.nodeRunId});
+    const first = {...store.getWorkflowNodeRun(workflowRunId, spawns[0]!.nodeRunId)!, startedAt: '2025-01-01T00:00:00.000Z'};
+    store.saveWorkflowNodeRun(first);
+    await finish(0);
+    await engine.transition({caller: PERSON, organizationId: 'org1', workflowRunId, action: 'retry', idempotencyKey: 'r1'});
+    await finish(1);
+    expect(asked.map((input) => input.since)).toEqual([first.startedAt, first.startedAt]);
+  });
+
+  it('pauses when the tasks template of a goal is not a list', async () => {
+    const {effects, goals} = makeEffects();
+    const engine = new WorkflowEngineService(store, effects);
+    const goal = {id: 'goal', kind: 'goal_handoff', position: {x: 0, y: 0}, config: {titleTemplate: 't', tasksFrom: 'template', tasksTemplate: '[{'}};
+    const {workflowRunId} = await engine.startRun({...START, inlineGraph: graph([trigger, goal], [edge('t', 'goal')]), name: 'x'});
+    expect(goals).toEqual([]);
+    expect(store.getWorkflowRun('org1', workflowRunId)!.status).toBe('paused');
+    expect(store.listWorkflowNodeRuns(workflowRunId).find((n) => n.nodeId === 'goal')).toMatchObject({status: 'failed'});
+  });
+
   it('sweep recovers a running node whose agent run already finished', async () => {
     const {effects, goals} = makeEffects({runStatus: () => 'completed'});
     const engine = new WorkflowEngineService(store, effects);
