@@ -654,10 +654,6 @@ function canonicalizeApprovalScope(scope: string, family: boolean): string {
     }
   }
 
-  if (scope.startsWith('job_kill:')) {
-    return 'job_kill';
-  }
-
   if (scope.startsWith('fetch:')) {
     const payload = scope.slice('fetch:'.length);
     if (payload.startsWith('{')) {
