@@ -1211,6 +1211,8 @@ function buildToolStep(
     mergedPayload?.toolCall?.args as Record<string, unknown> | undefined,
   );
   const isError = resultBody?.toolResult?.isError === true;
+  const exitCode = name === "shell" ? unwrapResultRecord(resultBody?.toolResult?.result)?.exitCode : undefined;
+  const commandFailed = typeof exitCode === "number" && exitCode !== 0;
   const errorText = extractToolErrorText(resultBody?.toolResult?.result);
   const hasResult = !!result;
   const resultOutput = hasResult
@@ -1233,7 +1235,7 @@ function buildToolStep(
 
   const status: TraceStepData["status"] = !hasResult
     ? "running"
-    : isError
+    : isError || commandFailed
       ? "failed"
       : pendingCompletion
         ? "running"
@@ -1265,8 +1267,8 @@ function buildToolStep(
         terminal = {
           cwd: shellArgs.cwd,
           commandLine: cmdLine,
-          output: resultOutput,
-          outputTone: isError ? "error" : "default",
+          output: commandFailed ? `${resultOutput}\n\nExit code ${exitCode}`.trim() : resultOutput,
+          outputTone: isError || commandFailed ? "error" : "default",
         };
       } else {
         terminal = {

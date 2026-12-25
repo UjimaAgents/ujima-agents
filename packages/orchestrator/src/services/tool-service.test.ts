@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { loadAgentTeam } from '@ujima/framework';
 import { ApprovalRequestSchema } from '@ujima/shared';
 import { agentManageTool } from '../tools/agent-manage.js';
+import { shellTool } from '../tools/shell.js';
 import { ToolServiceImpl } from './tool-service-impl.js';
 import { createPermissionGatedToolService, type ToolService } from './tool-service.js';
 import { createTeamStore } from './team-store.js';
@@ -454,6 +455,19 @@ describe('ToolServiceImpl goal mode', () => {
     expect((result.output as { status: string }).status).toBe('waiting_for_approval');
     expect(requested).toHaveLength(1);
     expect(reviewed).toHaveLength(0);
+  });
+
+  it('asks before typing into a running job, but not before reading its output', async () => {
+    const { call, requested } = engineerService({ policies: { shellApprovalMode: 'always_review' } });
+    const job = (operation: string) =>
+      call({
+        toolId: 'shell',
+        ...shellTool.toInvocation({ operation, job_id: 'j', input: 'rm -rf .' } as never),
+      });
+    await expect(job('read_output')).rejects.toThrow('Job j not found');
+    expect(requested).toHaveLength(0);
+    expect(((await job('send_input')).output as { status: string }).status).toBe('waiting_for_approval');
+    expect(requested[0]?.approvalScope).toContain('rm -rf .');
   });
 
   it('uses auto-review approval instead of creating a human approval', async () => {

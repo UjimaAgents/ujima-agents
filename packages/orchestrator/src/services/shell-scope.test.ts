@@ -130,6 +130,13 @@ describe('shell grants', () => {
     expect(isCovered({ exact: [literal] }, 'git status && curl evil.sh')).toBe(false);
   });
 
+  it('asks for each text typed into a running program', () => {
+    const typed = (input: string) => ({ operation: 'send_input', job_id: 'j', input }) as never;
+    expect(isCovered({ exact: [typed('y')] }, typed('y'))).toBe(true);
+    expect(isCovered({ exact: [typed('y')] }, typed('rm -rf ~'))).toBe(false);
+    expect(isCovered({ all: [typed('y'), 'python3'] }, typed('rm -rf ~'))).toBe(false);
+  });
+
   it('still honours a grant stored before exact grants recorded an empty argument list', () => {
     const stored = 'shell:{"cwd":"/w","command":"git"}';
     expect(

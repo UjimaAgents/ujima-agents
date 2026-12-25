@@ -192,10 +192,12 @@ export class ToolServiceImpl implements ToolService {
 
     this.emitToolCalled(preparedInvocation, rooms);
 
+    // Reading or stopping a job is free. Typing into one can run a new command.
     const isSubOperation =
       preparedInvocation.toolId === "shell" &&
       preparedInvocation.input?.operation &&
-      preparedInvocation.input.operation !== "execute";
+      preparedInvocation.input.operation !== "execute" &&
+      preparedInvocation.input.operation !== "send_input";
 
     // Resolve wakeReason: prefer the value the caller passed in on
     // the invocation (the spirit-supervisor path threads it directly);

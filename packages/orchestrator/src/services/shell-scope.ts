@@ -11,6 +11,7 @@ export interface NormalizedShellScope {
   args?: string[];
   operation?: string;
   job_id?: string;
+  input?: string;
 }
 
 export function buildShellApprovalScope(source: ShellScopeSource): string {
@@ -24,6 +25,8 @@ export function normalizeShellScope(source: ShellScopeSource): NormalizedShellSc
     return {
       operation: input.operation as string,
       job_id: input.job_id as string | undefined,
+      // What is typed into a program can be a command, so a person must see and approve that text.
+      ...(input.operation === 'send_input' ? { input: String(input.input ?? '') } : {}),
     };
   }
 
