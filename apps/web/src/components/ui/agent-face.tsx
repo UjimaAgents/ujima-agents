@@ -10,11 +10,6 @@ const HEADS = [
 export type FaceState = "idle" | "working" | "waiting";
 const STATE_WORDS: Record<FaceState, string> = { idle: "idle", working: "working", waiting: "needs you" };
 
-export function faceState(activity: string | undefined, waiting = false): FaceState {
-  if (waiting) return "waiting";
-  return activity === "working" || activity === "loading" ? "working" : "idle";
-}
-
 /** The place of an agent in the team. It decides the face, so an agent looks the same on every screen. */
 export function agentIndex(members: readonly { id: string; kind: string }[], id: string | undefined): number {
   return Math.max(members.filter((member) => member.kind === "agent").findIndex((member) => member.id === id), 0);
