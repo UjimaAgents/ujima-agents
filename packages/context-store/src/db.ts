@@ -1782,7 +1782,8 @@ const MIGRATIONS: Migration[] = [
     // Reads now use channel_members alone, so put back whoever is missing from
     // it. Workspaces shared one thread row per id, so its members may come from
     // another workspace: ids unknown here are skipped, and a workspace that did
-    // not own the row gets back only its people.
+    // not own the row gets back only its people. Syncing ujima.config.ts also
+    // removed people from its channels; the second insert returns them.
     id: "064_restore_channel_members",
     up: `
       INSERT OR IGNORE INTO channel_members (organization_id, channel_id, member_id)
@@ -1793,6 +1794,21 @@ const MIGRATIONS: Migration[] = [
       JOIN members m ON m.organization_id = c.organization_id AND m.id = tm.member_id
       WHERE t.channel_id = t.id
         AND (c.organization_id = t.organization_id OR m.kind = 'human');
+
+      INSERT OR IGNORE INTO channel_members (organization_id, channel_id, member_id)
+      SELECT c.organization_id, c.id, m.id
+      FROM channels c
+      JOIN config_field_ownership o ON o.organization_id = c.organization_id
+        AND o.entity_type = 'channel' AND o.entity_id = c.id
+        AND o.field_name = 'name' AND o.owner = 'config'
+      JOIN members m ON m.organization_id = c.organization_id
+        AND m.kind = 'human' AND m.retired_at IS NULL
+      WHERE NOT EXISTS (
+        SELECT 1 FROM channel_members cm
+        JOIN members person ON person.organization_id = cm.organization_id
+          AND person.id = cm.member_id AND person.kind = 'human'
+        WHERE cm.organization_id = c.organization_id AND cm.channel_id = c.id
+      );
     `,
   },
   {

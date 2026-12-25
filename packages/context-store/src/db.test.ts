@@ -103,6 +103,17 @@ describe('database migrations', () => {
         PRIMARY KEY (thread_id, member_id)
       );
 
+      CREATE TABLE config_field_ownership (
+        organization_id          TEXT NOT NULL,
+        entity_type              TEXT NOT NULL,
+        entity_id                TEXT NOT NULL,
+        field_name               TEXT NOT NULL,
+        owner                    TEXT NOT NULL DEFAULT 'dashboard',
+        allow_dashboard_override INTEGER NOT NULL DEFAULT 0,
+        updated_at               TEXT NOT NULL,
+        PRIMARY KEY (organization_id, entity_type, entity_id, field_name)
+      );
+
       CREATE TABLE messages (
         id TEXT PRIMARY KEY,
         organization_id TEXT NOT NULL,
@@ -298,7 +309,8 @@ describe('database migrations', () => {
     // The state that the old code left behind: org-1 owns the only "general"
     // thread row, org-2 wrote its members into it, and a delegate thread
     // replaced the members of org-1's channel. The workspace that owned
-    // "triage" was deleted together with the thread row org-2 needed.
+    // "triage" was deleted together with the thread row org-2 needed. A config
+    // sync removed the owner from "synced".
     old.exec(`
       DELETE FROM schema_migrations WHERE id >= '064';
       DROP TABLE threads;
@@ -322,9 +334,15 @@ describe('database migrations', () => {
       INSERT INTO channels (id, organization_id, name, kind, created_at, updated_at) VALUES
         ('general', 'org-1', 'general', 'general', 't', 't'),
         ('general', 'org-2', 'general', 'general', 't', 't'),
-        ('triage', 'org-2', 'triage', 'group', 't', 't');
+        ('triage', 'org-2', 'triage', 'group', 't', 't'),
+        ('synced', 'org-2', 'synced', 'group', 't', 't'),
+        ('agents-only', 'org-2', 'agents-only', 'group', 't', 't');
+      INSERT INTO config_field_ownership
+        (organization_id, entity_type, entity_id, field_name, owner, updated_at) VALUES
+        ('org-2', 'channel', 'synced', 'name', 'config', 't');
       INSERT INTO channel_members (organization_id, channel_id, member_id) VALUES
-        ('org-1', 'general', 'ava'), ('org-2', 'general', 'ava'), ('org-2', 'triage', 'owner');
+        ('org-1', 'general', 'ava'), ('org-2', 'general', 'ava'), ('org-2', 'triage', 'owner'),
+        ('org-2', 'synced', 'ava'), ('org-2', 'agents-only', 'ava');
       INSERT INTO threads (id, organization_id, channel_id, title, created_at, updated_at) VALUES
         ('general', 'org-1', 'general', 'general', 't0', 't0'),
         ('delegate:1', 'org-1', 'general', 'delegate', 't0', 't0');
@@ -394,8 +412,11 @@ describe('database migrations', () => {
         'org-1 general ava',
         'org-1 general bo',
         'org-1 general owner',
+        'org-2 agents-only ava',
         'org-2 general ava',
         'org-2 general owner',
+        'org-2 synced ava',
+        'org-2 synced owner',
         'org-2 triage owner',
       ],
       messages: ['org-1 m1', 'org-2 m2', 'org-2 m3', 'org-2 m4'],
