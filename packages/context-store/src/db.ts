@@ -1776,6 +1776,22 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE runs ADD COLUMN error_code TEXT;
     `,
   },
+  {
+    // Opening a delegate or workflow thread used to replace its channel's
+    // members. Reads hid that by adding the members of the channel's threads.
+    // Reads now use channel_members alone, so put back whoever is missing from
+    // it. The members join skips ids written by a workspace that shares the
+    // channel id.
+    id: "064_restore_channel_members",
+    up: `
+      INSERT OR IGNORE INTO channel_members (organization_id, channel_id, member_id)
+      SELECT t.organization_id, t.id, tm.member_id
+      FROM threads t
+      JOIN thread_members tm ON tm.thread_id = t.id
+      JOIN members m ON m.organization_id = t.organization_id AND m.id = tm.member_id
+      WHERE t.channel_id = t.id;
+    `,
+  },
 ];
 
 export interface DbOptions {

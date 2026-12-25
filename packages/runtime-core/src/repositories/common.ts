@@ -60,14 +60,22 @@ export function replaceChannelMemberLinks(
   channelId: string,
   memberIds: string[],
 ): void {
-  const uniqueMemberIds = [...new Set(memberIds)].sort();
   db.prepare(
     'DELETE FROM channel_members WHERE organization_id = ? AND channel_id = ?',
   ).run(organizationId, channelId);
+  addChannelMemberLinks(db, organizationId, channelId, memberIds);
+}
+
+export function addChannelMemberLinks(
+  db: DbHandle,
+  organizationId: string,
+  channelId: string,
+  memberIds: string[],
+): void {
   const insert = db.prepare(
-    'INSERT INTO channel_members (organization_id, channel_id, member_id) VALUES (?, ?, ?)',
+    'INSERT OR IGNORE INTO channel_members (organization_id, channel_id, member_id) VALUES (?, ?, ?)',
   );
-  for (const memberId of uniqueMemberIds) {
+  for (const memberId of memberIds) {
     insert.run(organizationId, channelId, memberId);
   }
 }

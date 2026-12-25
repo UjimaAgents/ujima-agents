@@ -245,7 +245,6 @@ import {
   ensureThread as ensureThreadRecord,
   getThread as readThread,
   saveThread as writeThread,
-  setThreadMembers as writeThreadMembers,
 } from './threads.js';
 import {
   getSpirit as readSpirit,
@@ -511,11 +510,6 @@ export class Repository {
     ensureThreadRecord(this.db, thread);
   getThread = (organizationId: string, threadId: string): ConversationThread | null =>
     readThread(this.db, organizationId, threadId);
-  setThreadMembers = (
-    organizationId: string,
-    threadId: string,
-    memberIds: string[],
-  ): void => writeThreadMembers(this.db, organizationId, threadId, memberIds);
 
   saveMessage = (message: Message): Message => writeMessage(this.db, message);
   updateMessage = (message: Message): Message => writeMessageUpdate(this.db, message);

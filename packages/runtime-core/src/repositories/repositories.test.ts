@@ -347,7 +347,7 @@ test('hasApprovalGrant matches org-wide canonical scope regardless of requesting
 //   (B) DM leak — only `self` was being filtered, so `dm` channels surfaced
 //       in BootstrapService and SettingsService payloads (callers without a
 //       member identity could see private 2-member conversations).
-test('channel membership stays mirrored and reads tolerate drift', () => {
+test('channel membership is mirrored to its thread and read from the channel', () => {
   const db = openDatabase({ dbPath: ':memory:' });
   const repo = new Repository(db);
   const orgId = randomUUID();
@@ -389,7 +389,54 @@ test('channel membership stays mirrored and reads tolerate drift', () => {
     'INSERT INTO channel_members (organization_id, channel_id, member_id) VALUES (?, ?, ?)',
   ).run(orgId, 'general', 'phoebe');
 
-  expect(repo.getChannel(orgId, 'general')?.memberIds).toEqual(['ava', 'phoebe']);
+  expect(repo.getChannel(orgId, 'general')?.memberIds).toEqual(['phoebe']);
+});
+
+test('a delegate thread and its channel keep separate member lists', () => {
+  const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+  const orgId = randomUUID();
+  const createdAt = '2026-04-27T08:00:00.000Z';
+  const thread = (id: string, memberIds: string[]) =>
+    repo.ensureThread({ id, organizationId: orgId, channelId: 'general', title: id, memberIds, createdAt });
+
+  repo.saveChannel({ id: 'general', organizationId: orgId, name: 'general', kind: 'general', topic: '', memberIds: [] });
+  repo.setChannelMembers(orgId, 'general', ['ava', 'bo', 'owner']);
+  thread('general', ['ava', 'bo', 'owner']);
+  repo.saveChannelMcpAttachment({
+    id: 'attachment-1',
+    organizationId: orgId,
+    channelId: 'general',
+    mcpServerId: 'server-1',
+    scope: 'worker',
+    tier: 'dispatch',
+    createdAt,
+    updatedAt: createdAt,
+  });
+
+  thread('delegate:1', ['ava', 'temp-agent']);
+
+  expect(repo.getChannel(orgId, 'general')?.memberIds).toEqual(['ava', 'bo', 'owner']);
+  expect(repo.listChannelMcpAttachmentsForMember(orgId, 'bo')).toHaveLength(1);
+
+  repo.setChannelMembers(orgId, 'general', ['bo', 'owner']);
+  expect(repo.getThread(orgId, 'general')?.memberIds).toEqual(['bo', 'owner']);
+  expect(repo.getThread(orgId, 'delegate:1')?.memberIds).toEqual(['ava', 'temp-agent']);
+});
+
+test('a channel saved without members takes the members of its own thread', () => {
+  const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+  const orgId = randomUUID();
+  repo.saveChannel({ id: 'ideas', organizationId: orgId, name: 'ideas', kind: 'group', topic: '', memberIds: [] });
+  repo.ensureThread({
+    id: 'ideas',
+    organizationId: orgId,
+    channelId: 'ideas',
+    title: 'ideas',
+    memberIds: ['owner', 'ava'],
+    createdAt: '2026-04-27T08:00:00.000Z',
+  });
+
+  expect(repo.getChannel(orgId, 'ideas')?.memberIds).toEqual(['ava', 'owner']);
 });
 
 // Regression: paginators used to cursor only on `created_at`, so two rows

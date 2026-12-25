@@ -67,11 +67,6 @@ export interface MessageStore {
     organizationId: string,
     threadId: string,
   ): ConversationThread | null;
-  setThreadMembers(
-    organizationId: string,
-    threadId: string,
-    memberIds: string[],
-  ): void;
 
   // Attachments
   saveAttachment(attachment: Attachment): Attachment;

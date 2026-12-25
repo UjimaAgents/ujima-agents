@@ -1,9 +1,9 @@
 import type { SqliteDbHandle as DbHandle } from '@ujima/context-store';
 import { ConversationThreadSchema, type ConversationThread } from '@ujima/shared';
 import {
+  addChannelMemberLinks,
   now,
   optionalRowString,
-  replaceChannelMemberLinks,
   replaceThreadMemberLinks,
   rowString,
 } from './common.js';
@@ -32,7 +32,12 @@ export function saveThread(db: DbHandle, thread: ConversationThread): Conversati
     now(),
   );
 
-  setThreadMembers(db, payload.organizationId, payload.id, payload.memberIds);
+  replaceThreadMemberLinks(db, payload.id, payload.memberIds);
+  // A new channel gets its first members from its own thread. Delegate and
+  // workflow threads have their own members, which must not reach the channel.
+  if (payload.id === payload.channelId) {
+    addChannelMemberLinks(db, payload.organizationId, payload.id, payload.memberIds);
+  }
   return payload;
 }
 
@@ -67,19 +72,6 @@ export function getThread(
   });
 }
 
-export function setThreadMembers(
-  db: DbHandle,
-  organizationId: string,
-  threadId: string,
-  memberIds: string[],
-): void {
-  replaceThreadMemberLinks(db, threadId, memberIds);
-  const channelId = getThreadChannelId(db, threadId);
-  if (channelId) {
-    replaceChannelMemberLinks(db, organizationId, channelId, memberIds);
-  }
-}
-
 export function listThreadMemberIds(db: DbHandle, threadId: string): string[] {
   const rows = db
     .prepare(
@@ -88,26 +80,4 @@ export function listThreadMemberIds(db: DbHandle, threadId: string): string[] {
     .all(threadId) as { member_id: string }[];
 
   return rows.map((row) => row.member_id);
-}
-
-export function getThreadChannelId(db: DbHandle, threadId: string): string | undefined {
-  const row = db
-    .prepare('SELECT channel_id FROM threads WHERE id = ?')
-    .get(threadId) as Row | null;
-
-  return row ? optionalRowString(row, 'channel_id') : undefined;
-}
-
-export function listThreadIdsForChannel(
-  db: DbHandle,
-  organizationId: string,
-  channelId: string,
-): string[] {
-  const rows = db
-    .prepare(
-      'SELECT id FROM threads WHERE organization_id = ? AND (channel_id = ? OR id = ?) ORDER BY id ASC',
-    )
-    .all(organizationId, channelId, channelId) as { id: string }[];
-
-  return rows.map((row) => row.id);
 }

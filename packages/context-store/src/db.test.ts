@@ -88,6 +88,21 @@ describe('database migrations', () => {
         PRIMARY KEY (channel_id, member_id)
       );
 
+      CREATE TABLE threads (
+        id              TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL,
+        channel_id      TEXT,
+        title           TEXT NOT NULL DEFAULT '',
+        created_at      TEXT NOT NULL,
+        updated_at      TEXT NOT NULL
+      );
+
+      CREATE TABLE thread_members (
+        thread_id TEXT NOT NULL,
+        member_id TEXT NOT NULL,
+        PRIMARY KEY (thread_id, member_id)
+      );
+
       CREATE TABLE messages (
         id TEXT PRIMARY KEY,
         organization_id TEXT NOT NULL,
@@ -273,5 +288,34 @@ describe('database migrations', () => {
     expect(taskCols).not.toContain('args_json');
 
     db.close();
+  });
+
+  it('064 gives a channel back the members that a delegate thread removed', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ujima-db-migration-'));
+    tempDirs.push(dir);
+    const dbPath = join(dir, 'before-064.sqlite');
+    const old = openDatabase({ dbPath });
+    old.exec(`
+      DELETE FROM schema_migrations WHERE id >= '064';
+      INSERT INTO members (id, organization_id, name, kind, role_name, created_at, updated_at) VALUES
+        ('owner', 'org-1', 'Owner', 'human', 'owner', 't', 't'),
+        ('ava', 'org-1', 'Ava', 'agent', 'pm', 't', 't'),
+        ('bo', 'org-1', 'Bo', 'agent', 'pm', 't', 't');
+      INSERT INTO threads (id, organization_id, channel_id, created_at, updated_at) VALUES
+        ('general', 'org-1', 'general', 't', 't'),
+        ('delegate:1', 'org-1', 'general', 't', 't');
+      INSERT INTO thread_members (thread_id, member_id) VALUES
+        ('general', 'owner'), ('general', 'ava'), ('general', 'bo'), ('general', 'owner-of-org-2'),
+        ('delegate:1', 'ava'), ('delegate:1', 'temp-agent');
+      INSERT INTO channel_members (organization_id, channel_id, member_id) VALUES
+        ('org-1', 'general', 'ava');
+    `);
+    old.close();
+
+    const upgraded = openDatabase({ dbPath });
+    expect(
+      upgraded.prepare('SELECT member_id FROM channel_members ORDER BY member_id').all(),
+    ).toEqual([{ member_id: 'ava' }, { member_id: 'bo' }, { member_id: 'owner' }]);
+    upgraded.close();
   });
 });

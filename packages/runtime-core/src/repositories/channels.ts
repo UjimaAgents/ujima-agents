@@ -7,7 +7,7 @@ import {
   rowString,
 } from './common.js';
 import { cursorWhereClause, decodeCursor, encodeCursor } from '@ujima/shared';
-import { listThreadIdsForChannel } from './threads.js';
+import { getThread } from './threads.js';
 
 type Row = Record<string, unknown>;
 
@@ -159,8 +159,9 @@ export function setChannelMembers(
   memberIds: string[],
 ): void {
   replaceChannelMemberLinks(db, organizationId, channelId, memberIds);
-  for (const threadId of listThreadIdsForChannel(db, organizationId, channelId)) {
-    replaceThreadMemberLinks(db, threadId, memberIds);
+  // Only the channel's own thread shares its members; see saveThread.
+  if (getThread(db, organizationId, channelId)) {
+    replaceThreadMemberLinks(db, channelId, memberIds);
   }
 }
 
@@ -181,47 +182,21 @@ function listChannelMemberIdsForChannelIds(
 ): Map<string, string[]> {
   if (channelIds.length === 0) return new Map();
   const placeholders = channelIds.map(() => '?').join(', ');
-  const membersByChannelId = new Map(channelIds.map((id) => [id, new Set<string>()]));
+  const membersByChannelId = new Map<string, string[]>(channelIds.map((id) => [id, []]));
 
   const rows = db
     .prepare(
       `SELECT channel_id, member_id
          FROM channel_members
         WHERE organization_id = ? AND channel_id IN (${placeholders})
-       UNION
-       SELECT
-         CASE
-           WHEN t.channel_id IN (${placeholders}) THEN t.channel_id
-           ELSE t.id
-         END AS channel_id,
-         tm.member_id
-         FROM thread_members tm
-         JOIN threads t ON t.id = tm.thread_id
-        WHERE t.organization_id = ?
-          AND (t.channel_id IN (${placeholders}) OR t.id IN (${placeholders}))`,
+        ORDER BY member_id ASC`,
     )
-    .all(
-      organizationId,
-      ...channelIds,
-      ...channelIds,
-      organizationId,
-      ...channelIds,
-      ...channelIds,
-    ) as {
-      channel_id: string;
-      member_id: string;
-    }[];
+    .all(organizationId, ...channelIds) as { channel_id: string; member_id: string }[];
 
   for (const row of rows) {
-    membersByChannelId.get(row.channel_id)?.add(row.member_id);
+    membersByChannelId.get(row.channel_id)?.push(row.member_id);
   }
-
-  return new Map(
-    [...membersByChannelId.entries()].map(([channelId, memberIds]) => [
-      channelId,
-      [...memberIds].sort(),
-    ]),
-  );
+  return membersByChannelId;
 }
 
 export function deleteChannel(
