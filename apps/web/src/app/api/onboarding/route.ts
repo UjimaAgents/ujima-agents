@@ -7,17 +7,14 @@ import {
   stripSessionToken,
   upstreamUnavailable,
 } from "@/server/api-response";
+import { refuseOtherSite } from "@/server/setup-origin";
 import { daemonFetch, setSessionCookie } from "@/server/ujima-daemon";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  if (!isSameOrigin(request)) {
-    return NextResponse.json(
-      { code: "ERR_FORBIDDEN", message: "Invalid request origin." },
-      { status: 403 },
-    );
-  }
+  const refusal = refuseOtherSite(request);
+  if (refusal) return refusal;
   try {
     const payload = (await request.json().catch(() => null)) as Partial<OnboardingRequest> | null;
     if (
@@ -77,9 +74,4 @@ export async function POST(request: Request) {
       { status: 503 },
     );
   }
-}
-
-function isSameOrigin(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  return !origin || origin === new URL(request.url).origin;
 }
