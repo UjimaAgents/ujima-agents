@@ -18,7 +18,8 @@ import { isPathInsideRoot, realPathOf } from '@ujima/shared/workspace';
 import type { ApiRepository } from './repository-reader.js';
 
 const execFileAsync = promisify(execFile);
-const GIT_TIMEOUT_MS = 120_000;
+/** A large repository on a slow connection takes minutes. */
+const GIT_TIMEOUT_MS = 600_000;
 /** Git never waits for a password, and never waits forever for a server. */
 async function git(...args: string[]): Promise<void> {
   try {

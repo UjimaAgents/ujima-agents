@@ -12,16 +12,15 @@ Make Ujima agents much more reliable, faster and cheaper to run, and end with le
 
 ## Result (25 December 2026)
 
-All owner decisions follow the recommendation in the table below. All rows are done, except:
+All owner decisions follow the recommendation in the table below. All rows are done. M7 (expired events are never removed) is closed instead, because nothing uses the queue any more; its empty table stays.
 
-| Row | State |
-|---|---|
-| S11: the `tools` list of a role only adds tools, so it cannot withhold one | Done, as the owner decided: a new role field `withheldTools`, which can never hold the reply, close and question tools. |
-| M7: expired events are never removed | Closed: nothing uses the queue any more. Its empty table stays. |
+Rows found during the work, also done: S11 (a role can take tools away from its agents with `withheldTools`, as the owner decided), S10 (short forms such as `rm -r -f` and `git push -f` ask too), R23 (the daemon stops when its terminal is gone), M15 (the database is saved on shutdown under Bun), M16 (`ujima init` stops when the config file is missing), M17 (an unused provider field), private conversations reach only their members, browser setup accepts the addresses that Docker uses, and agents made in the browser get the project folder.
 
-Rows found during the work, also done: S10 (short forms such as `rm -r -f` and `git push -f` ask too), R23 (the daemon stops when its terminal is gone), M15 (the database is saved on shutdown under Bun), M16 (`ujima init` stops when the config file is missing), M17 (an unused provider field), private conversations reach only their members, browser setup accepts the addresses that Docker uses, and agents made in the browser get the project folder.
+Four independent reviews covered the change by area, and a fifth covered the fixes that followed. What they confirmed is fixed, except one case left on purpose: a message that an agent has taken into a run which then fails is not answered, but the failure shows in the conversation.
 
-Four independent reviews covered the change by area, and a fifth covered the fixes that followed. What they confirmed is fixed, except one case left on purpose: a message that an agent has taken into a run which then fails is not answered, but the failure shows in the conversation. The fixes after the fifth review (`bd51ac80`) have tests but no further review.
+Two later reviews covered what was new or had no review before: `withheldTools` (9 findings), and plugins, procedures, workflows and file paths (12 findings). All 21 are resolved. The code fixes have tests that fail on the older code, apart from the time limit for Git, which was checked by hand. One was resolved by removal: connector tools on a workflow step never worked, so the editor no longer offers them. Nobody has reviewed these fixes.
+
+Added at the owner's request: search in a provider's full model list, and a fallback model for summaries and automatic reviews.
 
 ### Measured
 
@@ -37,8 +36,8 @@ Both versions ran the same script on the same computer: the daemon with eight ag
 | Role presets loaded with the workspace page | 2,279,966 bytes | 74,695 bytes | 30 times less |
 | Loading a page of channel history (50,000 messages) | 5.6 ms | 0.2 ms | 28 times faster |
 | Loading a page of thread history (50,000 messages) | 0.25 ms | 0.23 ms | no real change |
-| Production lines | 146,404 | 113,405 | 32,999 fewer (23%) |
-| Test lines | 37,478 | 38,457 | 979 more |
+| Production lines | 146,404 | 113,428 | 32,976 fewer (23%) |
+| Test lines | 37,478 | 39,202 | 1,724 more |
 
 A single model reply is not faster, as expected. The audit's figure for history (6.40 ms) holds for channels, not for threads.
 
@@ -51,13 +50,15 @@ About 19,200 of the removed production lines come from the owner decisions O4, O
 | At least 50% fewer input tokens at full price per turn | Yes by calculation: about 85% fewer over 5 steps on Claude |
 | Under 200 KB of role data per workspace page | Yes, 75 KB |
 | At least 8,500 production lines fewer before owner decisions | Yes, about 13,800 |
-| Unit, integration, lint and type checks pass | Yes: 1,520 tests pass, 6 are skipped |
+| Unit, integration, lint and type checks pass | Yes: 1,587 tests pass, 6 are skipped because `rg` and `fd` are not installed here |
 
 ### Known limits
 
 - A connector that runs on this computer gets its path arguments unchecked, so workspace scopes do not limit it. This stays: Ujima cannot know which arguments are paths or what else the program opens. Connector calls need approval by default.
 - Connector sign-in was tested with a provider written for the test, not with a real one. It needs a provider with dynamic client registration and PKCE. Tokens are plain-text files that only the owner's user can read, like all other secrets.
-- Not reviewed by anyone: the plugin registry, the procedure and skill tools, the inside of the workflow engine, and Windows and Unicode paths. Docker and real model providers were not run.
+- Not run: Docker, real model providers, a real Codex sign-in, a daemon that listens on `0.0.0.0`, and anything on Windows. Look-alike letters in file names were checked on macOS (APFS) only.
+- Not reviewed: the web screens for plugins, workflows and culture, and how workflows behave with many parallel steps.
+- An approved shell command is not limited to the workspace.
 - A database upgraded by this branch (migrations 065 to 069) cannot go back to an earlier version.
 
 ## What "10x" can and cannot mean
