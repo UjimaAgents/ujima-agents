@@ -1,5 +1,5 @@
 import type { AgentTeamHandle } from '@ujima/framework';
-import { AGENT_KIND, type Member } from '@ujima/shared';
+import { AGENT_KIND, isClaude5OrLater, type Member } from '@ujima/shared';
 
 const DEFAULT_CONTEXT_WINDOW = 128_000;
 
@@ -13,6 +13,7 @@ export function modelContextWindowTokens(provider: string, modelId: string): num
   if (model.includes('deepseek-v4')) return 1_000_000;
   if (model.includes('claude-opus-4-8') || model.includes('claude-opus-4-7') || model.includes('claude-opus-4-6')) return 1_000_000;
   if (model.includes('claude-sonnet-4-6')) return 1_000_000;
+  if (isClaude5OrLater(model)) return 1_000_000;
   if (model.includes('claude')) return 200_000;
   if (model.includes('gemini')) return 1_048_576;
   if (model.includes('grok-build')) return 256_000;

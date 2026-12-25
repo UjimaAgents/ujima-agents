@@ -3,9 +3,9 @@ import { createDeepSeek } from '@ai-sdk/deepseek';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
 import type { LanguageModelV3 } from '@ai-sdk/provider';
-import { defaultSettingsMiddleware, wrapLanguageModel, type LanguageModel } from 'ai';
+import { defaultSettingsMiddleware, wrapLanguageModel, type LanguageModel, type LanguageModelMiddleware } from 'ai';
 import type { ReasoningEffort } from '@ujima/shared';
-import { clampReasoningEffortForProvider, isKeylessProviderKind } from '@ujima/shared';
+import { clampReasoningEffortForProvider, isClaude5OrLater, isKeylessProviderKind } from '@ujima/shared';
 import { createCodexResponsesModel } from './codex-responses.js';
 import { createClaudeCodeModel } from './claude-code-sdk.js';
 import { LLMError, PROVIDER_KINDS, type ProviderKind } from './types.js';
@@ -100,6 +100,22 @@ function withReasoning(
   }) as LanguageModel;
 }
 
+/**
+ * Claude 5 and later reject sampling settings, and their thinking counts
+ * towards `max_tokens`. The installed Anthropic adapter does not know these
+ * ids: it would send the temperature and stop every reply at 4,096 tokens.
+ */
+const claude5Limits: LanguageModelMiddleware = {
+  specificationVersion: 'v3',
+  transformParams: async ({ params }) => ({
+    ...params,
+    temperature: undefined,
+    topP: undefined,
+    topK: undefined,
+    maxOutputTokens: params.maxOutputTokens === undefined ? 128_000 : params.maxOutputTokens + 16_000,
+  }),
+};
+
 export interface SelectLanguageModelInput {
   /** Provider kind. See {@link ProviderKind}. */
   kind: ProviderKind;
@@ -167,8 +183,12 @@ export function selectLanguageModel(input: SelectLanguageModelInput): LanguageMo
   const baseURL = input.baseUrl ?? getDefaultOpenAiCompatBaseUrl(input.kind);
 
   switch (input.kind) {
-    case 'anthropic':
-      return reasoning(createAnthropic({ apiKey }).messages(input.modelId));
+    case 'anthropic': {
+      const model = createAnthropic({ apiKey }).messages(input.modelId);
+      return reasoning(
+        isClaude5OrLater(input.modelId) ? wrapLanguageModel({ model, middleware: claude5Limits }) : model,
+      );
+    }
     case 'openai':
       return reasoning(createOpenAI({ apiKey }).responses(input.modelId));
     case 'google':

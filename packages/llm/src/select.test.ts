@@ -14,10 +14,13 @@ afterEach(() => {
 });
 
 /** Sends one request through the model and returns where it went. */
-async function requestSentBy(input: Parameters<typeof selectLanguageModel>[0]) {
+async function requestSentBy(
+  input: Parameters<typeof selectLanguageModel>[0],
+  settings: { temperature?: number; maxOutputTokens?: number } = {},
+) {
   const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response('{}', { status: 400 }));
   vi.stubGlobal('fetch', fetchMock);
-  await generateText({ model: selectLanguageModel(input), prompt: 'hi', maxRetries: 0 }).catch(() => undefined);
+  await generateText({ model: selectLanguageModel(input), prompt: 'hi', maxRetries: 0, ...settings }).catch(() => undefined);
   const [url, init] = fetchMock.mock.calls[0]!;
   return { url, headers: new Headers(init.headers), body: JSON.parse(String(init.body)) as Record<string, unknown> };
 }
@@ -46,5 +49,25 @@ describe('selectLanguageModel', () => {
     ['zhipu', 'https://open.bigmodel.cn/api/paas/v4/chat/completions'],
   ])('sends %s requests to its own endpoint', async (kind, expected) => {
     expect((await requestSentBy({ kind, modelId: 'm', apiKey: 'k' })).url).toBe(expected);
+  });
+
+  describe('Claude request limits', () => {
+    const settings = { temperature: 0.2, maxOutputTokens: 512 };
+    const bodyFor = async (modelId: string, limits = {}) =>
+      (await requestSentBy({ kind: 'anthropic', modelId, apiKey: 'k' }, limits)).body;
+
+    it.each(['claude-fable-5-2', 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5'])(
+      'sends %s no temperature, and room to think before a short answer',
+      async (modelId) => {
+        const body = await bodyFor(modelId, settings);
+        expect(body.temperature).toBeUndefined();
+        expect(body.max_tokens).toBe(16_512);
+        expect((await bodyFor(modelId)).max_tokens).toBe(128_000);
+      },
+    );
+
+    it('leaves requests to an older Claude model as they are', async () => {
+      expect(await bodyFor('claude-haiku-4-5', settings)).toMatchObject({ temperature: 0.2, max_tokens: 512 });
+    });
   });
 });

@@ -7,14 +7,25 @@ function normalizeProviderToken(value: string) {
   return value.trim().toLowerCase().replace(/[\s_]+/g, "-");
 }
 
+const CLAUDE_MODELS: readonly ProviderModelOption[] = [
+  "claude-fable-5-2",
+  "claude-opus-5-6",
+  "claude-sonnet-5-6",
+  "claude-haiku-5-5",
+  "claude-fable-5",
+  "claude-opus-4-8",
+  "claude-opus-4-7",
+  "claude-sonnet-4-6",
+  "claude-haiku-4-5",
+].map((id) => ({ value: id, label: id }));
+
+/** Matches direct ids such as `claude-opus-5-6` and routed ones such as `anthropic/claude-opus-5-6`. */
+export function isClaude5OrLater(modelId: string): boolean {
+  return /claude-[a-z]+-([5-9]|\d{2})/.test(modelId);
+}
+
 export const MODEL_OPTIONS_BY_PROVIDER: Record<string, readonly ProviderModelOption[]> = {
-  anthropic: [
-    { value: "fable-5", label: "fable-5" },
-    { value: "claude-opus-4-8", label: "claude-opus-4-8" },
-    { value: "claude-opus-4-7", label: "claude-opus-4-7" },
-    { value: "claude-sonnet-4-6", label: "claude-sonnet-4-6" },
-    { value: "claude-haiku-4-5", label: "claude-haiku-4-5" },
-  ],
+  anthropic: CLAUDE_MODELS,
   openai: [
     { value: "gpt-5.6-sol", label: "gpt-5.6-sol" },
     { value: "gpt-5.6-terra", label: "gpt-5.6-terra" },
@@ -88,20 +99,14 @@ export const MODEL_OPTIONS_BY_PROVIDER: Record<string, readonly ProviderModelOpt
     { value: "gpt-5.4-mini", label: "gpt-5.4-mini" },
     { value: "gpt-5.4-nano", label: "gpt-5.4-nano" },
   ],
-  "anthropic-claude-code": [
-    { value: "claude-fable-5", label: "claude-fable-5" },
-    { value: "claude-opus-4-8", label: "claude-opus-4-8" },
-    { value: "claude-opus-4-7", label: "claude-opus-4-7" },
-    { value: "claude-sonnet-4-6", label: "claude-sonnet-4-6" },
-    { value: "claude-haiku-4-5", label: "claude-haiku-4-5" },
-  ],
+  "anthropic-claude-code": CLAUDE_MODELS,
   openrouter: [
     { value: "openai/gpt-5.6-sol", label: "openai/gpt-5.6-sol" },
     { value: "openai/gpt-5.6-terra", label: "openai/gpt-5.6-terra" },
     { value: "openai/gpt-5.6-luna", label: "openai/gpt-5.6-luna" },
     { value: "openai/gpt-5.5", label: "openai/gpt-5.5" },
     { value: "openai/gpt-5.4", label: "openai/gpt-5.4" },
-    { value: "anthropic/fable-5", label: "anthropic/fable-5" },
+    { value: "anthropic/claude-fable-5", label: "anthropic/claude-fable-5" },
     { value: "anthropic/claude-opus-4-8", label: "anthropic/claude-opus-4-8" },
     { value: "google/gemini-3.5-flash", label: "google/gemini-3.5-flash" },
     { value: "deepseek/deepseek-v4-pro", label: "deepseek/deepseek-v4-pro (vision)" },
