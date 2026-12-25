@@ -167,7 +167,7 @@ describe('E3 channels and mentions', () => {
     ).toThrow(/channel not found/i);
   });
 
-  it('fans out mentions, wakes channel readers, and replies in the same channel', async () => {
+  it('wakes only the mentioned agent, which replies in the same channel', async () => {
     const fixture = await createFixture({ agentNames: ['frontend-alice', 'frontend-bob'] });
     tempDirs.push(fixture.archiveRoot);
     const realtime = createRealtimeCollector();
@@ -194,16 +194,12 @@ describe('E3 channels and mentions', () => {
 
     await waitFor(() => {
       const messages = fixture.repo.listChannelMessages(fixture.organizationId, 'general', { limit: 10 }).data;
-      expect(messages).toHaveLength(3);
-      expect(messages.some((message) => message.senderId === 'frontend-alice')).toBe(true);
-      expect(messages.some((message) => message.senderId === 'frontend-bob')).toBe(true);
+      expect(messages).toHaveLength(2);
       expect(messages.some((message) => message.content === 'ack from frontend-alice')).toBe(true);
-      expect(messages.some((message) => message.content === 'ack from frontend-bob')).toBe(true);
     });
 
     expect(alerted).toEqual([
       { memberId: 'frontend-alice', wakeReason: 'mention' },
-      { memberId: 'frontend-bob', wakeReason: 'channel-read' },
     ]);
     const mentions = fixture.repo.listMessageMentions(initial.id);
     expect(mentions).toHaveLength(1);

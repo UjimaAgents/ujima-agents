@@ -153,7 +153,8 @@ export class WakeDispatcher {
   }
 
   /**
-   * Alert channel readers when a human posts to a public channel.
+   * Alert channel readers when a human posts to a public channel without
+   * addressing an agent. A mention names who should answer, so nobody else wakes.
    */
   async alertChannelReaders(
     message: Message,
@@ -164,7 +165,12 @@ export class WakeDispatcher {
     if (!channel || (channel.kind !== 'general' && channel.kind !== 'group')) return;
     if (message.senderKind !== 'human' || message.kind === 'system' || message.senderId === 'system') return;
 
-    const alreadyMentioned = new Set(mentions.map((m) => m.memberId));
+    const addressesAnAgent = mentions.some((mention) => {
+      const member = repo.getMember(message.organizationId, mention.memberId);
+      return member?.kind === AGENT_KIND && !member.retiredAt;
+    });
+    if (addressesAnAgent) return;
+
     const candidates =
       channel.memberIds.length === 0
         ? repo.listMembers(message.organizationId)
@@ -186,7 +192,6 @@ export class WakeDispatcher {
         this.emitWakeSuppressed(message, channel, member.id, 'sender-self');
         continue;
       }
-      if (alreadyMentioned.has(member.id)) continue;
       if (!channelReadQuota.consume(`${message.organizationId}:${member.id}:${channel.id}`)) {
         this.emitWakeSuppressed(message, channel, member.id, 'quota');
         continue;
