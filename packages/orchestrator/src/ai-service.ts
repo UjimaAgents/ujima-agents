@@ -72,7 +72,7 @@ export class AiService {
       "memory.recall",
       "memory.forget",
       "procedure",
-    ] as const;
+    ].filter((toolId) => !role.withheldTools?.includes(toolId));
     const runId = `memory-review:${randomUUID()}`;
     const toolDefs = buildToolDefinitions(reviewToolIds, team, this.tools, {
       organizationId: input.organizationId,

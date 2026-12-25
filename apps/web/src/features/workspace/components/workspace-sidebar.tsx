@@ -73,6 +73,7 @@ export interface WorkspaceSidebarProps {
       model?: string;
       workspaceScopes: string[];
       tools: string[];
+      withheldTools?: string[];
       channels: string[];
       skills: string[];
     }[];
@@ -152,6 +153,7 @@ export interface AgentEditorDraft {
   instructions: string | null;
   workspaceScopes: string[];
   tools: string[];
+  withheldTools: string[];
   channels: string[];
   skills: string[];
 }
@@ -193,6 +195,7 @@ export function buildAgentEditorDraft({
     instructions: null,
     workspaceScopes: role?.workspaceScopes ?? [],
     tools: listCustomRoleToolIds(role?.tools ?? []),
+    withheldTools: (role && "withheldTools" in role && role.withheldTools) || [],
     channels: (role?.channels ?? ["general"])
       .map((channelName) => channels.find((channel) => channel.name === channelName)?.id)
       .filter((id): id is string => Boolean(id)),

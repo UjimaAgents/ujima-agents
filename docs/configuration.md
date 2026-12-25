@@ -69,6 +69,7 @@ Choose the provider your roles use when `ujima init` asks. The menu takes one of
 | `fallbackProvider` | No | `{ provider, model }` to use while an agent's own provider is down. See [Fallback model](providers.md#fallback-model). |
 | `roles[].name`, `title`, `instructions` | Yes | At least one role is required. |
 | `roles[].workspaceScopes` | Set it | Folders this role can read and write. Without it, the role cannot use file tools or the shell. Use `["."]` for the whole project. |
+| `roles[].withheldTools` | No | Built-in tools this role does not get, such as `["shell"]`. See [Limit what an agent can reach](security.md#limit-what-an-agent-can-reach). |
 | `roles[].provider`, `model` | No | `provider` must be a name from `providers`. |
 | `roles[].channels` | No | Default `["general"]`. Each name must exist in `channels`. |
 | `agents[].name`, `roleName` | Yes | Names must be unique. |

@@ -25,6 +25,7 @@ const TeamSettingsRoleSchema = z.object({
   model: z.string().min(1).optional(),
   workspaceScopes: z.array(z.string().min(1)).default([]),
   tools: z.array(z.string().min(1)).default([]),
+  withheldTools: z.array(z.string()).optional(),
   channels: z.array(z.string().min(1)).default(['general']),
   skills: z.array(z.string().min(1)).default([]),
 });

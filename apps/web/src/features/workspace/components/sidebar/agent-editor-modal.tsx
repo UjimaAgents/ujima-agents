@@ -231,6 +231,7 @@ export function AgentEditorModal({
           ) : null}
         </FieldShell>
 
+        {/* Uncontrolled: a value rebuilt from the list would drop each comma as it is typed. */}
         <div className="grid gap-4">
           <FieldShell
             label="Workspace scopes"
@@ -239,17 +240,29 @@ export function AgentEditorModal({
           >
             <TextInput
               id="agentWorkspaceScopes"
-              value={joinCsvValues(draft.workspaceScopes)}
+              defaultValue={joinCsvValues(draft.workspaceScopes)}
               onChange={(event) =>
                 patchDraft({ workspaceScopes: listCsvValues(event.target.value) })
               }
             />
           </FieldShell>
 
+          <FieldShell
+            label="Withheld tools"
+            htmlFor="agentWithheldTools"
+            hint="Comma-separated tools that this role must not use, such as shell, write"
+          >
+            <TextInput
+              id="agentWithheldTools"
+              defaultValue={joinCsvValues(draft.withheldTools)}
+              onChange={(event) => patchDraft({ withheldTools: listCsvValues(event.target.value) })}
+            />
+          </FieldShell>
+
           <FieldShell label="Skills" htmlFor="agentSkills" hint="Comma-separated skill names">
             <TextInput
               id="agentSkills"
-              value={joinCsvValues(draft.skills)}
+              defaultValue={joinCsvValues(draft.skills)}
               onChange={(event) => patchDraft({ skills: listCsvValues(event.target.value) })}
             />
           </FieldShell>
@@ -299,6 +312,7 @@ export function AgentEditorModal({
                     model: draft.model.trim(),
                     workspaceScopes: draft.workspaceScopes,
                     tools: listCustomRoleToolIds(draft.tools),
+                    withheldTools: draft.withheldTools,
                     channels: draft.channels
                       .map((channelId) => visibleChannels.find((channel) => channel.id === channelId)?.name)
                       .filter((channelName): channelName is string => Boolean(channelName)),

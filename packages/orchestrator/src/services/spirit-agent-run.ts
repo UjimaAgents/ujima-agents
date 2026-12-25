@@ -300,9 +300,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       runId: input.runId,
       threadId: input.threadId,
       sourceMessage,
-      roleToolIds: [
-        ...new Set([...listEffectiveAgentToolIds(role.tools), ...(input.additionalToolIds ?? [])]),
-      ],
+      toolIds: listEffectiveAgentToolIds(role, input.additionalToolIds),
       team,
     });
 

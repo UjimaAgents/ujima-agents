@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - One list of all pending approvals, and token use per agent and per day.
 - A fallback model for when an agent's own provider is down.
 - Sign-in for remote connectors.
+- `withheldTools` on a role takes tools such as `shell` away from its agents.
 
 ### Changed
 
@@ -45,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Files such as `.ENV` need approval like `.env`.
 - Connectors stop when you turn them off or delete them, and a connector test no longer undoes changes made while it runs.
 - Failed downloads no longer overwrite a file.
+- You can type a comma in the scopes and skills fields when you edit an agent.
 
 ### Removed
 

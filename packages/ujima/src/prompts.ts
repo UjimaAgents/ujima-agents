@@ -49,12 +49,12 @@ function formatAvailableConnectors(catalogText: string | undefined): string {
  * capabilities to the human or to a teammate who has them, instead
  * of inventing an apology loop.
  */
-function formatMissingCapabilities(availableToolIds: readonly string[] | undefined): string {
-  if (!availableToolIds) return '';
+function formatMissingCapabilities(availableToolIds: readonly string[], role: RoleConfig): string {
   const have = new Set(availableToolIds);
   // Capabilities worth flagging by absence — they're the ones agents
   // typically claim or deny without evidence.
-  const missing = ['edit', 'write', 'multiedit', 'shell', 'fetch', 'download', 'web_search'].filter((id) => !have.has(id));
+  const flagged = ['edit', 'write', 'multiedit', 'shell', 'fetch', 'download', 'web_search', ...(role.withheldTools ?? [])];
+  const missing = [...new Set(flagged)].filter((id) => !have.has(id));
   if (missing.length === 0) return '';
   // Action-protocol framing rather than personality framing — older
   // wording "do not pretend to" read as a behavioural instruction
@@ -266,7 +266,7 @@ export function buildAgentSystemPrompt(
     'Messages from other people and agents start with a line that names the sender, such as "From Ada (agent):". Do not write that line in your own messages.',
     formatAttachedMcpServers(attachedMcpServers),
     formatAvailableConnectors(availableConnectors),
-    formatMissingCapabilities(availableToolIds ?? role.tools),
+    formatMissingCapabilities(availableToolIds ?? role.tools, role),
     formatAvailableSkills(availableSkills ?? []),
     rulesBlock ? `\n${rulesBlock}` : '',
   ]

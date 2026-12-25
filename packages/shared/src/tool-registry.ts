@@ -11,6 +11,8 @@
  */
 // ---------------------------------------------------------------------------
 
+import { z } from 'zod';
+
 export interface ToolEntry {
   /** Canonical tool id as used in ORCHESTRATOR_TOOLS and role.tools arrays. */
   id: string;
@@ -170,8 +172,35 @@ export function filterDeprecatedToolIds(toolIds: readonly string[]): string[] {
   return [...new Set(normalized.filter((toolId): toolId is string => toolId !== null))];
 }
 
-export function listEffectiveAgentToolIds(roleTools: readonly string[] = []): string[] {
-  return filterDeprecatedToolIds([...ALWAYS_AVAILABLE_AGENT_TOOLS, ...roleTools]);
+/** Without these an agent cannot answer, end its turn or ask a person. */
+const NEVER_WITHHELD_TOOL_IDS = ['channel.reply', 'channel.close', 'question.ask'];
+
+/**
+ * The `withheldTools` of a role: tools that its agents do not get. A name that
+ * would have no effect is an error, so that a typing mistake does not go unseen.
+ */
+export const WithheldToolsSchema = z
+  .array(
+    z.string().superRefine((name, ctx) => {
+      const [toolId] = filterDeprecatedToolIds([name]);
+      if (toolId && NEVER_WITHHELD_TOOL_IDS.includes(toolId)) {
+        ctx.addIssue({ code: 'custom', message: `"${name}" cannot be withheld: every agent needs it.` });
+      } else if (toolId && !ALWAYS_AVAILABLE_AGENT_TOOLS.includes(toolId)) {
+        const names = ALWAYS_AVAILABLE_AGENT_TOOLS.filter((id) => !NEVER_WITHHELD_TOOL_IDS.includes(id));
+        ctx.addIssue({ code: 'custom', message: `"${name}" is not a tool to withhold. Use: ${names.join(', ')}.` });
+      }
+    }),
+  )
+  .transform(filterDeprecatedToolIds);
+
+/** The tools of an agent: the built-in ones and those of its role, without those the role withholds. */
+export function listEffectiveAgentToolIds(
+  role: { tools: readonly string[]; withheldTools?: readonly string[] },
+  additionalToolIds: readonly string[] = [],
+): string[] {
+  return filterDeprecatedToolIds([...ALWAYS_AVAILABLE_AGENT_TOOLS, ...role.tools, ...additionalToolIds]).filter(
+    (toolId) => !role.withheldTools?.includes(toolId),
+  );
 }
 
 export function listCustomRoleToolIds(roleTools: readonly string[] = []): string[] {

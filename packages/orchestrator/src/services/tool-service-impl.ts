@@ -145,7 +145,12 @@ export class ToolServiceImpl implements ToolService {
     // is only ever set by trusted server-side code paths
     // (spirit-service-base.replayApprovedToolsForRun), never propagated
     // from a model-controlled input.
-    const policy = isSubOperation || preparedInvocation.bypassPermission
+    const policy = team.getRole(member.roleName)?.withheldTools?.includes(preparedInvocation.toolId)
+      // First, so that no approval, organization rule or resumed run gives the tool back.
+      ? policyResult(false, false, {
+          reason: `Role "${member.roleName}" does not have the tool "${preparedInvocation.toolId}".`,
+        })
+      : isSubOperation || preparedInvocation.bypassPermission
       ? policyResult(true, false, { reason: isSubOperation ? "sub-operation" : "approved-replay" })
       : preparedInvocation.toolId === "mcp"
         ? this.resolveMcpPolicy(preparedInvocation)

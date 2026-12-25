@@ -1,10 +1,6 @@
 import { type ToolSet } from 'ai';
 import type { AgentTeamHandle } from '@ujima/framework';
 import { buildToolDefinitions } from '../utils/to-model-messages.js';
-import {
-  ALWAYS_AVAILABLE_AGENT_TOOLS,
-  filterDeprecatedToolIds,
-} from '../tools/index.js';
 import { isDelegateMessage } from './run-reply-guard.js';
 import {
   filterDelegateTurnToolSet,
@@ -34,7 +30,8 @@ export class ToolPaletteBuilder {
     runId: string;
     threadId: string;
     sourceMessage: Parameters<typeof isDelegateMessage>[0] | null;
-    roleToolIds: readonly string[];
+    /** From `listEffectiveAgentToolIds`. */
+    toolIds: readonly string[];
     team: AgentTeamHandle;
   }): Promise<{
     toolDefs: ToolSet;
@@ -43,7 +40,7 @@ export class ToolPaletteBuilder {
   }> {
     const isDelegate = isDelegateMessage(params.sourceMessage);
     const builtInToolDefs = buildToolDefinitions(
-      filterDeprecatedToolIds([...new Set([...params.roleToolIds, ...ALWAYS_AVAILABLE_AGENT_TOOLS])]),
+      params.toolIds,
       params.team,
       this.deps.tools,
       {
@@ -55,13 +52,15 @@ export class ToolPaletteBuilder {
       },
     ) as ToolSet;
 
-    const mcpRes = await this.buildMcpToolDefinitions({
-      organizationId: params.organizationId,
-      memberId: params.memberId,
-      runId: params.runId,
-      threadId: params.threadId,
-      role: 'worker',
-    });
+    const mcpRes = params.toolIds.includes('mcp')
+      ? await this.buildMcpToolDefinitions({
+          organizationId: params.organizationId,
+          memberId: params.memberId,
+          runId: params.runId,
+          threadId: params.threadId,
+          role: 'worker',
+        })
+      : { toolSet: {}, servers: [] };
 
     const toolDefs: ToolSet = isDelegate
       ? filterDelegateTurnToolSet({ ...builtInToolDefs, ...mcpRes.toolSet }, getDelegateKind(params.sourceMessage))

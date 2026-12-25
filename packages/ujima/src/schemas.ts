@@ -8,6 +8,7 @@ import {
   RoleScopesSchema,
   ShellApprovalModeSchema,
   ToolCapabilitySchema,
+  WithheldToolsSchema,
   WorkspaceConfigSchema,
   normalizeOrgShellApprovalMode,
 } from '@ujima/shared';
@@ -79,6 +80,8 @@ export const RoleConfigSchema = z.object({
   model: z.string().min(1).optional(),
   workspaceScopes: z.array(z.string().min(1)).default([]),
   tools: z.array(z.string().min(1)).default([]),
+  /** Optional, not empty by default: a save that leaves it out must keep what is stored. */
+  withheldTools: WithheldToolsSchema.optional(),
   channels: z.array(z.string().min(1)).default(['general']),
   skills: z.array(z.string().min(1)).default([]),
 });

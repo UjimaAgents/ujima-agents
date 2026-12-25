@@ -3,18 +3,20 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RoleConfigSchema } from '@ujima/framework';
 import { createApiServices, type ApiServices } from '@ujima/orchestrator';
 import { createPermissionMiddleware } from '@ujima/permissions';
 import { createOnboardedFixture } from './helpers/create-onboarded-fixture.js';
 
 type ToolCall = { toolName: string; input: Record<string, unknown> };
 
-/** An OpenAI-compatible model on this machine. Each entry of `script()` is one model step. */
-function startScriptedModel(nextStep: () => ToolCall[] | undefined): Promise<Server> {
+/** An OpenAI-compatible model on this machine. Each call of `nextStep` is one model step. */
+function startScriptedModel(nextStep: (request: string) => ToolCall[] | undefined): Promise<Server> {
   let callCount = 0;
-  const server = createServer((_request, response) => {
-    const calls = nextStep();
+  const server = createServer(async (request, response) => {
+    const calls = nextStep(await text(request));
     const delta = calls
       ? {
           tool_calls: calls.map((call, index) => ({
@@ -46,12 +48,17 @@ describe('tool approvals, end to end', () => {
   let services: ApiServices;
   let script: ToolCall[][];
   let completed: string[];
+  let requests: string[];
   let model: Server;
 
   beforeEach(async () => {
     script = [];
     completed = [];
-    model = await startScriptedModel(() => script.shift());
+    requests = [];
+    model = await startScriptedModel((request) => {
+      requests.push(request);
+      return script.shift();
+    });
     fixture = await createOnboardedFixture({
       providerKeys: { local: 'k' },
       team: {
@@ -132,6 +139,18 @@ describe('tool approvals, end to end', () => {
       resolverMemberId: fixture.ownerId,
     });
   const runStatus = (runId: string) => fixture.repo.getRun(fixture.organizationId, runId)?.status;
+
+  const saveRole = (role: Record<string, unknown>) => {
+    const { withheldTools: _stored, ...current } = fixture.teamStore.getTeam(fixture.organizationId)!.getRole('eng')!;
+    return services.settings.updateMember({
+      organizationId: fixture.organizationId,
+      memberId: agentId(),
+      name: 'ava',
+      roleName: 'eng',
+      personalityName: 'direct',
+      role: RoleConfigSchema.parse({ ...current, ...role }), // as the HTTP route does
+    });
+  };
 
   it('writes an approved file once and leaves the other waiting call alone', async () => {
     const run = await runAgent([write('a.txt', 'A'), write('b.txt', 'B')]);
@@ -235,5 +254,56 @@ describe('tool approvals, end to end', () => {
     expect(services.settings.listAllowRules(organizationId)).toHaveLength(2);
     expect((await runAgent([write('a.txt', 'two')])).status).toBe('waiting_for_approval');
     expect(await readFile(file('a.txt'), 'utf8')).toBe('one');
+  });
+
+  it('does not offer the tools that the role withholds, and says so', async () => {
+    saveRole({ withheldTools: ['shell', 'mcp', 'memory.save'] });
+    await runAgent();
+    const request = JSON.parse(requests[0]!) as { tools: { function: { name: string } }[] };
+    const offered = request.tools.map((tool) => tool.function.name);
+    expect(offered).toEqual(expect.arrayContaining(['write', 'channel_reply', 'channel_close', 'question_ask']));
+    for (const name of ['shell', 'memory_write', 'search_catalog', 'get_connector_tools']) {
+      expect(offered).not.toContain(name);
+    }
+    expect(requests[0]).toContain('Tools NOT available to you in this org: shell, mcp, memory.write.');
+  });
+
+  it('refuses a withheld tool, also for a call that a person approves afterwards', async () => {
+    const run = await runAgent([write('a.txt', 'A')]);
+    expect(run.status).toBe('waiting_for_approval');
+    saveRole({ withheldTools: ['write', 'shell'] });
+    await approve(pending()[0]!.id, 'allow_once');
+    await vi.waitFor(() => expect(runStatus(run.id)).toBe('completed'));
+    expect(existsSync(file('a.txt'))).toBe(false);
+    expect(requests.at(-1)).toContain('does not have the tool');
+
+    // Reading the output of a job skips the approval rules, but not this one.
+    const job = await services.tools.invoke({
+      organizationId: fixture.organizationId,
+      runId: 'other',
+      memberId: agentId(),
+      toolCallId: 'x',
+      toolId: 'shell',
+      action: 'execute',
+      resourceType: 'shell',
+      input: { operation: 'list' },
+    });
+    expect(job).toMatchObject({ ok: false, output: { status: 'blocked' } });
+  });
+
+  it('keeps withheld tools when a save leaves them out, and drops them when a save empties the list', () => {
+    const stored = () => fixture.teamStore.getTeam(fixture.organizationId)!.getRole('eng')!.withheldTools;
+    saveRole({ withheldTools: ['shell'] });
+    saveRole({ title: 'Senior engineer' });
+    expect(stored()).toEqual(['shell']);
+    saveRole({ withheldTools: [] });
+    expect(stored()).toEqual([]);
+  });
+
+  it('rejects names that would have no effect, and tools that every agent needs', () => {
+    expect(() => saveRole({ withheldTools: ['shel'] })).toThrow('\\"shel\\" is not a tool to withhold');
+    for (const name of ['channel.reply', 'channel.close', 'question.ask']) {
+      expect(() => saveRole({ withheldTools: [name] })).toThrow('cannot be withheld');
+    }
   });
 });
