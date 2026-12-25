@@ -65,9 +65,12 @@ import {
   getApproval as readApproval,
   deleteApproval as deleteApprovalRecord,
   hasApprovalGrant as readApprovalGrant,
+  listApprovalGrants as readApprovalGrants,
   listPendingApprovals as readPendingApprovals,
   resolveApproval as resolveApprovalRecord,
+  revokeApprovalGrant as revokeApprovalGrantRecord,
   saveApproval as writeApproval,
+  type ApprovalGrant,
 } from './approvals.js';
 import { listAuditEvents as readAuditEvents, saveAuditEvent as writeAuditEvent } from './audit.js';
 import {
@@ -336,12 +339,6 @@ import {
   saveAgentToolAttachment as writeAgentToolAttachment,
 } from './agent-tool-attachments.js';
 import { createPluginRepository, type PluginRepository } from './plugins.js';
-import {
-  deleteGovernanceRule as removeGovernanceRule,
-  listGovernanceRules as readGovernanceRules,
-  saveGovernanceRule as writeGovernanceRule,
-  type GovernanceRuleRow,
-} from './governance-rules.js';
 import {
   clearPendingWakeIntents as dropPendingWakeIntents,
   enqueueWakeIntent as writeWakeIntent,
@@ -739,8 +736,13 @@ export class Repository {
   listPendingApprovals = (organizationId: string): ApprovalRequest[] => {
     return readPendingApprovals(this.db, organizationId);
   };
+  listApprovalGrants = (organizationId: string): ApprovalGrant[] =>
+    readApprovalGrants(this.db, organizationId);
+  revokeApprovalGrant = (organizationId: string, approvalId: string): void =>
+    revokeApprovalGrantRecord(this.db, organizationId, approvalId);
   hasApprovalGrant = (input: {
     organizationId: string;
+    runId: string;
     resourceType: ApprovalRequest['resourceType'];
     action: ApprovalRequest['action'];
     approvalScope: string;
@@ -1160,26 +1162,6 @@ export class Repository {
     writeNotificationChannel(this.db, channel);
   deleteNotificationChannel = (organizationId: string, channelId: string): void =>
     removeNotificationChannel(this.db, organizationId, channelId);
-
-  listGovernanceRules = (organizationId: string, state?: string): GovernanceRuleRow[] =>
-    readGovernanceRules(this.db, organizationId, state);
-  deleteGovernanceRule = (
-    organizationId: string,
-    agentId: string,
-    mcpId: string,
-    toolName: string,
-  ): GovernanceRuleRow | null =>
-    removeGovernanceRule(this.db, organizationId, agentId, mcpId, toolName);
-  saveGovernanceRule = (rule: {
-    id: string;
-    organizationId: string;
-    agentId: string;
-    mcpId: string;
-    toolName: string;
-    state: string;
-    reason?: string;
-    updatedBy?: string;
-  }): GovernanceRuleRow => writeGovernanceRule(this.db, rule);
 }
 
 import type { ChannelStore } from './channel-store.js';
@@ -1198,5 +1180,4 @@ export type {
   PaginatedRuns,
   StoredAuthSession,
   StoredAuthUser,
-  GovernanceRuleRow,
 };

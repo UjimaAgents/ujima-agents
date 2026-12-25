@@ -179,4 +179,29 @@ describe('tool approvals, end to end', () => {
     expect(second.status).toBe('waiting_for_approval');
     expect(existsSync(file('b.txt'))).toBe(false);
   });
+
+  it('lists what was always allowed and asks again after it is revoked', async () => {
+    for (const command of ['git --version', 'git --exec-path']) {
+      const run = await runAgent([{ toolName: 'shell', input: { command, cwd: '.' } }]);
+      await approve(pending()[0]!.id, 'allow_always');
+      await vi.waitFor(() => expect(runStatus(run.id)).toBe('completed'));
+    }
+    const run = await runAgent([write('a.txt', 'one')]);
+    await approve(pending()[0]!.id, 'allow_family');
+    await vi.waitFor(() => expect(runStatus(run.id)).toBe('completed'));
+
+    const { organizationId } = fixture;
+    const rules = services.settings.listAllowRules(organizationId);
+    expect(rules.map((rule) => [rule.agentId, rule.toolName])).toEqual([
+      [agentId(), 'any write'],
+      [agentId(), 'git --exec-path'],
+      [agentId(), 'git --version'],
+    ]);
+    expect(rules[0]!.mcpId).toMatch(/a\.txt$/);
+
+    services.settings.revokeAllowRule(organizationId, rules[0]!.mcpId, rules[0]!.toolName);
+    expect(services.settings.listAllowRules(organizationId)).toHaveLength(2);
+    expect((await runAgent([write('a.txt', 'two')])).status).toBe('waiting_for_approval');
+    expect(await readFile(file('a.txt'), 'utf8')).toBe('one');
+  });
 });

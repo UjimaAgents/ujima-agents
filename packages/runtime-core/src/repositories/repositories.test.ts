@@ -332,11 +332,50 @@ test('hasApprovalGrant matches org-wide canonical scope regardless of requesting
   expect(
     repo.hasApprovalGrant({
       organizationId: orgId,
+      runId: randomUUID(),
       resourceType: 'shell',
       action: 'execute',
       approvalScope: grantScope,
     }),
   ).toBe(true);
+});
+
+test('a connector grant for the rest of a run ends with that run', () => {
+  const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+  const orgId = randomUUID();
+  repo.saveOrganization(
+    OrganizationSchema.parse({
+      id: orgId,
+      name: 'Run Grant Org',
+      workspace: { root: '/tmp/run-grant', roleScopes: {} },
+    }),
+  );
+  const approvalScope = 'connector:{"serverId":"s","serverDisplayName":"","toolName":"send","argsPreview":""}';
+  const save = (runId: string, prefix: string, scope: string) =>
+    repo.saveApproval({
+      id: randomUUID(),
+      organizationId: orgId,
+      runId,
+      requestedBy: 'agent',
+      resourceType: 'mcp',
+      resourcePath: 's',
+      action: 'execute',
+      status: 'approved',
+      reason: `grant:${prefix}:scope=${encodeURIComponent(scope)};note=`,
+      createdAt: new Date().toISOString(),
+      resolvedAt: new Date().toISOString(),
+    });
+  const isGranted = (runId: string) =>
+    repo.hasApprovalGrant({ organizationId: orgId, runId, resourceType: 'mcp', action: 'execute', approvalScope });
+
+  save('run-1', 'always_allow_family', approvalScope);
+  expect(isGranted('run-1')).toBe(true);
+  expect(isGranted('run-2')).toBe(false);
+  expect(repo.listApprovalGrants(orgId)).toEqual([]);
+
+  save('run-1', 'always_allow', approvalScope);
+  expect(isGranted('run-2')).toBe(true);
+  expect(repo.listApprovalGrants(orgId)).toHaveLength(1);
 });
 
 // Regression for two listChannels() bugs:

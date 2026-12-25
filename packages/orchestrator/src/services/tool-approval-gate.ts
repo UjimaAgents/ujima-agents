@@ -26,6 +26,7 @@ export function isToolApprovalSatisfied(input: {
   const isGranted = (scope: { approvalScope: string; familyOnly?: boolean }) =>
     input.repo.hasApprovalGrant({
       organizationId: input.invocation.organizationId,
+      runId: input.runId,
       resourceType: input.invocation.resourceType,
       action: input.invocation.action,
       ...scope,

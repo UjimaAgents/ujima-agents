@@ -1,10 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import {
   AGENT_KIND,
+  APPROVAL_GRANT_FAMILY_PREFIX,
   ChannelSchema,
   MemberSchema,
   MemberShellApprovalModeSchema,
   PROVIDER_KINDS,
+  canonicalizeApprovalFamilyScope,
+  parseApprovalReasonValue,
+  parseConnectorScope,
+  parseFilesystemScope,
+  parseShellScope,
+  shellInvocationDisplayLine,
   shellApprovalModeFromLegacyRequireShell,
   type Organization,
   type Member,
@@ -919,34 +926,62 @@ export class SettingsService {
     return ownership?.owner === 'config' && !ownership.allowDashboardOverride;
   }
 
-  /** List all `state: 'allow'` rules from the governance policy across all agents. */
+  /** Everything a person chose to "always allow", newest first, one record for each thing. */
   listAllowRules(organizationId: string): PolicyAllowRuleRecord[] {
-    if (this.repo.listGovernanceRules) {
-      const rows = this.repo.listGovernanceRules(organizationId, 'allow');
-      return rows.map((row) => ({
-        agentId: row.agentId,
-        mcpId: row.mcpId,
-        toolName: row.toolName,
-        state: row.state as ToolPolicyState,
-        reason: row.reason ?? undefined,
-        updatedAt: row.updatedAt,
-        updatedBy: row.updatedBy ?? undefined,
-      }));
+    const rules = new Map<string, PolicyAllowRuleRecord>();
+    for (const grant of this.repo.listApprovalGrants(organizationId)) {
+      const label = describeGrant(grant);
+      const key = JSON.stringify(label);
+      if (rules.has(key)) continue;
+      rules.set(key, {
+        ...label,
+        agentId: grant.requestedBy,
+        state: 'allow',
+        reason: parseApprovalReasonValue(grant.reason, 'note') ?? undefined,
+        updatedAt: grant.resolvedAt,
+      });
     }
-    return [];
+    return [...rules.values()];
   }
 
-  /** Revoke (remove) a specific allow rule from the governance policy. */
-  revokeAllowRule(
-    organizationId: string,
-    agentId: string,
-    mcpId: string,
-    toolName: string,
-  ): void {
-    if (this.repo.deleteGovernanceRule) {
-      this.repo.deleteGovernanceRule(organizationId, agentId, mcpId, toolName);
+  /**
+   * Makes the next matching call ask again. A grant covers every agent, so this removes
+   * all grants shown under the same label, whichever agent asked for them.
+   */
+  revokeAllowRule(organizationId: string, mcpId: string, toolName: string): void {
+    for (const grant of this.repo.listApprovalGrants(organizationId)) {
+      const label = describeGrant(grant);
+      if (label.mcpId === mcpId && label.toolName === toolName) {
+        this.repo.revokeApprovalGrant(organizationId, grant.id);
+      }
     }
   }
+}
+
+/** Where a grant applies (folder, file or connector) and what it allows there. */
+function describeGrant(
+  grant: ReturnType<ApiRepository['listApprovalGrants']>[number],
+): Pick<PolicyAllowRuleRecord, 'mcpId' | 'toolName'> {
+  const { scope } = grant;
+  const isFamily =
+    grant.reason.startsWith(APPROVAL_GRANT_FAMILY_PREFIX) ||
+    canonicalizeApprovalFamilyScope(scope) === scope;
+  const shell = parseShellScope(scope);
+  if (shell) {
+    return {
+      mcpId: shell.cwd,
+      toolName: isFamily ? `any ${shell.command} command` : shellInvocationDisplayLine(shell),
+    };
+  }
+  const file = parseFilesystemScope(scope);
+  if (file) {
+    return { mcpId: file.resourcePath, toolName: isFamily ? `any ${file.action}` : `one exact ${file.action}` };
+  }
+  const connector = parseConnectorScope(scope);
+  if (connector) {
+    return { mcpId: connector.serverId, toolName: `${connector.toolName} with the same arguments` };
+  }
+  return { mcpId: grant.resourceType, toolName: scope };
 }
 
 export function visibleChannelsFromRepo(repo: ApiRepository, organizationId: string): Channel[] {
