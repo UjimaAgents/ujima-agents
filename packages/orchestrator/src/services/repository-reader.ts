@@ -428,8 +428,9 @@ export interface ApiRepository extends ConversationRepository {
   /**
    * Generic secret-store passthrough. Values are opaque strings —
    * callers JSON-encode structured payloads (e.g. MCP env maps).
+   * Writing returns the keyRef. Pass one to replace the value under it.
    */
-  writeSecret(value: string): string;
+  writeSecret(value: string, keyRef?: string): string;
   readSecret(keyRef: string): string | null;
   deleteSecret(keyRef: string): void;
   saveMcpServer(server: McpServer): McpServer;

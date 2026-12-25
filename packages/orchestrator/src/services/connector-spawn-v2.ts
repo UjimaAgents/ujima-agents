@@ -36,6 +36,7 @@ import {
   type SpiritRole,
 } from '@ujima/shared';
 import type { ApiRepository } from './repository-reader.js';
+import { connectorAuth } from './connector-sign-in.js';
 import { materializeMcpDef, mcpPermissionToolName } from './mcp-runtime.js';
 import {
   resolveConnectorCatalog,
@@ -199,6 +200,7 @@ async function refreshServerTools(
     agentId: ctx.memberId,
     // The child runs in the workspace, so file outputs land where the agent expects.
     cwd: services.repo.getOrganization(ctx.organizationId)?.workspace?.root,
+    auth: connectorAuth(services.repo, server),
   });
   const tools = (await connection.listTools()).map((t) => ({
     name: t.name,

@@ -7,6 +7,7 @@ import {
   AgentToolGrantsResponseSchema,
   ApiErrorSchema,
   CreateMcpServerRequestSchema,
+  FinishConnectorSignInRequestSchema,
   GrantToolRequestSchema,
   GrantToolResponseSchema,
   ImportMcpServersRequestSchema,
@@ -19,6 +20,8 @@ import {
   McpToolsResponseSchema,
   RefreshTierCurationRequestSchema,
   RefreshTierCurationResponseSchema,
+  StartConnectorSignInRequestSchema,
+  StartConnectorSignInResponseSchema,
   TestMcpResponseSchema,
   TierCurationSuggestionResponseSchema,
   TierCurationSuggestionsResponseSchema,
@@ -38,7 +41,9 @@ import type {
   McpRegistryService,
   TierCurationService,
 } from '@ujima/orchestrator';
-import { apiError } from './route-errors.js';
+import { SignInError } from '@ujima/mcp-client';
+import { apiError, HttpError } from './route-errors.js';
+import { registerRoute, type RouteContext } from './route-registry.js';
 import {
   registerOrgSettingsRoute,
   settingsServerErrors,
@@ -80,6 +85,13 @@ const attachmentsResponse = { 200: AgentMcpAttachmentsResponseSchema, ...mcpErro
 function mcpHandle(reply: FastifyReply, err: unknown): FastifyReply {
   const { status, code, message } = mapMcpRouteError(err);
   return apiError(reply, status, message, code);
+}
+
+/** A sign-in lends the owner's own account to the agents, so nobody else may start or end one. */
+function assertOwner({ authState }: RouteContext): void {
+  if (authState.member?.roleName !== 'owner') {
+    throw new HttpError(403, 'Only the owner can sign in to a connector.');
+  }
 }
 
 export function registerMcpRoutes(
@@ -182,6 +194,78 @@ export function registerMcpRoutes(
     respond: (reply, result) =>
       reply.status((result as { ok: boolean }).ok ? 200 : 502).send(result),
   });
+
+  // ---------------- Sign-in --------------------------------------------
+
+  registerRoute(app, {
+    method: 'post',
+    path: '/settings/mcps/:id/sign-in',
+    auth: {
+      kind: 'org-session',
+      organizationId: (req) => (req.body as { organizationId: string }).organizationId,
+    },
+    schema: {
+      tags: ['MCP'],
+      description: 'Start the sign-in of a remote connector. Returns the page of its provider.',
+      params: ServerIdParamsSchema,
+      body: StartConnectorSignInRequestSchema,
+      response: { 200: StartConnectorSignInResponseSchema, ...mcpWriteErrors },
+    },
+    onError: mcpHandle,
+    handler: async (req, ctx) => {
+      assertOwner(ctx);
+      return mcpRegistry.signIns.start({
+        organizationId: ctx.organizationId,
+        memberId: ctx.memberId,
+        serverId: req.params.id,
+        origin: req.body.origin,
+      });
+    },
+  }, { auth });
+
+  registerRoute(app, {
+    method: 'post',
+    path: '/settings/mcps/sign-in/finish',
+    auth: { kind: 'member' },
+    schema: {
+      tags: ['MCP'],
+      description: 'Finish a sign-in with what the provider sent to the callback address.',
+      body: FinishConnectorSignInRequestSchema,
+      response: { 204: z.null(), ...mcpWriteErrors },
+    },
+    successStatus: 204,
+    onError: mcpHandle,
+    handler: async (req, ctx) => {
+      assertOwner(ctx);
+      await mcpRegistry.signIns.finish({
+        ...req.body,
+        organizationId: ctx.organizationId,
+        memberId: ctx.memberId,
+      });
+    },
+  }, { auth });
+
+  registerRoute(app, {
+    method: 'delete',
+    path: '/settings/mcps/:id/sign-in',
+    auth: {
+      kind: 'org-session',
+      organizationId: (req) => (req.query as { organizationId: string }).organizationId,
+    },
+    schema: {
+      tags: ['MCP'],
+      description: 'Sign out of a remote connector. Deletes its tokens.',
+      params: ServerIdParamsSchema,
+      querystring: McpScopedQuerySchema,
+      response: { 204: z.null(), ...mcpErrors },
+    },
+    successStatus: 204,
+    onError: mcpHandle,
+    handler: async (req, ctx) => {
+      assertOwner(ctx);
+      mcpRegistry.signIns.signOut(ctx.organizationId, req.params.id);
+    },
+  }, { auth });
 
   registerOrgSettingsRoute(app, 'get', '/settings/mcps/:id/tools', auth, {
     tags: ['MCP'],
@@ -698,6 +782,7 @@ export function mapMcpRouteError(err: unknown): {
     return { status: 409, code: 'ERR_CONFLICT', message };
   }
   if (
+    err instanceof SignInError ||
     message.startsWith('MCP server name is required') ||
     message.startsWith('stdio MCP servers require') ||
     message.includes('MCP servers require a url') ||

@@ -364,7 +364,7 @@ export class Repository extends DatabaseMethods {
   // sensitive material in the file-backed store without going through
   // the provider-credential helper. Values are written / read as
   // opaque strings; the caller JSON-encodes structured payloads.
-  writeSecret = (value: string): string => this.secrets.write(value);
+  writeSecret = (value: string, keyRef?: string): string => this.secrets.write(value, keyRef);
   readSecret = (keyRef: string): string | null => this.secrets.read(keyRef);
   deleteSecret = (keyRef: string): void => this.secrets.delete(keyRef);
 }

@@ -1124,6 +1124,8 @@ export const McpServerPublicSchema = z.object({
   hasHeaders: z.boolean(),
   envKeys: z.array(z.string()),
   headerKeys: z.array(z.string()),
+  /** Absent for a connector that never asked for sign-in. */
+  signIn: z.enum(["needed", "signed_in"]).optional(),
   lastTestedAt: TimestampSchema.optional(),
   lastTestError: z.string().optional(),
   createdBy: IdSchema,
