@@ -131,7 +131,8 @@ function validateEdit(value: Record<string, unknown>, ctx: z.RefinementCtx): voi
   if (stringFrom(value, 'oldString', 'old_string') === '') {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['old_string'], message: 'old_string is required' });
   }
-  if (stringFrom(value, 'newString', 'new_string') === '') {
+  // An empty string is a valid replacement: it deletes the old text.
+  if (typeof (value.new_string ?? value.newString) !== 'string') {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['new_string'], message: 'new_string is required' });
   }
 }
@@ -518,7 +519,8 @@ function applyEdit(
         : 'oldString matched multiple locations. Pass start_line near the intended match or replace_all=true.',
     );
   }
-  return content.replace(oldString, newString);
+  // A function, because a string replacement expands `$$`, `$&` and `$1`.
+  return content.replace(oldString, () => newString);
 }
 
 function applyWhitespaceEdit(

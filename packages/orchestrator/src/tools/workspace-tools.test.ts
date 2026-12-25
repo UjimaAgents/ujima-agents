@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { editTool, writeTool } from './workspace-tools.js';
+import { editTool, multieditTool, writeTool } from './workspace-tools.js';
 
 describe('workspace edit tools', () => {
   let root = '';
@@ -37,6 +37,32 @@ describe('workspace edit tools', () => {
     });
 
     expect(await readFile(file, 'utf8')).toBe('const value = 1;\nconst value = 2;\n');
+  });
+
+  it.each([
+    ["price: 'x'", '$$ and $& and $1'],
+    ['remove me\n', ''],
+  ])('replaces %j with the literal text %j', async (oldText, newText) => {
+    root = await mkdtemp(join(tmpdir(), 'ujima-edit-'));
+    for (const tool of [editTool, multieditTool]) {
+      const file = join(root, `${tool.id}.txt`);
+      await writeFile(file, `before\n${oldText}after\n`, 'utf8');
+      const edit = { old_string: oldText, new_string: newText };
+      const args = tool.schema.parse(
+        tool === editTool ? { file_path: `${tool.id}.txt`, ...edit } : { file_path: `${tool.id}.txt`, edits: [edit] },
+      );
+      await tool.execute({
+        invocation: { organizationId: 'org-1', memberId: 'agent-1', ...tool.toInvocation(args as never) } as never,
+        team: { workspace: { root } } as never,
+        repo: {} as never,
+        conversations: {} as never,
+      });
+      expect(await readFile(file, 'utf8')).toBe(`before\n${newText}after\n`);
+    }
+  });
+
+  it('still rejects an edit with no new_string', () => {
+    expect(editTool.schema.safeParse({ file_path: 'a.txt', old_string: 'x' }).success).toBe(false);
   });
 
   it('does not index sensitive workspace writes for recall', async () => {
