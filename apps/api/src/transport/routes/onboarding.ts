@@ -53,7 +53,20 @@ export function registerOnboardingRoutes(
       },
     },
   }, async (req) => {
-    return bootstrap.getBootstrap({ sessionToken: readSessionToken(req) });
+    const snapshot = bootstrap.getBootstrap({ sessionToken: readSessionToken(req) });
+    if (snapshot.auth.authenticated) return snapshot;
+    // Setup and sign-in happen before a session exists and need only the
+    // onboarding status and the organization names.
+    return {
+      ...snapshot,
+      team: null,
+      providers: [],
+      members: [],
+      channels: [],
+      pendingApprovals: [],
+      activeRuns: [],
+      skills: [],
+    };
   });
 
   app.post('/onboarding/test-provider', {

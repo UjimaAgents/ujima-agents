@@ -233,9 +233,10 @@ export function registerNotificationRoutes(api: FastifyInstance, deps: Notificat
     schema: {
       description: 'Create a notification channel',
       tags: ['Notifications'],
+      body: CreateChannelSchema,
     },
     handler: async (req, { organizationId, reply }) => {
-      const body = CreateChannelSchema.parse(req.body);
+      const body = req.body as z.infer<typeof CreateChannelSchema>;
       const now = new Date().toISOString();
       deps.repo.saveNotificationChannel({
         id: randomUUID(),
@@ -259,12 +260,13 @@ export function registerNotificationRoutes(api: FastifyInstance, deps: Notificat
     schema: {
       description: 'Update a notification channel',
       tags: ['Notifications'],
+      body: UpdateChannelSchema,
     },
     handler: async (req, { organizationId }) => {
       const { id } = req.params as { id: string };
       const existing = deps.repo.getNotificationChannel(organizationId, id);
       if (!existing) throw httpError(404, 'Channel not found');
-      const body = UpdateChannelSchema.parse(req.body);
+      const body = req.body as z.infer<typeof UpdateChannelSchema>;
       deps.repo.saveNotificationChannel({
         ...existing,
         configJson: body.config

@@ -62,7 +62,7 @@ export function registerChannelMemberModeRoutes(
     method: 'put',
     path: '/orgs/:orgId/channels/:channelId/modes',
     auth: { kind: 'org-session', organizationId: (req) => (req.params as { orgId: string }).orgId },
-    workspaceRootAfterAuth: true,
+    workspaceRoot: true,
     schema: {
       description: 'Set a member mode on a channel',
       tags: ['Settings'],

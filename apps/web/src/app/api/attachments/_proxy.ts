@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { parseApiError } from "@/server/api-response";
 import { daemonFetch, getSessionTokenFromCookie } from "@/server/ujima-daemon";
-import { requireProxyOrgAccess } from "@/server/route-guards";
 
 export async function proxyAttachment(
   request: Request,
@@ -16,9 +15,6 @@ export async function proxyAttachment(
       { status: 400 },
     );
   }
-
-  const forbidden = await requireProxyOrgAccess(organizationId);
-  if (forbidden) return forbidden;
 
   const response = await daemonFetch(
     `/api/attachments/${encodeURIComponent(attachmentId)}${thumbnail ? "/thumbnail" : ""}?organizationId=${encodeURIComponent(organizationId)}`,
