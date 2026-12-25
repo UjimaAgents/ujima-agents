@@ -1,10 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Repository, createBufferLogger, createRuntimeHost, type RuntimeHost } from '@ujima/runtime-core';
 import { AuthService, createApiServices, createTeamStore } from '@ujima/orchestrator';
-import { MemberSchema, OrganizationSchema, getDirectMessageThreadId, type SocketEventName } from '@ujima/shared';
+import {
+  GoalSchema, GoalTaskSchema, MemberSchema, OrganizationSchema, ScheduledJobSchema, WorkflowDefinitionSchema,
+  getDirectMessageThreadId, type SocketEventName,
+} from '@ujima/shared';
 import { io, type Socket } from 'socket.io-client';
 import { createTransport, type Transport } from '../src/transport/server';
 import type { RealtimeService } from '../src/transport/realtime';
@@ -158,20 +161,22 @@ describe('private conversations in a workspace with two people', () => {
     });
   });
 
+  async function call(person: string, path: string, body?: object, method = body ? 'POST' : 'GET') {
+    const query = body ? '' : `?organizationId=${organizationId}`;
+    const response = await fetch(`${transport.url}/api${path}${query}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${TOKEN}`,
+        'x-ujima-session': sessions[person]!,
+        ...(body ? { 'content-type': 'application/json' } : {}),
+      },
+      body: body && JSON.stringify({ organizationId, ...body }),
+    });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : undefined };
+  }
+
   it('answers the same way over HTTP', async () => {
-    const call = async (person: string, path: string, body?: object) => {
-      const query = body ? '' : `?organizationId=${organizationId}`;
-      const response = await fetch(`${transport.url}/api${path}${query}`, {
-        method: body ? 'POST' : 'GET',
-        headers: {
-          authorization: `Bearer ${TOKEN}`,
-          'x-ujima-session': sessions[person]!,
-          ...(body ? { 'content-type': 'application/json' } : {}),
-        },
-        body: body && JSON.stringify({ organizationId, ...body }),
-      });
-      return { status: response.status, body: await response.json() };
-    };
     const ids = (rows: { id: string }[]) => rows.map((row) => row.id).sort();
     const run = `/runs/${encodeURIComponent(`run-${annaDm}`)}`;
     const both = [annaDm, agentDm];
@@ -193,5 +198,56 @@ describe('private conversations in a workspace with two people', () => {
       (await call('ben', `/approvals/${encodeURIComponent(`approval-${annaDm}`)}/resolve`, { resolution: 'allow_once' })).status,
     ).toBe(404);
     expect(repo.getApproval(organizationId, `approval-${annaDm}`)?.status).toBe('pending');
+  });
+
+  it("keeps goals, schedules, workflows and files of a direct message from other people", async () => {
+    repo.saveGoal(GoalSchema.parse({
+      id: 'goal-1', organizationId, channelId: annaDm, title: 'secret goal', status: 'planning', supervisorId: 'ava',
+      createdAt, updatedAt: createdAt,
+    }));
+    repo.saveGoalTask(GoalTaskSchema.parse({
+      id: 'task-1', organizationId, goalId: 'goal-1', title: 'secret task', status: 'pending', assigneeId: 'ava',
+      createdBy: 'ava', createdAt, updatedAt: createdAt,
+    }));
+    const job = (id: string, type: string) =>
+      repo.saveScheduledJob(ScheduledJobSchema.parse({
+        id, organizationId, name: id, cronExpression: '0 9 * * *', prompt: 'secret', channelId: annaDm, memberId: 'ava',
+        type, createdAt, updatedAt: createdAt,
+      }));
+    job('schedule-1', 'schedule');
+    job('heartbeat-1', 'heartbeat');
+    repo.saveWorkflowDefinition(WorkflowDefinitionSchema.parse({
+      id: 'workflow-1', organizationId, name: 'w', nodes: [], edges: [], createdAt, updatedAt: createdAt,
+    }));
+    const file = join(homeDir, 'secret.txt');
+    await writeFile(file, 'secret');
+    repo.saveAttachment({
+      id: 'file-1', organizationId, filename: 'secret.txt', mimeType: 'text/plain', category: 'document', sizeBytes: 6,
+      storagePath: file, uploadedBy: 'anna', createdAt,
+    });
+
+    const newJob = { name: 'n', cronExpression: '0 9 * * *', prompt: 'p', channelId: annaDm, memberId: 'ava' };
+    const refused: [string, object | undefined, string | undefined, number][] = [
+      ['/goal-tasks/task-1', {}, 'PATCH', 403],
+      ['/schedules', newJob, 'POST', 403],
+      ['/schedules/schedule-1', undefined, 'GET', 404],
+      ['/schedules/schedule-1', { prompt: 'p' }, 'PATCH', 404],
+      ['/heartbeats', newJob, 'POST', 403],
+      ['/heartbeats/heartbeat-1', undefined, 'GET', 404],
+      ['/heartbeats/heartbeat-1', { prompt: 'p' }, 'PATCH', 404],
+      ['/heartbeats/heartbeat-1', undefined, 'DELETE', 404],
+      ['/workflows/workflow-1/run', { channelId: annaDm, threadId: annaDm }, 'POST', 403],
+      ['/attachments/file-1', undefined, 'GET', 404],
+    ];
+    for (const [path, body, method, status] of refused) {
+      expect([method, path, (await call('ben', path, body, method)).status]).toEqual([method, path, status]);
+    }
+    await call('ben', '/schedules/schedule-1', undefined, 'DELETE');
+    expect(repo.getScheduledJob(organizationId, 'schedule-1')).toBeTruthy();
+
+    for (const path of ['/workspaces/assets', '/schedules', '/heartbeats']) {
+      expect(JSON.stringify((await call('ben', path)).body)).not.toContain('secret');
+      expect(JSON.stringify((await call('anna', path)).body)).toContain('secret');
+    }
   });
 });

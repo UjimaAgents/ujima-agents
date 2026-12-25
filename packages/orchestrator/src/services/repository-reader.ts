@@ -32,7 +32,6 @@ export type MemberStore = Pick<
   | 'getMember'
   | 'listMembers'
   | 'getWorkspaceMember'
-  | 'listWorkspaceMembers'
 >;
 
 export type MessageStore = Pick<
@@ -68,9 +67,7 @@ export type ChannelStore = Pick<
   | 'deleteChannel'
   | 'setChannelMemberMode'
   | 'getChannelMemberMode'
-  | 'listChannelMemberModes'
   | 'listChannelMemberModesForChannel'
-  | 'deleteChannelMemberMode'
 >;
 
 /**

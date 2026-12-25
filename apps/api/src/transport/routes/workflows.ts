@@ -382,6 +382,11 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
       }
       const def = deps.repo.getWorkflowDefinition(auth.user.organizationId, req.params.id);
       if (!def) throw httpError(404, 'Workflow not found');
+      for (const id of [parsed.data.channelId, parsed.data.threadId]) {
+        if (!canReadThread(deps.repo, auth.user.organizationId, id, auth.member.id)) {
+          throw httpError(403, 'Forbidden: you do not have access to this conversation');
+        }
+      }
       const { workflowRunId } = await deps.workflowEngine.startRun({
         organizationId: auth.user.organizationId,
         definitionId: def.id,

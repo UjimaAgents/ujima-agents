@@ -237,10 +237,11 @@ export function registerGoalRoutes(api: FastifyInstance, deps: GoalRouteDeps): v
     auth: { kind: 'member' },
     schema: { body: UpdateTaskBodySchema },
     error: goalError,
-    handler: async (req, { authState }) => {
+    handler: async (req, { authState, reply }) => {
       const auth = authState as AuthedMember;
       const existing = deps.repo.getGoalTask(auth.user.organizationId, req.params.id);
       if (!existing) throw httpError(404, 'Task not found');
+      if (!requireGoalAccess(deps, reply, auth.user.organizationId, existing.goalId, auth.member.id)) return;
       const task = deps.goals.updateTask({
         organizationId: auth.user.organizationId,
         taskId: req.params.id,

@@ -88,7 +88,6 @@ function createConversationFixture(options: {
   const repo = {
     getOrganization: () => organization,
     getWorkspaceMember: () => null,
-    listWorkspaceMembers: () => [],
     getMember: (_organizationId: string, memberId: string) =>
       members.find((member) => member.id === memberId) ?? null,
     listMembers: () => members,
@@ -107,9 +106,7 @@ function createConversationFixture(options: {
     setChannelMembers: () => undefined,
     setChannelMemberMode: () => undefined,
     getChannelMemberMode: () => null,
-    listChannelMemberModes: () => [],
     listChannelMemberModesForChannel: () => [],
-    deleteChannelMemberMode: () => undefined,
     getThread: (_organizationId: string, threadId: string) => threads.get(threadId) ?? null,
     ensureThread: (value: typeof thread) => {
       threads.set(value.id, value);

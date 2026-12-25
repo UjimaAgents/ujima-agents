@@ -16,7 +16,7 @@ import {
   resolveApproval as resolveApprovalRecord,
 } from './approvals.js';
 import {
-  deleteAttachment, getAttachment, linkAttachmentsToMessage, listMessageAttachments,
+  deleteAttachment, getAttachment, linkAttachmentsToMessage, listAttachmentThreadIds, listMessageAttachments,
   saveAttachment,
 } from './attachments.js';
 import { listAuditEvents, saveAuditEvent } from './audit.js';
@@ -31,8 +31,8 @@ import {
   saveChannelMcpAttachment, updateChannelAttachmentTier,
 } from './channel-mcp-attachments.js';
 import {
-  deleteChannel, getChannel, getChannelMemberMode, listAllChannels, listChannelMemberModes,
-  listChannelMemberModesForChannel, listChannels, removeChannelMemberMode, saveChannel,
+  deleteChannel, getChannel, getChannelMemberMode, listAllChannels,
+  listChannelMemberModesForChannel, listChannels, saveChannel,
   setChannelMemberMode, setChannelMembers,
 } from './channels.js';
 import {
@@ -61,7 +61,6 @@ import { getMember, listMembers, saveMember } from './members.js';
 import {
   deleteMemoryEntry, recallMemoryEntries, upsertMemoryEntry,
 } from './memory-entries.js';
-import { deleteMemory, listMemories, listOrgMemories, saveMemory } from './memory.js';
 import { listMessageMentions, replaceMessageMentions } from './message-mentions.js';
 import {
   countMessagesSince, countUncompactedMessageChars, findMessageByClientId,
@@ -97,7 +96,7 @@ import {
   listSelfImprovementReviews,
   saveSelfImprovementReview,
 } from './self-improvement-reviews.js';
-import { ensureThread, getThread, saveThread } from './threads.js';
+import { ensureThread, getThread } from './threads.js';
 import {
   listTierCurationSuggestions, saveTierCurationSuggestion, updateTierCurationSuggestionStatus,
 } from './tier-curation.js';
@@ -113,7 +112,7 @@ import {
   saveWorkflowRun,
 } from './workflow-store.js';
 import { deleteWorkspaceFile, searchWorkspaceFiles, upsertWorkspaceFile } from './workspace-files.js';
-import { getWorkspaceMember, listWorkspaceMembers, saveWorkspaceMember } from './workspace-members.js';
+import { getWorkspaceMember, saveWorkspaceMember } from './workspace-members.js';
 import { createPluginRepository, type PluginRepository } from './plugins.js';
 
 export type { StoredAuthSession, StoredAuthUser } from './auth.js';
@@ -139,7 +138,7 @@ const databaseFunctions = {
   deleteApproval, getApproval, hasApprovalGrant, listApprovalGrants, listPendingApprovals,
   revokeApprovalGrant, saveApproval,
   // attachments
-  deleteAttachment, getAttachment, linkAttachmentsToMessage, listMessageAttachments,
+  deleteAttachment, getAttachment, linkAttachmentsToMessage, listAttachmentThreadIds, listMessageAttachments,
   saveAttachment,
   // audit
   listAuditEvents, saveAuditEvent,
@@ -153,8 +152,8 @@ const databaseFunctions = {
   deleteChannelMcpAttachment, listChannelMcpAttachments, listChannelMcpAttachmentsForMember,
   saveChannelMcpAttachment, updateChannelAttachmentTier,
   // channels
-  deleteChannel, deleteChannelMemberMode: removeChannelMemberMode, getChannel,
-  getChannelMemberMode, listAllChannels, listChannelMemberModes,
+  deleteChannel, getChannel,
+  getChannelMemberMode, listAllChannels,
   listChannelMemberModesForChannel, listChannels, saveChannel, setChannelMemberMode,
   setChannelMembers,
   // config-ownership
@@ -179,7 +178,6 @@ const databaseFunctions = {
   // memory-entries
   deleteMemoryEntry, recallMemoryEntries, upsertMemoryEntry,
   // memory
-  deleteMemory, listMemories, listOrgMemories, saveMemory,
   // message-mentions
   listMessageMentions, replaceMessageMentions,
   // messages
@@ -208,7 +206,7 @@ const databaseFunctions = {
   listSelfImprovementReviews,
   saveSelfImprovementReview,
   // threads
-  ensureThread, getThread, saveThread,
+  ensureThread, getThread,
   // tier-curation
   listTierCurationSuggestions, saveTierCurationSuggestion, updateTierCurationSuggestionStatus,
   // wake-intents
@@ -223,7 +221,7 @@ const databaseFunctions = {
   // workspace-files
   deleteWorkspaceFile, searchWorkspaceFiles, upsertWorkspaceFile,
   // workspace-members
-  getWorkspaceMember, listWorkspaceMembers, saveWorkspaceMember,
+  getWorkspaceMember, saveWorkspaceMember,
 };
 
 type WithoutDatabase<Functions> = {

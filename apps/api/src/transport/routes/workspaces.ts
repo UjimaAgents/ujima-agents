@@ -17,6 +17,7 @@ import {
   type AuthService,
   type WorkspaceService,
   type McpRegistryService,
+  canReadThread,
   listProceduresByScope,
 } from '@ujima/orchestrator';
 import {
@@ -418,12 +419,21 @@ export function registerWorkspaceRoutes(
     try {
       const token = readSessionToken(req);
       const orgId = getOrganizationIdOrThrow(token);
-      const goals = new Map(repo.listGoals(orgId).map((goal) => [goal.id, goal.title]));
+      const memberId = auth.getAuthState(token).member?.id ?? '';
+      const goals = new Map(
+        repo
+          .listGoals(orgId)
+          .filter((goal) => canReadThread(repo, orgId, goal.channelId, memberId))
+          .map((goal) => [goal.id, goal.title]),
+      );
       const procedures = await listProceduresByScope(getWorkspaceRootOrThrow(token), 'org', '');
       return [
-        ...repo.listGoalTasksByOrganization(orgId).map((task) => ({
-          kind: 'task' as const, name: task.title, id: task.id, detail: goals.get(task.goalId) ?? '',
-        })),
+        ...repo
+          .listGoalTasksByOrganization(orgId)
+          .filter((task) => goals.has(task.goalId))
+          .map((task) => ({
+            kind: 'task' as const, name: task.title, id: task.id, detail: goals.get(task.goalId) ?? '',
+          })),
         ...procedures.map((procedure) => ({
           kind: 'culture' as const, name: procedure.name, id: procedure.name, detail: procedure.description,
         })),

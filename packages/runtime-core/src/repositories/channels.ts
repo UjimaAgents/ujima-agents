@@ -249,25 +249,6 @@ export function getChannelMemberMode(
   return row?.mode as ChannelMemberMode | null;
 }
 
-export function listChannelMemberModes(
-  db: DbHandle,
-  organizationId: string,
-  memberId: string,
-): ChannelMemberSettings[] {
-  const rows = db
-    .prepare(
-      'SELECT channel_id, member_id, mode, updated_at FROM channel_member_modes WHERE organization_id = ? AND member_id = ?',
-    )
-    .all(organizationId, memberId) as { channel_id: string; member_id: string; mode: string; updated_at: string }[];
-
-  return rows.map((row) => ({
-    channelId: row.channel_id,
-    memberId: row.member_id,
-    mode: row.mode as ChannelMemberMode,
-    updatedAt: row.updated_at,
-  }));
-}
-
 export function listChannelMemberModesForChannel(
   db: DbHandle,
   organizationId: string,
@@ -285,15 +266,4 @@ export function listChannelMemberModesForChannel(
     mode: row.mode as ChannelMemberMode,
     updatedAt: row.updated_at,
   }));
-}
-
-export function removeChannelMemberMode(
-  db: DbHandle,
-  organizationId: string,
-  channelId: string,
-  memberId: string,
-): void {
-  db.prepare(
-    'DELETE FROM channel_member_modes WHERE organization_id = ? AND channel_id = ? AND member_id = ?',
-  ).run(organizationId, channelId, memberId);
 }
