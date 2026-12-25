@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { LanguageModel } from 'ai';
-import { createSpiritModelResolver, runOnBackgroundModel } from './create-spirit-model-resolver.js';
+import type { ModelResolver } from '../services/spirit-types.js';
+import { createSpiritModelResolver, runOnModels } from './create-spirit-model-resolver.js';
 
 function resolverFor(provider: Record<string, unknown>, model: string) {
   const team = {
@@ -67,26 +68,53 @@ describe('createSpiritModelResolver fallback', () => {
   });
 });
 
-describe('runOnBackgroundModel', () => {
-  const resolve = async (background: boolean) =>
-    ({ modelId: background ? 'cheap' : 'main' }) as unknown as LanguageModel;
+describe('runOnModels', () => {
+  const own = { organizationId: 'org', memberId: 'ava' };
+  const fallback = { provider: 'backup', model: 'backup' };
+  const down = Object.assign(new Error('Overloaded'), { statusCode: 529 });
+  const resolve: ModelResolver = async ({ background, fallback }) =>
+    ({ modelId: fallback ? 'backup' : background ? 'cheap' : 'main' }) as LanguageModel;
 
-  it('falls back to the main model when the cheap one fails', async () => {
-    const run = vi.fn(async (model: LanguageModel) => {
-      if ((model as { modelId: string }).modelId === 'cheap') throw new Error('model not found');
-      return 'done';
-    });
-    await expect(runOnBackgroundModel(resolve, run)).resolves.toBe('done');
-    expect(run).toHaveBeenCalledTimes(2);
+  /** Runs a job that fails with the given error on each named model, and records the models it tried. */
+  function job(failures: Record<string, Error>) {
+    const tried: string[] = [];
+    const run = async (model: LanguageModel) => {
+      const id = (model as { modelId: string }).modelId;
+      tried.push(id);
+      if (failures[id]) throw failures[id];
+      return id;
+    };
+    return { tried, run };
+  }
+
+  it('goes from the cheap model to the main one', async () => {
+    const { run } = job({ cheap: new Error('model not found') });
+    await expect(runOnModels(resolve, { ...own, background: true }, run)).resolves.toBe('main');
   });
 
   it('does not repeat the call when both names point at the same model', async () => {
-    const run = vi.fn(async () => {
-      throw new Error('rate limited');
-    });
-    await expect(
-      runOnBackgroundModel(async () => ({ modelId: 'main' }) as unknown as LanguageModel, run),
-    ).rejects.toThrow('rate limited');
-    expect(run).toHaveBeenCalledTimes(1);
+    const { run, tried } = job({ main: new Error('rate limited') });
+    const sameModel: ModelResolver = () => resolve(own);
+    await expect(runOnModels(sameModel, { ...own, background: true }, run)).rejects.toThrow('rate limited');
+    expect(tried).toEqual(['main']);
+  });
+
+  it('ends on the fallback when the provider is down', async () => {
+    const { run, tried } = job({ cheap: down, main: down });
+    await expect(runOnModels(resolve, { ...own, background: true, fallback }, run)).resolves.toBe('backup');
+    expect(tried).toEqual(['cheap', 'main', 'backup']);
+  });
+
+  it('keeps the fallback out of failures that another provider does not solve', async () => {
+    const { run, tried } = job({ main: Object.assign(new Error('Bad request'), { statusCode: 400 }) });
+    await expect(runOnModels(resolve, { ...own, fallback }, run)).rejects.toThrow('Bad request');
+    expect(tried).toEqual(['main']);
+  });
+
+  it('stops when the job is cancelled', async () => {
+    const { run, tried } = job({ cheap: down });
+    const cancelled = AbortSignal.abort();
+    await expect(runOnModels(resolve, { ...own, background: true, fallback }, run, cancelled)).rejects.toThrow('Overloaded');
+    expect(tried).toEqual(['cheap']);
   });
 });

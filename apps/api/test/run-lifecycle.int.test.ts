@@ -9,6 +9,7 @@ import { makeScriptedModel, textParts, toolCallParts, untilAborted } from './hel
 import { createServiceStack, type AgentModels, type ServiceStack } from './helpers/service-stack.js';
 
 const ALICE = 'alice';
+const BOB = 'bob';
 
 describe('run lifecycle on the production service graph', () => {
   const roots: string[] = [];
@@ -144,6 +145,34 @@ describe('run lifecycle on the production service graph', () => {
     await afterSlowCommand();
   });
 
+  /** The answer of a model that allows a shell command in the automatic review. */
+  const approval = {
+    content: [{ type: 'text', text: '{"decision":"approve","rationale":"safe"}' }],
+    finishReason: { unified: 'stop', raw: 'stop' },
+    usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } },
+    warnings: [],
+  };
+
+  it('reviews a command on the fallback model when the provider of the agent is down', async () => {
+    const { model } = makeScriptedModel([shellCall('first', 'echo ran >> ran.log'), textParts('Done.')]);
+    Object.assign(model, {
+      doGenerate: async () => {
+        throw Object.assign(new Error('Overloaded'), { statusCode: 529 });
+      },
+    });
+    const backup = Object.assign(makeScriptedModel([]).model, { doGenerate: async () => approval });
+    const stack = await start({ [ALICE]: model, [BOB]: backup });
+    const { settings } = stack.services;
+    await settings.updatePolicies({ organizationId: stack.organizationId, shellApprovalMode: 'auto_review' });
+    settings.upsertProviders(stack.organizationId, { openai: 'k' }, {}, {}, { openai: BOB });
+
+    stack.dm(ALICE, 'Run it.');
+    await waitForRun(stack, ALICE, 'completed');
+
+    expect(existsSync(join(stack.root, 'ran.log'))).toBe(true);
+    expect(stack.repo.listPendingApprovals(stack.organizationId)).toEqual([]);
+  });
+
   it('does not start a command that the reviewer allows after the run was stopped', async () => {
     const { model } = makeScriptedModel([shellCall('first', 'echo ran >> ran.log')]);
     const stack = await start({ [ALICE]: model });
@@ -156,12 +185,7 @@ describe('run lifecycle on the production service graph', () => {
         doGenerate: async () => {
           stack.services.runs.cancelRun(stack.organizationId, runsOf(stack, ALICE)[0]!.id);
           setTimeout(resolve, 500);
-          return {
-            content: [{ type: 'text', text: '{"decision":"approve","rationale":"safe"}' }],
-            finishReason: { unified: 'stop', raw: 'stop' },
-            usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } },
-            warnings: [],
-          };
+          return approval;
         },
       });
     });

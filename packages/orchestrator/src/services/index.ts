@@ -62,7 +62,7 @@ import {
 import { ToolServiceImpl } from './tool-service-impl.js';
 import { ApprovedRunScopeTracker } from '../utils/approved-run-scopes.js';
 import { speakerNames } from '../utils/to-model-messages.js';
-import { createSpiritModelResolver, runOnBackgroundModel } from '../utils/create-spirit-model-resolver.js';
+import { createSpiritModelResolver, runOnModels } from '../utils/create-spirit-model-resolver.js';
 import { conversationContextWindowTokens } from '../utils/model-context-window.js';
 import type { AgentDelegateResult, DelegateHandlers } from '../tools/types.js';
 import { buildSystemMessage } from './message-factory.js';
@@ -1177,9 +1177,10 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
       throw new Error('No active agent is available to summarize this conversation.');
     }
     const { organizationId } = messages[0];
-    return runOnBackgroundModel(
-      (background) =>
-        spiritModelResolver({ organizationId, memberId: agent.id, reasoningEffort: 'none', background }),
+    const fallback = context.teamStore.getTeam(organizationId)?.config.fallbackProvider;
+    return runOnModels(
+      spiritModelResolver,
+      { organizationId, memberId: agent.id, reasoningEffort: 'none', background: true, fallback },
       (model) =>
         buildConversationSummaryViaLlm({
           messages,

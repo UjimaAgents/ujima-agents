@@ -20,7 +20,7 @@ describe('ShellAutoReviewService', () => {
 
     const service = new ShellAutoReviewService();
     const result = await service.review({
-      model: { provider: 'openai.responses' } as never,
+      onModel: (ask) => ask({ provider: 'openai.responses' } as never),
       scope: {
         cwd: '/workspace',
         command: 'pwd',

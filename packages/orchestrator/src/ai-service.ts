@@ -7,7 +7,7 @@ import type {ApiRepository} from "./services/repository-reader.js";
 import type {TeamStore} from "./services/team-store.js";
 import type {ToolService} from "./services/tool-service.js";
 import {toModelMessages, speakerNames, buildToolDefinitions} from "./utils/to-model-messages.js";
-import {createSpiritModelResolver, runOnBackgroundModel} from "./utils/create-spirit-model-resolver.js";
+import {createSpiritModelResolver, runOnModels} from "./utils/create-spirit-model-resolver.js";
 import {requireTeam} from "./utils/require-team.js";
 import {resolveVisiblePromptChannels} from "./utils/visible-prompt-channels.js";
 import {buildCacheableSystem, loadProceduresForSystemPrompt} from "./utils/system-prompt-builder.js";
@@ -37,10 +37,11 @@ export class AiService {
   async generateMemoryReview(
     input: GenerateMemoryReviewInput
   ): Promise<Awaited<ReturnType<typeof runAgentLoop>>> {
-    const resolveModel = createSpiritModelResolver(this.teamStore, this.repo);
-    return runOnBackgroundModel(
-      (background) =>
-        resolveModel({ organizationId: input.organizationId, memberId: input.memberId, background }),
+    const { organizationId, memberId } = input;
+    const fallback = requireTeam(this.teamStore, organizationId).config.fallbackProvider;
+    return runOnModels(
+      createSpiritModelResolver(this.teamStore, this.repo),
+      { organizationId, memberId, background: true, fallback },
       (model) => this.runMemoryReview(input, model),
       input.abortSignal
     );

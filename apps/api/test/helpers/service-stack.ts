@@ -87,8 +87,9 @@ function buildStack(
       taskId: input.runId,
       sessionId: input.runId,
     }),
-    spiritModelResolver: ({ memberId }) => {
-      const model = models[memberId];
+    // A fallback model is the scripted model of the agent with that name.
+    spiritModelResolver: ({ memberId, fallback }) => {
+      const model = models[fallback?.model ?? memberId];
       if (!model) throw new Error(`no scripted model for ${memberId}`);
       return model;
     },

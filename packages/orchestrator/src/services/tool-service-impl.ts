@@ -45,6 +45,7 @@ import { pathEscapeToolResult } from "./tool-service.js";
 import { isGoalModeActiveForThread } from "./goal-mode-prompt.js";
 import { normalizeShellScope, parseCommandText } from "./shell-scope.js";
 import type { ModelResolver } from "./spirit-types.js";
+import { runOnModels } from "../utils/create-spirit-model-resolver.js";
 import { ShellAutoReviewService } from "./shell-auto-review.js";
 import { connectorAuth } from "./connector-sign-in.js";
 import { materializeMcpDef, type McpRuntimePool } from "./mcp-runtime.js";
@@ -759,7 +760,8 @@ export class ToolServiceImpl implements ToolService {
     teamRoleName: string;
     approvalScope: string;
   }): Promise<void> {
-    if (!this.modelResolver) {
+    const { modelResolver } = this;
+    if (!modelResolver) {
       this.audit(input.invocation, "ok", {
         status: "auto_review_escalated",
         reason: "auto_review:escalated;note=Model resolver unavailable",
@@ -767,13 +769,6 @@ export class ToolServiceImpl implements ToolService {
       return;
     }
     try {
-      const model = await Promise.resolve(
-        this.modelResolver({
-          organizationId: input.invocation.organizationId,
-          memberId: input.invocation.memberId,
-        }),
-      );
-
       const scope = normalizeShellScope({
         input: input.invocation.input ?? {},
         resourcePath: input.invocation.resourcePath,
@@ -788,7 +783,11 @@ export class ToolServiceImpl implements ToolService {
         status: 'started',
       });
       const review = await this.shellAutoReview.review({
-        model,
+        onModel: (ask) => {
+          const { organizationId, memberId } = input.invocation;
+          const fallback = this.teamStore.getTeam(organizationId)?.config.fallbackProvider;
+          return runOnModels(modelResolver, { organizationId, memberId, fallback }, ask);
+        },
         scope,
         memberName: input.member.name,
         roleName: input.teamRoleName,
