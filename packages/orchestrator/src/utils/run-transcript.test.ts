@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Message, RunStep } from '@ujima/shared';
-import { appendMissingRunStepMessages, runStepsToModelMessages } from './run-transcript.js';
+import { toModelToolOutput } from '../services/tool-loop-result.js';
+import { appendMissingRunStepMessages, runStepsToModelMessages, toToolResultOutput } from './run-transcript.js';
 
 describe('runStepsToModelMessages', () => {
   it('emits assistant tool-call and tool result pairs in step order', () => {
@@ -199,5 +200,44 @@ describe('appendMissingRunStepMessages', () => {
       role: 'assistant',
       content: [{ type: 'tool-call', toolCallId: 'call-2' }],
     });
+  });
+});
+
+describe('connector results', () => {
+  const output = {
+    status: 'completed',
+    result: [
+      { type: 'text', text: `first${'x'.repeat(100_000)}last` },
+      { type: 'image', mimeType: 'image/png', data: 'A'.repeat(500_000) },
+      { type: 'resource', resource: { uri: 'file:///a', blob: 'A'.repeat(500_000) } },
+      { type: 'text', text: 'short' },
+    ],
+    attachment_refs: ['tc_1:0'],
+  };
+
+  it.each([
+    ['in this turn', () => toModelToolOutput({ ok: true, output })],
+    [
+      'in a later turn',
+      () => (toToolResultOutput(output, false) as { value: unknown }).value,
+    ],
+  ])('are cut to a size a model can use %s', (_when, read) => {
+    const seen = read() as typeof output;
+    expect(JSON.stringify(seen).length).toBeLessThan(32_000);
+    expect(seen.result[0]!.text).toMatch(/^firstx+\n\n\[70009 characters cut here\. .+\]\n\nx+last$/);
+    expect(seen.result[1]).toEqual({
+      type: 'image',
+      mimeType: 'image/png',
+      data: '[500000 characters of file data, not shown]',
+    });
+    expect(seen.result[3]).toEqual({ type: 'text', text: 'short' });
+    expect(seen.attachment_refs).toEqual(['tc_1:0']);
+    expect(output.result[1]!.data).toHaveLength(500_000);
+  });
+
+  it('are cut as a whole when they have many parts', () => {
+    const result = Array.from({ length: 20 }, () => ({ type: 'text', text: 'x'.repeat(30_000) }));
+    const seen = toModelToolOutput({ ok: true, output: { status: 'completed', result } });
+    expect(JSON.stringify(seen).length).toBeLessThan(35_000);
   });
 });

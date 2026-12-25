@@ -1,6 +1,7 @@
 import type { MessageToolCall } from '@ujima/shared';
 import type { AssistantContent, ModelMessage, ToolResultPart } from 'ai';
 import { toModelToolName } from '../tools/names.js';
+import { capConnectorOutput } from './tool-output.js';
 
 type ToolResultOutput = ToolResultPart['output'];
 
@@ -25,7 +26,7 @@ export function toToolResultOutput(result: unknown, isError: boolean): ToolResul
   if (result && typeof result === 'object') {
     return {
       type: 'json',
-      value: result as Extract<ToolResultOutput, { type: 'json' }>['value'],
+      value: capConnectorOutput(result) as Extract<ToolResultOutput, { type: 'json' }>['value'],
     };
   }
   return { type: 'text', value: String(result ?? '') };
