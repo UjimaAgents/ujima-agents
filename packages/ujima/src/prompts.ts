@@ -21,8 +21,7 @@ function formatAttachedMcpServers(servers: readonly { name: string }[] | undefin
 
 /**
  * Render the V2 spawn's pre-rendered dispatch catalog (PR 3) into the
- * system prompt. Only the V2 spawn passes a value — the legacy spawn
- * leaves this undefined and the block is omitted entirely. The text
+ * system prompt. An empty catalog omits the block entirely. The text
  * comes through pre-sanitized; this helper does not inspect it.
  *
  * The framing tells the model these connectors exist but require an
@@ -192,9 +191,8 @@ export function buildAgentSystemPrompt(
   attachedMcpServers?: readonly { name: string }[],
   /**
    * Pre-rendered dispatch catalog block produced by the V2 spawn
-   * (mcp_connector_dispatch_plan.md §7.4). Only the V2 spawn passes
-   * a value; the legacy spawn leaves it undefined and the block is
-   * omitted from the prompt entirely. Already sanitized by
+   * (mcp_connector_dispatch_plan.md §7.4). Undefined omits the block
+   * from the prompt entirely. Already sanitized by
    * `resolveConnectorCatalog` — this signature accepts it as plain
    * text and threads it through.
    */

@@ -1689,7 +1689,7 @@ describe('McpRegistryService — Phase 3 MCP integration', () => {
     expect(mcpAttachments[0]!.scope).toBe('worker');
   });
 
-  // First-use workflow: the runtime spawn (buildMcpToolDefinitions)
+  // First-use workflow: the runtime spawn (buildMcpToolDefinitionsV2)
   // writes both the cache AND classifications, so an operator who
   // attaches an MCP and goes straight to a task can grant + classify
   // through the UI without a manual Test run. Pins that contract

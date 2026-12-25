@@ -848,9 +848,8 @@ export class McpRegistryService {
           memberId: input.memberId,
           mcpServerId: input.mcpServerId,
           scope,
-          // Legacy attachment-creation path. 'native' preserves the pre-V2
-          // behavior exactly (full schemas in palette at spawn). Dispatch-tier
-          // attachments arrive via the V2 paths landing in later PRs.
+          // An operator picked this connector for this agent, so its tools go
+          // straight into the palette. The tier toggle moves it to dispatch.
           tier: 'native',
           createdAt: now,
           updatedAt: now,
@@ -1004,7 +1003,7 @@ export class McpRegistryService {
         memberId: input.memberId,
         mcpServerId: input.mcpServerId,
         scope,
-        // Legacy attachment-creation path; see grantToolToAgent comment above.
+        // See grantToolToAgent comment above.
         tier: existing?.tier ?? 'native',
         createdAt: now,
         updatedAt: now,
@@ -1040,9 +1039,7 @@ export class McpRegistryService {
 
   /**
    * Flip the tier of an existing (member, server) attachment row.
-   * Mirrors the §13.3 rollback contract: tier='dispatch' rows are
-   * harmless metadata when the V2 spawn flag is off (the legacy path
-   * is tier-blind). Wraps PR 1's `repo.updateAttachmentTier`.
+   * Wraps PR 1's `repo.updateAttachmentTier`.
    *
    * Validates org + server + member up front so a missing row, a
    * disabled server, or a retired agent throws cleanly instead of
@@ -1127,11 +1124,8 @@ export class McpRegistryService {
    * Attach an MCP server to a channel. Every agent in the channel
    * inherits this attachment via the §17.5.3 union step in V2 spawn.
    *
-   * Default tier is 'dispatch' when the dispatch flag is on for this
-   * org (per the schema default). Operators can promote to native via
-   * `updateChannelAttachmentTier`. With the flag off the new row is
-   * still safely written — legacy spawn never reads channel
-   * attachments, and the row stays harmless metadata.
+   * Default tier is 'dispatch' (per the schema default). Operators can
+   * promote to native via `updateChannelAttachmentTier`.
    */
   attachServerToChannel(input: {
     organizationId: string;
@@ -1289,7 +1283,7 @@ export class McpRegistryService {
   // Validates the tool exists in the *current* cached inventory. The
   // cache is the source of truth for "is this tool live right now":
   // both McpRegistryService.test() and the runtime spawn path
-  // (buildMcpToolDefinitions) populate it from a fresh listTools, so
+  // (buildMcpToolDefinitionsV2) populate it from a fresh listTools, so
   // any cache row reflects a tool the MCP just confirmed exists.
   //
   // Classification rows are NOT accepted as proof of existence:

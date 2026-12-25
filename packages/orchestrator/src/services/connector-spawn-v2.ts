@@ -1,17 +1,13 @@
 // V2 spawn — connector dispatch wire-in
 // (mcp_connector_dispatch_plan.md §7.4, technical centerpiece).
 //
-// Sibling to the legacy `buildMcpToolDefinitions` in spirit-agent-run.ts.
-// Legacy is byte-for-byte unchanged per §3.5 rule 1. The caller in
-// spirit-agent-run.ts branches on `isMcpDispatchEnabled()` and routes
-// to this method when the flag is on; flag off → legacy runs unchanged.
+// The only path that gives a run its connector tools. It replaced the
+// tier-blind first version (ADR 0003), hence the name.
 //
 // Tier-aware partition uses PR 3's `resolveConnectorCatalog`:
 //   * native attachments  → the typed-palette path (live listTools,
 //                            spawn-time cache refresh, AI-SDK tool() wraps
-//                            with `mcp:<id>:<name>` permission shape —
-//                            same as legacy, but applied only to
-//                            tier='native' servers)
+//                            with `mcp:<id>:<name>` permission shape)
 //   * dispatch attachments → the meta-tools path (PR 4's
 //                            buildConnectorMetaTools registers
 //                            get_connector_tools + invoke_connector_tool;
@@ -24,9 +20,9 @@
 //      so an agent that learned to call get_connector_tools doesn't
 //      hit "tool not registered" on the next spawn when no dispatch
 //      attachments exist yet.
-//   2. Native-tier rendering uses the legacy `mcp:<serverId>:<toolName>`
-//      synthetic permissionToolName so existing governance rules,
-//      audit rows, and approval shapes apply unchanged to V2.
+//   2. Native-tier rendering uses the synthetic `mcp:<serverId>:<toolName>`
+//      permissionToolName, so a remote tool named like a built-in one
+//      (`self.note`) can never match that built-in tool's rules.
 //   3. catalogText comes pre-rendered + pre-sanitized from PR 3. This
 //      module never inspects it — it just threads the string back to
 //      the caller, which passes it to buildAgentSystemPrompt. No
@@ -249,9 +245,8 @@ export async function buildMcpToolDefinitionsV2(
   const audit = createConnectorAuditWriter({ repo: services.repo });
 
   const servers: McpServerSummary[] = [];
-  // Entry shape mirrors legacy buildMcpToolDefinitions — we collect
-  // the data fields, then build `tool({...})` calls at the end and
-  // cast to ToolSet. Inlining `tool()` typing through a pre-declared
+  // We collect the data fields, then build `tool({...})` calls at the
+  // end and cast to ToolSet. Inlining `tool()` typing through a pre-declared
   // array type narrows the FlexibleSchema generic to `never`.
   interface NativeEntry {
     toolId: string;
@@ -282,9 +277,7 @@ export async function buildMcpToolDefinitionsV2(
     // Per-tool grant filter (role-scoped). When the agent has at least
     // one row in agent_tool_attachments for this server matching the
     // current spirit role, narrow the palette to those tools. Zero
-    // matching rows = "all tools" mode (back-compat). Same shape as
-    // the legacy filter at spirit-agent-run.ts:892-903; without it
-    // V2 would expose every listTools() result regardless of grants.
+    // matching rows = "all tools" mode (back-compat).
     const grants = services.repo.listAgentToolAttachments(
       ctx.organizationId,
       ctx.memberId,
@@ -328,9 +321,8 @@ export async function buildMcpToolDefinitionsV2(
     }
   }
 
-  // Build the AI-SDK tool entries from collected data. Pattern mirrors
-  // legacy buildMcpToolDefinitions: bottom-of-method `Object.fromEntries
-  // (...) as ToolSet` lets `tool()`'s inferred FlexibleSchema land
+  // Build the AI-SDK tool entries from collected data.
+  // `Object.fromEntries(...) as ToolSet` lets `tool()`'s inferred FlexibleSchema land
   // without forcing every entry through a pre-declared tuple type that
   // would narrow to `never`.
   const nativeTools = Object.fromEntries(

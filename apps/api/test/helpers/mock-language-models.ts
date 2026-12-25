@@ -126,51 +126,6 @@ export function makeToolCaptureModel(capturedToolNames: string[][]): LanguageMod
   }) as unknown as LanguageModel;
 }
 
-export function makeMcpToolCallModel(matchToolName: (name: string) => boolean): LanguageModel {
-  return new MockLanguageModelV3({
-    doStream: async (options) => {
-      const hasToolResults = options.prompt.some((m) =>
-        Array.isArray(m.content)
-          ? m.content.some((c: { type?: string }) => c.type === 'tool-result')
-          : false,
-      );
-      if (hasToolResults) {
-        return {
-          stream: simulateReadableStream<LanguageModelV3StreamPart>({
-            chunks: [
-              { type: 'text-start', id: '2' },
-              { type: 'text-delta', id: '2', delta: 'done' },
-              { type: 'text-end', id: '2' },
-              finishChunk(12, 4),
-            ],
-          }),
-        };
-      }
-
-      const toolNames = extractModelToolNames((options as { tools?: unknown }).tools);
-      const toolName = toolNames.find(matchToolName);
-      if (!toolName) {
-        throw new Error(
-          `expected MCP tool not found in model palette; saw ${toolNames.join(', ')}`,
-        );
-      }
-      return {
-        stream: simulateReadableStream<LanguageModelV3StreamPart>({
-          chunks: [
-            {
-              type: 'tool-call',
-              toolCallId: 'call-mcp-1',
-              toolName,
-              input: JSON.stringify({}),
-            },
-            finishChunk(10, 3, 'tool-calls'),
-          ],
-        }),
-      };
-    },
-  }) as unknown as LanguageModel;
-}
-
 export function makeFilesystemToolCallModel(): LanguageModel {
   return new MockLanguageModelV3({
     doStream: async (options) => {

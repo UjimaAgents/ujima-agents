@@ -9,7 +9,6 @@ import {
   orgRoom,
   runRoom,
   threadRoom,
-  type MCPDef,
   type Message,
   type RunState,
   type RunStep,
@@ -37,14 +36,12 @@ import { isLiveSpiritStatus } from './live-status.js';
 import type { AgentLoopChunk } from './agent-loop.js';
 import { normalizeStepTokenUsage } from './token-usage.js';
 import { wrapAttachmentCapture } from '../utils/tool-output.js';
-import { materializeMcpDef } from './mcp-runtime.js';
 import { requireOrganization } from '../utils/require-organization.js';
 import type { SpawnSpiritInput } from './spirit-types.js';
 import { maybeFinalizeTaskSession as finalizeTaskSession } from './task-session-finalizer.js';
 import type { HumanPause } from './agent-loop.js';
 import type {
   SpiritMcpPool,
-  SpiritMcpResolver,
   ModelResolver,
   SpiritServiceOptions,
 } from './spirit-types.js';
@@ -72,7 +69,6 @@ export class SpiritServiceBase {
   protected readonly registry: ActiveSpiritRegistry;
   protected readonly conversations?: ConversationService;
   protected readonly mcpPool?: SpiritMcpPool;
-  protected readonly mcpResolver?: SpiritMcpResolver;
   protected readonly supervisorDebounceMs: number;
   protected readonly supervisorTurnCapPerSession: number;
   protected readonly supervisorMutex = new AsyncMutex();
@@ -98,7 +94,6 @@ export class SpiritServiceBase {
     this.registry = options.registry ?? new ActiveSpiritRegistry();
     this.conversations = options.conversations;
     this.mcpPool = options.mcpPool;
-    this.mcpResolver = options.mcpResolver ?? this.defaultMcpResolver();
     this.supervisorDebounceMs = options.supervisorDebounceMs ?? DEFAULT_SUPERVISOR_DEBOUNCE_MS;
     this.supervisorTurnCapPerSession =
       options.supervisorTurnCapPerSession ?? DEFAULT_SUPERVISOR_TURN_CAP_PER_SESSION;
@@ -785,35 +780,5 @@ export class SpiritServiceBase {
 
   protected defaultModelResolver(): ModelResolver {
     return createSpiritModelResolver(this.teamStore, this.repo);
-  }
-
-  protected defaultMcpResolver(): SpiritMcpResolver {
-    return async ({ organizationId, memberId, role }) => {
-      const attachments = this.repo.listAttachedServersForSpirit(
-        organizationId,
-        memberId,
-        role,
-      );
-      return attachments.map(({ server }) => {
-        const def = this.mcpServerToDef(server);
-        return { def, serverId: server.id, serverName: server.name };
-      });
-    };
-  }
-
-  protected mcpServerToDef(server: {
-    id: string;
-    name: string;
-    description: string;
-    category: string;
-    transport: 'stdio' | 'sse' | 'http-streamable';
-    command?: string;
-    args: string[];
-    envKeyRef?: string;
-    url?: string;
-    headersKeyRef?: string;
-    isolation: 'shared' | 'per-agent';
-  }): MCPDef {
-    return materializeMcpDef(this.repo, server);
   }
 }

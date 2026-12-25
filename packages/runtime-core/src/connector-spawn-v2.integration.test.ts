@@ -210,7 +210,7 @@ describe('buildMcpToolDefinitionsV2 — tier partition + meta-tools', () => {
     expect(v2.dispatchCatalog).toEqual([]);
   });
 
-  it('native tier honors per-tool grants (parity with legacy spawn-time filter)', async () => {
+  it('native tier honors per-tool grants', async () => {
     const f = setup();
     attachServer(f, {
       id: 'srv_grant',
@@ -320,12 +320,13 @@ describe('buildMcpToolDefinitionsV2 — tier partition + meta-tools', () => {
   });
 
   it('native tool execute routes through ToolService.invoke with the synthetic mcp:<id>:<name> shape', async () => {
+    // Named like a built-in tool, whose rules must not apply to it.
     const f = setup();
     attachServer(f, {
       id: 'srv_x',
       name: 'X',
       tier: 'native',
-      tools: [{ name: 'do_thing', description: 'Does it' }],
+      tools: [{ name: 'self.note', description: 'Does it' }],
     });
 
     const v2 = await buildMcpToolDefinitionsV2(
@@ -352,13 +353,13 @@ describe('buildMcpToolDefinitionsV2 — tier partition + meta-tools', () => {
     expect(f.tools.invocations).toHaveLength(1);
     const inv = f.tools.invocations[0]!;
     expect(inv.permissionMcpId).toBe('srv_x');
-    expect(inv.permissionToolName).toBe('mcp:srv_x:do_thing');
+    expect(inv.permissionToolName).toBe('mcp:srv_x:self.note');
     expect(inv.toolId).toBe('mcp');
     expect(inv.resourceType).toBe('mcp');
     expect(inv.input).toEqual({
       mcpServerId: 'srv_x',
       mcpServerName: 'X',
-      toolName: 'do_thing',
+      toolName: 'self.note',
       args: { some_arg: 'value' },
     });
   });
@@ -402,6 +403,22 @@ describe('buildMcpToolDefinitionsV2 — connecting', () => {
       },
     });
     expect(servers.map((server) => server.serverId)).toEqual(['srv_a', 'srv_b', 'srv_c']);
+  });
+
+  it('keeps the live tools when saving them for later fails', async () => {
+    const f = setup();
+    attachServer(f, { id: 'srv_a', name: 'A', tier: 'native', tools: [{ name: 'known', description: '' }] });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const locked = () => {
+      throw new Error('database is locked');
+    };
+    f.repo.saveMcpToolCache = locked;
+    f.repo.seedInferredClassifications = locked;
+
+    const { servers } = await build(f, { get: async () => connection('live_tool') });
+    expect(servers[0]?.toolNames).toEqual(['live_tool']);
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
   });
 
   it('uses the last known tools of a slow server, and its new ones once it answers', async () => {

@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { MockLanguageModelV3, simulateReadableStream } from 'ai/test';
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider';
 import type { LanguageModel } from 'ai';
@@ -11,6 +11,7 @@ import {
   ActiveSpiritRegistry,
   ALWAYS_AVAILABLE_AGENT_TOOLS,
   ConversationService,
+  McpRegistryService,
   OnboardingService,
   SUPERVISOR_TOOL_ALLOWLIST,
   SpiritService,
@@ -21,8 +22,6 @@ import {
   taskRunChannelId,
   type ApiRepository,
   type ApprovalRequester,
-  type SpiritServiceOptions,
-  type ToolInvocationInput,
   type ToolInvocationResult,
   type ToolService,
 } from '@ujima/orchestrator';
@@ -34,7 +33,6 @@ import {
 } from './helpers/spirit-test-fixture.js';
 import {
   extractModelToolNames,
-  makeMcpToolCallModel,
   makeStreamingModel,
   makeTextOnlyModel,
   makeToolCaptureModel,
@@ -43,27 +41,12 @@ import {
 import { noopRealtime } from './helpers/noop-realtime.js';
 import { createPermissionMiddleware } from '@ujima/permissions';
 import { AgentTeam } from '@ujima/framework';
-import { ChannelSchema, MemberSchema, OrganizationSchema, type MCPDef } from '@ujima/shared';
+import { ChannelSchema, MemberSchema, OrganizationSchema } from '@ujima/shared';
 import { MessageCardSchema } from '@ujima/shared';
 
 // ---------------------------------------------------------------------
 // Phase 2.A-C - spirits + supervisor (lazy split).
 // ---------------------------------------------------------------------
-
-function mcpDef(id: string, name: string): MCPDef {
-  return {
-    id,
-    name,
-    version: '0.0.0',
-    description: '',
-    category: 'general',
-    transport: 'stdio',
-    command: 'mcp',
-    args: [],
-    env: {},
-    isolation: 'shared',
-  };
-}
 
 // =====================================================================
 // Phase 2.A — SpiritService lifecycle
@@ -72,7 +55,6 @@ function mcpDef(id: string, name: string): MCPDef {
 describe('SpiritService — Phase 2.A lifecycle', () => {
   const tempDirs: string[] = [];
   afterEach(async () => {
-    vi.unstubAllEnvs();
     // maxRetries rides out the race where a spawned spirit's agent-loop is
     // still flushing files into <dir>/.agent-loop as cleanup runs — without
     // it, rm throws ENOTEMPTY and fails the (otherwise-passing) test.
@@ -310,88 +292,34 @@ describe('SpiritService — Phase 2.A lifecycle', () => {
     expect(run?.status).toBe('completed');
   });
 
-  it('surfaces cached MCP tools when live listTools fails', async () => {
-    // These three cases exercise the legacy `mcpResolver` spawn path
-    // (cache fallback, unique ids, permission-name namespacing). The V2
-    // dispatch path is now default-on (feature-flags §13.2 flip) and
-    // builds its palette from repo attachments via resolveConnectorCatalog
-    // — ignoring the injected resolver — so pin the legacy kill switch to
-    // keep covering the resolver mechanics until that path is retired.
-    vi.stubEnv('UJIMA_MCP_DISPATCH', 'false');
+  it('gives a run the tools of its attached connectors, with ids unique even when the names sanitize the same way', async () => {
     const capturedToolNames: string[][] = [];
-    const serverId = 'server-cached';
-    const mcpPool: NonNullable<SpiritServiceOptions['mcpPool']> = {
-      get: async () => ({
-        listTools: async () => {
-          throw new Error('temporary transport failure');
-        },
-        callTool: async () => ({ content: { ok: true } }),
-      }),
-    };
     const fixture = await createFixture({
       staticModel: makeToolCaptureModel(capturedToolNames),
-      mcpPool,
-      mcpResolver: async () => [
-        {
-          def: mcpDef(serverId, 'Cached MCP'),
-          serverId,
-          serverName: 'Cached MCP',
-        },
-      ],
+      mcpPool: {
+        get: async () => ({
+          listTools: async () => [{ name: 'search', description: 'Search' }],
+          callTool: async () => ({ content: { ok: true } }),
+        }),
+      },
     });
     tempDirs.push(fixture.archiveRoot);
-    fixture.repo.saveMcpToolCache({
-      mcpServerId: serverId,
-      organizationId: fixture.organizationId,
-      tools: [{ name: 'cached tool', description: 'Cached fallback' }],
-      fetchedAt: new Date().toISOString(),
-    });
-
-    const { session } = fixture.taskSessions.create({
-      organizationId: fixture.organizationId,
-      requestedBy: fixture.ownerId,
-      prompt: 'Use cached tools',
-      team: ['frontend-alice'],
-    });
-
-    await fixture.spirits.run({
-      organizationId: fixture.organizationId,
-      taskSessionId: session.id,
-      memberId: 'frontend-alice',
-    });
-
-    const finalToolNames = capturedToolNames[capturedToolNames.length - 1] ?? [];
-    const mcpToolNames = finalToolNames.filter((name) => name.startsWith('mcp__'));
-    expect(mcpToolNames).toHaveLength(1);
-    expect(mcpToolNames[0]).toMatch(/^mcp__cached_mcp_[0-9a-f]{8}__cached_tool$/);
-  });
-
-  it('keeps MCP tool ids unique for servers whose names sanitize the same way', async () => {
-    vi.stubEnv('UJIMA_MCP_DISPATCH', 'false'); // legacy resolver path (see note above)
-    const capturedToolNames: string[][] = [];
-    const mcpPool: NonNullable<SpiritServiceOptions['mcpPool']> = {
-      get: async () => ({
-        listTools: async () => [{ name: 'search', description: 'Search' }],
-        callTool: async () => ({ content: { ok: true } }),
-      }),
-    };
-    const fixture = await createFixture({
-      staticModel: makeToolCaptureModel(capturedToolNames),
-      mcpPool,
-      mcpResolver: async () => [
-        {
-          def: mcpDef('server-alpha', 'Git Hub'),
-          serverId: 'server-alpha',
-          serverName: 'Git Hub',
-        },
-        {
-          def: mcpDef('server-beta', 'Git@Hub'),
-          serverId: 'server-beta',
-          serverName: 'Git@Hub',
-        },
-      ],
-    });
-    tempDirs.push(fixture.archiveRoot);
+    const connectors = new McpRegistryService(fixture.repo);
+    for (const name of ['Git Hub', 'Git@Hub']) {
+      const server = connectors.create({
+        organizationId: fixture.organizationId,
+        createdBy: fixture.ownerId,
+        name,
+        transport: 'stdio',
+        command: 'mcp',
+      });
+      connectors.attach({
+        organizationId: fixture.organizationId,
+        memberId: 'frontend-alice',
+        mcpServerId: server.id,
+        scope: 'worker',
+      });
+    }
 
     const { session } = fixture.taskSessions.create({
       organizationId: fixture.organizationId,
@@ -412,53 +340,6 @@ describe('SpiritService — Phase 2.A lifecycle', () => {
     );
     expect(mcpToolNames).toHaveLength(2);
     expect(new Set(mcpToolNames).size).toBe(2);
-  });
-
-  it('namespaces MCP permission tool names away from built-in tool names', async () => {
-    vi.stubEnv('UJIMA_MCP_DISPATCH', 'false'); // legacy resolver path (see note above)
-    const invocations: ToolInvocationInput[] = [];
-    const serverId = 'server-policy';
-    const mcpPool: NonNullable<SpiritServiceOptions['mcpPool']> = {
-      get: async () => ({
-        listTools: async () => [{ name: 'self.note', description: 'Remote collision' }],
-        callTool: async () => ({ content: { ok: true } }),
-      }),
-    };
-    const fixture = await createFixture({
-      staticModel: makeMcpToolCallModel((name) => name.startsWith('mcp__')),
-      mcpPool,
-      mcpResolver: async () => [
-        {
-          def: mcpDef(serverId, 'Collision MCP'),
-          serverId,
-          serverName: 'Collision MCP',
-        },
-      ],
-      toolInvoke: (input) => {
-        invocations.push(input);
-        return { ok: true, output: { status: 'completed' } };
-      },
-    });
-    tempDirs.push(fixture.archiveRoot);
-
-    const { session } = fixture.taskSessions.create({
-      organizationId: fixture.organizationId,
-      requestedBy: fixture.ownerId,
-      prompt: 'Call MCP self note',
-      team: ['frontend-alice'],
-    });
-
-    await fixture.spirits.run({
-      organizationId: fixture.organizationId,
-      taskSessionId: session.id,
-      memberId: 'frontend-alice',
-    });
-
-    expect(invocations).toHaveLength(1);
-    expect(invocations[0]!.toolId).toBe('mcp');
-    expect(invocations[0]!.permissionToolName).toBe('mcp:server-policy:self.note');
-    expect(invocations[0]!.permissionToolName).not.toBe('self.note');
-    expect(invocations[0]!.input.toolName).toBe('self.note');
   });
 
   it('TaskSessionService.start provisions one spirit per team member', async () => {

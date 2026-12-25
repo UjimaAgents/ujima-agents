@@ -344,9 +344,8 @@ export function registerMcpRoutes(
     tags: ['MCP'],
     description:
       "Update an agent's attachment tier on an MCP server. " +
-      "'native' = the typed-palette path (legacy behavior, default for new attachments). " +
-      "'dispatch' = the meta-tool dispatch path (catalog text + get_connector_tools / invoke_connector_tool). " +
-      "Harmless metadata when the V2 spawn flag is off — the legacy spawn path is tier-blind.",
+      "'native' = the typed-palette path (default for new attachments). " +
+      "'dispatch' = the meta-tool dispatch path (catalog text + get_connector_tools / invoke_connector_tool).",
     params: AgentMcpParamsSchema,
     body: UpdateAttachmentTierRequestSchema,
     response: { 200: AgentMcpAttachmentResponseSchema, ...mcpWriteErrors },

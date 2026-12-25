@@ -53,8 +53,7 @@ export interface UseMcpCatalog {
   /**
    * PR 6 — flip the agent's attachment tier on a server. Updates the
    * (member, server) attachment row to 'native' (typed-palette path)
-   * or 'dispatch' (meta-tool dispatch path). Harmless metadata when
-   * the V2 spawn flag is off — the legacy path is tier-blind.
+   * or 'dispatch' (meta-tool dispatch path).
    */
   updateAttachmentTier: (
     agentId: string,

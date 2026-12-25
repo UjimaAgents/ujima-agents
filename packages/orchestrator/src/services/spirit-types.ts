@@ -1,7 +1,6 @@
 import type { LanguageModel } from 'ai';
 import type {
   ApprovalRequest,
-  MCPDef,
   Message,
   ReasoningEffort,
   Spirit,
@@ -33,13 +32,12 @@ export interface SpiritServiceOptions {
   registry?: ActiveSpiritRegistry;
   conversations?: ConversationService;
   mcpPool?: SpiritMcpPool;
-  mcpResolver?: SpiritMcpResolver;
   supervisorDebounceMs?: number;
   supervisorTurnCapPerSession?: number;
   /**
    * PR 11 — direct approval-request callback used by the V2 spawn's
    * discovery tools (`request_attachment`). Wired from the active
-   * ApprovalService. Optional so tests + legacy callers don't need
+   * ApprovalService. Optional so tests don't need
    * to provide one; the discovery tools detect its absence and
    * disable `request_attachment` rather than throwing.
    */
@@ -55,18 +53,6 @@ export interface SpiritServiceOptions {
 }
 
 export type SpiritMcpPool = McpRuntimePool;
-
-export type SpiritMcpResolver = (input: {
-  organizationId: string;
-  memberId: string;
-  role: SpiritRole;
-}) => Promise<SpiritMcpResolution[]>;
-
-export interface SpiritMcpResolution {
-  def: MCPDef;
-  serverId: string;
-  serverName: string;
-}
 
 export interface SpawnSpiritInput {
   organizationId: string;

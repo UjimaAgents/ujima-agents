@@ -9,8 +9,6 @@ export type {
   ModelResolverInput,
   SpiritServiceOptions,
   SpiritMcpPool,
-  SpiritMcpResolver,
-  SpiritMcpResolution,
   SpawnSpiritInput,
   CreateRunInput,
   RunSpiritInput,

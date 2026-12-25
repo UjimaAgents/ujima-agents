@@ -116,9 +116,7 @@ export const AgentMcpAttachmentsResponseSchema = z.object({
 // PR 6 — tier toggle wiring. PATCH body for changing the tier on an
 // existing (member, server) attachment row. Routed to
 // `McpRegistryService.updateAttachmentTier`, which wraps PR 1's
-// `repo.updateAttachmentTier`. Note that `tier='dispatch'` is harmless
-// metadata when the V2 spawn flag is off — the legacy spawn path is
-// tier-blind and treats every attachment as native (§13.3 rollback).
+// `repo.updateAttachmentTier`.
 export const UpdateAttachmentTierRequestSchema = z.object({
   organizationId: IdSchema,
   tier: McpAttachmentTierSchema,

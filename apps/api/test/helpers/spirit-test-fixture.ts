@@ -27,7 +27,6 @@ export interface SpiritFixtureOptions {
   agentNames?: string[];
   realToolPipeline?: boolean;
   mcpPool?: SpiritServiceOptions['mcpPool'];
-  mcpResolver?: SpiritServiceOptions['mcpResolver'];
   realtime?: RealtimeService;
   summarizeConversation?: ConversationServiceOptions['summarizeConversation'];
   toolInvoke?: (input: ToolInvocationInput) => ToolInvocationResult | Promise<ToolInvocationResult>;
@@ -122,7 +121,6 @@ export async function createSpiritTestFixture(opts: SpiritFixtureOptions = {}): 
     maxIterationsPerRun: 8,
     registry,
     ...(opts.mcpPool ? { mcpPool: opts.mcpPool } : {}),
-    ...(opts.mcpResolver ? { mcpResolver: opts.mcpResolver } : {}),
     conversations,
     supervisorDebounceMs: 0,
     supervisorTurnCapPerSession: 3,
