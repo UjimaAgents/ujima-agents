@@ -280,10 +280,8 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     threadId: string;
     memberId: string;
     promptMessageIds: ReadonlySet<string>;
-    contextMessages: ModelMessage[];
-    sourceMessage: Message | null;
-    extraPrompt?: string;
-    sessionPrompt?: string;
+    /** Builds the messages again from the stored conversation and run steps. */
+    rebuildMessages: () => Promise<ModelMessage[]>;
     spirit?: { runId?: string | null; id: string; taskSessionId: string };
     runState?: SpiritRunState;
     turn?: RunTurnPublisher;
@@ -385,11 +383,19 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       logLabel: 'spirit-agent-run',
       memberLabel: params.memberId,
     }, {
-      onContextLengthExceeded: async (error) => {
-        throw new Error(
-          `compaction required: context length exceeded for thread ${params.threadId}. ` +
-            `Run explicit conversation compaction and retry. ${error.message}`,
-        );
+      onContextLengthExceeded: async () => {
+        const compacted = await this.conversations
+          ?.archiveConversation({
+            organizationId: params.organizationId,
+            threadId: params.threadId,
+            memberId: params.memberId,
+            mode: 'summarize',
+          })
+          .catch((error: unknown) => {
+            console.error('[agent-loop] could not summarize the conversation', error);
+            return null;
+          });
+        return compacted?.summaryMessage ? params.rebuildMessages() : null;
       },
     });
 
@@ -484,29 +490,32 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     const cultureChannelId = input.threadId
       ? this.repo.getThread(input.organizationId, input.threadId)?.channelId
       : undefined;
-    const threadMessages = collectCursorPages((cursor) =>
-      this.repo.listMessages(input.organizationId, input.threadId, cursor, 600),
-    );
-
-    const runCtx = await buildRunContext({
-      organizationId: input.organizationId,
-      agentId: input.agentId,
-      threadId: input.threadId,
-      channelId: cultureChannelId,
-      runId: input.runId,
-      model,
-      team,
-      repo: this.repo,
-      baseSystemPrompt,
-      sourceMessage,
-      wakeReason,
-      summary: input.summary,
-      systemPromptSuffix: input.systemPromptSuffix,
-      toolDefs,
-      mcpServers: attachedMcpServers,
-      threadMessages,
-    });
-
+    const promptMessageIds = new Set<string>();
+    const buildContext = () => {
+      const threadMessages = collectCursorPages((cursor) =>
+        this.repo.listMessages(input.organizationId, input.threadId, cursor, 600),
+      );
+      for (const message of threadMessages) promptMessageIds.add(message.id);
+      return buildRunContext({
+        organizationId: input.organizationId,
+        agentId: input.agentId,
+        threadId: input.threadId,
+        channelId: cultureChannelId,
+        runId: input.runId,
+        model,
+        team,
+        repo: this.repo,
+        baseSystemPrompt,
+        sourceMessage,
+        wakeReason,
+        summary: input.summary,
+        systemPromptSuffix: input.systemPromptSuffix,
+        toolDefs,
+        mcpServers: attachedMcpServers,
+        threadMessages,
+      });
+    };
+    const runCtx = await buildContext();
     const debugLogger = runCtx.debugLogger;
 
     const onStepFinish: ((step: AgentLoopStep, steps: AgentLoopStep[]) => Promise<void>) | undefined =
@@ -526,9 +535,8 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       channelId: cultureChannelId ?? input.threadId,
       threadId: input.threadId,
       memberId: input.agentId,
-      promptMessageIds: new Set(threadMessages.map((message) => message.id)),
-      contextMessages: runCtx.contextMessages,
-      sourceMessage,
+      promptMessageIds,
+      rebuildMessages: async () => (await buildContext()).messages,
       debugLogger,
       member: { id: member.id },
       abortSignal: input.abortSignal ?? new AbortController().signal,

@@ -2,6 +2,7 @@ import type { LanguageModel } from 'ai';
 import {
   ActiveSpiritRegistry,
   ConversationService,
+  type ConversationServiceOptions,
   GoalSystemService,
   SpiritService,
   TaskSessionService,
@@ -28,6 +29,7 @@ export interface SpiritFixtureOptions {
   mcpPool?: SpiritServiceOptions['mcpPool'];
   mcpResolver?: SpiritServiceOptions['mcpResolver'];
   realtime?: RealtimeService;
+  summarizeConversation?: ConversationServiceOptions['summarizeConversation'];
   toolInvoke?: (input: ToolInvocationInput) => ToolInvocationResult | Promise<ToolInvocationResult>;
 }
 
@@ -59,7 +61,9 @@ export async function createSpiritTestFixture(opts: SpiritFixtureOptions = {}): 
     team: spiritsOnboardTeam(agentNames),
   });
 
-  const conversations = new ConversationService(base.repo, noopRealtime());
+  const conversations = new ConversationService(base.repo, noopRealtime(), {
+    summarizeConversation: opts.summarizeConversation,
+  });
   const goals = new GoalSystemService(base.repo);
 
   const modelCalls: { input: ModelCall; resolved: LanguageModel }[] = [];

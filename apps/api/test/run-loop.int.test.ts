@@ -1,10 +1,12 @@
 import { rm } from 'node:fs/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SocketEventNames, type Message, type RunChunkEvent, type RunState } from '@ujima/shared';
+import type { LanguageModel } from 'ai';
+import { CONVERSATION_SUMMARY_MARKER, SocketEventNames, type Message, type RunChunkEvent, type RunState } from '@ujima/shared';
 import { createSpiritTestFixture, type SpiritFixture, type SpiritFixtureOptions } from './helpers/spirit-test-fixture.js';
 import { makeScriptedModel, textParts, toolCallParts } from './helpers/mock-language-models.js';
 
 const AGENT = 'frontend-alice';
+const SUMMARY = `${CONVERSATION_SUMMARY_MARKER}\nWe covered the old topics.`;
 
 describe('direct run loop', () => {
   const tempDirs: string[] = [];
@@ -138,6 +140,53 @@ describe('direct run loop', () => {
     expect(agentMessages(fixture, source.threadId).map(({ content }) => content).filter(Boolean)).toEqual([
       'There are two channels.',
     ]);
+  });
+
+  describe('when the prompt no longer fits the context window', () => {
+    const tooLong = () => {
+      throw Object.assign(new Error("This model's maximum context length is 128000 tokens."), {
+        name: 'AI_APICallError',
+      });
+    };
+
+    async function askAfterOldTopics(model: LanguageModel, summarize: () => Promise<string>) {
+      const fixture = await setup({ staticModel: model, realToolPipeline: true, summarizeConversation: summarize });
+      for (const topic of ['one', 'two', 'three', 'four']) ask(fixture, `Old topic ${topic}.`);
+      const run = await startRun(fixture, ask(fixture, '@frontend-alice which channels exist?'));
+      return { fixture, run };
+    }
+
+    it('summarizes the conversation and goes on without running a finished tool again', async () => {
+      const { model, prompts } = makeScriptedModel([
+        toolCallParts('list', 'channel_list', {}),
+        tooLong,
+        textParts('There are two channels.'),
+      ]);
+      const { fixture, run } = await askAfterOldTopics(model, async () => SUMMARY);
+
+      expect(run).toMatchObject({ status: 'completed', summary: 'There are two channels.' });
+      expect(fixture.repo.listRunSteps(fixture.organizationId, run.id)).toHaveLength(1);
+      expect(JSON.stringify(prompts[1])).toContain('Old topic one.');
+      const retried = JSON.stringify(prompts[2]);
+      expect(retried).not.toContain('Old topic one.');
+      expect(retried).toContain('We covered the old topics.');
+      expect(retried.match(/"type":"tool-result"/g)).toHaveLength(1);
+    });
+
+    it('fails with a clear message when the summary is not enough', async () => {
+      const { model, prompts } = makeScriptedModel([tooLong, tooLong]);
+      const { run } = await askAfterOldTopics(model, async () => SUMMARY);
+
+      expect(run).toMatchObject({ status: 'failed', summary: expect.stringContaining('Context window exceeded') });
+      expect(prompts).toHaveLength(2);
+    });
+
+    it('fails with the same message when the summary cannot be written', async () => {
+      const { model } = makeScriptedModel([tooLong]);
+      const { run } = await askAfterOldTopics(model, () => Promise.reject(new Error('summarizer is down')));
+
+      expect(run).toMatchObject({ status: 'failed', summary: expect.stringContaining('Context window exceeded') });
+    });
   });
 
   it('treats only the text after the last tool as the answer when the provider runs the tools', async () => {

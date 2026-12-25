@@ -153,10 +153,7 @@ export interface AgentTurnLoopInput {
   threadId: string;
   memberId: string;
   promptMessageIds: ReadonlySet<string>;
-  contextMessages: ModelMessage[];
-  sourceMessage: Message | null;
-  extraPrompt?: string;
-  sessionPrompt?: string;
+  rebuildMessages: () => Promise<ModelMessage[]>;
   spirit?: { runId?: string | null; id: string; taskSessionId: string };
   runState?: SpiritRunState;
   turn?: RunTurnPublisher;
@@ -284,12 +281,6 @@ export class AgentTurn {
       }),
     );
 
-    const threadMessages = collectCursorPages((cursor) =>
-      this.host.repo.listChannelMessages(input.organizationId, session.channelId, {
-        cursor,
-        limit: 600,
-      }),
-    );
     const spirit = this.host.spawn({
       organizationId: input.organizationId,
       taskSessionId: input.taskSessionId,
@@ -378,24 +369,35 @@ export class AgentTurn {
       goalMode: input.promptGoalMode,
       scheduleMode: input.promptScheduleMode,
     });
-    const runCtx = await buildRunContext({
-      organizationId: input.organizationId,
-      agentId: input.memberId,
-      threadId: session.channelId,
-      channelId: session.channelId,
-      runId,
-      model,
-      team,
-      repo: this.host.repo,
-      baseSystemPrompt,
-      sourceMessage,
-      wakeReason: (supervisorRunRow?.wakeReason ?? null) as WakeReason | null,
-      systemPromptSuffix,
-      extraPrompt: input.extraPrompt,
-      toolDefs,
-      mcpServers: attachedMcpServers,
-      threadMessages,
-    });
+    const promptMessageIds = new Set<string>();
+    const buildContext = () => {
+      const threadMessages = collectCursorPages((cursor) =>
+        this.host.repo.listChannelMessages(input.organizationId, session.channelId, {
+          cursor,
+          limit: 600,
+        }),
+      );
+      for (const message of threadMessages) promptMessageIds.add(message.id);
+      return buildRunContext({
+        organizationId: input.organizationId,
+        agentId: input.memberId,
+        threadId: session.channelId,
+        channelId: session.channelId,
+        runId,
+        model,
+        team,
+        repo: this.host.repo,
+        baseSystemPrompt,
+        sourceMessage,
+        wakeReason: (supervisorRunRow?.wakeReason ?? null) as WakeReason | null,
+        systemPromptSuffix,
+        extraPrompt: input.extraPrompt,
+        toolDefs,
+        mcpServers: attachedMcpServers,
+        threadMessages,
+      });
+    };
+    const runCtx = await buildContext();
     const debugLogger = runCtx.debugLogger;
     const runState = new SpiritRunState();
     const turn = new RunTurnPublisher(
@@ -419,11 +421,8 @@ export class AgentTurn {
         channelId: session.channelId,
         threadId: session.channelId,
         memberId: input.memberId,
-        promptMessageIds: new Set(threadMessages.map((message) => message.id)),
-        contextMessages: runCtx.contextMessages,
-        sourceMessage,
-        extraPrompt: input.extraPrompt,
-        sessionPrompt: session.prompt,
+        promptMessageIds,
+        rebuildMessages: async () => (await buildContext()).messages,
         spirit: { runId: spirit.runId, id: spirit.id, taskSessionId: spirit.taskSessionId },
         runState,
         turn,
@@ -1015,9 +1014,8 @@ export class AgentTurn {
           errorCode: failure.code,
           detail: failure.detail,
         });
-        return this.host.failRun(running, failure.message, failure.code);
       }
-      return this.host.failRun(running, (error as Error).message);
+      return this.host.failRun(running, failure.message, failure.code);
     } finally {
       this.host.unregisterAbortController(abortKey);
     }
