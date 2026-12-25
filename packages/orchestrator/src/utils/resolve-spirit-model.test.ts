@@ -182,6 +182,38 @@ describe('resolveSpiritModel', () => {
     expect(result.input.apiKey).toBeUndefined();
   });
 
+  describe('an agent set to Ollama, which nobody added in Settings', () => {
+    const resolveOllama = (model?: string) =>
+      resolveSpiritModel({
+        organizationId: 'org-1',
+        memberId: 'agent-1',
+        role: 'worker',
+        member: { id: 'agent-1', name: 'agent-1', llm: 'ollama', model },
+        team: buildTeam({
+          agentName: 'agent-1',
+          roleName: 'engineer',
+          rolePreferredProvider: 'openai',
+          providers: { openai: { kind: 'openai' } },
+        }),
+        getProviderCredential: () => null,
+        resolveProviderName: defaultResolveProviderName,
+        resolveModelId: defaultResolveModelId,
+      });
+
+    it('runs on the local server without a key', async () => {
+      expect(await resolveOllama('qwen3:8b')).toMatchObject({
+        input: { kind: 'ollama', modelId: 'qwen3:8b', apiKey: undefined },
+      });
+    });
+
+    it('asks for a model, not for a key, when none is set', async () => {
+      await expect(resolveOllama()).rejects.toMatchObject({
+        code: 'model_not_found',
+        message: expect.stringContaining('"ollama" has no model'),
+      });
+    });
+  });
+
   it('throws when neither the preferred nor any fallback is usable', async () => {
     const team = buildTeam({
       agentName: 'agent-1',
