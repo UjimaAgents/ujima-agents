@@ -330,10 +330,14 @@ describe('database migrations', () => {
         ('bo', 'org-1', 'Bo', 'agent', 'pm', 't', 't'),
         ('owner', 'org-2', 'Owner', 'human', 'owner', 't', 't'),
         ('ava', 'org-2', 'Ava', 'agent', 'pm', 't', 't'),
-        ('bo', 'org-2', 'Bo', 'agent', 'pm', 't', 't');
+        ('bo', 'org-2', 'Bo', 'agent', 'pm', 't', 't'),
+        ('yan', 'org-3', 'Yan', 'human', 'member', 't', 't'),
+        ('zoe', 'org-3', 'Zoe', 'human', 'owner', 't', 't'),
+        ('ava', 'org-3', 'Ava', 'agent', 'pm', 't', 't');
       INSERT INTO channels (id, organization_id, name, kind, created_at, updated_at) VALUES
         ('general', 'org-1', 'general', 'general', 't', 't'),
         ('general', 'org-2', 'general', 'general', 't', 't'),
+        ('general', 'org-3', 'general', 'general', 't', 't'),
         ('triage', 'org-2', 'triage', 'group', 't', 't'),
         ('synced', 'org-2', 'synced', 'group', 't', 't'),
         ('agents-only', 'org-2', 'agents-only', 'group', 't', 't');
@@ -342,7 +346,7 @@ describe('database migrations', () => {
         ('org-2', 'channel', 'synced', 'name', 'config', 't');
       INSERT INTO channel_members (organization_id, channel_id, member_id) VALUES
         ('org-1', 'general', 'ava'), ('org-2', 'general', 'ava'), ('org-2', 'triage', 'owner'),
-        ('org-2', 'synced', 'ava'), ('org-2', 'agents-only', 'ava');
+        ('org-2', 'synced', 'ava'), ('org-2', 'agents-only', 'ava'), ('org-3', 'general', 'ava');
       INSERT INTO threads (id, organization_id, channel_id, title, created_at, updated_at) VALUES
         ('general', 'org-1', 'general', 'general', 't0', 't0'),
         ('delegate:1', 'org-1', 'general', 'delegate', 't0', 't0');
@@ -418,6 +422,9 @@ describe('database migrations', () => {
         'org-2 synced ava',
         'org-2 synced owner',
         'org-2 triage owner',
+        'org-3 general ava',
+        'org-3 general yan',
+        'org-3 general zoe',
       ],
       messages: ['org-1 m1', 'org-2 m2', 'org-2 m3', 'org-2 m4'],
       attachments: ['m2 a1'],

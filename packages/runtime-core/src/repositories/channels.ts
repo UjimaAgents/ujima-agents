@@ -158,8 +158,19 @@ export function setChannelMembers(
   channelId: string,
   memberIds: string[],
 ): void {
+  // Whoever leaves the channel also leaves its delegate and workflow threads,
+  // because thread members keep access without the channel.
+  const leaveThreads = db.prepare(
+    `DELETE FROM thread_members
+      WHERE organization_id = ? AND member_id = ?
+        AND thread_id IN (SELECT id FROM threads WHERE organization_id = ? AND channel_id = ?)`,
+  );
+  for (const memberId of listChannelMemberIds(db, organizationId, channelId)) {
+    if (memberIds.includes(memberId)) continue;
+    leaveThreads.run(organizationId, memberId, organizationId, channelId);
+  }
   replaceChannelMemberLinks(db, organizationId, channelId, memberIds);
-  // Only the channel's own thread shares its members; see saveThread.
+  // Only the channel's own thread shares all its members; see saveThread.
   if (getThread(db, organizationId, channelId)) {
     replaceThreadMemberLinks(db, organizationId, channelId, memberIds);
   }

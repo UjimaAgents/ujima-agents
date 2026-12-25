@@ -413,14 +413,17 @@ test('a delegate thread and its channel keep separate member lists', () => {
     updatedAt: createdAt,
   });
 
-  thread('delegate:1', ['ava', 'temp-agent']);
+  thread('delegate:1', ['bo', 'temp-agent']);
+  thread('wf-run-1', ['ava', 'bo']);
 
   expect(repo.getChannel(orgId, 'general')?.memberIds).toEqual(['ava', 'bo', 'owner']);
-  expect(repo.listChannelMcpAttachmentsForMember(orgId, 'bo')).toHaveLength(1);
+  expect(repo.listChannelMcpAttachmentsForMember(orgId, 'owner')).toHaveLength(1);
 
+  // Leaving the channel also ends access to its threads.
   repo.setChannelMembers(orgId, 'general', ['bo', 'owner']);
   expect(repo.getThread(orgId, 'general')?.memberIds).toEqual(['bo', 'owner']);
-  expect(repo.getThread(orgId, 'delegate:1')?.memberIds).toEqual(['ava', 'temp-agent']);
+  expect(repo.getThread(orgId, 'wf-run-1')?.memberIds).toEqual(['bo']);
+  expect(repo.getThread(orgId, 'delegate:1')?.memberIds).toEqual(['bo', 'temp-agent']);
 });
 
 test('a channel saved without members takes the members of its own thread', () => {
