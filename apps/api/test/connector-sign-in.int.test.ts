@@ -22,6 +22,8 @@ interface Provider {
   refreshes: number;
   declines: boolean;
   revoked: boolean;
+  /** Answers with an access token and nothing else, which the standard allows. */
+  sendsOnlyToken: boolean;
   tool: string;
   /** Runs before the provider answers a refresh. A status it returns is the answer. */
   onRefresh?: () => Promise<number | void>;
@@ -35,6 +37,7 @@ function newProvider(): Provider {
     refreshes: 0,
     declines: false,
     revoked: false,
+    sendsOnlyToken: false,
     tool: 'read_notes',
   };
 }
@@ -114,9 +117,8 @@ function providerHandler(provider: () => Provider): RequestListener {
         p.refreshToken = `secret-refresh-${randomUUID()}`;
         return json(200, {
           access_token: p.accessToken,
-          refresh_token: p.refreshToken,
           token_type: 'Bearer',
-          expires_in: p.expiresIn,
+          ...(p.sendsOnlyToken ? {} : { refresh_token: p.refreshToken, expires_in: p.expiresIn }),
         });
       }
       default:
@@ -405,6 +407,18 @@ describe('connector sign-in', () => {
     expect((await callTool()).ok).toBe(true);
   });
 
+  it('uses a token without an expiry or a refresh token until the connector refuses it', async () => {
+    provider.sendsOnlyToken = true;
+    await signIn();
+    expect((await callTool()).ok).toBe(true);
+    expect((await connector()).signIn).toBe('signed_in');
+
+    provider.accessToken = 'ended';
+    await expect(callTool()).rejects.toThrow('This connector needs sign-in');
+    expect((await connector()).signIn).toBe('needed');
+    expect(provider.refreshes).toBe(0);
+  });
+
   it('stays signed in while the provider is down', async () => {
     await signIn();
     provider.accessToken = 'rotated by the provider';
@@ -429,7 +443,7 @@ describe('connector sign-in', () => {
     expect(await stored()).toBe(false);
   });
 
-  it('refuses a state that is wrong, used, too old, or from another member', async () => {
+  it('refuses a state that is wrong, used, too old, or from another member or organization', async () => {
     const { state: _state, ...answer } = await visitProvider();
     expect((await finish({ ...answer, state: 'made up' })).status).toBe(400);
 
@@ -440,6 +454,12 @@ describe('connector sign-in', () => {
 
     const coOwner = addHuman('co-owner', 'owner');
     expect((await finish(await visitProvider(), coOwner)).status).toBe(400);
+
+    const { state, code } = await visitProvider();
+    const memberId = repo.listMembers(organizationId).find((member) => member.roleName === 'owner')!.id;
+    await expect(
+      services.mcpRegistry.signIns.finish({ organizationId: 'other', memberId, state: state!, code }),
+    ).rejects.toThrow('not known here');
 
     const late = await visitProvider();
     vi.useFakeTimers({ now: Date.now() + 11 * 60_000, toFake: ['Date'] });

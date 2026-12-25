@@ -69,6 +69,13 @@ describe('beginSignIn', () => {
   });
 });
 
+it('sends the code only to a provider address that is safe', async () => {
+  const asked = stubProvider({ provider: { token_endpoint: 'http://auth.example.com/token' } });
+  const { pending } = await begin();
+  await expect(finishSignIn(pending, { code: 'code-1' })).rejects.toThrow('is not safe');
+  expect(asked).not.toContain('http://auth.example.com/token');
+});
+
 it('does not repeat what the provider answered, because that may hold a token', async () => {
   stubProvider({ token: () => new Response('oops secret-token', { status: 500 }) });
   const { pending } = await begin();
