@@ -18,6 +18,7 @@ import {
   buildConversationStreamParams,
   parseStreamEnvelope,
   resolveConversationTransport,
+  type ConversationLiveEnvelope,
   type ConversationMessageMetadata,
 } from "./conversation-transport";
 import {
@@ -40,6 +41,7 @@ import {
   messageToChatMessage,
 } from "./stream-event-handler";
 import { StreamChunkBatcher, type RunChunkStoreItem } from "./stream-chunk-batcher";
+import { createLiveLoader } from "./live-loader";
 import { useWorkspaceStore } from "./workspace-store";
 import type { RunFailureDetail } from "./run-failure";
 import {
@@ -191,14 +193,10 @@ export function useConversationSync(
         loadBootstrap(signal),
       ]);
       if (signal.aborted || currentConversationKey !== conversationKey) return;
-      setError(undefined);
-      // Opening a conversation no longer reloads the page, so refresh the sidebar here.
+      // Opening a conversation does not reload the page, so refresh the sidebar here.
+      // The workspace stream keeps the active runs current.
       if (latestBootstrap) {
-        syncWorkspace({
-          channels: latestBootstrap.channels,
-          members: latestBootstrap.members,
-          globalActiveRuns: latestBootstrap.activeRuns,
-        });
+        syncWorkspace({ channels: latestBootstrap.channels, members: latestBootstrap.members });
       }
       hydrateMessages(
         history,
@@ -206,9 +204,10 @@ export function useConversationSync(
         messageToActivity,
         currentConversationKey,
       );
-      const activeRuns = latestBootstrap?.activeRuns ?? bootstrap.activeRuns;
+      const workspace = useWorkspaceStore.getState();
+      const activeRuns = latestBootstrap?.activeRuns ?? workspace.globalActiveRuns;
       const pendingApprovals = latestBootstrap?.pendingApprovals ?? bootstrap.pendingApprovals;
-      const latestMembers = latestBootstrap?.members ?? bootstrap.members;
+      const latestMembers = latestBootstrap?.members ?? workspace.members;
       const threadRuns = activeRuns.filter((run) => run.threadId === transport.threadId);
       const visibleApprovals = pendingApprovals.filter((approval) =>
         shouldHydrateApproval(approval, {
@@ -241,8 +240,6 @@ export function useConversationSync(
       setLoading(false);
     },
     [
-      bootstrap.activeRuns,
-      bootstrap.members,
       bootstrap.pendingApprovals,
       conversation,
       conversationKey,
@@ -263,75 +260,73 @@ export function useConversationSync(
       return;
     }
 
-    const abortController = new AbortController();
     const currentConversationKey = `${transport.organizationId}:${transport.threadId}`;
-    const loadTimer = window.setTimeout(() => {
-      resetConversationFeed(currentConversationKey);
-      void loadConversationState(abortController.signal, currentConversationKey).catch((err) => {
-        if (abortController.signal.aborted || currentConversationKey !== conversationKey) return;
+    const loader = createLiveLoader<ConversationLiveEnvelope>({
+      load: (signal) => loadConversationState(signal, currentConversationKey),
+      apply: (event) =>
+        handleStreamEvent(event, {
+          appendActivity,
+          appendMember,
+          receiveMessage,
+          removeMessage,
+          setConversationError: (message, detail) =>
+            setError(
+              message
+                ? { conversationKey: currentConversationKey, message, detail }
+                : undefined,
+            ),
+          setLoading,
+          setMemberActivity,
+          storeMembers: storeMembersRef.current,
+          expectedConversationKey: currentConversationKey,
+          appendRunChunk: queueRunChunk,
+          flushRunChunks,
+          upsertApproval,
+          upsertRun,
+          setRunTokens,
+        }),
+      onError: (err) => {
         setLoading(false);
         setError({
           conversationKey: currentConversationKey,
           message: err instanceof Error ? err.message : "Unable to load conversation history.",
         });
-      });
-    }, 0);
+      },
+    });
+    // The history must still open when live updates are unavailable.
+    let loadStarted = false;
+    const loadWithoutStream = () => {
+      if (loadStarted) return setLoading(false);
+      loadStarted = true;
+      loader.load();
+    };
+    resetConversationFeed(currentConversationKey);
 
     const params = buildConversationStreamParams(transport);
     const source = new EventSource(clientApiUrl(`/api/conversations/stream?${params.toString()}`));
-    let seenReady = false;
     source.onmessage = (event) => {
       const parsed = parseStreamEnvelope(event.data);
       if (!parsed) return;
       if (parsed.type === "ready") {
         setConnectionState({ conversationKey: currentConversationKey, connection: "connected" });
-        if (seenReady) {
-          void loadConversationState(abortController.signal, currentConversationKey).catch((err) => {
-            if (abortController.signal.aborted || currentConversationKey !== conversationKey) return;
-            setLoading(false);
-            setError({
-              conversationKey: currentConversationKey,
-              message: err instanceof Error ? err.message : "Unable to load conversation history.",
-            });
-          });
-        } else {
-          seenReady = true;
-        }
+        setError(undefined);
+        loadStarted = true;
+        loader.load();
         return;
       }
       if (parsed.type === "error") {
-        setLoading(false);
+        loadWithoutStream();
         setError({ conversationKey: currentConversationKey, message: parsed.message });
         if (conversation.type === "agent") setMemberActivity(conversation.id, "error");
         return;
       }
-      handleStreamEvent(parsed, {
-        appendActivity,
-        appendMember,
-        receiveMessage,
-        removeMessage,
-        setConversationError: (message, detail) =>
-          setError(
-            message
-              ? { conversationKey: currentConversationKey, message, detail }
-              : undefined,
-          ),
-        setLoading,
-        setMemberActivity,
-        storeMembers: storeMembersRef.current,
-        expectedConversationKey: currentConversationKey,
-        appendRunChunk: queueRunChunk,
-        flushRunChunks,
-        upsertApproval,
-        upsertRun,
-        setRunTokens,
-      });
+      loader.receive(parsed);
     };
     source.onopen = () => {
       setConnectionState({ conversationKey: currentConversationKey, connection: "connected" });
     };
     source.onerror = () => {
-      setLoading(false);
+      loadWithoutStream();
       const connection = connectionAfterStreamError(source.readyState);
       setConnectionState({ conversationKey: currentConversationKey, connection });
       if (connection === "offline" && conversation.type === "agent") {
@@ -340,8 +335,7 @@ export function useConversationSync(
     };
 
     return () => {
-      abortController.abort();
-      window.clearTimeout(loadTimer);
+      loader.stop();
       source.close();
     };
   }, [
@@ -502,6 +496,7 @@ export function useConversationSync(
       }
 
       setArchivingState({ conversationKey, mode });
+      setError(undefined);
       try {
         await clientFetchJson<unknown>(`/api/conversations/${encodeURIComponent(transport.threadId)}/archive`, {
           method: "POST",

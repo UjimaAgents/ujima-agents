@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   openWorkspaceLiveStream,
   subscribeWorkspaceLiveEvents,
-  subscribeWorkspaceReconnect,
+  subscribeWorkspaceReady,
 } from "./live-events";
 
 class FakeEventSource {
@@ -41,12 +41,12 @@ describe("workspace live stream", () => {
     vi.useRealTimers();
   });
 
-  it("publishes events, and reopens and announces the gap after the stream closes", () => {
+  it("publishes events, reopens after the stream closes, and announces each opening", () => {
     const events = vi.fn();
-    const reconnected = vi.fn();
+    const ready = vi.fn();
     const problems: (string | null)[] = [];
     subscribeWorkspaceLiveEvents(events);
-    subscribeWorkspaceReconnect(reconnected);
+    subscribeWorkspaceReady(ready);
     const close = openWorkspaceLiveStream("org 1", (problem) => problems.push(problem));
 
     const [first] = FakeEventSource.opened;
@@ -55,7 +55,7 @@ describe("workspace live stream", () => {
     first?.send({ type: "ready" });
     first?.send({ type: "socket", event: "workflow:run_updated", payload: { id: 1 } });
     expect(events).toHaveBeenCalledWith({ event: "workflow:run_updated", payload: { id: 1 } });
-    expect(reconnected).not.toHaveBeenCalled();
+    expect(ready).toHaveBeenCalledTimes(1);
     expect(problems.at(-1)).toBeNull();
 
     first?.close();
@@ -64,7 +64,7 @@ describe("workspace live stream", () => {
     vi.advanceTimersByTime(3_000);
     const second = FakeEventSource.opened[1];
     second?.send({ type: "ready" });
-    expect(reconnected).toHaveBeenCalledTimes(1);
+    expect(ready).toHaveBeenCalledTimes(2);
     expect(problems.at(-1)).toBeNull();
 
     close();

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { clientFetchJson } from "@/lib/client-api";
 import { usePolling } from "@/hooks/use-polling";
 import type { RunState } from "@ujima/shared/browser";
-import { isRunEvent, subscribeWorkspaceLiveEvents, subscribeWorkspaceReconnect } from "../live-events";
+import { isRunEvent, subscribeWorkspaceLiveEvents, subscribeWorkspaceReady } from "../live-events";
 import type { ActiveJob } from "../workspace-store";
 
 const POLL_MS = 3000;
@@ -40,7 +40,7 @@ export function useActiveTerminalJobs(
 
   useEffect(() => {
     void refreshAll();
-    return subscribeWorkspaceReconnect(() => void refreshAll());
+    return subscribeWorkspaceReady(() => void refreshAll());
   }, [refreshAll]);
 
   useEffect(

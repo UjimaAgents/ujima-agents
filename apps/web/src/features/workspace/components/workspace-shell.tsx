@@ -39,9 +39,10 @@ import {
 import {
   isRunEvent,
   subscribeWorkspaceLiveEvents,
-  subscribeWorkspaceReconnect,
+  subscribeWorkspaceReady,
   useWorkspaceLiveStream,
 } from "../live-events";
+import { createLiveLoader } from "../live-loader";
 import { threadConversationId, unreadConversationId } from "../notification-events";
 import { clientFetchJson, clientFetchVoid } from "@/lib/client-api";
 
@@ -533,7 +534,11 @@ export function WorkspaceShell(props: {
         selectedConversation: activeConversationRef.current,
         globalActiveRuns: snapshot.activeRuns,
       });
-      replaceConversationUnreadCounts(snapshot.conversationUnreadCounts ?? {});
+      const openId = activeConversationRef.current?.id;
+      replaceConversationUnreadCounts({
+        ...snapshot.conversationUnreadCounts,
+        ...(openId ? { [openId]: 0 } : {}),
+      });
       for (const run of snapshot.activeRuns) {
         const member = snapshot.members.find((entry) => entry.id === run.agentId);
         const activity = runStatusToActivityState(run.status, member?.presence);
@@ -561,27 +566,29 @@ export function WorkspaceShell(props: {
   const currentMemberId = bootstrap.auth.member?.id;
   const liveProblem = useWorkspaceLiveStream(currentMemberId ? organizationId : undefined);
 
-  useEffect(
-    () =>
-      subscribeWorkspaceReconnect(() => {
-        void clientFetchJson<unknown>("/api/bootstrap")
-          .then((body) => applyBootstrap(BootstrapResponseSchema.parse(body)))
-          .catch(() => undefined);
-      }),
-    [applyBootstrap],
-  );
-
   useEffect(() => {
     if (!organizationId || !currentMemberId) return;
-    return subscribeWorkspaceLiveEvents(({ event, payload }) => {
+    const runs = createLiveLoader<RunState>({
+      load: async (signal) => {
+        const body = await clientFetchJson<unknown>("/api/bootstrap", { signal });
+        applyBootstrap(BootstrapResponseSchema.parse(body));
+      },
+      apply: (run) => {
+        updateRunActivity(run, membersRef.current, setMemberActivity);
+        upsertGlobalActiveRun(run);
+      },
+      // The page keeps its last known state; the next connection loads again.
+      onError: () => undefined,
+    });
+    const stopReady = subscribeWorkspaceReady(runs.load);
+    const stopEvents = subscribeWorkspaceLiveEvents(({ event, payload }) => {
       const { run, approval, threadId } = payload as {
         run?: RunState;
         approval?: ApprovalRequest;
         threadId?: string;
       };
       if (isRunEvent(event) && run) {
-        updateRunActivity(run, membersRef.current, setMemberActivity);
-        upsertGlobalActiveRun(run);
+        runs.receive(run);
         return;
       }
 
@@ -607,7 +614,13 @@ export function WorkspaceShell(props: {
         incrementConversationUnreadCount(conversationId);
       }
     });
+    return () => {
+      stopReady();
+      stopEvents();
+      runs.stop();
+    };
   }, [
+    applyBootstrap,
     clearConversationUnreadCount,
     currentMemberId,
     incrementConversationUnreadCount,

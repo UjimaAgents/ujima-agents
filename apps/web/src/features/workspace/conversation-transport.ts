@@ -31,6 +31,12 @@ export type ConversationStreamEnvelope =
   | { type: "frame"; frame: WsFrame }
   | { type: "socket"; event: SocketEventName; payload: unknown };
 
+/** What the stream carries once it is open. */
+export type ConversationLiveEnvelope = Exclude<
+  ConversationStreamEnvelope,
+  { type: "ready" } | { type: "error" }
+>;
+
 export function parseStreamEnvelope(value: string): ConversationStreamEnvelope | null {
   try {
     const parsed = JSON.parse(value) as ConversationStreamEnvelope;

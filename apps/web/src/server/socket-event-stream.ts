@@ -20,6 +20,7 @@ interface SocketEventStreamOptions {
   shouldForward?: (event: SocketEventName, payload: unknown) => boolean;
 }
 
+const SUBSCRIBE_TIMEOUT_MS = 5_000;
 const ALL_SOCKET_EVENTS = Object.values(SocketEventNames) as SocketEventName[];
 
 export function createSocketEventStream(
@@ -54,8 +55,23 @@ export function createSocketEventStream(
       });
 
       socket.on("connect", () => {
-        socket?.emit("subscribe", options.subscription);
-        send({ type: "ready" });
+        // Ready means that the daemon joined the rooms: whatever a client loads
+        // after this has no gap before the first event.
+        socket
+          ?.timeout(SUBSCRIBE_TIMEOUT_MS)
+          .emit(
+            "subscribe",
+            options.subscription,
+            (error: Error | null, reply?: { ok: boolean; message?: string }) => {
+              if (!error && reply?.ok) send({ type: "ready" });
+              else {
+                send({
+                  type: "error",
+                  message: error?.message ?? reply?.message ?? "Live updates are unavailable.",
+                });
+              }
+            },
+          );
       });
 
       for (const eventName of options.events ?? ALL_SOCKET_EVENTS) {

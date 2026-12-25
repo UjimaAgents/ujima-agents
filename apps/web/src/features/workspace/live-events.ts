@@ -6,7 +6,7 @@ import { clientApiUrl } from "@/lib/client-api";
 import { parseStreamEnvelope } from "./conversation-transport";
 
 const LIVE_EVENT = "ujima:workspace-live-event";
-const RECONNECT_EVENT = "ujima:workspace-reconnect";
+const READY_EVENT = "ujima:workspace-ready";
 const RETRY_MS = 3_000;
 
 export interface WorkspaceLiveEventDetail {
@@ -33,10 +33,10 @@ export function subscribeWorkspaceLiveEvents(
   return () => window.removeEventListener(LIVE_EVENT, handleEvent);
 }
 
-/** Runs after the stream comes back. Events sent while it was down are lost, so reload. */
-export function subscribeWorkspaceReconnect(listener: () => void): () => void {
-  window.addEventListener(RECONNECT_EVENT, listener);
-  return () => window.removeEventListener(RECONNECT_EVENT, listener);
+/** Runs each time the stream opens. Events sent before that are lost, so load again. */
+export function subscribeWorkspaceReady(listener: () => void): () => void {
+  window.addEventListener(READY_EVENT, listener);
+  return () => window.removeEventListener(READY_EVENT, listener);
 }
 
 /** Opens the organization's event stream and republishes it to this page's subscribers. */
@@ -46,7 +46,6 @@ export function openWorkspaceLiveStream(
 ): () => void {
   let source: EventSource;
   let retryTimer: number | undefined;
-  let seenReady = false;
 
   const connect = () => {
     source = new EventSource(
@@ -63,8 +62,7 @@ export function openWorkspaceLiveStream(
       const envelope = parseStreamEnvelope(message.data);
       if (envelope?.type === "ready") {
         onProblem(null);
-        if (seenReady) window.dispatchEvent(new Event(RECONNECT_EVENT));
-        seenReady = true;
+        window.dispatchEvent(new Event(READY_EVENT));
       } else if (envelope?.type === "error") {
         console.warn("[notifications] server stream error", envelope.message);
         onProblem(envelope.message || "Live notifications are unavailable.");

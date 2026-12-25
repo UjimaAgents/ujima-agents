@@ -13,18 +13,23 @@ import type { Server, Socket } from 'socket.io';
 
 export { channelRoom, memberRoom, orgRoom, runRoom, threadRoom };
 
+type SubscribeReply = { ok: true } | { ok: false; message: string };
+
 export class RealtimeService {
   constructor(
     private readonly io: Server,
     private readonly repo: Repository,
   ) {
     this.io.on('connection', (socket: Socket) => {
-      socket.on('subscribe', (raw) => {
+      socket.on('subscribe', (raw, confirm?: (reply: SubscribeReply) => void) => {
         try {
           const payload = SocketSubscribeSchema.parse(raw);
           this.subscribe(socket, payload.organizationId, payload);
+          confirm?.({ ok: true });
         } catch (err) {
-          socket.emit('error', { code: 'ERR_BAD_REQUEST', message: (err as Error).message });
+          const { message } = err as Error;
+          socket.emit('error', { code: 'ERR_BAD_REQUEST', message });
+          confirm?.({ ok: false, message });
         }
       });
 

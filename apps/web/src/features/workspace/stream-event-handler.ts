@@ -16,7 +16,7 @@ import {
   type RunTokenUsageEvent,
 } from "@ujima/shared/browser";
 import type { ApprovalCardData, ChatMessageData } from "./components/chat";
-import type { ConversationMessageMetadata, ConversationStreamEnvelope } from "./conversation-transport";
+import type { ConversationLiveEnvelope, ConversationMessageMetadata } from "./conversation-transport";
 import {
   presenceToActivityState,
   runStatusToActivityState,
@@ -68,7 +68,7 @@ export interface StreamEventActions {
 }
 
 export function handleStreamEvent(
-  envelope: Exclude<ConversationStreamEnvelope, { type: "ready" } | { type: "error" }>,
+  envelope: ConversationLiveEnvelope,
   actions: StreamEventActions,
 ): void {
   if (envelope.type !== "socket") return;
