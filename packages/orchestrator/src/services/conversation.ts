@@ -13,9 +13,10 @@ import {
   type RunStep,
   getDirectMessageThreadId,
   isAgentOnlyThread,
+  resolveDmPeerMemberId,
 } from '@ujima/shared';
 import type { RealtimeService } from './context.js';
-import { selfChannelId } from './member-channels.js';
+import { ensureDirectMessageConversation, selfChannelId } from './member-channels.js';
 import { buildMessage, buildSystemMessage } from './message-factory.js';
 import { formatTimestampedContent, isCompactionSummarySystemMessage } from './conversation-summary.js';
 import type {
@@ -238,6 +239,7 @@ export class ConversationService {
     if (!thread) {
       const channel = this.repo.getChannel(organizationId, threadId);
       if (!channel) {
+        if (this.openDirectMessage(organizationId, threadId, memberId)) return;
         throw new Error(`Thread not found: ${threadId}`);
       }
       if (channel.archivedAt) {
@@ -278,6 +280,21 @@ export class ConversationService {
     }
 
     throw new Error('Forbidden: you do not have access to this thread');
+  }
+
+  /**
+   * Only some setup paths create an agent's DM up front. Without this, the live
+   * stream of any other DM is refused until its first message is sent.
+   */
+  private openDirectMessage(organizationId: string, threadId: string, memberId: string): boolean {
+    const peerId = resolveDmPeerMemberId(threadId, memberId);
+    if (!peerId || peerId === memberId) return false;
+    if (getDirectMessageThreadId(memberId, peerId) !== threadId) return false;
+    const member = this.repo.getMember(organizationId, memberId);
+    const peer = this.repo.getMember(organizationId, peerId);
+    if (!member || member.retiredAt || !peer || peer.retiredAt) return false;
+    ensureDirectMessageConversation(this.repo, organizationId, member, peer);
+    return true;
   }
 
   async readChannel(input: {

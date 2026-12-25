@@ -67,6 +67,29 @@ describe('member-channels conversation provisioning', () => {
     );
   });
 
+  it('opens a direct message that has no messages yet, but only for its two active members', () => {
+    const repo = createRepo();
+    const member = (id: string, kind: 'human' | 'agent', retiredAt?: string) =>
+      repo.saveMember(
+        MemberSchema.parse({ id, organizationId: 'org-1', name: id, kind, roleName: 'r', presence: 'offline', retiredAt }),
+      );
+    member('ana', 'human');
+    member('ben', 'human');
+    member('agent', 'agent');
+    member('gone', 'agent', '2026-05-03T10:00:00.000Z');
+    const conversations = new ConversationService(repo, { emit: () => undefined });
+    const open = (threadId: string, memberId: string) =>
+      conversations.requireThreadAccess('org-1', threadId, memberId, 'read');
+
+    expect(() => open('dm:agent:ben', 'ana')).toThrow(/Thread not found/);
+    expect(() => open('dm:ana:gone', 'ana')).toThrow(/Thread not found/);
+    expect(() => open('dm:ana:nobody', 'ana')).toThrow(/Thread not found/);
+    expect(() => open('dm:ana:ana', 'ana')).toThrow(/Thread not found/);
+
+    expect(() => open('dm:agent:ana', 'ana')).not.toThrow();
+    expect(repo.getThread('org-1', 'dm:agent:ana')?.memberIds).toEqual(['agent', 'ana']);
+    expect(() => open('dm:agent:ana', 'ben')).toThrow(/Forbidden/);
+  });
 });
 
 function createRepo(): ApiRepository {
