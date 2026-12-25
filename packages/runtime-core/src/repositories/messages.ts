@@ -440,18 +440,6 @@ function rowSearchRank(row: Row | undefined): number {
   return Number.isFinite(rank) ? rank : Number.POSITIVE_INFINITY;
 }
 
-export function deleteMessages(
-  db: DbHandle,
-  organizationId: string,
-  messageIds: string[],
-): void {
-  if (messageIds.length === 0) return;
-  const del = db.prepare('DELETE FROM messages WHERE organization_id = ? AND id = ?');
-  for (const messageId of messageIds) {
-    del.run(organizationId, messageId);
-  }
-}
-
 function rowToMessage(row: Row, attachments: Attachment[] = []): Message {
   const kind = rowString(row, 'kind');
   const content = rowString(row, 'content');

@@ -96,7 +96,6 @@ export {
   type ProviderProbeResult,
   buildStarterTeam,
   BootstrapService,
-  ChannelRetentionService,
   ConfigSyncService,
   ConversationService,
   OnboardingService,

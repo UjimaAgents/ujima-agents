@@ -167,7 +167,6 @@ function createConversationFixture(options: {
       return mentions;
     },
     listMessageMentions: () => savedMentions,
-    deleteMessageMentions: () => undefined,
     getRun: () => null,
     saveRun: (value: unknown) => value,
     listRuns: () => ({ data: [], hasMore: false }),
@@ -192,7 +191,6 @@ function createConversationFixture(options: {
     getTodo: () => null,
     listTodosForSession: () => [],
     updateTodoStatus: () => null,
-    deleteMessages: () => undefined,
     saveOrganization: (value: unknown) => value,
     getLatestOrganization: () => null,
     listOrganizations: () => [],

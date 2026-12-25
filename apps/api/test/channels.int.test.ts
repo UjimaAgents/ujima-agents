@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '@ujima/context-store';
 import { ConversationService, SettingsService } from '@ujima/orchestrator';
 import { Repository } from '@ujima/runtime-core';
-import { ChannelRetentionService } from '../../../packages/orchestrator/src/services/channel-retention.js';
 import { MessageSchema, OrganizationSchema } from '@ujima/shared';
 import { createOnboardedFixture } from './helpers/create-onboarded-fixture.js';
 
@@ -36,12 +35,9 @@ async function waitFor(assertion: () => void | Promise<void>, timeoutMs = 1_000)
   }
 }
 
-async function createFixture(
-  options: { agentNames?: string[]; archiveRoot?: string; organizationName?: string } = {},
-) {
+async function createFixture(options: { agentNames?: string[] } = {}) {
   const base = await createOnboardedFixture({
-    organizationName: options.organizationName ?? 'E3 Org',
-    archiveRoot: options.archiveRoot,
+    organizationName: 'E3 Org',
     agentNames: options.agentNames,
   });
   const settings = new SettingsService(base.repo, base.teamStore);
@@ -341,59 +337,6 @@ describe('E3 channels and mentions', () => {
     expect(throttled?.content).toMatch(/member\.alert_throttled/i);
   });
 
-  it('archives retained messages and channel.read search still finds archived rows', async () => {
-    const fixture = await createFixture({ agentNames: ['frontend-alice'] });
-    tempDirs.push(fixture.archiveRoot);
-    const realtime = createRealtimeCollector();
-    const retention = new ChannelRetentionService(fixture.repo, fixture.archiveRoot);
-    const conversations = new ConversationService(fixture.repo, realtime, {
-      archiveStore: retention,
-    });
-
-    fixture.repo.ensureThread({
-      id: 'general',
-      organizationId: fixture.organizationId,
-      channelId: 'general',
-      title: 'general',
-      memberIds: [fixture.ownerId, 'frontend-alice'],
-      createdAt: new Date().toISOString(),
-    });
-
-    conversations.publishMessage(
-      MessageSchema.parse({
-        id: randomUUID(),
-        organizationId: fixture.organizationId,
-        threadId: 'general',
-        channelId: 'general',
-        senderId: fixture.ownerId,
-        senderKind: 'human',
-        kind: 'human',
-        content: 'archived needle',
-        createdAt: new Date(Date.now() - 100 * 24 * 60 * 60 * 1000).toISOString(),
-      }),
-      [],
-    );
-    conversations.postToChannel({
-      organizationId: fixture.organizationId,
-      senderId: fixture.ownerId,
-      channelId: 'general',
-      body: 'recent hay',
-    });
-
-    const archiveResult = await retention.archiveExpiredMessages(fixture.organizationId, new Date());
-    expect(archiveResult.archivedMessages).toBe(1);
-    expect(fixture.repo.listChannelMessages(fixture.organizationId, 'general', { limit: 10 }).data).toHaveLength(1);
-
-    const search = await conversations.readChannel({
-      organizationId: fixture.organizationId,
-      memberId: fixture.ownerId,
-      channelId: 'general',
-      query: 'needle',
-      limit: 10,
-    });
-    expect(search.data.some((message) => message.content.includes('archived needle'))).toBe(true);
-  });
-
   it('keeps the history of two workspaces apart when both use the channel id general', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ujima-two-workspaces-'));
     tempDirs.push(dir);
@@ -460,86 +403,6 @@ describe('E3 channels and mentions', () => {
     });
 
     expect(search.data.map((message) => message.content)).toContain('release search needle');
-  });
-
-  it('keeps retained archives isolated by organization even when channel ids match', async () => {
-    const sharedArchiveRoot = await mkdtemp(join(tmpdir(), 'ujima-e3-shared-archive-'));
-    tempDirs.push(sharedArchiveRoot);
-
-    const first = await createFixture({
-      archiveRoot: sharedArchiveRoot,
-      organizationName: 'Org One',
-    });
-    const second = await createFixture({
-      archiveRoot: sharedArchiveRoot,
-      organizationName: 'Org Two',
-    });
-
-    const firstRetention = new ChannelRetentionService(first.repo, sharedArchiveRoot);
-    const secondRetention = new ChannelRetentionService(second.repo, sharedArchiveRoot);
-
-    first.repo.ensureThread({
-      id: 'general',
-      organizationId: first.organizationId,
-      channelId: 'general',
-      title: 'general',
-      memberIds: [first.ownerId],
-      createdAt: new Date().toISOString(),
-    });
-    second.repo.ensureThread({
-      id: 'general',
-      organizationId: second.organizationId,
-      channelId: 'general',
-      title: 'general',
-      memberIds: [second.ownerId],
-      createdAt: new Date().toISOString(),
-    });
-
-    first.repo.saveMessage(
-      MessageSchema.parse({
-        id: randomUUID(),
-        organizationId: first.organizationId,
-        threadId: 'general',
-        channelId: 'general',
-        senderId: first.ownerId,
-        senderKind: 'human',
-        kind: 'human',
-        content: 'org-one-only needle',
-        createdAt: new Date(Date.now() - 100 * 24 * 60 * 60 * 1000).toISOString(),
-      }),
-    );
-    second.repo.saveMessage(
-      MessageSchema.parse({
-        id: randomUUID(),
-        organizationId: second.organizationId,
-        threadId: 'general',
-        channelId: 'general',
-        senderId: second.ownerId,
-        senderKind: 'human',
-        kind: 'human',
-        content: 'org-two-only needle',
-        createdAt: new Date(Date.now() - 100 * 24 * 60 * 60 * 1000).toISOString(),
-      }),
-    );
-
-    await firstRetention.archiveExpiredMessages(first.organizationId, new Date());
-    await secondRetention.archiveExpiredMessages(second.organizationId, new Date());
-
-    const firstSearch = await firstRetention.searchChannelMessages({
-      organizationId: first.organizationId,
-      channelId: 'general',
-      query: 'needle',
-      limit: 10,
-    });
-    const secondSearch = await secondRetention.searchChannelMessages({
-      organizationId: second.organizationId,
-      channelId: 'general',
-      query: 'needle',
-      limit: 10,
-    });
-
-    expect(firstSearch.data.map((message) => message.content)).toEqual(['org-one-only needle']);
-    expect(secondSearch.data.map((message) => message.content)).toEqual(['org-two-only needle']);
   });
 
   it('recomputes typed mentions when a message body is edited', async () => {
@@ -638,183 +501,6 @@ describe('E3 channels and mentions', () => {
     expect(deleted.deletedAt).toBeTruthy();
     expect(deleted.toolCalls).toEqual(message.toolCalls);
     expect(fixture.repo.getMessage(fixture.organizationId, message.id)?.toolCalls).toEqual(message.toolCalls);
-  });
-
-  // Regression: ChannelRetentionService used to build archive paths with
-  // `path.join(archiveRoot, 'archives', 'channels', orgId, channelId)`
-  // without sanitization. `IdSchema` only requires a non-empty string, so
-  // a config-supplied channel id like `../../../tmp/pwn` would let
-  // appendFile/readdir operate on attacker-chosen filesystem locations
-  // outside `archiveRoot`. The fix sanitizes each segment AND asserts the
-  // resolved path stays under `<archiveRoot>/archives/channels/`.
-  it('rejects archive operations whose channel id contains path-separator characters', async () => {
-    const fixture = await createFixture({ agentNames: ['frontend-alice'] });
-    tempDirs.push(fixture.archiveRoot);
-    const retention = new ChannelRetentionService(fixture.repo, fixture.archiveRoot);
-
-    const malicious = ['../escape', '..', '.hidden', 'foo/bar', 'foo\\bar'];
-
-    for (const channelId of malicious) {
-      // Read paths swallow the rejection and return an empty page (a
-      // malformed read shouldn't 500 the daemon).
-      const empty = await retention.listChannelMessages({
-        organizationId: fixture.organizationId,
-        channelId,
-        limit: 10,
-      });
-      expect(empty.data).toEqual([]);
-      expect(empty.hasMore).toBe(false);
-
-      const search = await retention.searchChannelMessages({
-        organizationId: fixture.organizationId,
-        channelId,
-        query: 'anything',
-        limit: 10,
-      });
-      expect(search.data).toEqual([]);
-    }
-
-    // The archive write path doesn't take a caller-supplied channel id
-    // directly — it iterates `repo.listAllChannels`. We plant an evil
-    // channel + thread + expired message in the DB to trigger the write
-    // path and confirm the sanitizer throws (instead of silently writing
-    // outside `<archiveRoot>/archives/channels/`).
-    const evilChannelId = '../../tmp/pwn-' + randomUUID();
-    fixture.repo.saveChannel({
-      id: evilChannelId,
-      organizationId: fixture.organizationId,
-      name: 'evil',
-      kind: 'general',
-      topic: '',
-      memberIds: [],
-    });
-    fixture.repo.ensureThread({
-      id: evilChannelId,
-      organizationId: fixture.organizationId,
-      channelId: evilChannelId,
-      title: 'evil-thread',
-      memberIds: [],
-      createdAt: new Date(Date.now() - 100 * 24 * 60 * 60 * 1000).toISOString(),
-    });
-    fixture.repo.saveMessage(
-      MessageSchema.parse({
-        id: randomUUID(),
-        organizationId: fixture.organizationId,
-        threadId: evilChannelId,
-        channelId: evilChannelId,
-        senderId: fixture.ownerId,
-        senderKind: 'human',
-        kind: 'human',
-        content: 'should never reach disk outside archiveRoot',
-        createdAt: new Date(Date.now() - 100 * 24 * 60 * 60 * 1000).toISOString(),
-      }),
-    );
-
-    await expect(
-      retention.archiveExpiredMessages(fixture.organizationId),
-    ).rejects.toThrow(/illegal path separator|cannot start with|archive path escape/i);
-  });
-
-  // Regression: mergePaginatedMessages used to emit `nextCursor =
-  // data[0].createdAt` and sort the merged live+archived stream by
-  // timestamp only. Two messages sharing the same millisecond — one live,
-  // one archived — could fall on opposite sides of the page boundary, and
-  // the bare-timestamp cursor would skip whichever landed on the boundary
-  // row's id-tail. Composite `${createdAt}|${id}` cursors + (createdAt, id)
-  // sort fix the gap, mirroring the SQL paginators.
-  it('readChannel page boundary across live + archived messages preserves same-millisecond rows', async () => {
-    const fixture = await createFixture({ agentNames: ['frontend-alice'] });
-    tempDirs.push(fixture.archiveRoot);
-    const realtime = createRealtimeCollector();
-
-    const sharedTs = '2026-04-27T08:00:00.000Z';
-
-    fixture.repo.ensureThread({
-      id: 'general',
-      organizationId: fixture.organizationId,
-      channelId: 'general',
-      title: 'general',
-      memberIds: [fixture.ownerId],
-      createdAt: sharedTs,
-    });
-
-    // Two live messages on the same millisecond.
-    const liveA = MessageSchema.parse({
-      id: 'msg-live-a',
-      organizationId: fixture.organizationId,
-      threadId: 'general',
-      channelId: 'general',
-      senderId: fixture.ownerId,
-      senderKind: 'human',
-      kind: 'human',
-      content: 'live a',
-      mentions: [],
-      createdAt: sharedTs,
-    });
-    const liveB = MessageSchema.parse({
-      id: 'msg-live-b',
-      organizationId: fixture.organizationId,
-      threadId: 'general',
-      channelId: 'general',
-      senderId: fixture.ownerId,
-      senderKind: 'human',
-      kind: 'human',
-      content: 'live b',
-      mentions: [],
-      createdAt: sharedTs,
-    });
-    fixture.repo.saveMessage(liveA);
-    fixture.repo.saveMessage(liveB);
-
-    // One archived message on the same millisecond — surfaced by a tiny
-    // stub archive store so this test stays focused on the merger.
-    const archivedC = MessageSchema.parse({
-      id: 'msg-archived-c',
-      organizationId: fixture.organizationId,
-      threadId: 'general',
-      channelId: 'general',
-      senderId: fixture.ownerId,
-      senderKind: 'human',
-      kind: 'human',
-      content: 'archived c',
-      mentions: [],
-      createdAt: sharedTs,
-    });
-    const archiveStore = {
-      async listChannelMessages() {
-        return { data: [archivedC], hasMore: false, nextCursor: undefined };
-      },
-      async searchChannelMessages() {
-        return { data: [archivedC], hasMore: false, nextCursor: undefined };
-      },
-    };
-
-    const conversations = new ConversationService(fixture.repo, realtime, {
-      archiveStore,
-    });
-
-    const page1 = await conversations.readChannel({
-      organizationId: fixture.organizationId,
-      memberId: fixture.ownerId,
-      channelId: 'general',
-      limit: 2,
-    });
-    expect(page1.data).toHaveLength(2);
-    expect(page1.hasMore).toBe(true);
-    expect(page1.nextCursor).toBeDefined();
-    // Composite cursor format — `${createdAt}|${id}`.
-    expect(page1.nextCursor).toMatch(/\|/);
-
-    const page2 = await conversations.readChannel({
-      organizationId: fixture.organizationId,
-      memberId: fixture.ownerId,
-      channelId: 'general',
-      limit: 2,
-      cursor: page1.nextCursor,
-    });
-
-    const allIds = [...page1.data.map((m) => m.id), ...page2.data.map((m) => m.id)].sort();
-    expect(allIds).toEqual(['msg-archived-c', 'msg-live-a', 'msg-live-b']);
   });
 
   // Race-safety regression: when two concurrent POSTs share a

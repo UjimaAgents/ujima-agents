@@ -109,7 +109,6 @@ import {
   saveWorkspaceMember as writeWorkspaceMember,
 } from './workspace-members.js';
 import {
-  deleteMessageMentions as removeMessageMentions,
   listMessageMentions as readMessageMentions,
   replaceMessageMentions as writeMessageMentions,
 } from './message-mentions.js';
@@ -125,7 +124,6 @@ import {
   saveAttachment as writeAttachment,
 } from './attachments.js';
 import {
-  deleteMessages as removeMessages,
   findMessageByClientId as readMessageByClientId,
   getLatestHumanMessageInThread as readLatestHumanMessageInThread,
   getMessage as readMessage,
@@ -568,10 +566,6 @@ export class Repository {
   ): MessageMention[] => writeMessageMentions(this.db, messageId, mentions);
   listMessageMentions = (messageId: string): MessageMention[] =>
     readMessageMentions(this.db, messageId);
-  deleteMessageMentions = (messageId: string): void =>
-    removeMessageMentions(this.db, messageId);
-  deleteMessages = (organizationId: string, messageIds: string[]): void =>
-    removeMessages(this.db, organizationId, messageIds);
   saveConversationRead = (
     organizationId: string,
     memberId: string,
