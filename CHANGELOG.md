@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The npm package no longer includes a Claude Code binary. Agents that use a Claude subscription need [Claude Code](https://code.claude.com/docs) installed.
 - On Linux, run `ujima startup register` again. The earlier service file did not keep Ujima running.
 - Shell commands and local connectors no longer receive API keys, tokens, and other secrets from Ujima's own environment. If a connector relied on one, add it to that connector under **Settings → MCPs**.
+- Schedules now follow standard cron, so some run at other times than before. `0 9 1 * 1` runs on every Monday and on the 1st of every month, not only when both match. Weekday `7` is Sunday. Steps such as `*/3` count days and months from 1.
 
 ### Added
 
@@ -34,8 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Heartbeats that belong to a person pause and ask you to choose an agent.
 - A shell command can keep running after the agent's turn. Typing into it needs approval.
 - An agent's write to the team config or to `.git/` always needs approval, because those files can run commands.
-- Schedules follow standard cron. A day of the month together with a weekday runs on either of them, weekday `7` is Sunday, and steps such as `*/3` count days and months from 1. Check schedules that use these.
-- A workflow step no longer offers single connector tools. They never worked. The agent of a step uses the connectors attached to it.
+- A workflow step no longer offers single connector tools. They never worked. The agent of a step uses the connectors attached to it. Remove such a tool from a saved workflow before you save it again.
 - Direct messages, with their runs, approvals, goals, schedules, workflows, and files, reach only the people in them.
 
 ### Fixed
@@ -60,8 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Agents can no longer change the culture of the organization or of other agents by spelling the path in another way, and look-alike letters no longer open secret files on macOS without approval.
 - A plugin can no longer read files outside its own folder, or run a command through the name of a branch.
 - A failed plugin update keeps the installed version, and plugins with similar addresses no longer replace each other's files.
-- A default skill that you removed stays removed.
-- A workflow step that writes nothing no longer passes with the file of an earlier run.
+- A default skill that you remove stays removed. One that you removed before this version comes back once.
+- A workflow step that writes nothing no longer passes with the file of an earlier run or attempt.
 - A paused workflow sends at most three reminders, also with more than one workspace.
 - A goal step in a workflow keeps its tasks when the text holds quotes or line breaks, and fails when its template is wrong.
 - Agents can create an empty file.

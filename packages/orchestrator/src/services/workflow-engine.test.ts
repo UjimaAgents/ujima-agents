@@ -493,7 +493,7 @@ describe('WorkflowEngineService', () => {
     expect(notifications).toHaveLength(1);
   });
 
-  it('asks only for output written since the first attempt of the step', async () => {
+  it('asks only for output written since this attempt of the step started', async () => {
     const asked: StatOutputInput[] = [];
     const {effects, spawns} = makeEffects({
       statOutput: (input) => {
@@ -505,12 +505,13 @@ describe('WorkflowEngineService', () => {
     const {workflowRunId} = await engine.startRun({...START, inlineGraph: graph([trigger, agent('pm')], [edge('t', 'pm')]), name: 'x'});
     const finish = (attempt: number) =>
       engine.onNodeComplete({organizationId: 'org1', workflowRunId, nodeRunId: spawns[attempt]!.nodeRunId});
-    const first = {...store.getWorkflowNodeRun(workflowRunId, spawns[0]!.nodeRunId)!, startedAt: '2025-01-01T00:00:00.000Z'};
-    store.saveWorkflowNodeRun(first);
+    const startOf = (attempt: number) => store.getWorkflowNodeRun(workflowRunId, spawns[attempt]!.nodeRunId)!;
+    store.saveWorkflowNodeRun({...startOf(0), startedAt: '2025-01-01T00:00:00.000Z'});
     await finish(0);
     await engine.transition({caller: PERSON, organizationId: 'org1', workflowRunId, action: 'retry', idempotencyKey: 'r1'});
     await finish(1);
-    expect(asked.map((input) => input.since)).toEqual([first.startedAt, first.startedAt]);
+    expect(asked.map((input) => input.since)).toEqual(['2025-01-01T00:00:00.000Z', startOf(1).startedAt]);
+    expect(startOf(1).startedAt).not.toBe('2025-01-01T00:00:00.000Z');
   });
 
   it('pauses when the tasks template of a goal is not a list', async () => {

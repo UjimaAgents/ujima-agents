@@ -243,7 +243,9 @@ async function cloneRepository(sourceUrl: string, targetDir: string): Promise<{ 
     }
   }
 
-  return { root: join(targetDir, subdir), name: basename(subdir || cloneUrl, '.git') };
+  const root = join(targetDir, subdir);
+  if (!isPathInsideRoot(realPathOf(targetDir), realPathOf(root))) throw new Error('No installable skill found at this path.');
+  return { root, name: basename(subdir || cloneUrl, '.git') };
 }
 
 function parseSkill(raw: string, fallbackName: string, fallback?: PluginSkillManifest): PluginSkillManifest {

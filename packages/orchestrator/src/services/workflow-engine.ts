@@ -119,7 +119,7 @@ export interface StartGoalInput {
 export interface StatOutputInput {
   organizationId: string;
   path: string;
-  /** A file that has not changed since then belongs to an earlier run, and does not count. */
+  /** A file that has not changed since then belongs to an earlier run or attempt, and does not count. */
   since?: string;
 }
 
@@ -490,8 +490,7 @@ export class WorkflowEngineService {
     let sha: string | null = null;
     let size: number | null = null;
     if (outputPath) {
-      const attempts = this.store.listWorkflowNodeRuns(nodeRun.workflowRunId).filter((nr) => nr.nodeId === nodeRun.nodeId);
-      const [since] = attempts.flatMap((attempt) => attempt.startedAt ?? []).sort();
+      const since = nodeRun.startedAt ?? undefined;
       const stat = await this.effects.statOutput({organizationId: input.organizationId, path: outputPath, since});
       if (stat) {
         sha = stat.sha256;

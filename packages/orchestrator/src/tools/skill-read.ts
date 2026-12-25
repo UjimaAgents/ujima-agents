@@ -44,7 +44,8 @@ export const skillReadTool: OrchestratorTool<typeof schema> = {
     const skill = skills.find((s) => s.commandName === name);
 
     if (!skill) {
-      const available = skills.map((s) => s.commandName).join(', ');
+      // A person can still name a skill that is hidden here, with `@skill:<name>` in a message.
+      const available = skills.filter((s) => !s.disableModelInvocation).map((s) => s.commandName).join(', ');
       return {
         error: `Skill "${name}" not found.`,
         available_skills: available || 'none',

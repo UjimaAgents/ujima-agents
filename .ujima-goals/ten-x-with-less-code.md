@@ -36,8 +36,8 @@ Both versions ran the same script on the same computer: the daemon with eight ag
 | Role presets loaded with the workspace page | 2,279,966 bytes | 74,695 bytes | 30 times less |
 | Loading a page of channel history (50,000 messages) | 5.6 ms | 0.2 ms | 28 times faster |
 | Loading a page of thread history (50,000 messages) | 0.25 ms | 0.23 ms | no real change |
-| Production lines | 146,404 | 113,428 | 32,976 fewer (23%) |
-| Test lines | 37,478 | 39,202 | 1,724 more |
+| Production lines | 146,404 | 113,430 | 32,974 fewer (23%) |
+| Test lines | 37,478 | 39,213 | 1,735 more |
 
 A single model reply is not faster, as expected. The audit's figure for history (6.40 ms) holds for channels, not for threads.
 
@@ -56,7 +56,7 @@ About 19,200 of the removed production lines come from the owner decisions O4, O
 
 - A connector that runs on this computer gets its path arguments unchecked, so workspace scopes do not limit it. This stays: Ujima cannot know which arguments are paths or what else the program opens. Connector calls need approval by default.
 - Connector sign-in was tested with a provider written for the test, not with a real one. It needs a provider with dynamic client registration and PKCE. Tokens are plain-text files that only the owner's user can read, like all other secrets.
-- Not run: Docker, real model providers, a real Codex sign-in, a daemon that listens on `0.0.0.0`, and anything on Windows. Look-alike letters in file names were checked on macOS (APFS) only.
+- Not run: Docker, real model providers, a real Codex sign-in, a daemon that listens on `0.0.0.0`, plugins from private or SSH repositories, and anything on Windows or Linux. Look-alike letters in file names were checked on APFS, the usual macOS disk format, and not on HFS+ or NTFS.
 - Not reviewed: the web screens for plugins, workflows and culture, and how workflows behave with many parallel steps.
 - An approved shell command is not limited to the workspace.
 - A database upgraded by this branch (migrations 065 to 069) cannot go back to an earlier version.

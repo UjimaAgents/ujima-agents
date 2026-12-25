@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OnboardingService, PluginRegistryService, createTeamStore } from '@ujima/orchestrator';
 import { createOnboardedFixture } from './helpers/create-onboarded-fixture.js';
 
@@ -20,7 +20,10 @@ describe('plugins', () => {
     registry = new PluginRegistryService(repo, home);
   });
 
-  afterEach(() => rmSync(folder, { recursive: true, force: true }));
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(folder, { recursive: true, force: true });
+  });
 
   /** A Git repository on this computer. A file that starts with "->" is a link. */
   function source(name: string, files: Record<string, string>): string {
@@ -98,7 +101,14 @@ describe('plugins', () => {
       const url = source(`evil-${Math.random()}`, files);
       await expect(install(url), JSON.stringify(files)).rejects.toThrow(/skill/i);
     }
+    // A GitHub address can name a folder, and that folder can be a link too.
+    const url = source('linked', { skills: `->${join(folder, 'outside/skills')}`, 'fine/SKILL.md': 'Fine.' });
+    vi.stubEnv('GIT_CONFIG_COUNT', '1');
+    vi.stubEnv('GIT_CONFIG_KEY_0', `url.${url}.insteadOf`);
+    vi.stubEnv('GIT_CONFIG_VALUE_0', 'https://github.com/acme/linked.git');
+    await expect(install('https://github.com/acme/linked/tree/main/skills/x')).rejects.toThrow(/skill/i);
     expect(clones()).toEqual([]);
+    expect((await install('https://github.com/acme/linked/tree/main/fine')).skills).toMatchObject([{ commandName: 'fine' }]);
 
     // Also when the file becomes a link after the install.
     const { plugin, skills } = await install(source('good', { 'SKILL.md': 'Fine.' }));
