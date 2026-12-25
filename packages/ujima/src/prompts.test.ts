@@ -93,6 +93,20 @@ describe('buildAgentSystemPrompt', () => {
     expect(system).toContain(`- Ivy Brooks | qa-engineer | ${getPersonalityPreset('skeptical')?.title ?? 'Skeptical'} | agent | joined 2026-05-04`);
   });
 
+  it('reports only real tools as missing', () => {
+    const agent = createAgent('alice', 'engineer', 'direct');
+    const role = defineRole({ name: 'engineer', title: 'Engineer', instructions: 'Build.' });
+    const build = (toolIds: string[]) =>
+      buildAgentSystemPrompt(
+        '.', 'Ujima Demo', 'alice', 'Alice', 'thread-1', agent, role,
+        [], [], [], { reportsTo: {} }, undefined, toolIds,
+      );
+    const all = ['edit', 'write', 'multiedit', 'shell', 'fetch', 'download', 'web_search'];
+
+    expect(build(all)).not.toContain('Tools NOT available');
+    expect(build(all.filter((id) => id !== 'shell'))).toContain('Tools NOT available to you in this org: shell.');
+  });
+
   it('produces the same prompt for shuffled catalog inputs', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-06-16T09:33:54.464Z'));

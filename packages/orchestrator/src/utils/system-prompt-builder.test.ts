@@ -43,6 +43,23 @@ describe('buildCacheableSystem — cache stability invariants', () => {
   });
 });
 
+describe('buildCacheableSystem guidance gates', () => {
+  it('loads memory and procedure guidance for the underscore names sent to the model', () => {
+    const { system } = buildCacheableSystem({
+      baseSystem: FIXED_BASE,
+      availableToolIds: ['memory_write', 'memory_recall', 'procedure'],
+    });
+    expect(system).toContain('## Memory');
+    expect(system).toContain('## Procedures');
+  });
+
+  it('leaves the guidance out when the agent has neither tool', () => {
+    const { system } = buildCacheableSystem({ baseSystem: FIXED_BASE, availableToolIds: ['view'] });
+    expect(system).not.toContain('## Memory');
+    expect(system).not.toContain('## Procedures');
+  });
+});
+
 describe('buildWakeContextMessages — per-wake additions (NOT part of cacheable prefix)', () => {
   it('emits wake context ephemerally instead of persisted system rows', () => {
     const out = buildWakeContextMessages({

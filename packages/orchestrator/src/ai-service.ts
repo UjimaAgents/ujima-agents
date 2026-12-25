@@ -192,7 +192,7 @@ export class AiService {
       proceduresText,
       baseScaffold: [
         "This is a silent background memory-review turn.",
-        "Use only memory and self.procedure tools. Do not post, DM, reply, or address the user.",
+        "Use only the memory and procedure tools. Do not post, DM, reply, or address the user.",
         "If nothing durable is worth saving, output exactly: Nothing to save.",
       ].join("\n"),
       availableToolIds: Object.keys(toolDefs),

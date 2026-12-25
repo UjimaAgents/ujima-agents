@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { ModelMessage } from 'ai';
+import { normalizeToDottedToolName } from '@ujima/agent-core';
 import { buildEnvironmentTimestamp, buildEnvironmentTimezone, type WakeReason } from '@ujima/shared';
 import { ANTI_MIRROR_SCAFFOLD_LINE, BASE_WAKE_SCAFFOLD_LINES } from './wake-reply-policy.js';
 import { loadProceduresForSystemPrompt as loadProceduresIndex } from '../tools/self-procedure.js';
@@ -35,70 +36,22 @@ import { aggregateProcedures, type AggregatorOutput } from './procedures.js';
  * wakeReason) produce byte-identical system prompts.
  */
 
-/**
- * The decision-tree scaffolding that lands in every wake regardless
- * of wakeReason or model. Extracted here so it is provably stable
- * across wakes — the CI lint hashes this list along with the rest
- * of the cacheable system content.
- *
- * KEEP THIS ARRAY LITERAL. The const-frozen assertion is what the
- * cache-stability test relies on: if a future refactor pushes a
- * `wakeReason`-dependent line in here, the assertion fails.
- */
-/**
- * Memory write-policy guidance. Lifted from Hermes Agent's
- * `MEMORY_GUIDANCE` (Nous Research, `agent/prompt_builder.py`)
- * and adapted to ujima's `memory.write` tool. Without this block,
- * agents can call `memory.write` but have no policy for WHEN to
- * fire it or WHAT counts as durable — we built the warehouse and
- * shipped no inventory. The block is prescriptive on purpose;
- * vague guidance produces noisy memory tables.
- *
- * Loaded into Zone 1 (cache-stable prefix) iff `memory.write` is in
- * the resolved tool palette. Skipped otherwise — agents without
- * memory tools don't see the guidance, keeping the prompt clean.
- */
+/** When and what to save. Loaded only when the agent has `memory.write`. */
 export const MEMORY_GUIDANCE: readonly string[] = Object.freeze([
-  '## Persistent Memory — Your Cross-Session Brain (Active Tool)',
-  '',
-  'Memory is how you get smarter over time. Every fact you write makes',
-  'every future wake more informed, less repetitive, and more effective.',
-  'Treat memory as a first-class tool — use it actively, not as an afterthought.',
-  '',
-  '### When to use memory.recall',
-  '- **Before asking clarifying questions.** If the user may have already told you something, call `memory.recall` with a query first. The recall engine uses fuzzy search (Fuse.js) — it handles typos, partial words, and approximate matches ("prefer concice" will find "prefers concise responses").',
-  '- **When starting a new task.** Recall any relevant context before you begin: user preferences, project patterns, team conventions.',
-  '- **When unsure.** A quick recall is cheaper than asking the user a question they\'ve already answered.',
-  '',
-  '### What to write with memory.write',
-  '- **Declarative facts** about the user, the team, or this workspace that will still be true next week. Examples: "User prefers concise replies", "Deploy region is us-west-2", "PaidHR engineering owns auth + payroll".',
-  '- **User preferences and patterns** you observe. If the user corrects your response style, write that preference immediately.',
-  '- **Identity and role** information: who owns what, what the team uses, what the conventions are.',
-  '',
-  '### What NOT to write',
-  '- **Ephemeral state**: PR numbers, issue numbers, commit SHAs, "phase N done", today\'s date, status updates. That belongs in channel messages.',
-  '- **Instructions to yourself** ("always respond concisely"). Write the fact ("user prefers concise responses") and let the agent decide.',
-  '',
-  '### Key rules',
-  '- **One key, one value.** Reuse keys: `memory.write({ key: "user.tone-preference", value: "..." })` overwrites the old value. Don\'t hoard versioned keys.',
-  '- **TTL**: pass `expires_in_days` for facts that have a natural decay (current quarter, ongoing project). Omit it for stable facts (preferences, identity).',
-  '- **Be aggressive about writing.** If you\'re unsure whether a fact belongs in memory, err on writing it. The fuzzy recall engine will handle noisy results; an empty memory table is always worse than a full one.',
-  '- **Memory recall is fuzzy.** You can search with natural language, partial words, or even misspellings. The engine will rank results by relevance.',
+  '## Memory',
+  '- Memory is shared by all your runs, in every channel and DM. Call memory.recall when you start a new task, and before you ask something the team may already have told you.',
+  '- Call memory.write for facts that will still be true next week: preferences, owners, conventions, decisions. Example: "Deploy region is us-west-2".',
+  '- Save the fact, not an order to yourself: "User prefers short replies", not "Always be short".',
+  '- Do not save status, dates, PR numbers or commit ids. Those belong in messages.',
+  '- One key holds one value. Reuse the key to replace it. Set expires_in_days on facts that go out of date.',
 ]);
 
-/**
- * Procedures (Bet 7) write-policy guidance. Same idea as
- * `MEMORY_GUIDANCE` but for the per-agent playbook. Procedures are
- * "when X, do Y" rules — they are the agent's view of HOW it
- * should act, not what it knows.
- */
+/** When to save a "when X, do Y" rule. Loaded only when the agent has `procedure`. */
 export const PROCEDURES_GUIDANCE: readonly string[] = Object.freeze([
-  'Procedural memory (procedure add / remove):',
-  '- Write a procedure when you discover a non-obvious pattern that worked: "When pinging Phoebe in #design on a long thread, include the artifact path explicitly so she doesn\'t have to scroll".',
-  '- Procedures are FOR YOU. Phrase them as "When X, do Y" — short, specific, actionable.',
-  '- Do NOT add a procedure for behavior the system already enforces (mandatory-reply, channel.pass rules). Those live in the wake scaffold.',
-  '- Remove a procedure when it stops being useful — outdated playbooks poison every future wake.',
-  '- The procedure file is YOUR playbook. It is not the user\'s style guide and not the team\'s process doc.',
+  '## Procedures',
+  '- A procedure is your own playbook. Use procedure with operation "add" when you find a non-obvious pattern that worked. Phrase it as "When X, do Y".',
+  '- Do not add rules the system already enforces, user style preferences, or team process docs.',
+  '- Use operation "remove" when a procedure is no longer true.',
 ]);
 
 /**
@@ -128,10 +81,8 @@ export interface CacheableSystemInput {
   baseScaffold?: string;
   /**
    * Resolved tool palette for this wake — used to gate memory /
-   * procedure guidance blocks. When the agent doesn't have
-   * `memory.write`, the MEMORY_GUIDANCE block is omitted so the
-   * cache prefix stays minimal. Pass an empty array (or omit) to
-   * skip all guidance.
+   * procedure guidance blocks. Accepts tool ids or the model-facing
+   * names. Pass an empty array (or omit) to skip all guidance.
    */
   availableToolIds?: readonly string[];
 }
@@ -148,7 +99,8 @@ export function buildCacheableSystem(input: CacheableSystemInput): CacheableSyst
   if (input.lawText) sections.push(input.lawText);
   // Bet 1b — memory/procedure write-policy guidance, gated on
   // tool availability so prompts without memory tools stay clean.
-  const toolIds = new Set(input.availableToolIds ?? []);
+  // The palette holds model-facing names (`memory_write`), not tool ids.
+  const toolIds = new Set((input.availableToolIds ?? []).map(normalizeToDottedToolName));
   if (toolIds.has('memory.write')) sections.push(MEMORY_GUIDANCE.join('\n'));
   if (toolIds.has('procedure')) sections.push(PROCEDURES_GUIDANCE.join('\n'));
   if (input.proceduresText) {

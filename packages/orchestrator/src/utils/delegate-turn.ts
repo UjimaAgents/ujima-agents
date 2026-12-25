@@ -1,4 +1,5 @@
 import type { ModelMessage, ToolSet } from 'ai';
+import { normalizeToDottedToolName } from '@ujima/agent-core';
 import { EXPLORER_DELEGATE_TOOL_IDS, WORKER_BLOCKED_TOOL_IDS } from '@ujima/shared';
 
 export const DELEGATE_KINDS = ['worker', 'explorer'] as const;
@@ -32,10 +33,6 @@ export function buildDelegateTurnContextMessages(kind: DelegateKind): ModelMessa
     { role: 'user', content: DELEGATE_TURN_USER_MESSAGE },
     buildDelegateTurnKindMessage(kind),
   ];
-}
-
-function normalizeToDottedToolName(name: string): string {
-  return name.replace(/_/g, '.');
 }
 
 export function filterDelegateTurnToolSet(toolSet: ToolSet, kind: DelegateKind = 'worker'): ToolSet {

@@ -80,17 +80,7 @@ function formatMissingCapabilities(availableToolIds: readonly string[] | undefin
   const have = new Set(availableToolIds);
   // Capabilities worth flagging by absence — they're the ones agents
   // typically claim or deny without evidence.
-  const checks: { id: string; label: string }[] = [
-    { id: 'filesystem', label: 'filesystem' },
-    { id: 'edit', label: 'edit' },
-    { id: 'write', label: 'write' },
-    { id: 'multiedit', label: 'multiedit' },
-    { id: 'shell', label: 'shell' },
-    { id: 'fetch', label: 'fetch' },
-    { id: 'download', label: 'download' },
-    { id: 'web_search', label: 'web_search' },
-  ];
-  const missing = checks.filter((c) => !have.has(c.id)).map((c) => c.label);
+  const missing = ['edit', 'write', 'multiedit', 'shell', 'fetch', 'download', 'web_search'].filter((id) => !have.has(id));
   if (missing.length === 0) return '';
   // Action-protocol framing rather than personality framing — older
   // wording "do not pretend to" read as a behavioural instruction
