@@ -1,20 +1,83 @@
 import type { ActivityEvent, RunState } from "@ujima/shared/browser";
-import { summarizeRunActivity } from "./lib/run-activity-helpers";
 
 const LIVE_RUN_STATUSES = new Set(["queued", "running", "waiting_for_approval", "waiting_for_input"]);
 const MAX_ACTIVITY_LOOKBACK = 160;
 
-/**
- * Returns a compact single-line activity text for a live (queued/running)
- * run. Shows the latest operation label if available, otherwise a fallback
- * status description. Designed for agent pills and chat row headers.
- */
-export function liveActivityTextForRun(run: RunState, activity: readonly ActivityEvent[]): string {
-  const summary = summarizeRunActivity(run, activity.slice(-MAX_ACTIVITY_LOOKBACK));
-  const operation = summary.latestOperation;
-  if (operation) return operation;
+const TOOL_NAME_LABELS: Record<string, string> = {
+  view: "Reading file",
+  ls: "Listing directory",
+  glob: "Searching files",
+  grep: "Searching code",
+  write: "Writing file",
+  edit: "Editing file",
+  multiedit: "Editing files",
+  shell: "Running command",
+  download: "Downloading",
+  fetch: "Fetching URL",
+  web_search: "Searching web",
+  "memory.write": "Saved memory",
+  "memory.recall": "Recalled memory",
+  "memory.forget": "Forgot memory",
+  "goal.start": "Creating goal",
+  "goal.task.update": "Updating task",
+  "question.ask": "Asking question",
+  "channel.reply": "Replying",
+  "channel.close": "Closing thread",
+  "channel.recall": "Recalling context",
+  "channel.read": "Reading messages",
+  "channel.list": "Listing channels",
+  "channel.set_member_mode": "Setting member mode",
+  "agent.delegate": "Delegating task",
+  "agent.manage": "Managing agents",
+  procedure: "Managing procedures",
+  schedule: "Managing schedule",
+  "skill.read": "Reading skill",
+};
 
-  // Fallback when no activity events are available yet.
+function toolNameToLabel(toolName: string): string {
+  return TOOL_NAME_LABELS[toolName] ?? `Using ${toolName}`;
+}
+
+function objOrUndefined(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
+/** What one activity event says the agent does, or nothing. */
+function operationLabel(event: ActivityEvent): string | undefined {
+  const payload = objOrUndefined(event.payload);
+  switch (event.type) {
+    case "run_chunk":
+      return payload?.kind === "reasoning" ? "Thinking" : "Writing";
+    case "tool_called": {
+      const toolName = objOrUndefined(payload?.toolCall)?.toolName ?? objOrUndefined(payload?.toolResult)?.toolName;
+      return typeof toolName === "string" ? toolNameToLabel(toolName) : "Using tool";
+    }
+    case "tool_result": {
+      const result = objOrUndefined(payload?.toolResult);
+      if (result?.isError === true) return "Tool error";
+      if (objOrUndefined(result?.result)?.status === "waiting_for_approval") return "Approval required";
+      const toolName = objOrUndefined(payload?.toolCall)?.toolName ?? result?.toolName;
+      return typeof toolName === "string" ? `${toolNameToLabel(toolName)} done` : "Tool finished";
+    }
+    case "approval_requested":
+      return "Approval required";
+    case "run_waiting_for_input":
+      return "Waiting for input";
+    case "run_failed":
+      return "Failed";
+    default:
+      return undefined;
+  }
+}
+
+/** One line for a live run: its latest operation, or else what its status says. */
+function liveActivityTextForRun(run: RunState, activity: readonly ActivityEvent[]): string {
+  for (let i = activity.length - 1; i >= Math.max(0, activity.length - MAX_ACTIVITY_LOOKBACK); i -= 1) {
+    if (activity[i].task_id !== run.id) continue;
+    const label = operationLabel(activity[i]);
+    if (label) return label;
+  }
   if (run.status === "waiting_for_approval") return "Waiting for approval";
   if (run.status === "waiting_for_input") return "Waiting for input";
   if (run.status === "queued") return "Queued";
