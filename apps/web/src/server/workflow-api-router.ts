@@ -14,6 +14,7 @@ export interface WorkflowApiRouteParams {
 const METHODS_REQUIRING_BODY = new Set(["POST", "PUT"]);
 
 async function bodyRequestInit(
+  method: string,
   request: Request,
 ): Promise<RequestInit | NextResponse> {
   const payload = await request.json().catch(() => null);
@@ -23,7 +24,7 @@ async function bodyRequestInit(
       { status: 400 },
     );
   }
-  return { body: JSON.stringify(payload) };
+  return { method, body: JSON.stringify(payload) };
 }
 
 /**
@@ -54,7 +55,7 @@ export async function handleWorkflowApiRequest(
     );
   }
 
-  const init = METHODS_REQUIRING_BODY.has(method) ? await bodyRequestInit(request) : { method };
+  const init = METHODS_REQUIRING_BODY.has(method) ? await bodyRequestInit(method, request) : { method };
   if (init instanceof NextResponse) return init;
 
   return proxyDaemonHttpRoute(daemonTargetUrl(match, request.url), init, match.fallbackMessage);
