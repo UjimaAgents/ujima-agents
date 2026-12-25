@@ -235,10 +235,6 @@
         "@ujima/shared": "workspace:*",
       },
     },
-    "packages/license": {
-      "name": "@ujima/license",
-      "version": "0.0.72",
-    },
     "packages/llm": {
       "name": "@ujima/llm",
       "version": "0.0.72",
@@ -916,8 +912,6 @@
     "@ujima/event-bus": ["@ujima/event-bus@workspace:packages/event-bus"],
 
     "@ujima/framework": ["@ujima/framework@workspace:packages/ujima"],
-
-    "@ujima/license": ["@ujima/license@workspace:packages/license"],
 
     "@ujima/llm": ["@ujima/llm@workspace:packages/llm"],
 
