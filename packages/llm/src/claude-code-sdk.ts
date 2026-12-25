@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
 import type * as ClaudeAgentSdkModule from '@anthropic-ai/claude-agent-sdk';
 import type {
   query,
@@ -32,6 +35,29 @@ type ClaudeAgentSdk = typeof ClaudeAgentSdkModule;
 
 function loadClaudeAgentSdk(): Promise<ClaudeAgentSdk> {
   return import('@anthropic-ai/claude-agent-sdk');
+}
+
+/**
+ * The user's own `claude` program. The SDK can bring a copy, but that adds about
+ * 240 MB to every install, and signing in already needs the installed one.
+ * A daemon started at login has a short PATH, so the usual folders are added.
+ */
+export function findClaudeCodeExecutable(
+  folders = [
+    ...(process.env.PATH ?? '').split(delimiter),
+    join(homedir(), '.local', 'bin'),
+    dirname(process.execPath),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+  ],
+): string {
+  const program = process.platform === 'win32' ? 'claude.exe' : 'claude';
+  const found = folders.filter(Boolean).map((folder) => join(folder, program)).find((path) => existsSync(path));
+  if (found) return found;
+  throw new LLMError(
+    'bad_config',
+    'Claude Code is not installed on this computer. Install it from https://code.claude.com/docs, run "claude auth login", then retry.',
+  );
 }
 
 interface RawMessage {
@@ -314,6 +340,7 @@ async function* runQuery(
   abortController: AbortController,
   includePartialMessages: boolean,
 ): AsyncGenerator<LanguageModelV2StreamPart, void> {
+  const executable = options.queryImpl ? undefined : findClaudeCodeExecutable();
   const parts = promptParts(params.prompt);
   const sdk = await loadClaudeAgentSdk();
   const onAbort = () => abortController.abort();
@@ -339,6 +366,7 @@ async function* runQuery(
     persistSession: false,
     abortController,
     env: claudeEnvironment(),
+    pathToClaudeCodeExecutable: executable,
     tools: [],
     allowedTools: mcpToolNames,
     strictMcpConfig: true,

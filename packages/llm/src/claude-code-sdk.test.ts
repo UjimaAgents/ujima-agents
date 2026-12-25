@@ -1,9 +1,13 @@
 import type { LanguageModelV2, LanguageModelV2StreamPart } from '@ai-sdk/provider';
 import { generateText, tool } from 'ai';
 import type { query } from '@anthropic-ai/claude-agent-sdk';
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { createClaudeCodeModel } from './claude-code-sdk.js';
+import { createClaudeCodeModel, findClaudeCodeExecutable } from './claude-code-sdk.js';
+import { classifyProviderError } from './errors.js';
 
 function fakeQuery(
   run: (input: Parameters<typeof query>[0]) => AsyncIterable<Record<string, unknown>>,
@@ -173,5 +177,45 @@ describe('Claude Code SDK model', () => {
       code: 'rate_limited',
       message: 'Claude Code rate_limit: Limit resets at 5pm',
     });
+  });
+
+  it.skipIf(process.platform === 'win32')("runs the user's own claude program", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ujima-claude-bin-'));
+    try {
+      // Answers the SDK's handshake, then ends the query, like the real program.
+      writeFileSync(
+        join(dir, 'claude'),
+        `#!${process.execPath}
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const message = JSON.parse(line);
+  if (message.type === 'control_request') {
+    console.log(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: {} } }));
+  } else if (message.type === 'user') {
+    console.log(JSON.stringify({ type: 'assistant', message: { id: 'msg_1', content: [{ type: 'text', text: 'from the installed program' }] } }));
+    console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, usage: {} }));
+    process.exit(0);
+  }
+});
+`,
+        { mode: 0o755 },
+      );
+      vi.stubEnv('PATH', `${dir}${delimiter}${process.env.PATH}`);
+      const result = await generateText({ model: createClaudeCodeModel({ modelId: 'claude-sonnet' }), prompt: 'ping' });
+      expect(result.text).toBe('from the installed program');
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('says how to install Claude Code when the program is missing', () => {
+    const find = () => findClaudeCodeExecutable(['/no/such/folder']);
+    expect(find).toThrow('Claude Code is not installed on this computer');
+    try {
+      find();
+    } catch (error) {
+      // "unknown" keeps this text; every known code replaces it with general copy.
+      expect(classifyProviderError(error).code).toBe('unknown');
+    }
   });
 });
