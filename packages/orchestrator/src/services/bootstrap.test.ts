@@ -180,7 +180,7 @@ describe('BootstrapService', () => {
     expect(response.serviceReady).toBe(true);
     expect(response.organization?.id).toBe(org.id);
     expect(response.team).toBeNull();
-    expect(deletedTeamConfig).toBe(true);
+    expect(deletedTeamConfig).toBe(false);
     expect(failures).toHaveLength(0);
   });
 });

@@ -11,7 +11,6 @@ interface StatementHandle {
 export interface DbHandle {
   prepare(sql: string): StatementHandle;
   exec(sql: string): void;
-  pragma(sql: string): unknown;
   close(): void;
 }
 
@@ -73,10 +72,6 @@ function resolveDatabaseConstructor(): SqliteDatabaseCtor {
 
       exec(sql: string): void {
         this.db.exec(sql);
-      }
-
-      pragma(sql: string): unknown {
-        return this.db.exec(`PRAGMA ${sql}`);
       }
 
       close(): void {
@@ -1779,6 +1774,116 @@ const MIGRATIONS: Migration[] = [
     id: "063_run_error_code",
     up: `
       ALTER TABLE runs ADD COLUMN error_code TEXT;
+    `,
+  },
+  {
+    // Opening a delegate or workflow thread used to replace its channel's
+    // members. Reads hid that by adding the members of the channel's threads.
+    // Reads now use channel_members alone, so put back whoever is missing from
+    // it. Workspaces shared one thread row per id, so its members may come from
+    // another workspace: ids unknown here are skipped, and a workspace that did
+    // not own the row gets back only its people. The second insert returns
+    // people to the channels where they always belong and none is left: the
+    // general channel, and channels that syncing ujima.config.ts emptied.
+    id: "064_restore_channel_members",
+    up: `
+      INSERT OR IGNORE INTO channel_members (organization_id, channel_id, member_id)
+      SELECT c.organization_id, c.id, m.id
+      FROM threads t
+      JOIN thread_members tm ON tm.thread_id = t.id
+      JOIN channels c ON c.id = t.id
+      JOIN members m ON m.organization_id = c.organization_id AND m.id = tm.member_id
+      WHERE t.channel_id = t.id
+        AND (c.organization_id = t.organization_id OR m.kind = 'human');
+
+      INSERT OR IGNORE INTO channel_members (organization_id, channel_id, member_id)
+      SELECT c.organization_id, c.id, m.id
+      FROM channels c
+      JOIN members m ON m.organization_id = c.organization_id
+        AND m.kind = 'human' AND m.retired_at IS NULL
+      WHERE (c.kind = 'general' OR EXISTS (
+        SELECT 1 FROM config_field_ownership o
+        WHERE o.organization_id = c.organization_id AND o.entity_type = 'channel'
+          AND o.entity_id = c.id AND o.field_name = 'name' AND o.owner = 'config'
+      )) AND NOT EXISTS (
+        SELECT 1 FROM channel_members cm
+        JOIN members person ON person.organization_id = cm.organization_id
+          AND person.id = cm.member_id AND person.kind = 'human'
+        WHERE cm.organization_id = c.organization_id AND cm.channel_id = c.id
+      );
+    `,
+  },
+  {
+    // Every workspace has a "general" channel, so a global thread id let only
+    // one of them own the thread. The others kept their messages without a
+    // thread row and could not open them; give them their rows back.
+    id: "065_threads_org_scope",
+    up: `
+      ALTER TABLE threads RENAME TO threads_old;
+      CREATE TABLE threads (
+        organization_id  TEXT NOT NULL,
+        id               TEXT NOT NULL,
+        channel_id       TEXT,
+        title            TEXT NOT NULL DEFAULT '',
+        created_at       TEXT NOT NULL,
+        updated_at       TEXT NOT NULL,
+        PRIMARY KEY (organization_id, id)
+      );
+      INSERT INTO threads (organization_id, id, channel_id, title, created_at, updated_at)
+      SELECT organization_id, id, channel_id, title, created_at, updated_at
+      FROM threads_old;
+      INSERT INTO threads (organization_id, id, channel_id, title, created_at, updated_at)
+      SELECT m.organization_id, m.thread_id, MAX(m.channel_id), COALESCE(MAX(c.name), ''),
+             MIN(m.created_at), MAX(m.created_at)
+      FROM messages m
+      LEFT JOIN channels c ON c.organization_id = m.organization_id AND c.id = m.channel_id
+      WHERE NOT EXISTS (
+        SELECT 1 FROM threads_old t
+        WHERE t.organization_id = m.organization_id AND t.id = m.thread_id
+      )
+      GROUP BY m.organization_id, m.thread_id;
+
+      ALTER TABLE thread_members RENAME TO thread_members_old;
+      CREATE TABLE thread_members (
+        organization_id  TEXT NOT NULL,
+        thread_id        TEXT NOT NULL,
+        member_id        TEXT NOT NULL,
+        PRIMARY KEY (organization_id, thread_id, member_id)
+      );
+      INSERT INTO thread_members (organization_id, thread_id, member_id)
+      SELECT t.organization_id, tm.thread_id, tm.member_id
+      FROM thread_members_old tm
+      JOIN threads_old t ON t.id = tm.thread_id;
+      INSERT OR IGNORE INTO thread_members (organization_id, thread_id, member_id)
+      SELECT cm.organization_id, cm.channel_id, cm.member_id
+      FROM channel_members cm
+      JOIN threads t ON t.organization_id = cm.organization_id AND t.id = cm.channel_id
+      WHERE t.channel_id = t.id;
+
+      DROP TABLE thread_members_old;
+      DROP TABLE threads_old;
+    `,
+  },
+  {
+    // Channel history had no index and sorted every message of the workspace.
+    // The new indexes start with organization_id, so they also cover the
+    // queries of the two they replace. Most message updates change only
+    // metadata; those no longer rewrite the search entry.
+    id: "066_message_history_indexes",
+    up: `
+      CREATE INDEX IF NOT EXISTS idx_messages_thread_history
+        ON messages(organization_id, thread_id, created_at, id);
+      CREATE INDEX IF NOT EXISTS idx_messages_channel_history
+        ON messages(organization_id, channel_id, created_at, id);
+      DROP INDEX IF EXISTS idx_messages_thread;
+      DROP INDEX IF EXISTS idx_messages_org;
+
+      DROP TRIGGER IF EXISTS messages_fts_au;
+      CREATE TRIGGER messages_fts_au AFTER UPDATE OF content ON messages
+      WHEN old.content IS NOT new.content BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, body) VALUES('delete', old.rowid, old.content);
+        INSERT INTO messages_fts(rowid, body) VALUES (new.rowid, new.content);
+      END;
     `,
   },
 ];

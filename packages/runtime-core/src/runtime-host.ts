@@ -61,7 +61,7 @@ export async function createRuntimeHost(deps: RuntimeHostDeps): Promise<RuntimeH
     logger.info('runtime-host: shutdown requested');
 
     try {
-      db.raw.pragma('wal_checkpoint(TRUNCATE)');
+      db.raw.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     } catch (err) {
       logger.warn('runtime-host: wal_checkpoint failed', { error: errMessage(err) });
     }

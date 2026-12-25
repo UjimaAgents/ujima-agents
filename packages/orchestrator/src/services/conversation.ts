@@ -2,12 +2,12 @@ import {
   ChannelSchema,
   SocketEventNames,
   channelRoom,
-  encodeCursor,
   memberRoom,
   orgRoom,
   threadRoom,
   type Channel,
   type ChannelPassReason,
+  type Member,
   type Message,
   type MessageMention,
   type RunStep,
@@ -53,27 +53,7 @@ type ConversationMessageMetadata = NonNullable<Message['metadata']>;
 import type { PublishMessageOptions, MemberAlertInput } from './conversation-types.js';
 export type { WakePolicy, PublishMessageOptions, MemberAlertInput } from './conversation-types.js';
 
-export interface ArchivedChannelMessageStore {
-  listChannelMessages(input: {
-    organizationId: string;
-    channelId: string;
-    cursor?: string;
-    since?: string;
-    limit?: number;
-  }): Promise<PaginatedMessages>;
-  searchChannelMessages(input: {
-    organizationId: string;
-    channelId: string;
-    query: string;
-    cursor?: string;
-    since?: string;
-    limit?: number;
-    ranked?: boolean;
-  }): Promise<PaginatedMessages>;
-}
-
 export interface ConversationServiceOptions {
-  archiveStore?: ArchivedChannelMessageStore;
   onMemberAlerted?: (input: MemberAlertInput) => Promise<void> | void;
   mentionFanoutCap?: number;
   mentionWindowMs?: number;
@@ -89,7 +69,6 @@ export interface ConversationServiceOptions {
 }
 
 export class ConversationService {
-  private readonly archiveStore?: ArchivedChannelMessageStore;
   private readonly onMemberAlerted?: (input: MemberAlertInput) => Promise<void> | void;
   private readonly onMessagePublished?: (message: Message) => void | Promise<void>;
   private readonly summarizeConversation?: ConversationServiceOptions['summarizeConversation'];
@@ -112,7 +91,6 @@ export class ConversationService {
     private readonly realtime: RealtimeService,
     options: ConversationServiceOptions = {},
   ) {
-    this.archiveStore = options.archiveStore;
     this.onMemberAlerted = options.onMemberAlerted;
     this.onMessagePublished = options.onMessagePublished;
     this.summarizeConversation = options.summarizeConversation;
@@ -297,50 +275,15 @@ export class ConversationService {
     }
     const channel = this.requireReadableChannel(input.organizationId, input.channelId, member.id);
 
-    if (input.query?.trim()) {
-      const live = this.repo.searchChannelMessages(
-        input.organizationId,
-        channel.id,
-        input.query.trim(),
-        {
-          cursor: input.cursor,
-          since: input.since,
-          limit: input.limit,
+    const options = { cursor: input.cursor, since: input.since, limit: input.limit };
+    const query = input.query?.trim();
+    const page = query
+      ? this.repo.searchChannelMessages(input.organizationId, channel.id, query, {
+          ...options,
           ranked: input.ranked,
-        },
-      );
-      const archived = this.archiveStore
-        ? await this.archiveStore.searchChannelMessages({
-            organizationId: input.organizationId,
-            channelId: channel.id,
-            query: input.query.trim(),
-            cursor: input.cursor,
-            since: input.since,
-            limit: input.limit,
-            ranked: input.ranked,
-          })
-        : { data: [], hasMore: false, nextCursor: undefined };
-      const merged = input.ranked
-        ? mergeRankedPaginatedMessages(live, archived, input.limit ?? 50)
-        : mergePaginatedMessages(live, archived, input.limit ?? 50);
-      return this.decorateMessages(merged, input.organizationId, channel);
-    }
-
-    const live = this.repo.listChannelMessages(input.organizationId, channel.id, {
-      cursor: input.cursor,
-      since: input.since,
-      limit: input.limit,
-    });
-    const archived = this.archiveStore
-      ? await this.archiveStore.listChannelMessages({
-          organizationId: input.organizationId,
-          channelId: channel.id,
-          cursor: input.cursor,
-          since: input.since,
-          limit: input.limit,
         })
-      : { data: [], hasMore: false, nextCursor: undefined };
-    return this.decorateMessages(mergePaginatedMessages(live, archived, input.limit ?? 50), input.organizationId, channel);
+      : this.repo.listChannelMessages(input.organizationId, channel.id, options);
+    return this.decorateMessages(page, input.organizationId, channel);
   }
 
   publishMessage(
@@ -1004,14 +947,6 @@ export class ConversationService {
     ];
   }
 
-  private resolveMentionNames(
-    organizationId: string,
-    content: string,
-    channel: Channel | null,
-  ): string[] {
-    return this.mentionResolver.resolveMentionNames(organizationId, content, channel);
-  }
-
   private decorateMessages(
     paginated: PaginatedMessages,
     organizationId: string,
@@ -1020,9 +955,10 @@ export class ConversationService {
     const visible = filterVisibleMessages(paginated.data).filter(
       (message) => !shouldHideCompactedMessage(message, channel),
     );
+    const members = this.repo.listMembers(organizationId);
     return {
       ...paginated,
-      data: visible.map((message) => this.decorateMessage(message, organizationId, channel)),
+      data: visible.map((message) => this.decorateMessage(message, organizationId, channel, members)),
     };
   }
 
@@ -1030,6 +966,7 @@ export class ConversationService {
     message: Message,
     organizationId: string,
     channel: Channel | null,
+    members: Member[],
   ): Message {
     const resolvedChannel = channel ?? (message.channelId ? this.repo.getChannel(organizationId, message.channelId) : null);
     const content =
@@ -1040,7 +977,8 @@ export class ConversationService {
       ...message,
       content,
       mentionNames:
-        message.mentionNames ?? this.resolveMentionNames(organizationId, message.content, resolvedChannel),
+        message.mentionNames ??
+        this.mentionResolver.resolveMentionNames(organizationId, message.content, resolvedChannel, members),
     });
   }
 
@@ -1138,71 +1076,4 @@ export class ConversationService {
       channels,
     );
   }
-}
-
-function mergePaginatedMessages(
-  live: PaginatedMessages,
-  archived: PaginatedMessages,
-  limit: number,
-): PaginatedMessages {
-  // Sort by (createdAt, id) so same-millisecond rows have a deterministic
-  // order — same invariant the SQL paginators use. Otherwise the page
-  // boundary can split a same-millisecond cluster and `nextCursor` would
-  // skip the row that lands after the slice.
-  const combined = [...live.data, ...archived.data].sort((left, right) => {
-    const byTime = left.createdAt.localeCompare(right.createdAt);
-    return byTime !== 0 ? byTime : left.id.localeCompare(right.id);
-  });
-  const unique: Message[] = [];
-  const seen = new Set<string>();
-  for (const message of combined) {
-    if (seen.has(message.id)) continue;
-    seen.add(message.id);
-    unique.push(message);
-  }
-  const hasMore = unique.length > limit || live.hasMore || archived.hasMore;
-  const data = hasMore ? unique.slice(-limit) : unique;
-  // Composite cursor `${createdAt}|${id}` matches the SQL paginators so
-  // the next page can resume past a same-millisecond boundary without
-  // dropping rows.
-  const head = hasMore && data[0] ? data[0] : undefined;
-  const nextCursor = head ? encodeCursor(head.createdAt, head.id) : undefined;
-  return { data, hasMore, nextCursor };
-}
-
-function mergeRankedPaginatedMessages(
-  live: PaginatedMessages,
-  archived: PaginatedMessages,
-  limit: number,
-): PaginatedMessages {
-  const rankFor = (message: Message) =>
-    live.searchRanks?.[message.id] ??
-    archived.searchRanks?.[message.id] ??
-    Number.POSITIVE_INFINITY;
-  const combined = [...live.data, ...archived.data].sort((left, right) => {
-    const byRank = rankFor(left) - rankFor(right);
-    if (byRank !== 0) return byRank;
-    const byTime = right.createdAt.localeCompare(left.createdAt);
-    return byTime !== 0 ? byTime : left.id.localeCompare(right.id);
-  });
-  const unique: Message[] = [];
-  const seen = new Set<string>();
-  for (const message of combined) {
-    if (seen.has(message.id)) continue;
-    seen.add(message.id);
-    unique.push(message);
-  }
-  const data = unique.slice(0, limit);
-  const searchRanks: Record<string, number> = {};
-  for (const message of data) {
-    const rank = rankFor(message);
-    if (Number.isFinite(rank)) {
-      searchRanks[message.id] = rank;
-    }
-  }
-  return {
-    data,
-    hasMore: unique.length > limit || live.hasMore || archived.hasMore,
-    ...(Object.keys(searchRanks).length > 0 ? { searchRanks } : {}),
-  };
 }

@@ -13,5 +13,7 @@ describe('createRuntimeHost', () => {
     expect(host.dbPath).toBe(join(home, 'data', 'ujima.db'));
     await host.shutdown();
     expect(logger.entries.some((e) => e.message === 'runtime-host: shutdown complete')).toBe(true);
+    // Run with `bunx --bun vitest` to cover the Bun driver, which the daemon uses.
+    expect(logger.entries.filter((e) => e.level === 'warn')).toEqual([]);
   });
 });

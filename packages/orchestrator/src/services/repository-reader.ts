@@ -283,7 +283,6 @@ export interface ConversationRepository extends RepositoryReader {
   linkAttachmentsToMessage(messageId: string, attachmentIds: string[]): void;
   replaceMessageMentions(messageId: string, mentions: MessageMention[]): MessageMention[];
   listMessageMentions(messageId: string): MessageMention[];
-  deleteMessageMentions(messageId: string): void;
   getRun(organizationId: string, runId: string): RunState | null;
   /**
    * Optional run-row write surface used by the mirror-loop guard
@@ -658,7 +657,6 @@ export interface ApiRepository extends ConversationRepository {
     runId: string,
   ): RunProcedureApplied[];
 
-  deleteMessages(organizationId: string, messageIds: string[]): void;
   saveOrganization(organization: Organization): Organization;
   getLatestOrganization(): Organization | null;
   listOrganizations(): Organization[];

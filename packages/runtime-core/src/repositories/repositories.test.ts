@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { MessageSchema, OrganizationSchema } from '@ujima/shared';
 import { openDatabase } from '@ujima/context-store';
 import type { SecretStore } from '../secret-store.js';
@@ -347,7 +347,7 @@ test('hasApprovalGrant matches org-wide canonical scope regardless of requesting
 //   (B) DM leak — only `self` was being filtered, so `dm` channels surfaced
 //       in BootstrapService and SettingsService payloads (callers without a
 //       member identity could see private 2-member conversations).
-test('channel membership stays mirrored and reads tolerate drift', () => {
+test('channel membership is mirrored to its thread and read from the channel', () => {
   const db = openDatabase({ dbPath: ':memory:' });
   const repo = new Repository(db);
   const orgId = randomUUID();
@@ -389,7 +389,148 @@ test('channel membership stays mirrored and reads tolerate drift', () => {
     'INSERT INTO channel_members (organization_id, channel_id, member_id) VALUES (?, ?, ?)',
   ).run(orgId, 'general', 'phoebe');
 
-  expect(repo.getChannel(orgId, 'general')?.memberIds).toEqual(['ava', 'phoebe']);
+  expect(repo.getChannel(orgId, 'general')?.memberIds).toEqual(['phoebe']);
+});
+
+test('a delegate thread and its channel keep separate member lists', () => {
+  const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+  const orgId = randomUUID();
+  const createdAt = '2026-04-27T08:00:00.000Z';
+  const thread = (id: string, memberIds: string[]) =>
+    repo.ensureThread({ id, organizationId: orgId, channelId: 'general', title: id, memberIds, createdAt });
+
+  repo.saveChannel({ id: 'general', organizationId: orgId, name: 'general', kind: 'general', topic: '', memberIds: [] });
+  repo.setChannelMembers(orgId, 'general', ['ava', 'bo', 'owner']);
+  thread('general', ['ava', 'bo', 'owner']);
+  repo.saveChannelMcpAttachment({
+    id: 'attachment-1',
+    organizationId: orgId,
+    channelId: 'general',
+    mcpServerId: 'server-1',
+    scope: 'worker',
+    tier: 'dispatch',
+    createdAt,
+    updatedAt: createdAt,
+  });
+
+  thread('delegate:1', ['bo', 'temp-agent']);
+  thread('wf-run-1', ['ava', 'bo']);
+
+  expect(repo.getChannel(orgId, 'general')?.memberIds).toEqual(['ava', 'bo', 'owner']);
+  expect(repo.listChannelMcpAttachmentsForMember(orgId, 'owner')).toHaveLength(1);
+
+  // Leaving the channel also ends access to its threads.
+  repo.setChannelMembers(orgId, 'general', ['bo', 'owner']);
+  expect(repo.getThread(orgId, 'general')?.memberIds).toEqual(['bo', 'owner']);
+  expect(repo.getThread(orgId, 'wf-run-1')?.memberIds).toEqual(['bo']);
+  expect(repo.getThread(orgId, 'delegate:1')?.memberIds).toEqual(['bo', 'temp-agent']);
+});
+
+test('a channel saved without members takes the members of its own thread', () => {
+  const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+  const orgId = randomUUID();
+  repo.saveChannel({ id: 'ideas', organizationId: orgId, name: 'ideas', kind: 'group', topic: '', memberIds: [] });
+  repo.ensureThread({
+    id: 'ideas',
+    organizationId: orgId,
+    channelId: 'ideas',
+    title: 'ideas',
+    memberIds: ['owner', 'ava'],
+    createdAt: '2026-04-27T08:00:00.000Z',
+  });
+
+  expect(repo.getChannel(orgId, 'ideas')?.memberIds).toEqual(['ava', 'owner']);
+});
+
+test('workspaces that share channel and member ids keep their own connectors and members', () => {
+  const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+  const createdAt = '2026-04-27T08:00:00.000Z';
+  const open = (organizationId: string, memberIds: string[]) => {
+    repo.saveOrganization(
+      OrganizationSchema.parse({ id: organizationId, name: organizationId, workspace: { root: '/tmp/org', roleScopes: {} } }),
+    );
+    repo.saveChannel({ id: 'general', organizationId, name: 'general', kind: 'general', topic: '', memberIds: [] });
+    repo.setChannelMembers(organizationId, 'general', memberIds);
+    repo.ensureThread({ id: 'general', organizationId, channelId: 'general', title: 'general', memberIds, createdAt });
+  };
+  open('org-1', ['owner', 'ava']);
+  open('org-2', ['owner']);
+  repo.saveChannelMcpAttachment({
+    id: 'attachment-1',
+    organizationId: 'org-2',
+    channelId: 'general',
+    mcpServerId: 'server-1',
+    scope: 'worker',
+    tier: 'dispatch',
+    createdAt,
+    updatedAt: createdAt,
+  });
+
+  expect(repo.listChannelMcpAttachmentsForMember('org-2', 'owner')).toHaveLength(1);
+  expect(repo.listChannelMcpAttachmentsForMember('org-2', 'ava')).toEqual([]);
+
+  repo.deleteOrganizationData('org-2');
+  expect(repo.getThread('org-1', 'general')?.memberIds).toEqual(['ava', 'owner']);
+});
+
+test('message history is read in index order, without sorting the workspace', () => {
+  const db = openDatabase({ dbPath: ':memory:' });
+  const repo = new Repository(db);
+  const prepare = vi.spyOn(db, 'prepare');
+  repo.listMessages('org-1', 'general');
+  repo.listChannelMessages('org-1', 'general');
+  repo.countUncompactedMessageChars('org-1', 'general');
+  const queries = prepare.mock.calls.map(([sql]) => sql);
+  prepare.mockRestore();
+
+  const plans = queries.map((sql) =>
+    (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map((step) => step.detail),
+  );
+  // The one sort left puts the finished page in reading order.
+  const page = (search: string) => [
+    expect.any(String),
+    expect.stringContaining(search),
+    expect.stringMatching(/^SCAN/),
+    'USE TEMP B-TREE FOR ORDER BY',
+  ];
+  expect(plans).toEqual([
+    page('(organization_id=? AND thread_id=?)'),
+    page('(organization_id=? AND channel_id=?)'),
+    expect.arrayContaining([expect.stringContaining('(organization_id=? AND thread_id=?)')]),
+  ]);
+  expect(plans.flat()).not.toContain('SCAN messages');
+});
+
+test('updating a message rewrites its search entry only when the text changes', () => {
+  const db = openDatabase({ dbPath: ':memory:' });
+  const repo = new Repository(db);
+  const message = MessageSchema.parse({
+    id: 'message-1',
+    organizationId: 'org-1',
+    threadId: 'general',
+    channelId: 'general',
+    senderId: 'owner',
+    senderKind: 'human',
+    kind: 'human',
+    content: 'apple',
+    createdAt: '2026-04-27T08:00:00.000Z',
+  });
+  const rowsWritten = (update: () => void) => {
+    const total = () => (db.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
+    const before = total();
+    update();
+    return total() - before;
+  };
+  const search = (text: string) =>
+    repo.searchChannelMessages('org-1', 'general', text).data.map((found) => found.id);
+  repo.saveMessage(message);
+
+  expect(rowsWritten(() => repo.updateMessage({ ...message, metadata: { goalMode: true } }))).toBe(1);
+  expect(search('apple')).toEqual(['message-1']);
+
+  repo.updateMessage({ ...message, content: 'banana' });
+  expect(search('apple')).toEqual([]);
+  expect(search('banana')).toEqual(['message-1']);
 });
 
 // Regression: paginators used to cursor only on `created_at`, so two rows

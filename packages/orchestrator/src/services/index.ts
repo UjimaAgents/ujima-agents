@@ -21,7 +21,6 @@ import { ActiveSpiritRegistry } from './active-spirit-registry.js';
 import { ApprovalService } from './approval.js';
 import { createAuthDomain } from './auth-domain.js';
 import { createNotificationsDomain } from './notifications-domain.js';
-import { ChannelRetentionService } from './channel-retention.js';
 import type { ApiServiceContext } from './context.js';
 import { ConversationService, type ConversationServiceOptions } from './conversation.js';
 import { WorkflowEngineService } from './workflow-engine.js';
@@ -100,7 +99,6 @@ export type {
 } from './auth.js';
 export { BootstrapService } from './bootstrap.js';
 export type { BootstrapResponse } from './bootstrap.js';
-export { ChannelRetentionService } from './channel-retention.js';
 export { ConfigSyncService } from './config-sync.js';
 export type {
   ReconcileTeamConfigInput,
@@ -269,7 +267,6 @@ export interface ApiServices {
   ai: AiService;
   tools: ToolService;
   conversations: ConversationService;
-  retention: ChannelRetentionService;
   runs: SpiritService;
   approvals: ApprovalService;
   auth: AuthService;
@@ -1120,11 +1117,6 @@ export async function runAgentDelegateTurn(input: {
 }
 
 export function createApiServices(context: ApiServicesContext): ApiServices {
-  const retention = new ChannelRetentionService(
-    context.repo,
-    context.archiveRoot ?? process.env.UJIMA_HOME ?? process.cwd(),
-  );
-
   const wakeMemberPort = new WirePort<
     [Parameters<typeof wakeMemberWithFailureEvents>[1]],
     Promise<void> | void
@@ -1142,7 +1134,6 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
   // eslint-disable-next-line prefer-const
   let handleMessagePublished: ((msg: Message) => void) | undefined;
   const conversations = new ConversationService(context.repo, context.realtime, {
-    archiveStore: retention,
     onMemberAlerted: (input) => wakeMemberPort.call(input),
     onMessagePublished: (msg) => handleMessagePublished?.(msg),
     summarizeConversation: (...args) => summarizeConversationPort.call(...args),
@@ -2054,7 +2045,6 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     ai,
     tools,
     conversations,
-    retention,
     runs,
     approvals: approvalsImpl,
     auth,

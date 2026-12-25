@@ -77,6 +77,7 @@ const PROVIDER_CONFIG_FIELDS = ['kind', 'authMode', 'defaultModel', 'baseUrl', '
 
 const CONFIG_PATH_SETTING_KEY = 'config_sync.path';
 export const TEAM_CONFIG_SETTING_KEY = 'team.config';
+const BROKEN_TEAM_CONFIG_SETTING_KEY = 'team.config.broken';
 export const ACTIVE_WORKSPACE_SETTING_KEY = 'active_workspace_id';
 
 function channelId(channel: { id?: string; name: string }): string {
@@ -142,6 +143,7 @@ export class ConfigSyncService {
     if (stored) {
       try {
         const migrated = normalizeStoredTeamConfig(stored, organization.workspace.root);
+        const team = loadAgentTeam(migrated.config);
         if (migrated.migrated) {
           this.repo.saveWorkspaceSetting(
             organization.id,
@@ -149,42 +151,32 @@ export class ConfigSyncService {
             JSON.stringify(migrated.config),
           );
         }
-        const team = loadAgentTeam(migrated.config);
         this.teamStore.setTeam(team, organization.id);
         applyDashboardTeamOverrides(this.repo, organization.id, this.teamStore);
         return { organizationId: organization.id, inferred: false };
       } catch (error) {
-        this.discardInvalidStoredTeamConfig(
-          organization.id,
-          error instanceof Error ? error.message : String(error),
-        );
-        return null;
+        warnTeamConfigUnusable(organization.id, error);
+        if (this.teamStore.getTeam(organization.id)) {
+          return { organizationId: organization.id, inferred: false };
+        }
       }
     }
 
     const inferred = this.inferTeamConfig(organization.id);
     if (!inferred) return null;
 
-    let team;
     try {
-      team = loadAgentTeam(inferred);
+      const team = loadAgentTeam(inferred);
+      // A stored config that failed to load stays as it is, so that it can be
+      // repaired or read by a newer version.
+      if (!stored) persistTeamConfig(this.repo, organization.id, team);
+      this.teamStore.setTeam(team, organization.id);
+      applyDashboardTeamOverrides(this.repo, organization.id, this.teamStore);
+      return { organizationId: organization.id, inferred: true };
     } catch (error) {
-      this.discardInvalidStoredTeamConfig(
-        organization.id,
-        error instanceof Error ? error.message : String(error),
-      );
+      warnTeamConfigUnusable(organization.id, error);
       return null;
     }
-    persistTeamConfig(this.repo, organization.id, team);
-    this.teamStore.setTeam(team, organization.id);
-    applyDashboardTeamOverrides(this.repo, organization.id, this.teamStore);
-    return { organizationId: organization.id, inferred: true };
-  }
-
-  /** Drop broken persisted team config so bootstrap/onboarding can recover cleanly. */
-  discardInvalidStoredTeamConfig(organizationId: string, _reason: string): void {
-    this.repo.deleteWorkspaceSetting(organizationId, TEAM_CONFIG_SETTING_KEY);
-    this.teamStore.clearTeam(organizationId);
   }
 
   reconcileTeamConfig(input: ReconcileTeamConfigInput): ReconcileTeamConfigResult {
@@ -286,6 +278,9 @@ export class ConfigSyncService {
     const channelMemberships = new Map<string, Set<string>>();
     const activeChannelIds = new Set<string>();
     const channelsByName = new Map<string, Channel>();
+    const peopleIds = existingMembers
+      .filter((member) => member.kind !== AGENT_KIND)
+      .map((member) => member.id);
 
     for (const configChannel of input.team.channels) {
       const id = channelId(configChannel);
@@ -302,7 +297,14 @@ export class ConfigSyncService {
         archivedAt: undefined,
       });
       channelsByName.set(channel.name, channel);
-      channelMemberships.set(channel.id, new Set(channel.memberIds));
+      // The config decides only where its own agents are. People and agents
+      // added in the dashboard keep their channels, and people join new ones.
+      const keptMemberIds = existing
+        ? existing.memberIds.filter(
+            (memberId) => !activeAgentIds.has(memberId) && !configManagedMemberIds.has(memberId),
+          )
+        : peopleIds;
+      channelMemberships.set(channel.id, new Set([...channel.memberIds, ...keptMemberIds]));
       this.repo.saveChannel(channel);
       markOwned('channel', channel.id, CHANNEL_CONFIG_FIELDS);
       stats.channelsUpserted += 1;
@@ -500,10 +502,33 @@ export class ConfigSyncService {
   }
 }
 
+const reportedTeamConfigProblems = new Set<string>();
+
+/** Bootstrap loads the config on every page load, so report each problem once. */
+function warnTeamConfigUnusable(organizationId: string, error: unknown): void {
+  const reason = error instanceof Error ? error.message : String(error);
+  const problem = `${organizationId}: ${reason}`;
+  if (reportedTeamConfigProblems.has(problem)) return;
+  reportedTeamConfigProblems.add(problem);
+  console.warn('[config-sync] team config could not be loaded; it was kept unchanged', {
+    organizationId,
+    reason,
+  });
+}
+
+/** Save the team config. A broken one that this replaces is kept under its own key. */
 export function persistTeamConfig(
   repo: ApiRepository,
   organizationId: string,
   team: AgentTeamHandle,
 ): void {
+  const stored = repo.getWorkspaceSetting(organizationId, TEAM_CONFIG_SETTING_KEY);
+  if (stored) {
+    try {
+      loadAgentTeam(normalizeStoredTeamConfig(stored).config);
+    } catch {
+      repo.saveWorkspaceSetting(organizationId, BROKEN_TEAM_CONFIG_SETTING_KEY, stored);
+    }
+  }
   repo.saveWorkspaceSetting(organizationId, TEAM_CONFIG_SETTING_KEY, JSON.stringify(team.toJSON()));
 }

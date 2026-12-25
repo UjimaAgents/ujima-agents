@@ -24,7 +24,6 @@ export interface OnboardedFixtureTeam {
 
 export interface CreateOnboardedFixtureOptions {
   organizationName?: string;
-  archiveRoot?: string;
   agentNames?: string[];
   providerKeys?: Record<string, string>;
   team?: OnboardedFixtureTeam;
@@ -37,7 +36,7 @@ const DEFAULT_TEAM: Required<OnboardedFixtureTeam> = {
 };
 
 export async function createOnboardedFixture(options: CreateOnboardedFixtureOptions = {}) {
-  const archiveRoot = options.archiveRoot ?? (await mkdtemp(join(tmpdir(), 'ujima-api-fixture-')));
+  const archiveRoot = await mkdtemp(join(tmpdir(), 'ujima-api-fixture-'));
   const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
   const teamStore = createTeamStore();
   const onboarding = new OnboardingService(repo, teamStore);
