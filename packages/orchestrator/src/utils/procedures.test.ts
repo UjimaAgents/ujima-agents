@@ -7,6 +7,7 @@ import {
   isAgentRestrictedProcedurePath,
   isValidProcedureName,
   listProceduresByScope,
+  PROCEDURE_BUDGETS,
   PROCEDURE_LAW_HARD_CAP,
   proceduresDirFor,
   removeProcedure,
@@ -226,6 +227,37 @@ describe('aggregateProcedures', () => {
     expect(out.cultureText).toContain('Your own procedures');
     expect(out.lawText).toMatch(/^LAW \(do not violate\):/);
     expect(out.lawText).toContain('Customer data leaves the workspace');
+  });
+
+  it('keeps LAW entries when the org has more procedures than the budget and the list cap allow', async () => {
+    const root = freshWorkspace();
+    for (let i = 0; i < 60; i += 1) {
+      await saveProcedure({
+        workspaceRoot: root,
+        scope: 'org',
+        scopeId: '',
+        name: `habit-${String(i).padStart(2, '0')}`,
+        description: 'A long description that uses up the organization budget quickly. '.repeat(2),
+        body: 'b',
+        actor: 'owner',
+      });
+    }
+    await saveProcedure({
+      workspaceRoot: root,
+      scope: 'org',
+      scopeId: '',
+      name: 'zz-no-customer-data',
+      description: 'Never share customer data.',
+      body: 'Customer data never leaves the workspace.',
+      enforced: true,
+      actor: 'owner',
+    });
+
+    const out = await aggregateProcedures({ workspaceRoot: root, organizationId: 'org-1', memberId: 'layla' });
+
+    expect(out.lawText).toContain('Customer data never leaves the workspace.');
+    expect(out.applied.map((p) => p.name)).toContain('zz-no-customer-data');
+    expect(Buffer.byteLength(out.cultureText ?? '', 'utf8')).toBeLessThan(PROCEDURE_BUDGETS.org + 400);
   });
 
 });
