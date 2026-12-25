@@ -85,12 +85,12 @@ async function captureRequests(input: {
     system: 'You are Ada.',
     messages: input.messages ?? [{ role: 'user', content: 'Read the file.' }],
     tools: {
-      list_files: tool({ description: 'List files', inputSchema: z.object({}), execute: async () => 'a' }),
       read_file: tool({
         description: 'Read a file',
         inputSchema: z.object({ path: z.string() }),
         execute: async () => 'file body',
       }),
+      list_files: tool({ description: 'List files', inputSchema: z.object({}), execute: async () => 'a' }),
     },
     stopWhen: stepCountIs(5),
     loadInterruptMessages: input.loadInterruptMessages,
@@ -137,7 +137,11 @@ describe('Anthropic cache markers', () => {
 
     expect(requests).toHaveLength(3);
     for (const request of requests) {
-      expect(request.tools.map((item) => item.cache_control)).toEqual([undefined, marker]);
+      // Sorted, because an MCP server may list its tools in another order next time.
+      expect(request.tools.map((item) => [item.name, item.cache_control])).toEqual([
+        ['list_files', undefined],
+        ['read_file', marker],
+      ]);
       expect(request.system.map((block) => block.cache_control)).toEqual([marker]);
       const { markers, blocks } = flatten(request);
       expect(markers).toEqual([1, blocks.length - 1]);

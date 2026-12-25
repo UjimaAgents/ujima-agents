@@ -127,12 +127,14 @@ function markCacheBoundary<T extends { providerOptions?: SharedV3ProviderOptions
 const cacheAgentPrompt: LanguageModelMiddleware = {
   specificationVersion: 'v3',
   transformParams: async ({ params }) => {
-    const lastTool = params.tools?.at(-1);
-    if (!params.tools || lastTool?.type !== 'function') return params;
+    // MCP servers may list their tools in another order next time.
+    const tools = [...(params.tools ?? [])].sort((left, right) => (left.name < right.name ? -1 : 1));
+    const lastTool = tools.at(-1);
+    if (lastTool?.type !== 'function') return params;
     const lastIndex = params.prompt.length - 1;
     return {
       ...params,
-      tools: [...params.tools.slice(0, -1), markCacheBoundary(lastTool)],
+      tools: [...tools.slice(0, -1), markCacheBoundary(lastTool)],
       prompt: params.prompt.map((message, index) =>
         index === lastIndex || (index === 0 && message.role === 'system') ? markCacheBoundary(message) : message),
     };
