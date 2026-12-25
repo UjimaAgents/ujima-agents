@@ -130,7 +130,7 @@ export function customRole(title: string, instructions: string): WorkspaceRoleIn
     description: "",
     instructions: instructions.trim(),
     kind: "agent",
-    workspaceScopes: [],
+    workspaceScopes: ["."],
     tools: [],
     channels: ["general"],
     skills: [],

@@ -74,7 +74,7 @@ export function buildOnboardingRequest(draft: OnboardingDraft, attemptId?: strin
       instructions: role.instructions.trim() || `Operate as the ${toRoleTitle(roleName)} role.`,
       provider: requireProviderName(role.llm),
       model: role.model.trim() || undefined,
-      workspaceScopes: [],
+      workspaceScopes: ["."],
       tools: [],
       channels,
       skills: [],
