@@ -512,12 +512,50 @@ describe('workspace-root REST gating', () => {
     expect(repo.getWorkflowDefinition(org, 'ready-workflow')).not.toBeNull();
     expect(repo.getOrganization(org)).not.toBeNull();
 
+    // These routes take no organization or record id: they use the session's.
+    const job = { name: 'Daily', prompt: 'Report', cronExpression: '0 9 * * *' };
+    const ownRoutes: [method: string, path: string, body?: object][] = [
+      ['GET', '/workspaces'],
+      ['POST', '/workspaces', { label: 'Signed out', root_path: homeDir }],
+      ['GET', '/workspaces/search?q=a'],
+      ['GET', '/workspaces/assets'],
+      ['GET', '/workspaces/suggestions'],
+      ['GET', '/goals'],
+      ['GET', '/schedules'],
+      ['POST', '/schedules', job],
+      ['GET', '/heartbeats'],
+      ['POST', '/heartbeats', { ...job, channelId: 'ready-channel' }],
+      ['GET', '/self-improvement/reviews'],
+      ['GET', '/notifications/channels'],
+      ['POST', '/notifications/channels', { provider: 'webhook', config: {} }],
+      ['GET', '/workflows'],
+      ['POST', '/workflows', {}],
+      ['GET', '/workflow-approvals'],
+      ['GET', '/workflow-catalog'],
+      ['GET', '/workflow-runs'],
+    ];
+    for (const route of ownRoutes) {
+      expect(await call(route), `${route[0]} ${route[1]}`).toBe(401);
+    }
+
     // Naming their own organization must not open a run of another one.
     for (const path of ['/runs/ready-run', '/runs/ready-run/detail']) {
       expect(await call(['GET', `${path}?organizationId=org-other-authz`], otherOwnerSessionToken), path).toBe(404);
     }
     for (const path of ['/runs', '/runs/ready-run', '/runs/ready-run/detail', '/threads/ready-thread/traces', '/approvals']) {
       expect(await call(['GET', `${path}?${query}`], readyOwnerSessionToken), path).toBe(200);
+    }
+  });
+
+  // The cookie that holds the token is hidden from scripts, and the web app
+  // passes these answers to the browser as they are.
+  it('never repeats the session token in an answer', async () => {
+    for (const path of ['/auth/session', '/auth/orgs', '/bootstrap']) {
+      const response = await fetch(`${baseUrl}/api${path}`, {
+        headers: { authorization: `Bearer ${TOKEN}`, 'x-ujima-session': readyOwnerSessionToken },
+      });
+      expect(response.status, path).toBe(200);
+      expect(await response.text(), path).not.toContain(readyOwnerSessionToken);
     }
   });
 
