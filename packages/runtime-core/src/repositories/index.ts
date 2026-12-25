@@ -343,7 +343,6 @@ import {
   type GovernanceRuleRow,
 } from './governance-rules.js';
 import {
-  clearPendingWakeIntents as dropPendingWakeIntents,
   enqueueWakeIntent as writeWakeIntent,
   hasPendingWakeIntent as readPendingWakeIntent,
   listPendingWakeIntents as readPendingWakeIntents,
@@ -642,8 +641,6 @@ export class Repository {
     writeWakeIntentDispatched(this.db, organizationId, intentId);
   markWakeIntentDropped = (organizationId: string, intentId: string): void =>
     writeWakeIntentDropped(this.db, organizationId, intentId);
-  clearPendingWakeIntents = (organizationId: string, threadId: string): void =>
-    dropPendingWakeIntents(this.db, organizationId, threadId);
   hasPendingWakeIntent = (
     organizationId: string,
     memberId: string,

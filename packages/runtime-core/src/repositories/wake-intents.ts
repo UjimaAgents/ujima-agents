@@ -47,11 +47,21 @@ function rowToWakeIntent(row: Row): WakeIntent {
 export function enqueueWakeIntent(db: DbHandle, input: WakeIntentInput): WakeIntent {
   const now = new Date().toISOString();
   const id = randomUUID();
+  // A wake can find its agent busy again after it was dispatched. It goes back
+  // in the queue, unless a run already took the message.
   db.prepare(
-    `INSERT OR IGNORE INTO wake_intents (
+    `INSERT INTO wake_intents (
       id, organization_id, thread_id, channel_id, member_id, message_id,
       message_created_at, by_member_id, reason, wake_reason, status, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+    ON CONFLICT (organization_id, member_id, message_id) DO UPDATE
+      SET status = 'pending', dispatched_at = NULL
+      WHERE wake_intents.status = 'dispatched' AND NOT EXISTS (
+        SELECT 1 FROM runs
+        WHERE runs.organization_id = excluded.organization_id
+          AND runs.agent_id = excluded.member_id
+          AND runs.source_message_id = excluded.message_id
+      )`,
   ).run(
     id,
     input.organizationId,
@@ -109,18 +119,6 @@ export function markWakeIntentDropped(
        SET status = 'dropped', dropped_at = ?
      WHERE organization_id = ? AND id = ? AND status = 'pending'`,
   ).run(new Date().toISOString(), organizationId, intentId);
-}
-
-export function clearPendingWakeIntents(
-  db: DbHandle,
-  organizationId: string,
-  threadId: string,
-): void {
-  db.prepare(
-    `UPDATE wake_intents
-       SET status = 'dropped', dropped_at = ?
-     WHERE organization_id = ? AND thread_id = ? AND status = 'pending'`,
-  ).run(new Date().toISOString(), organizationId, threadId);
 }
 
 export function hasPendingWakeIntent(

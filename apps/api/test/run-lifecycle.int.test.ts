@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunState } from '@ujima/shared';
+import { closeOrphanedActiveRuns } from '../src/orphaned-runs.js';
 import { makeScriptedModel, textParts, toolCallParts, untilAborted } from './helpers/mock-language-models.js';
 import { createServiceStack, type AgentModels, type ServiceStack } from './helpers/service-stack.js';
 
@@ -275,5 +277,78 @@ describe('run lifecycle on the production service graph', () => {
     expect(runsOf(stack, 'bob').map((run) => [run.wakeReason, run.sourceMessageId])).toEqual([
       ['mention', answers[0]!.id],
     ]);
+  });
+
+  it('keeps waiting runs answerable across a restart and fails only the run that was executing', async () => {
+    const carol = busyAgent();
+    const before = await start({
+      [ALICE]: makeScriptedModel([shellCall('first', 'echo first >> ran.log')]).model,
+      bob: makeScriptedModel([
+        toolCallParts('ask', 'question_ask', {
+          question_text: 'Which one?',
+          options: ['Red (Recommended)', 'Blue'],
+        }),
+      ]).model,
+      carol: carol.model,
+    });
+    for (const agentId of [ALICE, 'bob', 'carol']) before.dm(agentId, 'Start.');
+    await waitForRun(before, ALICE, 'waiting_for_approval');
+    await waitForRun(before, 'bob', 'waiting_for_input');
+    await carol.started();
+
+    const after = before.restart(
+      {
+        [ALICE]: makeScriptedModel([textParts('The command ran.')]).model,
+        bob: makeScriptedModel([textParts('Red it is.')]).model,
+        carol: carol.model,
+      },
+      closeOrphanedActiveRuns,
+    );
+
+    expect(runsOf(after, 'carol')).toMatchObject([
+      { status: 'failed', summary: 'Runtime restarted before this run completed.' },
+    ]);
+    await approve(after, after.repo.listPendingApprovals(after.organizationId)[0]!.id);
+    const question = after.repo.listInteractiveQuestionsByRunId(after.organizationId, runsOf(after, 'bob')[0]!.id)[0]!;
+    after.services.goals.answer(after.organizationId, question.id, 'Red (Recommended)');
+
+    await waitForRun(after, ALICE, 'completed');
+    await waitForRun(after, 'bob', 'completed');
+    expect(await readFile(join(after.root, 'ran.log'), 'utf8')).toBe('first\n');
+  });
+
+  it('starts the wakes that were still queued when the process ended', async () => {
+    const before = await start({ bob: makeScriptedModel([textParts('Hello.')]).model });
+    before.dm('bob', 'Hello.');
+    const greeting = await waitForRun(before, 'bob', 'completed');
+    // Saved by hand, because a live run would outlive the restart in this test process.
+    before.repo.saveRun({ ...greeting, id: randomUUID(), status: 'running', endedAt: undefined });
+    const second = before.dm('bob', 'Second task.');
+    await vi.waitFor(() => expect(before.repo.listPendingWakeIntents(before.organizationId)).toHaveLength(1));
+
+    const after = before.restart({ bob: makeScriptedModel([textParts('Done.')]).model }, closeOrphanedActiveRuns);
+    after.services.startQueuedWakes();
+
+    await vi.waitFor(() =>
+      expect(runsOf(after, 'bob').map((run) => [run.sourceMessageId, run.status])).toContainEqual([second.id, 'completed']),
+    );
+    expect(after.repo.listPendingWakeIntents(after.organizationId)).toEqual([]);
+  });
+
+  it('stopping one agent keeps the queued wakes of the others', async () => {
+    const alice = busyAgent();
+    const bob = busyAgent();
+    const stack = await start({ [ALICE]: alice.model, bob: bob.model });
+    stack.say('Start.');
+    await Promise.all([alice.started(), bob.started()]);
+    stack.say('One more thing.');
+    const queuedFor = () =>
+      stack.repo.listPendingWakeIntents(stack.organizationId).map((intent) => intent.memberId).sort();
+    await vi.waitFor(() => expect(queuedFor()).toEqual([ALICE, 'bob']));
+
+    stack.services.runs.cancelRun(stack.organizationId, runsOf(stack, ALICE)[0]!.id);
+    await vi.waitFor(() => expect(queuedFor()).not.toContain(ALICE));
+
+    expect(queuedFor()).toEqual(['bob']);
   });
 });

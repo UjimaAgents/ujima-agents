@@ -41,6 +41,7 @@ import type { TierCurationService } from './tier-curation.js';
 import type { GovernanceService } from './governance-service.js';
 import {
   drainPendingThreadAlertAfterRun,
+  drainPendingThreadAlertsAtStartup,
   enqueuePendingThreadAlert,
   hasPendingThreadAlert,
   type PendingThreadAlert,
@@ -291,6 +292,8 @@ export interface ApiServices {
   governance: GovernanceService;
   pluginRegistry: PluginRegistryService;
   workflowEngine: WorkflowEngineService;
+  /** Starts the wakes that were still queued when the previous process ended. */
+  startQueuedWakes(): void;
 }
 
 type WakeMemberInput = PendingThreadAlert;
@@ -2103,5 +2106,12 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     governance,
     pluginRegistry,
     workflowEngine,
+    startQueuedWakes: () => {
+      for (const { id } of context.repo.listOrganizations()) {
+        drainPendingThreadAlertsAtStartup(context.repo, id, (pending) =>
+          wakeMemberWithFailureEvents(wakeMemberDeps, pending),
+        );
+      }
+    },
   };
 }

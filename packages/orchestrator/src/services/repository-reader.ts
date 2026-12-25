@@ -362,7 +362,6 @@ export interface ApiRepository extends ConversationRepository {
   listPendingWakeIntents(organizationId: string, threadId?: string): WakeIntent[];
   markWakeIntentDispatched(organizationId: string, intentId: string): void;
   markWakeIntentDropped(organizationId: string, intentId: string): void;
-  clearPendingWakeIntents(organizationId: string, threadId: string): void;
   hasPendingWakeIntent(
     organizationId: string,
     memberId: string,
