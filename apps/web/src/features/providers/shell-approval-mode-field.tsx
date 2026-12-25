@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Building2,
   Check,
   ChevronDown,
   Shield,
@@ -11,16 +10,12 @@ import {
 } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import type { MemberShellApprovalMode, ShellApprovalMode } from "@ujima/shared/browser";
+import type { ShellApprovalMode } from "@ujima/shared/browser";
 import { FieldShell } from "@/components/ui/form-fields";
 import { listItemSelectedNeutral } from "@/lib/list-item-styles";
 
 const SHELL_APPROVAL_HINT =
   "Auto review uses each agent's model to approve safe shell commands; risky commands still need your approval.";
-
-function orgShellModeLabel(mode: ShellApprovalMode): string {
-  return ORG_APPROVAL_OPTIONS.find((o) => o.value === mode)?.label ?? "Shell approval";
-}
 
 interface RichApprovalOption<TValue extends string> {
   value: TValue;
@@ -49,37 +44,6 @@ const ORG_APPROVAL_OPTIONS: RichApprovalOption<ShellApprovalMode>[] = [
     icon: Shield,
   },
 ];
-
-function memberApprovalOptions(
-  orgMode: ShellApprovalMode,
-): RichApprovalOption<MemberShellApprovalMode>[] {
-  return [
-    {
-      value: "inherit",
-      label: "Use org default",
-      description: `Follow the workspace policy (currently: ${orgShellModeLabel(orgMode)}).`,
-      icon: Building2,
-    },
-    {
-      value: "always_review",
-      label: "Ask for approval",
-      description: "Always ask to edit external files and use the internet.",
-      icon: ShieldAlert,
-    },
-    {
-      value: "auto_review",
-      label: "Approve for me",
-      description: "Only ask for actions detected as potentially unsafe.",
-      icon: ShieldCheck,
-    },
-    {
-      value: "allow_all",
-      label: "Full access",
-      description: "Unrestricted access to the internet and any file on your computer.",
-      icon: Shield,
-    },
-  ];
-}
 
 interface RichApprovalSelectProps<TValue extends string> {
   value: TValue;
@@ -264,40 +228,6 @@ export function ShellApprovalOrgModeSelect({
   );
 }
 
-export function ShellApprovalMemberModeSelect({
-  value,
-  orgMode,
-  onChange,
-  disabled = false,
-  ariaLabel = "Shell approval",
-  className = "w-full min-w-[11rem] sm:w-52",
-  menuPlacement = "down",
-  size = "default",
-}: {
-  value: MemberShellApprovalMode;
-  orgMode: ShellApprovalMode;
-  onChange: (value: MemberShellApprovalMode) => void;
-  disabled?: boolean;
-  ariaLabel?: string;
-  className?: string;
-  menuPlacement?: "down" | "up";
-  size?: "default" | "sm";
-}) {
-  const options = memberApprovalOptions(orgMode);
-  return (
-    <RichApprovalSelect
-      value={value}
-      options={options}
-      onChange={onChange}
-      disabled={disabled}
-      ariaLabel={ariaLabel}
-      className={className}
-      menuPlacement={menuPlacement}
-      size={size}
-    />
-  );
-}
-
 export function ShellApprovalOrgModeField({
   value,
   onChange,
@@ -329,29 +259,5 @@ export function ShellApprovalOrgModeField({
     <FieldShell label="Approval for shell" htmlFor="org-shell-approval-mode" hint={SHELL_APPROVAL_HINT}>
       {select}
     </FieldShell>
-  );
-}
-
-export function ShellApprovalMemberModeField({
-  value,
-  orgMode,
-  onChange,
-  disabled = false,
-}: {
-  value: MemberShellApprovalMode;
-  orgMode: ShellApprovalMode;
-  onChange: (value: MemberShellApprovalMode) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <ShellApprovalMemberModeSelect
-      value={value}
-      orgMode={orgMode}
-      onChange={onChange}
-      disabled={disabled}
-      size="sm"
-      className="w-[8.8rem] sm:w-40"
-      menuPlacement="down"
-    />
   );
 }

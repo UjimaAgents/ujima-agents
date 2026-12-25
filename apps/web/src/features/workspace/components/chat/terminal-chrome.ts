@@ -25,17 +25,6 @@ export const TERMINAL_COMMAND_ROW =
 
 export const TERMINAL_PROMPT = "select-none text-foreground/45";
 
-/** Scroll + size only (no text color); use inside structured views like unified diffs. */
-export const TERMINAL_OUTPUT_SCROLL_FRAME =
-  "max-h-[min(36vh,280px)] min-h-[2.5rem] overflow-y-auto overflow-x-auto overscroll-contain [-webkit-overflow-scrolling:touch]";
-
-export function terminalOutputAreaClass(tone: "default" | "error"): string {
-  const base = `${TERMINAL_OUTPUT_SCROLL_FRAME} px-3 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap`;
-  return tone === "error"
-    ? `${base} text-red-700 dark:text-red-300/90`
-    : `${base} text-foreground/85`;
-}
-
 /** Fenced code blocks in chat markdown: match terminal pane radius (no duplicate rounded-*). */
 export const TERMINAL_MARKDOWN_PRE =
   "overflow-x-auto p-3 pt-1.5 font-mono text-sm leading-relaxed text-foreground";

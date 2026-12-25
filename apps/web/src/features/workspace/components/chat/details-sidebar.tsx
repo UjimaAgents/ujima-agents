@@ -1,6 +1,5 @@
 import { memo } from "react";
-import { CheckCircle2, X } from "lucide-react";
-import { TERMINAL_PANEL, TERMINAL_SECTION } from "./terminal-chrome";
+import { X } from "lucide-react";
 import { TerminalPane } from "./terminal-pane";
 import { BackgroundShellJobPane } from "./background-shell-job-pane";
 import { FilesystemToolPane } from "./filesystem-tool-pane";
@@ -206,79 +205,6 @@ function splitTraceTitle(title: string): {subject: string; remainder: string} {
   }
 
   return {subject: trimmed, remainder: ""};
-}
-
-/* ── Run summary card ──────────────────────────────────────────────── */
-export interface RunSummaryData {
-  files: {name: string; additions: number; deletions: number}[];
-  tokens: string;
-  duration: string;
-}
-
-export function RunSummary({data}: {data: RunSummaryData}) {
-  return (
-    <div className={TERMINAL_PANEL}>
-      <div
-        className={`${TERMINAL_SECTION} flex items-center justify-between px-3 py-2`}
-      >
-        <p className="text-[9px] font-semibold uppercase tracking-wider text-foreground/45">
-          Files touched
-        </p>
-        <p className="text-[9px] font-semibold uppercase tracking-wider text-foreground/45">
-          Run summary
-        </p>
-      </div>
-      <div className="flex gap-3 px-3 py-2">
-        <div className="flex-1 space-y-0.5">
-          {data.files.map((f) => (
-            <div
-              key={f.name}
-              className="flex items-center justify-between text-[10px]"
-            >
-              <span className="text-foreground/70">{f.name}</span>
-              <span className="text-emerald-600/90 dark:text-emerald-400/90">
-                +{f.additions} -{f.deletions}
-              </span>
-            </div>
-          ))}
-        </div>
-        <div className="w-px shrink-0 bg-foreground/10" />
-        <div className="flex-1 space-y-0.5">
-          <div className="flex items-center justify-between text-[10px]">
-            <span className="text-foreground/55">Tokens</span>
-            <span className="font-semibold text-foreground">{data.tokens}</span>
-          </div>
-          <div className="flex items-center justify-between text-[10px]">
-            <span className="text-foreground/55">Duration</span>
-            <span className="font-semibold text-foreground">
-              {data.duration}
-            </span>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ── Workspace boundary card ───────────────────────────────────────── */
-export function BoundaryCard({label, scope}: {label: string; scope: string}) {
-  return (
-    <div className={TERMINAL_PANEL}>
-      <div
-        className={`${TERMINAL_SECTION} flex items-center justify-between px-3 py-2`}
-      >
-        <p className="text-[9px] font-semibold uppercase tracking-wider text-foreground/45">
-          {label}
-        </p>
-        <span className="inline-flex items-center gap-1 text-[9px] font-semibold text-emerald-600/85 dark:text-emerald-400/85">
-          <CheckCircle2 className="h-2.5 w-2.5" /> Enforced
-        </span>
-      </div>
-      <p className="px-3 py-2 text-[10px] leading-snug text-foreground/75">
-        {scope}
-      </p>
-    </div>
-  );
 }
 
 /* ── Full details sidebar ──────────────────────────────────────────── */

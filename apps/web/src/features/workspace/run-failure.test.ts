@@ -4,19 +4,7 @@ import {
   failureNeedsProviderSettings,
   resolveRetryContent,
   runFailureMessage,
-  runStatusPresentation,
 } from "./run-failure";
-
-describe("runStatusPresentation", () => {
-  it("shows cancelled runs as a neutral badge, not an error", () => {
-    expect(runStatusPresentation("cancelled")).toEqual({ variant: "offline", label: "Cancelled" });
-    expect(runStatusPresentation("failed")).toEqual({ variant: "error", label: "Failed" });
-  });
-
-  it("labels waiting states in plain words", () => {
-    expect(runStatusPresentation("waiting_for_approval").label).toBe("Waiting for approval");
-  });
-});
 
 describe("runFailureMessage", () => {
   it("uses the backend summary when present", () => {

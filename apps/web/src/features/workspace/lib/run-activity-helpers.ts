@@ -223,13 +223,3 @@ export function summarizeRunActivity(
 
   return { summary, latestOperation: latest, statusBadge, recentOperations: recent };
 }
-
-/**
- * Status badge data derived purely from run state (no activity events needed).
- */
-export function runStatusBadge(status: RunState["status"]): {
-  variant: StatusVariant;
-  label: string;
-} {
-  return { variant: runStatusToVariant(status), label: runStatusToLabel(status) };
-}

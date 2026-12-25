@@ -546,10 +546,6 @@ export function selectActiveAgentChats(
   });
 }
 
-export function selectActiveTerminals(state: WorkspaceState): ActiveJob[] {
-  return state.activeTerminals;
-}
-
 export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   ...EMPTY_ACTIVITY,
   hydrateClientPersisted: () =>

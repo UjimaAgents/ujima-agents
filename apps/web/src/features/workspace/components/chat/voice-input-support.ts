@@ -95,10 +95,6 @@ function resolveVoiceInputSupport(): VoiceInputSupport {
   return VOICE_SUPPORT_AVAILABLE;
 }
 
-export function getVoiceInputSupport(): VoiceInputSupport {
-  return resolveVoiceInputSupport();
-}
-
 export function getCachedVoiceInputSupport(): VoiceInputSupport {
   if (!cachedVoiceInputSupport) {
     cachedVoiceInputSupport = resolveVoiceInputSupport();

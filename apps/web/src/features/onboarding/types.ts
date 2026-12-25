@@ -73,13 +73,6 @@ export interface OnboardingDraft {
   policies: TeamPoliciesDraft;
 }
 
-export interface FlowWidgetSpec {
-  id: "streaming-text" | "tool-call-ui" | "log-trace" | "canvas";
-  title: string;
-  purpose: string;
-  bestLibrary: string;
-}
-
 export interface RolePresetTemplate {
   name: string;
   title: string;
@@ -133,33 +126,6 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
     id: "review",
     title: "Review & create",
     description: "Check your setup, then create your organization.",
-  },
-];
-
-export const FLOW_WIDGET_SPECS: FlowWidgetSpec[] = [
-  {
-    id: "streaming-text",
-    title: "Streaming Text",
-    purpose: "Real-time feedback",
-    bestLibrary: "useChat (Vercel AI SDK)",
-  },
-  {
-    id: "tool-call-ui",
-    title: "Tool Call UI",
-    purpose: "Interactive elements",
-    bestLibrary: "Generative UI (RSC)",
-  },
-  {
-    id: "log-trace",
-    title: "Log/Trace",
-    purpose: "Debugging & Trust",
-    bestLibrary: "ai-elements/call-stack",
-  },
-  {
-    id: "canvas",
-    title: "Canvas",
-    purpose: "Output visualization",
-    bestLibrary: "react-resizable-panels",
   },
 ];
 

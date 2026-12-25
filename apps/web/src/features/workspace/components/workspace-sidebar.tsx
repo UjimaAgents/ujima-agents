@@ -216,12 +216,6 @@ export function joinCsvValues(values: string[]) {
   return values.join(", ");
 }
 
-export function uniqueSorted(values: string[]) {
-  return [...new Set(values.map((value) => value.trim()).filter(Boolean))].sort((a, b) =>
-    a.localeCompare(b),
-  );
-}
-
 function scheduleStatusToActivity(status: WorkspaceSchedule["status"]): ActivityState {
   if (status === "active") return "online";
   if (status === "paused") return "idle";

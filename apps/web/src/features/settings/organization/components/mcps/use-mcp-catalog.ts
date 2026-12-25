@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AgentMcpAttachmentResponse,
-  AgentToolGrantsResponse,
   CatalogAgentView,
   GovernancePolicyResponse,
   GrantToolResponse,
@@ -279,15 +278,4 @@ export function useMcpCatalog(orgId: string): UseMcpCatalog {
     revokeToolFromAgent,
     updateAttachmentTier,
   };
-}
-
-export async function fetchAgentToolGrants(
-  orgId: string,
-  agentId: string,
-): Promise<AgentToolGrantsResponse> {
-  return settingsFetch<AgentToolGrantsResponse>(
-    `/api/settings/agents/${encodeURIComponent(agentId)}/tools?organizationId=${encodeURIComponent(orgId)}`,
-    undefined,
-    "Failed to load agent tool grants.",
-  );
 }

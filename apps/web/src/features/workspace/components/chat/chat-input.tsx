@@ -129,16 +129,6 @@ function reasoningLabel(value: ReasoningEffort): string {
   return value === "extra_high" ? "Extra High" : value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-export function getExactSlashCommand(value: string): ComposerCommand | null {
-  const trimmed = value.trim();
-  if (trimmed === "/summarize") return "summarize";
-  if (trimmed === "/clear") return "clear";
-  if (trimmed === "/goal") return "goal";
-  if (trimmed.startsWith("/schedule ")) return "schedule";
-  if (trimmed === "/schedule") return "schedule";
-  return null;
-}
-
 function getExactSlashCommandDefinition(value: string, commands: SlashMenuOption[]) {
   const trimmed = value.trim();
   if (!trimmed.startsWith("/")) return null;
