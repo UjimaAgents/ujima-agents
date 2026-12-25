@@ -39,23 +39,11 @@ export {
 export type { PermissionPreset, PresetOptions } from './permission-presets';
 
 export {
-  buildAuthorizationUrl,
-  createPkcePair,
-  discoverAuthorizationServer,
-  exchangeAuthorizationCode,
-  fetchAuthorizationServerMetadata,
-  isTokenExpired,
-  OAuthFlowError,
-  refreshAccessToken,
-  registerDynamicClient,
-  runConnectorOAuthFlow,
-  startLoopbackCallback,
+  SIGN_IN_NEEDED,
+  SignInError,
+  beginSignIn,
+  finishSignIn,
+  isLoopbackHost,
+  refreshSignIn,
 } from './oauth';
-export type {
-  AuthorizationServerMetadata,
-  ConnectorOAuthResult,
-  LoopbackCallback,
-  OAuthTokenSet,
-  PkcePair,
-  RegisteredClient,
-} from './oauth';
+export type { ConnectorAuth, ConnectorSignIn, PendingSignIn } from './oauth';

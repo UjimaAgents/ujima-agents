@@ -135,6 +135,17 @@ describe('createMCPPool', () => {
     expect(pool.size()).toBe(1);
   });
 
+  it('does not carry a connection over to another sign-in', async () => {
+    const pidWith = async (id: string) => {
+      const auth = { id, token: async () => undefined, renew: async () => undefined };
+      const connection = await pool.get(def(), { cwd, auth });
+      return JSON.stringify((await connection.callTool(ctx, 'pid', {})).content);
+    };
+    const first = await pidWith('sign-in-1');
+    expect(await pidWith('sign-in-1')).toBe(first);
+    expect(await pidWith('sign-in-2')).not.toBe(first);
+  });
+
   it('keeps servers in different folders and for different agents apart', async () => {
     const isolated = def({ isolation: 'per-agent' });
     await pool.get(isolated, { agentId: 'a', cwd });

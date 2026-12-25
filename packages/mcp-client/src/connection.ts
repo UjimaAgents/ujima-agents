@@ -2,6 +2,7 @@ import type { MCPDef } from '@ujima/shared';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { SIGN_IN_NEEDED, type ConnectorAuth } from './oauth';
 import { buildTransport } from './transport';
 
 export interface ToolInfo {
@@ -41,6 +42,8 @@ export interface ConnectOptions {
   transport?: Transport;
   /** Working directory for stdio MCPs. Ignored for non-stdio. */
   cwd?: string;
+  /** The sign-in of a remote connector. */
+  auth?: ConnectorAuth;
   onToolCall?: (
     ctx: ToolCallContext,
     mcpId: string,
@@ -58,7 +61,7 @@ export async function connectMCP(
   def: MCPDef,
   options: ConnectOptions = {},
 ): Promise<MCPConnection> {
-  const transport = options.transport ?? buildTransport(def, { cwd: options.cwd });
+  const transport = options.transport ?? buildTransport(def, { cwd: options.cwd, auth: options.auth });
   const client = new Client(
     { name: options.clientName ?? 'ujima', version: options.clientVersion ?? '0.1.0' },
     { capabilities: {} },
@@ -79,6 +82,7 @@ export async function connectMCP(
   try {
     await client.connect(transport);
   } catch (err) {
+    if (options.auth && isUnauthorizedError(err)) throw new Error(SIGN_IN_NEEDED);
     const stderr = stderrChunks.join('').trim();
     const base = err instanceof Error ? err.message : String(err);
     throw new Error(stderr ? `${base} — child stderr: ${stderr}` : base);
@@ -89,6 +93,8 @@ export async function connectMCP(
   client.onclose = () => {
     open = false;
   };
+  const explain = (error: unknown) =>
+    options.auth && isUnauthorizedError(error) ? new Error(SIGN_IN_NEEDED) : error;
   const closeIfLost = (error: unknown) => {
     if (!isConnectionClosedError(error) && !isLostSessionError(error) && !isMcpCallAbortError(error)) return;
     open = false;
@@ -133,7 +139,7 @@ export async function connectMCP(
       return enqueue(async () => {
         const res = await client.listTools().catch((error: unknown) => {
           closeIfLost(error);
-          throw error;
+          throw explain(error);
         });
         return res.tools.map((t) => {
           const annotations = (t as { annotations?: { destructiveHint?: boolean } })
@@ -173,7 +179,7 @@ export async function connectMCP(
         });
       } catch (err) {
         closeIfLost(err);
-        throw err;
+        throw explain(err);
       }
       // MCP returned a content error (not a throw) indicating the browser/
       // backend process has been torn down. Drop the connection so the pool
@@ -229,6 +235,11 @@ export function isConnectionClosedError(input: unknown): boolean {
 /** An HTTP server that restarted no longer knows our session. Only a new connection helps. */
 function isLostSessionError(input: unknown): boolean {
   return input instanceof Error && /session not found|no valid session/i.test(input.message);
+}
+
+/** The SDK puts the status in `code`, except for a message sent over the older SSE transport. */
+function isUnauthorizedError(input: unknown): boolean {
+  return input instanceof Error && ((input as { code?: unknown }).code === 401 || input.message.includes('(HTTP 401)'));
 }
 
 function extractErrorText(input: unknown): string | undefined {

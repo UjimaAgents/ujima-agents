@@ -1,6 +1,7 @@
 import type { MCPDef } from '@ujima/shared';
 import { isConnectionClosedError, type ConnectOptions, type MCPConnection } from './connection';
 import { connectMCPWithCacheRecovery } from './cache-recovery';
+import type { ConnectorAuth } from './oauth';
 
 export interface PoolGetOptions {
   /**
@@ -19,6 +20,8 @@ export interface PoolGetOptions {
    * org workspace_root. Different cwds get separate pool entries.
    */
   cwd?: string;
+  /** The sign-in of a remote connector. A new sign-in replaces the connection. */
+  auth?: ConnectorAuth;
 }
 
 export interface MCPPool {
@@ -35,8 +38,8 @@ function poolKey(mcpId: string, agentId: string | undefined, cwd: string | undef
 }
 
 /** The settings that a running server cannot pick up. A new name or description is not one of them. */
-function configOf({ transport, command, args, env, url, headers }: MCPDef): string {
-  return JSON.stringify([transport, command, args, env, url, headers]);
+function configOf({ transport, command, args, env, url, headers }: MCPDef, opts: PoolGetOptions | undefined): string {
+  return JSON.stringify([transport, command, args, env, url, headers, opts?.auth?.id]);
 }
 
 interface Slot {
@@ -52,11 +55,11 @@ interface Slot {
 export function createMCPPool(defaults: ConnectOptions = {}): MCPPool {
   const slots = new Map<string, Slot>();
 
-  function start(def: MCPDef, key: string, cwd: string | undefined): Slot {
+  function start(def: MCPDef, key: string, opts: PoolGetOptions | undefined): Slot {
     const slot: Slot = {
-      config: configOf(def),
+      config: configOf(def, opts),
       calls: 0,
-      ready: connectMCPWithCacheRecovery(def, cwd ? { ...defaults, cwd } : defaults).then(
+      ready: connectMCPWithCacheRecovery(def, { ...defaults, ...(opts?.cwd ? { cwd: opts.cwd } : {}), auth: opts?.auth }).then(
         ({ connection, recovery }) => {
           if (recovery) {
             // Single-line breadcrumb so operators can see why this MCP
@@ -83,12 +86,12 @@ export function createMCPPool(defaults: ConnectOptions = {}): MCPPool {
     const key = poolKey(def.id, def.isolation === 'per-agent' ? opts?.agentId : undefined, opts?.cwd);
     let slot = slots.get(key);
     const ended = slot?.connection && !slot.connection.isOpen();
-    if (!slot || ended || slot.config !== configOf(def)) {
+    if (!slot || ended || slot.config !== configOf(def, opts)) {
       if (slot) {
         slot.retired = true;
         closeWhenIdle(slot);
       }
-      slot = start(def, key, opts?.cwd);
+      slot = start(def, key, opts);
     }
     await slot.ready;
     return slot;
