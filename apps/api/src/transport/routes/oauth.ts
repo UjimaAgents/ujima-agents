@@ -5,7 +5,10 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { hasClaudeCodeLogin } from '@ujima/orchestrator';
+import { ApiErrorSchema } from '@ujima/api-schema';
+import { hasClaudeCodeLogin, type ApiRepository, type AuthService } from '@ujima/orchestrator';
+import { readSessionToken } from '../session-token.js';
+import { apiError, errorMessage } from './route-errors.js';
 
 interface CodexLoginSession {
   loginId: string;
@@ -173,18 +176,11 @@ function extractAccountIdFromJwt(token: string | undefined): string | undefined 
   }
 }
 
-export function registerOauthRoutes(_app: FastifyInstance): void {
+export function registerOauthRoutes(
+  _app: FastifyInstance,
+  { auth, repo }: { auth: AuthService; repo: ApiRepository },
+): void {
   const app = _app.withTypeProvider<ZodTypeProvider>();
-
-  app.get('/auth/openai/login', {
-    schema: {
-      description: 'Show local Codex login status and setup help',
-      tags: ['Onboarding'],
-    },
-  }, async (_req, reply) => {
-    const signedIn = hasCodexAccessToken();
-    return reply.type('text/html').send(renderLoginHelpHtml(signedIn));
-  });
 
   app.post('/auth/openai/codex/start', {
     schema: {
@@ -196,18 +192,21 @@ export function registerOauthRoutes(_app: FastifyInstance): void {
           verificationUrl: z.string(),
           userCode: z.string(),
         }),
-        500: z.object({
-          error: z.string(),
-        }),
+        403: ApiErrorSchema,
+        500: ApiErrorSchema,
       },
     },
   }, async (req, reply) => {
+    // The login replaces the one that all Codex agents use. Nobody can sign in
+    // before setup, so then the web app checks where the request comes from.
+    const isOwner = auth.getAuthState(readSessionToken(req)).member?.roleName === 'owner';
+    if (!isOwner && repo.listOrganizations().length > 0) {
+      return apiError(reply, 403, 'Only the owner can sign in to Codex.');
+    }
     try {
-      const result = await startCodexLogin();
-      return result;
+      return await startCodexLogin();
     } catch (err) {
-      reply.status(500);
-      return { error: err instanceof Error ? err.message : String(err) };
+      return apiError(reply, 500, errorMessage(err));
     }
   });
 
@@ -264,49 +263,6 @@ export function registerOauthRoutes(_app: FastifyInstance): void {
     }
     return { status: 'not_connected' as const };
   });
-
-  app.get('/auth/anthropic/claude-code/login', {
-    schema: {
-      description: 'Show Claude Code login help page',
-      tags: ['Onboarding'],
-    },
-  }, async (_req, reply) => {
-    const signedIn = hasClaudeCodeLogin();
-    return reply.type('text/html').send(renderClaudeCodeLoginHelp(signedIn));
-  });
-}
-
-function renderClaudeCodeLoginHelp(signedIn: boolean): string {
-  return `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Claude Code login</title>
-  <style>
-    body { font-family: system-ui, sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; background: #fafafa; color: #18181b; }
-    main { max-width: 32rem; padding: 2rem; }
-    h1 { margin: 0 0 0.75rem; font-size: 1.5rem; }
-    p { margin: 0.5rem 0; line-height: 1.5; color: #3f3f46; }
-    code { background: #f4f4f5; padding: 0.1rem 0.35rem; border-radius: 0.35rem; }
-    a { color: #7c3aed; }
-    .status { padding: 0.75rem 1rem; border-radius: 0.5rem; margin-bottom: 1rem; }
-    .status.connected { background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; }
-    .status.not-connected { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
-  </style>
-</head>
-<body>
-  <main>
-    <h1>Claude Code Login</h1>
-    ${signedIn
-      ? '<div class="status connected">✅ Claude Code is authenticated. You can close this tab.</div>'
-      : `<div class="status not-connected">⚠️ Claude Code is not authenticated.</div>
-        <p>Run <code>claude auth login</code> in your terminal to authenticate, then refresh this page.</p>
-        <p>After logging in, your Claude Code subscription will be used for API access instead of an API key.</p>`
-    }
-  </main>
-</body>
-</html>`;
 }
 
 function hasCodexAccessToken(): boolean {
@@ -322,31 +278,4 @@ function hasCodexAccessToken(): boolean {
   } catch {
     return false;
   }
-}
-
-function renderLoginHelpHtml(signedIn: boolean): string {
-  return `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Codex login</title>
-  <style>
-    body { font-family: system-ui, sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; background: #fafafa; color: #18181b; }
-    main { max-width: 32rem; padding: 2rem; }
-    h1 { margin: 0 0 0.75rem; font-size: 1.5rem; }
-    p { margin: 0.5rem 0; line-height: 1.5; color: #3f3f46; }
-    code { background: #f4f4f5; padding: 0.1rem 0.35rem; border-radius: 0.35rem; }
-    a { color: #7c3aed; }
-  </style>
-</head>
-<body>
-  <main>
-    <h1>${signedIn ? 'Codex login connected' : 'Codex login needed'}</h1>
-    <p>${signedIn ? 'Ujima will use the local Codex ChatGPT session on this machine.' : 'Ujima needs the local Codex ChatGPT session first.'}</p>
-    <p>Run <code>codex login --device-auth</code> in a terminal, then reload Ujima.</p>
-    <p>Confirm status with <code>codex login status</code>.</p>
-  </main>
-</body>
-</html>`;
 }

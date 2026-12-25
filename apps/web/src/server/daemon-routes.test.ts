@@ -7,9 +7,6 @@ import { matchDaemonRoute } from "./daemon-routes";
 const SRC = join(__dirname, "..");
 const API = join(SRC, "app/api");
 
-/** Links in the client that no server route answers yet. */
-const KNOWN_MISSING = ["/api/auth/anthropic/claude-code/login", "/api/onboarding/chat"];
-
 function clientSources(): string[] {
   return readdirSync(SRC, { recursive: true, encoding: "utf8" })
     .map((file) => join(SRC, file))
@@ -59,7 +56,7 @@ describe("daemon route table", () => {
     });
 
     expect(calls.length).toBeGreaterThan(100);
-    expect(unserved.filter(({ path }) => !KNOWN_MISSING.includes(path))).toEqual([]);
+    expect(unserved).toEqual([]);
   });
 
   it("maps a web path to the daemon path", () => {

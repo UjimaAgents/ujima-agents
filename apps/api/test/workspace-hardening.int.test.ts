@@ -214,25 +214,14 @@ describe('workspace-root REST gating', () => {
       const teamConfig = teamStore.getTeam();
       const member = repo.getMember(input.organizationId, input.memberId);
       const role = teamConfig && member ? teamConfig.getRole(member.roleName) : undefined;
-      const agentConfig = teamConfig
-        ? (teamConfig.getAgent(input.memberId) ??
-          (member ? teamConfig.getAgent(member.name) : undefined))
-        : undefined;
 
       return {
         agent: {
           id: input.memberId,
-          name: agentConfig?.name ?? input.memberId,
-          persona: agentConfig?.personalityName ?? '',
-          model: role?.model ?? '',
-          mcp: input.permissionMcpId ?? input.toolId,
           permissions: {
             allowed_tools: [...new Set([...(role?.tools ?? []), ...ALWAYS_AVAILABLE_AGENT_TOOLS])],
             blocked_tools: [],
-            rate_limit: { max_session_tokens: 100_000 },
           },
-          communication: { publishes: [], subscribes: [] },
-          escalation: { conditions: [], escalate_to: 'human' },
         },
         mcp: { id: input.permissionMcpId ?? input.toolId },
         toolName: input.permissionToolName ?? input.toolId,

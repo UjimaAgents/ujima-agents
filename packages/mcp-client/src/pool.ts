@@ -28,7 +28,8 @@ export interface MCPPool {
   get(def: MCPDef, opts?: PoolGetOptions): Promise<MCPConnection>;
   has(mcpId: string, opts?: PoolGetOptions): boolean;
   size(): number;
-  closeOne(mcpId: string, opts?: PoolGetOptions): Promise<void>;
+  /** Stops every server of this connector, each after its last call. */
+  closeOne(mcpId: string): void;
   closeAll(): Promise<void>;
 }
 
@@ -153,11 +154,13 @@ export function createMCPPool(defaults: ConnectOptions = {}): MCPPool {
       return [...slots.values()].filter((slot) => slot.connection?.isOpen()).length;
     },
 
-    async closeOne(mcpId, opts) {
-      const key = poolKey(mcpId, opts?.agentId, opts?.cwd);
-      const slot = slots.get(key);
-      slots.delete(key);
-      await slot?.connection?.close();
+    closeOne(mcpId) {
+      for (const [key, slot] of slots) {
+        if (key !== mcpId && !key.startsWith(`${mcpId}::`)) continue;
+        slots.delete(key);
+        slot.retired = true;
+        closeWhenIdle(slot);
+      }
     },
 
     async closeAll() {

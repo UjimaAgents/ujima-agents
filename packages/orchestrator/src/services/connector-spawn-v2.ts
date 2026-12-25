@@ -37,7 +37,7 @@ import {
 } from '@ujima/shared';
 import type { ApiRepository } from './repository-reader.js';
 import { connectorAuth } from './connector-sign-in.js';
-import { materializeMcpDef, mcpPermissionToolName } from './mcp-runtime.js';
+import { materializeMcpDef, mcpPermissionToolName, toToolDescriptor } from './mcp-runtime.js';
 import {
   resolveConnectorCatalog,
   type CatalogEntry,
@@ -201,16 +201,7 @@ async function refreshServerTools(
     cwd: services.repo.getOrganization(ctx.organizationId)?.workspace?.root,
     auth: connectorAuth(services.repo, server),
   });
-  const tools = (await connection.listTools()).map((t) => ({
-    name: t.name,
-    description: t.description ?? '',
-    inputSchema:
-      t.inputSchema && typeof t.inputSchema === 'object' && !Array.isArray(t.inputSchema)
-        ? (t.inputSchema as Record<string, unknown>)
-        : undefined,
-    // Kept so that classifyTool honours the server's own intent before its verb heuristics.
-    ...(typeof t.destructive === 'boolean' ? { destructive: t.destructive } : {}),
-  }));
+  const tools = (await connection.listTools()).map(toToolDescriptor);
   if (tools.length > 0) {
     try {
       services.repo.saveMcpToolCache({

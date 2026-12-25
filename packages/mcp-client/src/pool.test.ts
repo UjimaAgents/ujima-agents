@@ -154,10 +154,11 @@ describe('createMCPPool', () => {
     expect(pool.has('srv', { agentId: 'a', cwd: '/elsewhere' })).toBe(false);
     expect(pool.has('srv', { cwd })).toBe(false);
 
-    await pool.closeOne('srv', { agentId: 'a', cwd });
+    await pool.get(def({ id: 'srv-2' }), { cwd });
+    pool.closeOne('srv');
     expect(pool.has('srv', { agentId: 'a', cwd })).toBe(false);
-    expect(pool.has('srv', { agentId: 'b', cwd })).toBe(true);
-    await expect(pool.closeOne('unknown')).resolves.toBeUndefined();
+    expect(pool.has('srv', { agentId: 'b', cwd })).toBe(false);
+    expect(pool.has('srv-2', { cwd })).toBe(true);
   });
 
   it('tries again after a server that did not start', async () => {

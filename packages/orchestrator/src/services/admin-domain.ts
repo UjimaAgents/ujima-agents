@@ -5,11 +5,13 @@ import { GovernanceService } from './governance-service.js';
 import type { ApiRepository } from './repository-reader.js';
 import type { TeamStore } from './team-store.js';
 import type { ApprovalService } from './approval.js';
+import type { McpRuntimePool } from './mcp-runtime.js';
 
 export interface AdminDomainInput {
   repo: ApiRepository;
   teamStore: TeamStore;
   approvals: ApprovalService;
+  mcpPool?: McpRuntimePool;
 }
 
 export interface AdminDomainOutput {
@@ -21,7 +23,7 @@ export interface AdminDomainOutput {
 
 export function createAdminDomain(input: AdminDomainInput): AdminDomainOutput {
   const settings = new SettingsService(input.repo, input.teamStore, input.approvals);
-  const mcpRegistry = new McpRegistryService(input.repo);
+  const mcpRegistry = new McpRegistryService(input.repo, undefined, input.mcpPool);
   const tierCuration = createTierCurationService({ repo: input.repo });
   const governance = new GovernanceService(input.repo);
 

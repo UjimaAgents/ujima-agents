@@ -45,7 +45,6 @@ export async function createRuntimeHost(deps: RuntimeHostDeps): Promise<RuntimeH
   const db = openDb({ dbPath });
   const permissions = createPermissionMiddleware({
     audit: db.audit,
-    agentState: db.agentState,
     governancePolicy: deps.policyResolver,
     classificationLookup: deps.classificationLookup,
   });

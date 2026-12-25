@@ -1,5 +1,5 @@
 import path from 'path';
-import { existsSync, realpathSync } from 'fs';
+import { existsSync, readlinkSync, realpathSync } from 'fs';
 import { RoleScopesSchema, type RoleScopes } from './org-schemas.js';
 
 export function normalizeWorkspaceRoot(root: string, baseDirectory = process.cwd()): string {
@@ -14,16 +14,32 @@ export function isPathInsideRoot(root: string, candidatePath: string): boolean {
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }
 
-export function canonicalWorkspacePath(workspaceRoot: string, candidatePath: string): string {
-  const resolved = path.resolve(workspaceRoot, candidatePath);
-  // A new file has no real path yet, so resolve the links in its nearest existing folder.
-  let existing = resolved;
-  while (!existsSync(existing)) {
-    const parent = path.dirname(existing);
-    if (parent === existing) return resolved;
-    existing = parent;
+/**
+ * The path with every link followed, also for a file that does not exist yet.
+ * A link to a missing file counts too: writing to it creates the file it names.
+ */
+export function realPathOf(file: string): string {
+  try {
+    return realpathSync(file);
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
   }
-  return path.join(realpathSync(existing), path.relative(existing, resolved));
+  const parent = path.dirname(file);
+  if (parent === file) return file;
+  const realParent = realPathOf(parent);
+  const real = path.join(realParent, path.basename(file));
+  let target: string;
+  try {
+    target = readlinkSync(real);
+  } catch {
+    return real; // Not a link.
+  }
+  return realPathOf(path.resolve(realParent, target));
+}
+
+export function canonicalWorkspacePath(workspaceRoot: string, candidatePath: string): string {
+  return realPathOf(path.resolve(workspaceRoot, candidatePath));
 }
 
 export function isPathWithinScope(
@@ -73,32 +89,11 @@ export function assertWorkspaceBoundary(root: string, candidatePath: string): st
   }
 
   const realRoot = realpathSync(normalizedRoot);
-
-  if (existsSync(resolvedCandidate)) {
-    const realCandidate = realpathSync(resolvedCandidate);
-
-    if (!isPathInsideRoot(realRoot, realCandidate)) {
-      throw new Error(`Path "${candidatePath}" escapes workspace root "${realRoot}"`);
-    }
-
-    return realCandidate;
+  const realCandidate = realPathOf(resolvedCandidate);
+  if (!isPathInsideRoot(realRoot, realCandidate)) {
+    throw new Error(`Path "${candidatePath}" escapes workspace root "${realRoot}"`);
   }
-
-  let ancestor = path.dirname(resolvedCandidate);
-  while (ancestor !== path.dirname(ancestor)) {
-    if (existsSync(ancestor)) {
-      const realAncestor = realpathSync(ancestor);
-      if (!isPathInsideRoot(realRoot, realAncestor)) {
-        throw new Error(`Path "${candidatePath}" escapes workspace root "${realRoot}"`);
-      }
-
-      return resolvedCandidate;
-    }
-
-    ancestor = path.dirname(ancestor);
-  }
-
-  return resolvedCandidate;
+  return realCandidate;
 }
 
 export const DEFAULT_GENERAL_CHANNEL = Object.freeze({

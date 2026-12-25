@@ -1,15 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { POST as startCodexLogin } from "@/app/api/auth/openai/codex/start/route";
 import { POST as onboard } from "@/app/api/onboarding/route";
 import { POST as pickWorkspaceRoot } from "@/app/api/onboarding/pick-workspace-root/route";
 import { POST as testProvider } from "@/app/api/onboarding/test-provider/route";
 import { refuseOtherSite } from "./setup-origin";
 
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
+
 /** A request as the server sees it in Docker: it listens on 0.0.0.0, the browser uses another address. */
-function sent(headers: Record<string, string>, listensOn = "http://0.0.0.0:3452") {
-  return new Request(`${listensOn}/api/onboarding`, { method: "POST", headers });
+function sent(headers: Record<string, string>, listensOn = "http://0.0.0.0:3452", path = "/api/onboarding") {
+  return new Request(`${listensOn}${path}`, { method: "POST", headers });
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 describe("origin check of the setup routes", () => {
   it.each(["localhost:8080", "192.168.1.20:3452", "[::1]:3452"])("accepts the page opened at %s", (host) => {
@@ -47,5 +53,21 @@ describe("origin check of the setup routes", () => {
       expect((await post(sent({ origin: "https://evil.test", host: "localhost:3452" }))).status).toBe(403);
     }
     expect(daemon).not.toHaveBeenCalled();
+  });
+
+  it("guards the Codex login only until setup, when the daemon starts to ask for the owner", async () => {
+    const organizations: unknown[] = [];
+    const daemon = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ organizations }));
+    vi.stubGlobal("fetch", daemon);
+    vi.stubEnv("UJIMA_TOKEN", "machine-token");
+    const headers = { origin: "https://team.example", host: "localhost:3452" };
+    const start = () => startCodexLogin(sent(headers, undefined, "/api/auth/openai/codex/start"));
+
+    expect((await start()).status).toBe(403);
+    expect(daemon.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
+
+    organizations.push({ id: "org-1" });
+    expect((await start()).status).toBe(200);
+    expect(daemon.mock.lastCall?.[1]).toMatchObject({ method: "POST" });
   });
 });

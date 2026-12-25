@@ -76,17 +76,10 @@ function buildStack(
     buildPermissionContext: (input) => ({
       agent: {
         id: input.memberId,
-        name: input.memberId,
-        persona: '',
-        model: '',
-        mcp: input.permissionMcpId ?? input.toolId,
         permissions: {
           allowed_tools: [input.permissionToolName ?? input.toolId],
           blocked_tools: [],
-          rate_limit: { max_session_tokens: 100_000 },
         },
-        communication: { publishes: [], subscribes: [] },
-        escalation: { conditions: [], escalate_to: 'human' },
       },
       mcp: { id: input.permissionMcpId ?? input.toolId },
       toolName: input.permissionToolName ?? input.toolId,

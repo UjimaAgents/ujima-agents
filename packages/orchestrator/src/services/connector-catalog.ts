@@ -337,10 +337,9 @@ export function resolveConnectorCatalog(
 
     // Need the server object for both native and dispatch downstream
     // (materializeMcpDef on native, safeServerLabel on dispatch).
-    // Missing server = attachment lingers after delete; skip silently
-    // rather than letting the spawn crash on a null deref.
+    // The attachment stays when its server is turned off or deleted.
     const server = repo.getMcpServer(organizationId, att.mcpServerId);
-    if (!server) continue;
+    if (server?.status !== 'active') continue;
 
     if (!existing) {
       seen.set(att.mcpServerId, {

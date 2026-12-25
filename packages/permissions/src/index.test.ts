@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { AgentDef } from '@ujima/shared';
 import {
   emptyGovernancePolicy,
   setAgentRule,
@@ -7,24 +6,12 @@ import {
   setRiskDefaults,
 } from '@ujima/shared';
 import { openDb, type UjimaDb } from '@ujima/context-store';
-import { createPermissionMiddleware, type PermissionMiddleware } from './index';
+import { createPermissionMiddleware, type PermissionCheckInput, type PermissionMiddleware } from './index';
 
-function agent(overrides: Partial<AgentDef> = {}): AgentDef {
-  return {
-    id: 'agent-1',
-    name: 'Test',
-    persona: 'test',
-    model: 'vscode-lm',
-    mcp: 'fs',
-    permissions: {
-      allowed_tools: [],
-      blocked_tools: [],
-      rate_limit: { max_session_tokens: 1000 },
-    },
-    communication: { publishes: [], subscribes: [] },
-    escalation: { conditions: [], escalate_to: 'human' },
-    ...overrides,
-  } as AgentDef;
+type Agent = PermissionCheckInput['agent'];
+
+function agent(overrides: Partial<Agent> = {}): Agent {
+  return { id: 'agent-1', permissions: { allowed_tools: [], blocked_tools: [] }, ...overrides };
 }
 
 describe('permission middleware', () => {
@@ -33,7 +20,7 @@ describe('permission middleware', () => {
 
   beforeEach(() => {
     db = openDb({ dbPath: ':memory:' });
-    mw = createPermissionMiddleware({ audit: db.audit, agentState: db.agentState });
+    mw = createPermissionMiddleware({ audit: db.audit });
   });
 
   afterEach(async () => {
@@ -53,7 +40,6 @@ describe('permission middleware', () => {
         permissions: {
           allowed_tools: [],
           blocked_tools: ['write'],
-          rate_limit: { max_session_tokens: 1000 },
         },
       }),
       ...ctx,
@@ -121,39 +107,6 @@ describe('permission middleware', () => {
     const { tool_input } = db.raw.prepare('SELECT tool_input FROM task_audit_events').get() as { tool_input: string };
     expect(JSON.parse(tool_input)).toEqual({ command: 'API_KEY=*** run', path: 'a.ts' });
   });
-
-  it('MCP policy blocks tool even if agent allows', async () => {
-    const mw2 = createPermissionMiddleware({
-      audit: db.audit,
-      agentState: db.agentState,
-      mcpPolicies: { fs: { blocked_tools: ['delete'] } },
-    });
-    const d = await mw2.check({ agent: agent(), ...ctx, toolName: 'delete', args: {} });
-    expect(d.allowed).toBe(false);
-    if (!d.allowed) expect(d.code).toBe('blocked_tool');
-  });
-
-  it('session override pause blocks everything', async () => {
-    mw.setSessionOverride('agent-1', { paused: true });
-    const d = await mw.check({ agent: agent(), ...ctx, toolName: 'read', args: {} });
-    expect(d.allowed).toBe(false);
-    if (!d.allowed) expect(d.code).toBe('session_override');
-    mw.clearSessionOverride('agent-1');
-    const d2 = await mw.check({ agent: agent(), ...ctx, toolName: 'read', args: {} });
-    expect(d2.allowed).toBe(true);
-  });
-
-  it('MCP allowed_tools allowlist rejects tools not on the list', async () => {
-    const mw2 = createPermissionMiddleware({
-      audit: db.audit,
-      agentState: db.agentState,
-      mcpPolicies: { fs: { allowed_tools: ['read'] } },
-    });
-    const d = await mw2.check({ agent: agent(), ...ctx, toolName: 'write', args: {} });
-    expect(d.allowed).toBe(false);
-    if (!d.allowed) expect(d.code).toBe('not_allowed_tool');
-  });
-
 });
 
 describe('permission middleware — governance policy layer', () => {
@@ -178,8 +131,7 @@ describe('permission middleware — governance policy layer', () => {
     });
     const mw = createPermissionMiddleware({
       audit: db.audit,
-      agentState: db.agentState,
-      governancePolicy: policy,
+      governancePolicy: () => policy,
     });
     const d = await mw.check({ agent: agent(), ...ctx, toolName: 'delete', args: {} });
     expect(d.allowed).toBe(false);
@@ -199,8 +151,7 @@ describe('permission middleware — governance policy layer', () => {
     });
     const mw = createPermissionMiddleware({
       audit: db.audit,
-      agentState: db.agentState,
-      governancePolicy: policy,
+      governancePolicy: () => policy,
     });
     const d = await mw.check({ agent: agent(), ...ctx, toolName: 'write', args: {} });
     expect(d.allowed).toBe(false);
@@ -220,7 +171,7 @@ describe('permission middleware — governance policy layer', () => {
     });
     const mw = createPermissionMiddleware({
       audit: db.audit,
-      governancePolicy: policy,
+      governancePolicy: () => policy,
     });
     const d = await mw.check({ agent: agent(), ...ctx, toolName: 'write', args: {} });
     expect(d.allowed).toBe(false);
@@ -240,13 +191,12 @@ describe('permission middleware — governance policy layer', () => {
     });
     const mw = createPermissionMiddleware({
       audit: db.audit,
-      governancePolicy: policy,
+      governancePolicy: () => policy,
     });
     const a = agent({
       permissions: {
         allowed_tools: [],
         blocked_tools: ['write'],
-        rate_limit: { max_session_tokens: 1000 },
       },
     });
     const d = await mw.check({ agent: a, ...ctx, toolName: 'write', args: {} });
@@ -262,7 +212,7 @@ describe('permission middleware — governance policy layer', () => {
     });
     const mw = createPermissionMiddleware({
       audit: db.audit,
-      governancePolicy: policy,
+      governancePolicy: () => policy,
     });
     const d = await mw.check({
       agent: agent(),
@@ -292,7 +242,7 @@ describe('permission middleware — classification + risk_defaults', () => {
     const policy = setRiskDefaults(emptyGovernancePolicy(), { read: 'allow' });
     const mw = createPermissionMiddleware({
       audit: db.audit,
-      governancePolicy: policy,
+      governancePolicy: () => policy,
       classificationLookup: () => 'read',
     });
     const d = await mw.check({
@@ -300,7 +250,6 @@ describe('permission middleware — classification + risk_defaults', () => {
         permissions: {
           allowed_tools: [],
           blocked_tools: ['get_file'], // would normally block — admin allow wins
-          rate_limit: { max_session_tokens: 1000 },
         },
       }),
       ...ctx,
@@ -316,7 +265,7 @@ describe('permission middleware — classification + risk_defaults', () => {
     });
     const mw = createPermissionMiddleware({
       audit: db.audit,
-      governancePolicy: policy,
+      governancePolicy: () => policy,
       classificationLookup: () => 'destructive',
     });
     const d = await mw.check({
@@ -342,7 +291,7 @@ describe('permission middleware — classification + risk_defaults', () => {
     });
     const mw = createPermissionMiddleware({
       audit: db.audit,
-      governancePolicy: policy,
+      governancePolicy: () => policy,
       classificationLookup: () => 'destructive',
     });
     const d = await mw.check({
@@ -362,7 +311,7 @@ describe('agent tool allowlist and audit trail', () => {
 
   beforeEach(() => {
     db = openDb({ dbPath: ':memory:' });
-    mw = createPermissionMiddleware({ audit: db.audit, agentState: db.agentState });
+    mw = createPermissionMiddleware({ audit: db.audit });
   });
 
   afterEach(async () => {
@@ -375,7 +324,6 @@ describe('agent tool allowlist and audit trail', () => {
         permissions: {
           allowed_tools: ['read'],
           blocked_tools: [],
-          rate_limit: { max_session_tokens: 1000 },
         },
       }),
       mcp: { id: 'fs' },

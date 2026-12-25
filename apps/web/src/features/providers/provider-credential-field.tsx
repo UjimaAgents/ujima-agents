@@ -19,7 +19,6 @@ import {
   providerLabelFromToken,
   type ProviderAuthModeUI,
 } from "./catalog";
-import { CLAUDE_CODE_LOGIN_HELP_PATH } from "./constants";
 import { clientFetchJson } from "@/lib/client-api";
 
 export function ProviderCredentialField({
@@ -249,15 +248,6 @@ export function ProviderCredentialField({
                 <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Use local Claude Code login</p>
                 <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">Run <code>claude auth login</code>, then refresh.</p>
                 <div className="mt-3 flex gap-3">
-                  <a
-                    href={CLAUDE_CODE_LOGIN_HELP_PATH}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-3 py-2 text-xs font-semibold text-white dark:bg-zinc-100 dark:text-zinc-950"
-                  >
-                    Login help
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
                   <button
                     type="button"
                     onClick={() => setClaudeCodeRefresh((value) => value + 1)}

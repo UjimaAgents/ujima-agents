@@ -31,14 +31,6 @@ export {
 export type { RegistryEntry, InstantiateOptions } from './registry';
 
 export {
-  applyPreset,
-  buildPermissionPreset,
-  describePreset,
-  isDestructive,
-} from './permission-presets';
-export type { PermissionPreset, PresetOptions } from './permission-presets';
-
-export {
   SIGN_IN_NEEDED,
   SignInError,
   beginSignIn,

@@ -317,11 +317,7 @@ export function createPermissionGatedToolService(
         return permissionDenialResult(decision);
       }
 
-      const result = await inner.invoke(input);
-      if (result.ok || result.requiresApprovalId) {
-        await permissions.recordCompletedCall(context);
-      }
-      return result;
+      return inner.invoke(input);
     },
     allowRun(organizationId, runId, approvalScope) {
       scopes.allowRun(organizationId, runId, approvalScope);

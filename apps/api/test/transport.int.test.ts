@@ -139,12 +139,12 @@ describe('transport (in-process)', () => {
     expect((await send('/schedules', '{"name":')).status).toBe(400);
   });
 
-  it('serves Codex login help for OpenAI Codex auth', async () => {
-    const res = await fetch(`${baseUrl}/api/auth/openai/login`);
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(html).toContain('Codex login');
-    expect(html).toContain('codex login --device-auth');
+  it('starts a Codex login only for the owner once the workspace is set up', async () => {
+    const start = (headers: Record<string, string>) =>
+      fetch(`${baseUrl}/api/auth/openai/codex/start`, { method: 'POST', headers }).then((res) => res.status);
+
+    expect(await start({})).toBe(401);
+    expect(await start({ authorization: `Bearer ${TOKEN}` })).toBe(403);
   });
 
   it('returns health', async () => {

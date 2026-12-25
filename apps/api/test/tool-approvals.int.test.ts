@@ -88,10 +88,7 @@ describe('tool approvals, end to end', () => {
       },
       permissions: createPermissionMiddleware({}),
       buildPermissionContext: (input) => ({
-        agent: {
-          id: input.memberId,
-          permissions: { allowed_tools: [], blocked_tools: [], rate_limit: { max_session_tokens: 100_000 } },
-        } as never,
+        agent: { id: input.memberId, permissions: { allowed_tools: [], blocked_tools: [] } },
         mcp: { id: input.toolId },
         toolName: input.toolId,
         args: input.input,
@@ -166,6 +163,24 @@ describe('tool approvals, end to end', () => {
     expect(pending()).toHaveLength(1);
     await approve(pending()[0]!.id, 'allow_once');
     await vi.waitFor(() => expect(runStatus(run.id)).toBe('completed'));
+    expect(await readFile(file('log.txt'), 'utf8')).toBe('ran\n');
+  });
+
+  it('asks again for the same dangerous command after "allow once", also with full access', async () => {
+    await services.settings.updatePolicies({
+      organizationId: fixture.organizationId,
+      shellApprovalMode: 'allow_all',
+    });
+    const command: ToolCall = {
+      toolName: 'shell',
+      input: { command: 'echo ran >> log.txt; : git push -f', cwd: '.' },
+    };
+    const run = await runAgent([command], [command]);
+    const [first] = pending();
+    await approve(first!.id, 'allow_once');
+    await vi.waitFor(() => expect(pending().map(({ id }) => id)).not.toEqual([first!.id]));
+    await vi.waitFor(() => expect(pending()).toHaveLength(1));
+    expect(runStatus(run.id)).toBe('waiting_for_approval');
     expect(await readFile(file('log.txt'), 'utf8')).toBe('ran\n');
   });
 

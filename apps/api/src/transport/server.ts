@@ -255,7 +255,6 @@ export function createTransport(opts: TransportOptions): Transport {
   // Public APIs (No Auth Required)
   fastify.register(
     async (api) => {
-      registerOauthRoutes(api);
       if (opts.apiServices && services) {
         registerTelegramWebhookRoute(api, {
           repo: opts.apiServices.repo,
@@ -291,6 +290,7 @@ export function createTransport(opts: TransportOptions): Transport {
       registerRoleRoutes(api);
 
       if (opts.apiServices && services) {
+        registerOauthRoutes(api, {auth: services.auth, repo: opts.apiServices.repo});
         registerWorkspaceRoutes(api, {
           host,
           auth: services.auth,

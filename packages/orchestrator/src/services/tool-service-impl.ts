@@ -262,18 +262,14 @@ export class ToolServiceImpl implements ToolService {
     }
 
     try {
-      const result = await this.executeTool(preparedInvocation);
-      // Consume the scope for bypass (replay) invocations since
-      // isToolApprovalSatisfied was skipped (requiresApproval: false).
-      // This prevents the scope from lingering unused and accidentally
-      // authorizing a subsequent tool call with the same scope.
       if (preparedInvocation.bypassPermission) {
-        this.approvedRunScopes.consumeApprovedRun(
-          preparedInvocation.organizationId,
-          preparedInvocation.runId,
-          approvalScope,
-        );
+        // "Allow once" ends with this call. The two approval gates name the
+        // folder differently, so the scope can be stored under either name.
+        for (const scope of new Set([approvalScope, buildToolApprovalScope(invocation)])) {
+          this.approvedRunScopes.consumeApprovedRun(invocation.organizationId, invocation.runId, scope);
+        }
       }
+      const result = await this.executeTool(preparedInvocation);
       this.audit(preparedInvocation, "ok", { status: "completed" });
       this.saveRunStep(preparedInvocation, "ok", result);
       const run = this.repo.getRun(preparedInvocation.organizationId, preparedInvocation.runId);
@@ -505,10 +501,8 @@ export class ToolServiceImpl implements ToolService {
       );
     }
     const server = this.repo.getMcpServer(invocation.organizationId, serverId);
-    if (!server) {
-      throw new Error(
-        `MCP server "${serverId}" is not attached to member "${invocation.memberId}"`,
-      );
+    if (server?.status !== "active") {
+      throw new Error(`MCP server "${server?.name ?? serverId}" is turned off`);
     }
 
     const def = materializeMcpDef(this.repo, server);

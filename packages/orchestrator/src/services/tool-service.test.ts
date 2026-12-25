@@ -38,36 +38,14 @@ describe('createPermissionGatedToolService', () => {
             gate: 'approval',
           };
         },
-        async recordCompletedCall() {
-          return undefined;
-        },
-        setSessionOverride() {
-          return undefined;
-        },
-        clearSessionOverride() {
-          return undefined;
-        },
-        setGovernancePolicy() {
-          return undefined;
-        },
-        getGovernancePolicy() {
-          return undefined;
-        },
       },
       async () => ({
         agent: {
           id: 'agent-1',
-          name: 'Agent',
-          persona: 'test',
-          model: 'model',
-          mcp: 'fs',
           permissions: {
             allowed_tools: [],
             blocked_tools: [],
-            rate_limit: { max_session_tokens: 1000 },
           },
-          communication: { publishes: [], subscribes: [] },
-          escalation: { conditions: [], escalate_to: 'human' },
         },
         mcp: { id: 'fs' },
         toolName: 'shell',
@@ -157,21 +135,6 @@ describe('createPermissionGatedToolService', () => {
             gate: 'approval',
           };
         },
-        async recordCompletedCall() {
-          return undefined;
-        },
-        setSessionOverride() {
-          return undefined;
-        },
-        clearSessionOverride() {
-          return undefined;
-        },
-        setGovernancePolicy() {
-          return undefined;
-        },
-        getGovernancePolicy() {
-          return undefined;
-        },
       },
       async () => ({
         agent: {} as never,
@@ -238,18 +201,11 @@ describe('createPermissionGatedToolService', () => {
             gate: 'approval',
           };
         },
-        async recordCompletedCall() { return undefined; },
-        setSessionOverride() { return undefined; },
-        clearSessionOverride() { return undefined; },
-        setGovernancePolicy() { return undefined; },
-        getGovernancePolicy() { return undefined; },
       },
       async () => ({
         agent: {
-          id: 'agent-1', name: 'Agent', persona: 'p', model: 'm', mcp: 'fs',
-          permissions: { allowed_tools: [], blocked_tools: [], rate_limit: { max_session_tokens: 1000 } },
-          communication: { publishes: [], subscribes: [] },
-          escalation: { conditions: [], escalate_to: 'human' },
+          id: 'agent-1',
+          permissions: { allowed_tools: [], blocked_tools: [] },
         },
         mcp: { id: 'fs' },
         toolName: 'mcp',

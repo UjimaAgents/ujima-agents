@@ -1441,6 +1441,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     repo: context.repo,
     teamStore: context.teamStore,
     approvals: approvalsImpl,
+    mcpPool: context.mcpPool,
   });
   const { settings, mcpRegistry, tierCuration, governance } = adminDomain;
 

@@ -1,45 +1,5 @@
 import { z } from 'zod';
 
-export const Seniority = z.enum(['senior', 'junior']);
-export type Seniority = z.infer<typeof Seniority>;
-
-export const AgentPermissions = z.object({
-  allowed_tools: z.array(z.string()).default([]),
-  blocked_tools: z.array(z.string()).default([]),
-  rate_limit: z
-    .object({
-      max_session_tokens: z.number().int().positive().default(100_000),
-    })
-    .default({ max_session_tokens: 100_000 }),
-});
-export type AgentPermissions = z.infer<typeof AgentPermissions>;
-
-export const AgentDef = z.object({
-  id: z.string(),
-  name: z.string(),
-  persona: z.string(),
-  model: z.string(),
-  mcp: z.string(),
-  workspace_scopes: z.array(z.string()).optional(),
-  permissions: AgentPermissions,
-  communication: z
-    .object({
-      publishes: z.array(z.string()).default([]),
-      subscribes: z.array(z.string()).default([]),
-    })
-    .default({ publishes: [], subscribes: [] }),
-  escalation: z
-    .object({
-      conditions: z.array(z.string()).default([]),
-      escalate_to: z.string().default('human'),
-    })
-    .default({ conditions: [], escalate_to: 'human' }),
-  seniority: Seniority.optional(),
-  reports_to: z.string().optional(),
-  reviews: z.array(z.string()).optional(),
-});
-export type AgentDef = z.infer<typeof AgentDef>;
-
 export const MCPTransport = z.enum(['stdio', 'sse', 'http-streamable']);
 export type MCPTransport = z.infer<typeof MCPTransport>;
 

@@ -90,14 +90,14 @@ const SENSITIVE_PATTERNS: RegExp[] = [
 ];
 
 export function isSensitiveWorkspacePath(filePath: string): boolean {
-  const parts = filePath.split(/[\\/]+/).filter(Boolean);
+  // macOS and Windows open `.ENV` when asked for `.env`.
+  const parts = filePath.toLowerCase().split(/[\\/]+/).filter(Boolean);
   const name = parts[parts.length - 1] ?? '';
   if (!name) return false;
 
   if (name.startsWith('.env')) return true;
   if (SENSITIVE_NAMES.has(name)) return true;
-  if (SENSITIVE_NAMES.has(name.toLowerCase())) return true;
-  if (SENSITIVE_SUFFIXES.some((suffix) => name.toLowerCase().endsWith(suffix))) return true;
+  if (SENSITIVE_SUFFIXES.some((suffix) => name.endsWith(suffix))) return true;
   if (parts.some((part) => SENSITIVE_DIRS.has(part))) return true;
   if (SENSITIVE_PATTERNS.some((pattern) => pattern.test(name))) return true;
   return false;

@@ -150,12 +150,7 @@ async function main(): Promise<void> {
     logger,
   });
 
-  // Map the orchestrator's tool-invocation shape into the permissions
-  // middleware's agent-scoped shape. The `AgentDef` here is synthesised
-  // because the framework's `AgentConfig` and shared `AgentDef` are
-  // different schemas; we populate allowed_tools from the role's tool
-  // list so the permissions middleware has real role-scoped data to
-  // gate on.
+  // What the permission check needs to know about a tool call. The tools come from the role.
   const buildPermissionContext: PermissionContextBuilder = (input) => {
     let team = teamStore.getTeam(input.organizationId);
     if (!team) {
@@ -164,10 +159,6 @@ async function main(): Promise<void> {
     }
     const member = repository.getMember(input.organizationId, input.memberId);
     const role = team && member ? team.getRole(member.roleName) : undefined;
-    const agentConfig = team
-      ? (team.getAgent(input.memberId) ??
-        (member ? team.getAgent(member.name) : undefined))
-      : undefined;
     let permissionToolName = input.permissionToolName ?? input.toolId;
     if (input.toolId === 'mcp') {
       const inputRecord = input.input ?? {};
@@ -194,17 +185,10 @@ async function main(): Promise<void> {
     return {
       agent: {
         id: input.memberId,
-        name: agentConfig?.name ?? input.memberId,
-        persona: agentConfig?.personalityName ?? '',
-        model: member?.model ?? role?.model ?? '',
-        mcp: input.permissionMcpId ?? input.toolId,
         permissions: {
           allowed_tools: [...allowedTools],
           blocked_tools: [],
-          rate_limit: { max_session_tokens: 100_000 },
         },
-        communication: { publishes: [], subscribes: [] },
-        escalation: { conditions: [], escalate_to: 'human' },
       },
       mcp: { id: input.permissionMcpId ?? input.toolId },
       toolName: permissionToolName,

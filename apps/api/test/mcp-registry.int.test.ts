@@ -665,6 +665,59 @@ describe('McpRegistryService — Phase 3 MCP integration', () => {
     ]);
   });
 
+  it('keeps what the owner changes while a connector is being tested', async () => {
+    const fixture = await createFixture();
+    tempDirs.push(fixture.archiveRoot);
+    const { organizationId, repo } = fixture;
+    const create = (name: string) =>
+      fixture.registry.create({
+        organizationId,
+        createdBy: fixture.ownerId,
+        name,
+        transport: 'stdio',
+        command: 'x',
+      });
+    const edited = create('edited');
+    const deleted = create('deleted');
+    const stopped: string[] = [];
+    let connected = () => {};
+    const ready = new Promise<void>((resolve) => (connected = resolve));
+    const registry = new McpRegistryService(
+      repo,
+      async () => {
+        await ready;
+        return {
+          connection: {
+            id: 'mock-connection',
+            def: {} as never,
+            listTools: async () => [{ name: 'ping' }],
+            callTool: async () => ({ content: { ok: true } }),
+            close: async () => undefined,
+            isOpen: () => true,
+          },
+        };
+      },
+      { get: () => Promise.reject(new Error('not used')), closeOne: (id) => void stopped.push(id) },
+    );
+
+    const tests = Promise.all([edited, deleted].map(({ id }) => registry.test(organizationId, id)));
+    registry.update({ organizationId, serverId: edited.id, name: 'renamed', status: 'disabled' });
+    registry.delete(organizationId, deleted.id);
+    connected();
+    const [first, second] = await tests;
+
+    expect(first).toMatchObject({ ok: true });
+    expect(repo.getMcpServer(organizationId, edited.id)).toMatchObject({
+      name: 'renamed',
+      status: 'disabled',
+      lastTestedAt: first!.testedAt,
+    });
+    expect(second).toMatchObject({ ok: false, error: 'The connector was deleted during the test.' });
+    expect(repo.getMcpServer(organizationId, deleted.id)).toBeNull();
+    // Both running servers are stopped, so neither works on in the background.
+    expect(stopped).toEqual([edited.id, deleted.id]);
+  });
+
   // -------------------------------------------------------------------
   // NEW (audit fix): a member retired AFTER MCPs were attached must
   // STOP resolving those attachments at runtime. `attach()` already

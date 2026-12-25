@@ -24,11 +24,10 @@ import {
   type CacheRecovery,
   type ConnectOptions,
   type ConnectResult,
-  type MCPConnection,
 } from '@ujima/mcp-client';
 import type { MCPDef } from '@ujima/shared';
 import { ConnectorSignIns, connectorAuth, deleteSignIn, signInStatus } from './connector-sign-in.js';
-import { materializeMcpDef } from './mcp-runtime.js';
+import { materializeMcpDef, toToolDescriptor, type McpRuntimePool } from './mcp-runtime.js';
 import type { ApiRepository } from './repository-reader.js';
 import { createConnectorAuditWriter } from './connector-audit.js';
 import { errorMessage } from '../utils/error-message.js';
@@ -183,6 +182,7 @@ export class McpRegistryService {
   constructor(
     private readonly repo: ApiRepository,
     private readonly connect: McpConnector = connectMCPWithCacheRecovery,
+    private readonly pool?: McpRuntimePool,
   ) {
     this.signIns = new ConnectorSignIns(repo, (organizationId, serverId) => this.test(organizationId, serverId));
   }
@@ -285,6 +285,7 @@ export class McpRegistryService {
     }
     // The tokens belong to the old address, and own headers take their place.
     if (updated.url !== existing.url || updated.headersKeyRef) deleteSignIn(this.repo, updated.id);
+    if (updated.status !== 'active') this.pool?.closeOne?.(updated.id);
     return this.toPublic(updated);
   }
 
@@ -294,6 +295,7 @@ export class McpRegistryService {
     if (existing.headersKeyRef) this.repo.deleteSecret(existing.headersKeyRef);
     deleteSignIn(this.repo, serverId);
     this.repo.deleteMcpServer(organizationId, serverId);
+    this.pool?.closeOne?.(serverId);
   }
 
   list(organizationId: string): McpServerPublic[] {
@@ -401,133 +403,68 @@ export class McpRegistryService {
    */
   async test(organizationId: string, serverId: string): Promise<TestMcpResult> {
     const server = this.requireServer(organizationId, serverId);
-    const def = this.toMcpDef(server);
     const testedAt = new Date().toISOString();
-    let connection: MCPConnection | undefined;
-    // Two-phase: (1) live fetch isolated in its own try; (2) post-fetch
-    // persistence writes isolated. Pre-fix a single try wrapped both,
-    // so a transient cache/seed/server-row write failure dumped into
-    // the catch and rewrote the cache with `existingCache?.tools ?? []`
-    // — turning a successful listTools result into an empty inventory
-    // on first-ever test of a server. The split mirrors the wake-run
-    // path in connector-spawn-v2.ts.
-    let descriptors: McpToolDescriptor[];
+    let tools: McpToolDescriptor[] | undefined;
     let recovery: CacheRecovery | undefined;
+    let error: string | undefined;
     try {
-      const result = await this.connect(def, { auth: connectorAuth(this.repo, server) });
-      connection = result.connection;
+      const result = await this.connect(this.toMcpDef(server), { auth: connectorAuth(this.repo, server) });
       recovery = result.recovery;
-      const tools = await connection.listTools();
-      descriptors = tools.map((tool) => {
-        // Carry the server-declared destructive intent through so the
-        // classifier honours it before the verb heuristic kicks in.
-        // Pre-fix this hint was dropped at the descriptor boundary and
-        // every reclassification went straight to verb-based inference.
-        const declared =
-          typeof (tool as { destructive?: boolean }).destructive === 'boolean'
-            ? (tool as { destructive?: boolean }).destructive
-            : undefined;
-        return {
-          name: tool.name,
-          description: tool.description ?? '',
-          inputSchema:
-            tool.inputSchema && typeof tool.inputSchema === 'object'
-              ? (tool.inputSchema as Record<string, unknown>)
-              : undefined,
-          ...(declared !== undefined ? { destructive: declared } : {}),
-        };
-      });
-    } catch (err) {
-      const message = errorMessage(err);
-      // Live fetch genuinely failed — preserve the previous cache
-      // through a transient outage.
-      const existingCache = this.repo.getMcpToolCache(organizationId, server.id);
-      this.repo.saveMcpToolCache({
-        mcpServerId: server.id,
-        organizationId,
-        tools: existingCache?.tools ?? [],
-        fetchedAt: existingCache?.fetchedAt ?? testedAt,
-        error: message,
-      });
-      this.repo.saveMcpServer({
-        ...server,
-        lastTestedAt: testedAt,
-        lastTestError: message,
-        updatedAt: testedAt,
-      });
-      if (connection) {
-        try { await connection.close(); } catch { /* ignore */ }
+      try {
+        tools = (await result.connection.listTools()).map(toToolDescriptor);
+      } finally {
+        await result.connection.close().catch(() => undefined);
       }
-      return {
-        ok: false,
-        tools: existingCache?.tools ?? [],
-        error: message,
-        testedAt,
-      };
+    } catch (err) {
+      error = errorMessage(err);
     }
+
+    // A first start can take minutes, and the owner can change or delete the connector meanwhile.
+    const current = this.repo.getMcpServer(organizationId, serverId);
+    if (!current) {
+      return { ok: false, tools: [], error: 'The connector was deleted during the test.', testedAt };
+    }
+    const known = this.repo.getMcpToolCache(organizationId, serverId);
     try {
       this.repo.saveMcpToolCache({
-        mcpServerId: server.id,
+        mcpServerId: serverId,
         organizationId,
-        tools: descriptors,
-        fetchedAt: testedAt,
+        // An outage keeps the tools of the last test that worked.
+        ...(tools
+          ? { tools, fetchedAt: testedAt }
+          : { tools: known?.tools ?? [], fetchedAt: known?.fetchedAt ?? testedAt, error }),
       });
-      const seedEntries = descriptors.map((d) => {
-        const out = classifyTool({
-          name: d.name,
-          description: d.description,
-          category: server.category,
-          declaredDestructive: d.destructive,
-        });
-        return {
-          toolName: d.name,
-          risk: out.risk,
-          needsReview: out.needsReview,
-          reason: out.reason,
-        };
-      });
-      this.repo.seedInferredClassifications(organizationId, server.id, seedEntries);
-      this.repo.saveMcpServer({
-        ...server,
-        lastTestedAt: testedAt,
-        lastTestError: undefined,
-        updatedAt: testedAt,
-      });
-      return { ok: true, tools: descriptors, testedAt, ...(recovery ? { recovery } : {}) };
+      if (tools) {
+        this.repo.seedInferredClassifications(
+          organizationId,
+          serverId,
+          tools.map(({ name, description, destructive }) => {
+            const { risk, needsReview, reason } = classifyTool({
+              name,
+              description,
+              category: current.category,
+              declaredDestructive: destructive,
+            });
+            return { toolName: name, risk, needsReview, reason };
+          }),
+        );
+      }
     } catch (err) {
-      const message = errorMessage(err);
-      // Persistence write failed AFTER a successful live fetch. Surface
-      // the error in the server row but keep the freshly fetched
-      // descriptors in the response so the UI shows the real tool
-      // inventory instead of an empty list. Don't overwrite the cache:
-      // either the saveMcpToolCache itself failed and there's nothing
-      // we can do, or a later step did and the cache is already
-      // up-to-date with the live tools.
-      try {
-        this.repo.saveMcpServer({
-          ...server,
-          lastTestedAt: testedAt,
-          lastTestError: message,
-          updatedAt: testedAt,
-        });
-      } catch {
-        // best-effort
-      }
-      return {
-        ok: false,
-        tools: descriptors,
-        error: message,
-        testedAt,
-      };
-    } finally {
-      if (connection) {
-        try {
-          await connection.close();
-        } catch {
-          // Closing a dead connection is best-effort.
-        }
-      }
+      error ??= errorMessage(err);
     }
+    this.repo.saveMcpServer({
+      ...current,
+      lastTestedAt: testedAt,
+      lastTestError: error,
+      updatedAt: new Date().toISOString(),
+    });
+    return {
+      ok: error === undefined,
+      tools: tools ?? known?.tools ?? [],
+      testedAt,
+      ...(error === undefined ? {} : { error }),
+      ...(recovery ? { recovery } : {}),
+    };
   }
 
   /**
