@@ -30,7 +30,7 @@ const GROUPS = [
     items: [
       { id: "general", label: "General", icon: SlidersHorizontal },
       { id: "workspaces", label: "Workspaces", icon: Layers, description: "Each workspace has its own folder, team and channels" },
-      { id: "culture", label: "Culture", icon: BookOpen, description: "Rules that every agent reads" },
+      { id: "culture", label: "Culture", icon: BookOpen, description: "Rules that every agent reads before it works" },
       { id: "policies", label: "Policies", icon: ShieldCheck, description: "What agents may do without you" },
     ],
   },
@@ -39,24 +39,24 @@ const GROUPS = [
     items: [
       { id: "agents", label: "Agents", icon: Users },
       { id: "channels", label: "Channels", icon: MessageSquare },
-      { id: "org-chart", label: "Org chart", icon: Building2, description: "Who hands work to whom" },
+      { id: "org-chart", label: "Org chart", icon: Building2, description: "Agents ask the person above them first, then you" },
     ],
   },
   {
     title: "Connections",
     items: [
       { id: "providers", label: "Providers", icon: Server, description: "Where the models of your agents run" },
-      { id: "mcps", label: "Connectors", icon: Plug },
-      { id: "plugins", label: "Plugins", icon: Package },
-      { id: "notifications", label: "Notifications", icon: Bell },
+      { id: "mcps", label: "Connectors", icon: Plug, description: "External tools your agents can use" },
+      { id: "plugins", label: "Plugins", icon: Package, description: "Skills: know-how that an agent reads when a task needs it" },
+      { id: "notifications", label: "Notifications", icon: Bell, description: "How you hear that an agent needs you" },
     ],
   },
   {
     title: "Automation",
     items: [
-      { id: "schedules", label: "Schedules", icon: Clock },
-      { id: "heartbeats", label: "Heartbeats", icon: Activity },
-      { id: "self-improvement", label: "Self-improvement", icon: Sparkles },
+      { id: "schedules", label: "Schedules", icon: Clock, description: "Messages that Ujima sends for you" },
+      { id: "heartbeats", label: "Heartbeats", icon: Activity, description: "An agent looks at a channel by itself and starts work when it finds some" },
+      { id: "self-improvement", label: "Self-improvement", icon: Sparkles, description: "What agents learned from their work, and what they saved" },
       { id: "token-usage", label: "Token use", icon: ChartColumn },
     ],
   },
@@ -69,6 +69,10 @@ const TABS: readonly { id: SettingsTabId; label: string; description?: string }[
 export function settingsTab(value: string | null): SettingsTabId | undefined {
   return TABS.find((tab) => tab.id === value)?.id;
 }
+
+/** On a phone each part of the list is one white box. The list shows only without a page, so nothing is selected. */
+const phoneGroup =
+  "rounded-group bg-card p-1 md:contents max-md:[&_a]:bg-transparent max-md:[&_a]:font-normal max-md:[&_a]:text-ink";
 
 const HeaderActions = createContext<(node: ReactNode) => void>(() => undefined);
 
@@ -105,21 +109,28 @@ export function SettingsLayout({
         phoneView={page ? "page" : "nav"}
         nav={
           <>
-            <NavItem icon={ChevronLeft} label={<strong>{workspaceName}</strong>} href="/workspace" />
+            <div className="md:hidden">
+              <PageHeader title="Settings" back={{ href: "/workspace", label: `Back to ${workspaceName}` }} />
+            </div>
+            <div className="max-md:hidden">
+              <NavItem icon={ChevronLeft} label={<strong>{workspaceName}</strong>} href="/workspace" />
+            </div>
             {GROUPS.map((group) => (
               <NavGroup key={group.title} title={group.title}>
-                {group.items.map((item) => (
-                  <NavItem
-                    key={item.id}
-                    icon={item.icon}
-                    label={item.label}
-                    href={`${SETTINGS_PATH}?tab=${item.id}`}
-                    active={item.id === shown}
-                  />
-                ))}
+                <div className={phoneGroup}>
+                  {group.items.map((item) => (
+                    <NavItem
+                      key={item.id}
+                      icon={item.icon}
+                      label={item.label}
+                      href={`${SETTINGS_PATH}?tab=${item.id}`}
+                      active={item.id === shown}
+                    />
+                  ))}
+                </div>
               </NavGroup>
             ))}
-            <div className="mt-auto">
+            <div className={`mt-auto ${phoneGroup}`}>
               <NavItem leading={<PersonFace name={personName} size={26} />} label="Profile" href="/profile" active={shown === "profile"} />
             </div>
           </>
@@ -127,15 +138,15 @@ export function SettingsLayout({
       >
         <Card>
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-            <div className="w-full max-w-230">
+            <div className="w-full max-w-231 shrink-0 md:px-2 md:pt-2">
               <PageHeader
                 title={tab?.label ?? "Profile"}
-                description={tab?.description}
                 back={{ href: SETTINGS_PATH, label: "All settings", phoneOnly: true }}
                 actions={actions}
               />
+              {tab?.description ? <p className="px-3.5 text-mute md:-mt-2 md:px-6">{tab.description}</p> : null}
             </div>
-            <div className="flex w-full max-w-230 flex-1 flex-col gap-6 px-3.5 pt-3 pb-8 md:px-6">{children}</div>
+            <div className="flex w-full max-w-231 flex-1 flex-col gap-5.5 px-3.5 pt-4 pb-8 md:px-8">{children}</div>
           </div>
         </Card>
       </AppFrame>

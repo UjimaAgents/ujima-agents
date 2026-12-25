@@ -1,54 +1,37 @@
 "use client";
 
-import { Button } from "@/components/ui/button";
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { FieldShell, TextInput } from "@/components/ui/form-fields";
 import { Modal } from "@/components/ui/modal";
-import { ChannelFormFields, normalizeChannelName } from "@/features/team/channel-form-fields";
+import { Notice } from "@/components/ui/notice";
 
-export function ChannelFormModal(props: {
-  isOpen: boolean;
-  onClose: () => void;
-  mode: "create" | "edit";
-  initialName?: string;
-  initialTopic?: string;
-  onSubmit: (name: string, topic: string) => Promise<void>;
-}) {
-  if (!props.isOpen) return null;
-  return <ChannelFormModalActive {...props} />;
-}
-
-function ChannelFormModalActive({
+/** A new channel, or the name and description of an existing one. */
+export function ChannelFormModal({
+  channel,
   onClose,
-  mode,
-  initialName = "",
-  initialTopic = "",
   onSubmit,
 }: {
-  isOpen: boolean;
+  channel: { name: string; topic?: string } | null;
   onClose: () => void;
-  mode: "create" | "edit";
-  initialName?: string;
-  initialTopic?: string;
   onSubmit: (name: string, topic: string) => Promise<void>;
 }) {
-  const [name, setName] = useState(initialName);
-  const [topic, setTopic] = useState(initialTopic);
+  const [name, setName] = useState(channel?.name ?? "");
+  const [topic, setTopic] = useState(channel?.topic ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleClose = () => {
-    setError(null);
-    onClose();
-  };
+  // A new name is written the way a channel is spelled; an existing one is only trimmed.
+  const normalize = (value: string) => (channel ? value : value.trimStart().toLowerCase().replace(/\s+/g, "-"));
 
   const handleSubmit = async () => {
-    const trimmedName = normalizeChannelName(name, mode);
+    const trimmedName = normalize(name).trim();
     if (!trimmedName) return;
     setSaving(true);
     setError(null);
     try {
       await onSubmit(trimmedName, topic.trim());
-      handleClose();
+      onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save.");
     } finally {
@@ -59,31 +42,38 @@ function ChannelFormModalActive({
   return (
     <Modal
       isOpen
-      onClose={handleClose}
-      title={mode === "create" ? "Create channel" : "Edit channel"}
-    >
-      <div className="space-y-4">
-        <ChannelFormFields
-          mode={mode}
-          name={name}
-          description={topic}
-          onNameChange={setName}
-          onDescriptionChange={setTopic}
-          descriptionId="channel-topic"
-        />
-        {error ? <p className="text-xs text-zinc-600 dark:text-zinc-400">{error}</p> : null}
-        <div className="flex justify-end gap-3 pt-2">
-          <button
-            type="button"
-            onClick={handleClose}
-            className="rounded-xl px-4 py-2 text-sm font-semibold text-zinc-600 transition hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-900"
-          >
+      onClose={onClose}
+      title={channel ? "Edit channel" : "New channel"}
+      contentClassName="max-w-110"
+      footer={
+        <>
+          <Button kind="soft" onClick={onClose}>
             Cancel
-          </button>
-          <Button disabled={saving || !name.trim()} onClick={() => void handleSubmit()}>
-            {saving ? "Saving…" : mode === "create" ? "Create" : "Save"}
           </Button>
-        </div>
+          <Button busy={saving} disabled={!name.trim()} onClick={() => void handleSubmit()}>
+            {channel ? "Save" : "Create channel"}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4.5">
+        <FieldShell label="Name" htmlFor="channel-name">
+          <TextInput
+            id="channel-name"
+            value={name}
+            onChange={(e) => setName(normalize(e.target.value))}
+            placeholder="marketing-plan"
+          />
+        </FieldShell>
+        <FieldShell label="Description" htmlFor="channel-topic">
+          <TextInput
+            id="channel-topic"
+            value={topic}
+            onChange={(e) => setTopic(e.target.value)}
+            placeholder="What is this channel for?"
+          />
+        </FieldShell>
+        {error ? <Notice kind="bad" title={error} /> : null}
       </div>
     </Modal>
   );

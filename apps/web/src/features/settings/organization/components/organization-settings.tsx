@@ -87,6 +87,7 @@ function OrganizationSettingsContent({
   const organizationName = orgSettings?.organization.name ?? bootstrap.organization?.name ?? "";
   const createdBy = bootstrap.auth.member?.id ?? "";
   const auth = bootstrap.auth;
+  const workspaceRoot = orgSettings?.organization.workspace.root ?? teamSettings?.workspace.root ?? "";
   const onSettingsUpdate = (patch: { name?: string; workspaceRoot?: string }) => {
     setOrgSettings((prev) => {
       if (!prev) return prev;
@@ -111,21 +112,13 @@ function OrganizationSettingsContent({
             orgId={orgId}
             auth={auth}
             organizationName={organizationName}
-            workspaceRoot={
-              orgSettings?.organization.workspace.root ??
-              teamSettings?.workspace.root ??
-              ""
-            }
+            workspaceRoot={workspaceRoot}
             onUpdate={onSettingsUpdate}
           />
         )}
         {activeTab === "workspaces" && (
           <WorkspacesTab
-            currentWorkspaceRoot={
-              orgSettings?.organization.workspace.root ??
-              teamSettings?.workspace.root ??
-              ""
-            }
+            currentWorkspaceRoot={workspaceRoot}
             configuredProviders={providers}
           />
         )}
@@ -154,6 +147,7 @@ function OrganizationSettingsContent({
         {activeTab === "channels" && (
           <ChannelsTab
             orgId={orgId}
+            members={members}
             channels={channels}
             onChannelsChange={setChannels}
           />
@@ -163,6 +157,8 @@ function OrganizationSettingsContent({
             orgId={orgId}
             members={members}
             organizationChart={teamSettings?.organizationChart ?? { reportsTo: {} }}
+            rolePresets={[...(teamSettings?.roles ?? []), ...rolePresets]}
+            onSaved={(organizationChart) => setTeamSettings((prev) => prev && { ...prev, organizationChart })}
           />
         )}
         {activeTab === "policies" && (
@@ -174,6 +170,9 @@ function OrganizationSettingsContent({
                 shellApprovalMode: "always_review",
                 workspaceBoundaryMode: "hard",
               }
+            }
+            onSaved={(saved) =>
+              setTeamSettings((prev) => prev && { ...prev, policies: { ...prev.policies, ...saved } })
             }
           />
         )}

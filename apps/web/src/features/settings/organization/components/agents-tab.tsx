@@ -1,11 +1,12 @@
 "use client";
 
+import { AgentFace, agentIndex } from "@/components/ui/agent-face";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Notice } from "@/components/ui/notice";
-import { Group, Row } from "@/components/ui/parts";
-import { Bot, PencilLine, Plus, Trash2 } from "lucide-react";
+import { MenuItem, MoreMenu } from "@/components/ui/menu";
+import { Group, Row, Section } from "@/components/ui/parts";
+import { Bot, Plus, Trash2 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import type {
   BootstrapResponse,
@@ -22,9 +23,10 @@ import type {
 import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
 import { AgentEditorModal } from "@/features/workspace/components/sidebar/agent-editor-modal";
 import { CreateAgentModal } from "@/features/workspace/components/sidebar/create-agent-modal";
-import { Avatar } from "@/features/workspace/components/chat/primitives";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
-import { normalizeProviderKey } from "@/features/providers/catalog";
+import { normalizeProviderKey, providerLabelFromToken } from "@/features/providers/catalog";
+import { roleTitle } from "@/features/team/role-title";
+import { getModelOptionsForProvider } from "@ujima/shared/browser";
 
 type Member = NonNullable<OrganizationSettingsResponse["members"]>[number];
 
@@ -144,92 +146,71 @@ export function AgentsTab({
     }
   };
 
-  const agentRow = (member: Member, idx: number, retired?: boolean) => {
-    const role = teamSettings?.roles.find((r) => r.name === member.roleName);
-    return (
-      <Row
-        key={member.id}
-        className={retired ? "opacity-60" : undefined}
-        leading={<Avatar name={member.name} colorIndex={idx} size="sm" />}
-        primary={
-          <span className="flex flex-wrap items-center gap-2">
-            {member.name}
-            <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-              {member.roleName}
-            </span>
-            {retired ? (
-              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-950 dark:bg-amber-900 dark:text-amber-100">
-                Retired
-              </span>
-            ) : null}
-          </span>
-        }
-        secondary={
-          <>
-            {member.llm ?? role?.provider ?? "—"}
-            {member.model ? ` / ${member.model}` : ""}
-          </>
-        }
-        actions={
-          retired ? undefined : (
-            <>
-              <Button kind="soft" size="sm" onClick={() => setEditingAgent(member)}>
-                <PencilLine className="h-3.5 w-3.5" />
-                Edit
-              </Button>
-              <Button kind="soft" size="sm" onClick={() => setDeleteTarget(member)}>
-                <Trash2 className="h-3.5 w-3.5" />
-                Delete
-              </Button>
-            </>
-          )
-        }
-      />
-    );
+  const face = (member: Member, size: number) => (
+    <AgentFace name={member.name} index={agentIndex(members, member.id)} size={size} />
+  );
+  const modelName = (member: Member) => {
+    const provider = member.llm ?? teamSettings?.roles.find((r) => r.name === member.roleName)?.provider ?? "";
+    const option = getModelOptionsForProvider(provider).find((item) => item.value === member.model);
+    return option?.label ?? member.model ?? providerLabelFromToken(provider);
   };
+  // The team's own title for a role wins over the preset's.
+  const titles = [...(teamSettings?.roles ?? []), ...rolePresets];
+  const channelCount = channels.filter(
+    (c) => (c.kind === "group" || c.kind === "general") && c.memberIds.includes(deleteTarget?.id ?? ""),
+  ).length;
+  const addButton = (
+    <Button onClick={() => setShowCreate(true)}>
+      <Plus />
+      New agent
+    </Button>
+  );
 
   return (
     <>
-      <SettingsTabActions>
-        <Button onClick={() => setShowCreate(true)}>
-          <Plus className="h-4 w-4" />
-          Add agent
-        </Button>
-      </SettingsTabActions>
+      <SettingsTabActions>{addButton}</SettingsTabActions>
 
-      {error ? <Notice kind="bad" title={error} /> : null}
+      {agentMembers.length === 0 ? <EmptyState icon={Bot} title="No agents" action={addButton} /> : null}
 
-      {activeAgents.length === 0 && retiredAgents.length === 0 ? (
-        <EmptyState
-          icon={Bot}
-          title="No agents"
-          action={
-            <Button onClick={() => setShowCreate(true)}>
-              <Plus className="h-4 w-4" />
-              Add agent
-            </Button>
-          }
-        />
-      ) : (
-        <div className="space-y-6">
-          {activeAgents.length > 0 ? (
-            <Group>
-              {activeAgents.map((member, idx) => agentRow(member, idx))}
-            </Group>
-          ) : null}
-
-          {retiredAgents.length > 0 ? (
-            <div className="space-y-2">
-              <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                Retired
-              </p>
-              <Group>
-                {retiredAgents.map((member, idx) => agentRow(member, idx, true))}
-              </Group>
-            </div>
-          ) : null}
+      {activeAgents.length > 0 ? (
+        <div className="grid gap-3.5 sm:grid-cols-[repeat(auto-fill,minmax(320px,1fr))]">
+          {activeAgents.map((member) => (
+            <article key={member.id} className="flex items-center gap-4.5 rounded-panel bg-fill p-5.5">
+              {face(member, 72)}
+              <div className="min-w-0 flex-1">
+                <h2 className="truncate text-section">{member.name}</h2>
+                <p className="truncate">{roleTitle(member.roleName, titles)}</p>
+                <p className="mb-2.5 truncate text-sub text-mute">{modelName(member)}</p>
+                <div className="flex items-center justify-between gap-1.5">
+                  <Button kind="card" size="sm" aria-label={`Edit ${member.name}`} onClick={() => setEditingAgent(member)}>
+                    Edit
+                  </Button>
+                  <MoreMenu name={member.name}>
+                    <MenuItem danger icon={<Trash2 />} onClick={() => setDeleteTarget(member)}>
+                      Delete
+                    </MenuItem>
+                  </MoreMenu>
+                </div>
+              </div>
+            </article>
+          ))}
         </div>
-      )}
+      ) : null}
+
+      {retiredAgents.length > 0 ? (
+        <Section title="Retired">
+          <Group>
+            {retiredAgents.map((member) => (
+              <Row
+                key={member.id}
+                leading={face(member, 40)}
+                primary={member.name}
+                secondary={roleTitle(member.roleName, titles)}
+              />
+            ))}
+          </Group>
+        </Section>
+      ) : null}
 
       <CreateAgentModal
         isOpen={showCreate}
@@ -257,15 +238,29 @@ export function AgentsTab({
 
       <ConfirmDialog
         isOpen={Boolean(deleteTarget)}
-        onClose={() => setDeleteTarget(null)}
-        title="Delete agent"
+        onClose={() => {
+          setDeleteTarget(null);
+          setError(null);
+        }}
+        title={`Delete ${deleteTarget?.name}?`}
         message={
-          deleteTarget
-            ? `Delete ${deleteTarget.name}? This cannot be undone.`
-            : ""
+          deleteTarget ? (
+            <div className="flex items-center gap-4 text-ink">
+              {face(deleteTarget, 52)}
+              <p>
+                {channelCount > 0
+                  ? `${deleteTarget.name} leaves ${channelCount} ${channelCount === 1 ? "channel" : "channels"}. `
+                  : ""}
+                The messages stay. You cannot undo this.
+              </p>
+            </div>
+          ) : null
         }
-        confirmLabel="Delete"
+        cancelLabel={`Keep ${deleteTarget?.name}`}
+        confirmLabel={`Delete ${deleteTarget?.name}`}
+        danger
         busy={deleting}
+        errorMessage={error ?? undefined}
         onConfirm={deleteAgent}
       />
     </>

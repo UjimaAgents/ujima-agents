@@ -1,21 +1,51 @@
 "use client";
 
+import { MemberFace } from "@/components/ui/agent-face";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Section } from "@/components/ui/parts";
-import { AlertTriangle, ShieldCheck, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, memo } from "react";
+import { Notice } from "@/components/ui/notice";
+import { Group, Loading, Row, Section, Tile, Toggle } from "@/components/ui/parts";
+import { Select } from "@/components/ui/select";
+import { Folder, Pencil, ShieldCheck, SquareTerminal } from "lucide-react";
+import { useCallback, useEffect, useState, memo } from "react";
 import type { ShellApprovalMode } from "@ujima/shared/browser";
 import { normalizeOrgShellApprovalMode } from "@ujima/shared/browser";
 import type { PolicyAllowRule } from "@ujima/api-schema";
-import { Skeleton } from "@/components/ui/skeleton";
-import { PolicyApprovalFields } from "@/features/providers/policy-approval-fields";
 import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
+import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
+import { useSettingsPage } from "@/features/settings/shared/settings-workspace-context";
+
+const SHELL_MODES: { value: ShellApprovalMode; label: string; description: string }[] = [
+  { value: "always_review", label: "Ask me every time", description: "You can also choose this for one agent" },
+  { value: "auto_review", label: "Ask when it is risky", description: "Each agent's model lets safe commands run" },
+  { value: "allow_all", label: "Never ask", description: "Full access to the internet and any file on this computer" },
+];
+
+/** The stored rule as a sentence, and where it applies. */
+function describeRule({ mcpId, toolName }: PolicyAllowRule, connector: string | undefined, root: string) {
+  const path = root && mcpId.startsWith(`${root}/`) ? mcpId.slice(root.length + 1) : mcpId === root ? "the project folder" : mcpId;
+  const tool = /^(.*) with the same arguments$/.exec(toolName)?.[1];
+  if (tool) {
+    const name = connector ? `the connector ${connector}` : "a connector";
+    return { sentence: `Use ${tool.replaceAll("_", " ")} with ${name}, with the same details`, folder: "" };
+  }
+  const command = /^any (.+) command$/.exec(toolName)?.[1];
+  const file = /^(any|one exact) (read|write)$/.exec(toolName);
+  if (file) {
+    const verb = file[2] === "write" ? "Edit" : "Read";
+    return { sentence: file[1] === "any" ? `${verb} ${path}` : `${verb} one exact part of ${path}`, folder: "" };
+  }
+  if (!mcpId.startsWith("/")) return { sentence: `Use ${toolName}`, folder: "" };
+  return { sentence: command ? `Run any ${command} command` : `Run ${toolName}`, folder: mcpId === root ? "" : path };
+}
+
+const sinceDate = (value: string) => new Date(value).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
 
 export const PoliciesTab = memo(function PoliciesTab({
   orgId,
   policies,
+  onSaved,
 }: {
   orgId: string;
   policies: {
@@ -24,30 +54,26 @@ export const PoliciesTab = memo(function PoliciesTab({
     shellApprovalMode?: ShellApprovalMode;
     workspaceBoundaryMode: string;
   };
+  onSaved: (saved: { requireApprovalForWrites: boolean; shellApprovalMode: ShellApprovalMode }) => void;
 }) {
+  const { members, mcpServers, orgSettings, teamSettings } = useSettingsPage();
+  const root = orgSettings?.organization.workspace.root ?? teamSettings?.workspace.root ?? "";
   const initialShellMode = normalizeOrgShellApprovalMode(policies);
 
-  const [requireApprovalForWrites, setRequireApprovalForWrites] = useState(
-    policies.requireApprovalForWrites,
-  );
+  const [requireApprovalForWrites, setRequireApprovalForWrites] = useState(policies.requireApprovalForWrites);
   const [shellApprovalMode, setShellApprovalMode] = useState<ShellApprovalMode>(initialShellMode);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
 
-  // --- Policy records state ---
   const [rules, setRules] = useState<PolicyAllowRule[]>([]);
   const [rulesLoading, setRulesLoading] = useState(true);
   const [rulesError, setRulesError] = useState<string | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<PolicyAllowRule | null>(null);
   const [revoking, setRevoking] = useState(false);
 
-  const dirty = useMemo(
-    () =>
-      requireApprovalForWrites !== policies.requireApprovalForWrites ||
-      shellApprovalMode !== initialShellMode,
-    [requireApprovalForWrites, shellApprovalMode, policies.requireApprovalForWrites, initialShellMode],
-  );
+  const dirty =
+    requireApprovalForWrites !== policies.requireApprovalForWrites || shellApprovalMode !== initialShellMode;
 
   const handleSave = useCallback(async () => {
     if (!orgId) return;
@@ -60,87 +86,52 @@ export const PoliciesTab = memo(function PoliciesTab({
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            organizationId: orgId,
-            requireApprovalForWrites,
-            shellApprovalMode,
-          }),
+          body: JSON.stringify({ organizationId: orgId, requireApprovalForWrites, shellApprovalMode }),
         },
         "Failed to update policies.",
       );
+      onSaved({ requireApprovalForWrites, shellApprovalMode });
       setSuccess(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save.");
     } finally {
       setSaving(false);
     }
-  }, [orgId, requireApprovalForWrites, shellApprovalMode]);
+  }, [orgId, requireApprovalForWrites, shellApprovalMode, onSaved]);
 
-  // --- Fetch allow rules ---
-  const fetchRules = useCallback(async () => {
-    if (!orgId) return;
-    setRulesLoading(true);
-    setRulesError(null);
-    try {
-      const data = await settingsFetch<{ rules: PolicyAllowRule[] }>(
+  const loadRules = useCallback(
+    () =>
+      settingsFetch<{ rules: PolicyAllowRule[] }>(
         `/api/orgs/${encodeURIComponent(orgId)}/policies/rules`,
         { method: "GET" },
-        "Failed to load policy records.",
-      );
-      setRules(data.rules ?? []);
-    } catch (err) {
-      setRulesError(err instanceof Error ? err.message : "Failed to load.");
-      setRules([]);
-    } finally {
-      setRulesLoading(false);
-    }
-  }, [orgId]);
+        "Failed to load standing approvals.",
+      )
+        .then(
+          (data) => {
+            setRules(data.rules ?? []);
+            setRulesError(null);
+          },
+          (err) => {
+            setRules([]);
+            setRulesError(err instanceof Error ? err.message : "Failed to load.");
+          },
+        )
+        .finally(() => setRulesLoading(false)),
+    [orgId],
+  );
 
-  // Fetch on mount using promise chain to avoid sync setState lint
   useEffect(() => {
-    if (!orgId) return;
-    let cancelled = false;
-    // Initial state is loading=true; only setState in promise callbacks
-    settingsFetch<{ rules: PolicyAllowRule[] }>(
-      `/api/orgs/${encodeURIComponent(orgId)}/policies/rules`,
-      { method: "GET" },
-      "Failed to load policy records.",
-    )
-      .then((data) => {
-        if (!cancelled) {
-          setRules(data.rules ?? []);
-          setRulesLoading(false);
-          setRulesError(null);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setRulesError(err instanceof Error ? err.message : "Failed to load.");
-          setRules([]);
-          setRulesLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [orgId]);
+    if (orgId) void loadRules();
+  }, [orgId, loadRules]);
 
   const handleRevoke = useCallback(async () => {
     if (!orgId || !revokeTarget) return;
     setRevoking(true);
     setRulesError(null);
     const target = revokeTarget;
+    const { agentId, mcpId, toolName } = target;
     // Optimistic removal
-    setRules((prev) =>
-      prev.filter(
-        (r) =>
-          !(
-            r.agentId === target.agentId &&
-            r.mcpId === target.mcpId &&
-            r.toolName === target.toolName
-          ),
-      ),
-    );
+    setRules((prev) => prev.filter((r) => !(r.agentId === agentId && r.mcpId === mcpId && r.toolName === toolName)));
     setRevokeTarget(null);
     try {
       await settingsFetchVoid(
@@ -148,13 +139,9 @@ export const PoliciesTab = memo(function PoliciesTab({
         {
           method: "DELETE",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            agentId: target.agentId,
-            mcpId: target.mcpId,
-            toolName: target.toolName,
-          }),
+          body: JSON.stringify({ agentId, mcpId, toolName }),
         },
-        "Failed to revoke policy rule.",
+        "Failed to revoke the approval.",
       );
     } catch (err) {
       setRules((prev) => [...prev, target]);
@@ -164,141 +151,128 @@ export const PoliciesTab = memo(function PoliciesTab({
     }
   }, [orgId, revokeTarget]);
 
+  const describe = (rule: PolicyAllowRule) =>
+    describeRule(rule, mcpServers.find((server) => server.id === rule.mcpId)?.name, root);
+  const shell = SHELL_MODES.find((mode) => mode.value === shellApprovalMode);
+
   return (
     <>
-      <PolicyApprovalFields
-        variant="toggle"
-        values={{
-          requireApprovalForWrites,
-          shellApprovalMode,
-        }}
-        onChange={(key, value) => {
-          if (key === "requireApprovalForWrites") setRequireApprovalForWrites(value);
-        }}
-        onShellModeChange={setShellApprovalMode}
-      />
-
-      {dirty || success || error ? (
-        <div className="mt-4 flex items-center gap-3 border-t border-zinc-200 pt-4 dark:border-zinc-800">
-          {dirty ? (
-            <Button disabled={saving} onClick={() => void handleSave()}>
-              {saving ? "Saving…" : "Save"}
-            </Button>
-          ) : null}
-          {success ? (
-            <span className="text-sm text-emerald-600 dark:text-emerald-400">Saved</span>
-          ) : null}
-          {error ? (
-            <span className="text-sm text-red-600 dark:text-red-400">{error}</span>
-          ) : null}
-        </div>
+      {dirty ? (
+        <SettingsTabActions>
+          <Button busy={saving} onClick={() => void handleSave()}>
+            Save
+          </Button>
+        </SettingsTabActions>
       ) : null}
 
-      <hr className="my-6 border-zinc-200 dark:border-zinc-800" />
+      <Group>
+        <Row
+          leading={<Tile icon={Pencil} />}
+          primary="Ask before a file changes"
+          secondary="Agents show you the change first"
+          actions={
+            <Toggle
+              label="Ask before a file changes"
+              checked={requireApprovalForWrites}
+              onChange={(value) => {
+                setRequireApprovalForWrites(value);
+                setSuccess(false);
+              }}
+            />
+          }
+        />
+        <Row
+          leading={<Tile icon={SquareTerminal} />}
+          primary="Run a command"
+          secondary={shell?.description}
+          actions={
+            <Select
+              ariaLabel="Run a command"
+              className="w-60 max-md:w-[calc(100vw-4rem)]"
+              value={shellApprovalMode}
+              onChange={(event) => {
+                setShellApprovalMode(event.target.value as ShellApprovalMode);
+                setSuccess(false);
+              }}
+              options={SHELL_MODES}
+            />
+          }
+        />
+        <Row
+          className="max-md:flex-nowrap"
+          leading={<Tile icon={Folder} />}
+          primary="Leave the project folder"
+          secondary={root ? <span className="font-mono text-label break-all">{root}</span> : null}
+          actions={<strong className="px-2.5">{policies.workspaceBoundaryMode === "hard" ? "Never" : "Allowed"}</strong>}
+        />
+      </Group>
 
-      <Section
-        title="Policy Records"
-        description="Permanent allow rules that grant tool access without approval. Revoke a rule to remove it."
-      >
+      {success && !dirty ? (
+        <p role="status" className="-mt-2 text-sub text-mute">
+          Saved
+        </p>
+      ) : null}
+      {error ? <Notice kind="bad" title={error} /> : null}
+
+      <Section title="Standing approvals" description="Agents do these without a question. Revoke one to be asked again.">
         {rulesLoading ? (
-          <div className="space-y-3">
-            <Skeleton className="h-10 w-full" />
-            <Skeleton className="h-10 w-full" />
-            <Skeleton className="h-10 w-full" />
-          </div>
+          <Loading />
         ) : rulesError ? (
-          <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-400">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-            <span>{rulesError}</span>
-            <Button kind="soft" size="sm" onClick={() => void fetchRules()}>
-              Retry
-            </Button>
-          </div>
+          <Notice
+            kind="bad"
+            title={rulesError}
+            actions={
+              <Button
+                kind="soft"
+                size="sm"
+                onClick={() => {
+                  setRulesLoading(true);
+                  void loadRules();
+                }}
+              >
+                Retry
+              </Button>
+            }
+          />
         ) : rules.length === 0 ? (
           <EmptyState
             icon={ShieldCheck}
-            title="No permanent allow rules"
-            description="Allow always and allow family rules granted during tool execution will appear here."
+            title="No standing approvals"
+            description="When you choose to always allow something, it shows here."
           />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
-            <table className="min-w-full text-left text-sm">
-              <thead className="border-b border-zinc-200 bg-zinc-50 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
-                <tr>
-                  <th className="px-4 py-3">Agent</th>
-                  <th className="px-4 py-3">MCP</th>
-                  <th className="px-4 py-3">Tool</th>
-                  <th className="px-4 py-3">Reason</th>
-                  <th className="px-4 py-3">Granted At</th>
-                  <th className="px-4 py-3">Granted By</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                {rules.map((rule) => (
-                  <tr
-                    key={`${rule.agentId}-${rule.mcpId}-${rule.toolName}`}
-                    className="group hover:bg-zinc-50 dark:hover:bg-zinc-900/50"
-                  >
-                    <td className="max-w-[140px] truncate px-4 py-3 font-medium text-zinc-900 dark:text-zinc-100">
-                      {rule.agentId}
-                    </td>
-                    <td className="max-w-[120px] truncate px-4 py-3 text-zinc-700 dark:text-zinc-300">
-                      {rule.mcpId}
-                    </td>
-                    <td className="max-w-[120px] truncate px-4 py-3 text-zinc-700 dark:text-zinc-300">
-                      {rule.toolName}
-                    </td>
-                    <td className="max-w-[200px] truncate px-4 py-3 text-zinc-500 dark:text-zinc-400">
-                      {rule.reason ?? "\u2014"}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-zinc-500 dark:text-zinc-400">
-                      {rule.updatedAt
-                        ? new Date(rule.updatedAt).toLocaleDateString(undefined, {
-                            year: "numeric",
-                            month: "short",
-                            day: "numeric",
-                          })
-                        : "\u2014"}
-                    </td>
-                    <td className="max-w-[120px] truncate px-4 py-3 text-zinc-500 dark:text-zinc-400">
-                      {rule.updatedBy ?? "\u2014"}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setRevokeTarget(rule)}
-                        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950"
-                        title="Revoke this allow rule"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Revoke
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <Group>
+            {rules.map((rule) => {
+              const agent = members.find((member) => member.id === rule.agentId);
+              const { sentence, folder } = describe(rule);
+              const since = rule.updatedAt ? `Since ${sinceDate(rule.updatedAt)}` : "";
+              return (
+                <Row
+                  key={`${rule.agentId}-${rule.mcpId}-${rule.toolName}`}
+                  className="max-md:flex-nowrap"
+                  leading={agent ? <MemberFace member={agent} members={members} size={36} /> : <Tile icon={ShieldCheck} />}
+                  primary={<span className="min-w-0 break-words">{sentence}</span>}
+                  secondary={[agent?.name, since && (folder ? `${since}, in ${folder}` : since), rule.reason]
+                    .filter(Boolean)
+                    .join(". ")}
+                  actions={
+                    <Button kind="soft" size="sm" onClick={() => setRevokeTarget(rule)}>
+                      Revoke
+                    </Button>
+                  }
+                />
+              );
+            })}
+          </Group>
         )}
       </Section>
 
       <ConfirmDialog
         isOpen={!!revokeTarget}
         onClose={() => setRevokeTarget(null)}
-        title="Revoke Allow Rule"
-        message={
-          revokeTarget
-            ? "Are you sure you want to revoke the allow rule for " +
-              revokeTarget.toolName +
-              " on " +
-              revokeTarget.mcpId +
-              " (agent: " +
-              revokeTarget.agentId +
-              ")? This will require approval for future uses."
-            : ""
-        }
-        confirmLabel={revoking ? "Revoking\u2026" : "Revoke"}
+        title="Revoke this approval?"
+        message={revokeTarget ? `${describe(revokeTarget).sentence}. Agents will ask you before they do this again.` : ""}
+        confirmLabel="Revoke"
         busy={revoking}
         onConfirm={() => void handleRevoke()}
       />

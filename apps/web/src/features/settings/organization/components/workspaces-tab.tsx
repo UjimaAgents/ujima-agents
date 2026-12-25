@@ -1,13 +1,14 @@
 "use client";
 
-import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Notice } from "@/components/ui/notice";
-import { Group, Loading, Row } from "@/components/ui/parts";
+import { Button } from "@/components/ui/button";
+import { MenuItem, MoreMenu } from "@/components/ui/menu";
+import { Chip, Group, Loading, Row, Tile } from "@/components/ui/parts";
 import { useCallback, useEffect, useRef, useState, useMemo, memo } from "react";
 import { useRouter } from "next/navigation";
-import { Copy, FolderKanban, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Copy, Folder, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { switchToWorkspace } from "@/features/workspace/switch-workspace";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
 import {
@@ -56,7 +57,6 @@ export const WorkspacesTab = memo(function WorkspacesTab({
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Workspace | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [duplicateTarget, setDuplicateTarget] = useState<Workspace | null>(null);
@@ -83,12 +83,6 @@ export const WorkspacesTab = memo(function WorkspacesTab({
     if (fetched.current) return;
     fetched.current = true;
     void fetchWorkspaces();
-  }, [fetchWorkspaces]);
-
-  const handleRefresh = useCallback(async () => {
-    setRefreshing(true);
-    await fetchWorkspaces().catch(() => undefined);
-    setRefreshing(false);
   }, [fetchWorkspaces]);
 
   const createWorkspace = useCallback(async (input: WorkspaceCreateSubmitInput) => {
@@ -144,29 +138,33 @@ export const WorkspacesTab = memo(function WorkspacesTab({
   return (
     <>
       <SettingsTabActions>
-        <Button kind="soft" size="sm"
-          disabled={refreshing}
-          onClick={() => void handleRefresh()}
-          title="Refresh list"
-        >
-          <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
-          Refresh
-        </Button>
         <Button onClick={() => setCreateOpen(true)}>
-          <Plus className="h-4 w-4" />
-          New workspace
+          <Plus />
+          <span>
+            New<span className="max-md:sr-only"> workspace</span>
+          </span>
         </Button>
       </SettingsTabActions>
 
-      {error ? <Notice kind="bad" title={error} /> : null}
+      {error ? (
+        <Notice
+          kind="bad"
+          title={error}
+          actions={
+            <Button kind="soft" size="sm" onClick={() => void fetchWorkspaces()}>
+              Retry
+            </Button>
+          }
+        />
+      ) : null}
 
       {sortedWorkspaces.length === 0 && !error ? (
         <EmptyState
-          icon={FolderKanban}
+          icon={Folder}
           title="No workspaces yet"
           action={
             <Button onClick={() => setCreateOpen(true)}>
-              <Plus className="h-4 w-4" />
+              <Plus />
               New workspace
             </Button>
           }
@@ -175,60 +173,44 @@ export const WorkspacesTab = memo(function WorkspacesTab({
         <Group>
           {sortedWorkspaces.map((ws) => {
             const current = isCurrentWorkspace(ws.root_path, currentWorkspaceRoot, ws.is_current);
-            const busy = switchingId === ws.id;
-            const isDeleting = deletingId === ws.id;
+            const locked = Boolean(switchingId) || Boolean(deletingId);
+            const label = ws.label || ws.id;
 
             return (
               <Row
                 key={ws.id}
-                leading={<FolderKanban className="h-4 w-4 text-violet-600 dark:text-violet-400" />}
-                primary={ws.label || ws.id}
-                secondary={ws.root_path || "—"}
-                badge={
-                  current ? (
-                    <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-700 dark:bg-violet-500/20 dark:text-violet-300">
-                      Active
-                    </span>
-                  ) : null
-                }
+                leading={<Tile icon={Folder} />}
+                primary={label}
+                secondary={ws.root_path ? <span className="font-mono text-label break-all">{ws.root_path}</span> : null}
+                badge={current ? <Chip tone="you">Active</Chip> : null}
                 actions={
-                  <div className="flex gap-2">
+                  <>
                     {!current ? (
-                      <Button kind="soft" size="sm"
-                        disabled={Boolean(switchingId) || Boolean(deletingId)}
+                      <Button
+                        kind="soft"
+                        size="sm"
+                        busy={switchingId === ws.id}
+                        disabled={locked}
                         onClick={() => void handleSwitch(ws.id)}
                       >
-                        {busy ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : null}
-                        Switch
+                        Open
                       </Button>
                     ) : null}
-                    <button
-                      type="button"
-                      disabled={Boolean(switchingId) || Boolean(deletingId)}
-                      onClick={() => setDuplicateTarget(ws)}
-                      className="flex items-center gap-1.5 rounded-xl border border-zinc-200 px-3 py-2.5 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-900"
-                    >
-                      <Copy className="h-3.5 w-3.5" />
+                    <Button kind="soft" size="sm" disabled={locked} onClick={() => setDuplicateTarget(ws)}>
+                      <Copy />
                       Duplicate
-                    </button>
-                    {!current ? (
-                      <button
-                        type="button"
-                        disabled={Boolean(switchingId) || Boolean(deletingId)}
-                        onClick={() => setDeleteTarget(ws)}
-                        className="flex items-center gap-1.5 rounded-xl border border-red-200 px-3 py-2.5 text-sm font-medium text-red-600 transition hover:bg-red-50 hover:border-red-300 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-950/30 dark:text-red-400 dark:hover:bg-red-950/20"
-                      >
-                        {isDeleting ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Trash2 className="h-3.5 w-3.5" />
-                        )}
-                        Delete
-                      </button>
-                    ) : null}
-                  </div>
+                    </Button>
+                    <MoreMenu name={label} disabled={locked}>
+                      <MenuItem icon={<RefreshCw />} onClick={() => void fetchWorkspaces()}>
+                        Refresh list
+                      </MenuItem>
+                      {!current ? (
+                        <MenuItem danger icon={<Trash2 />} onClick={() => setDeleteTarget(ws)}>
+                          Delete workspace
+                        </MenuItem>
+                      ) : null}
+                    </MoreMenu>
+                  </>
                 }
               />
             );
@@ -251,9 +233,10 @@ export const WorkspacesTab = memo(function WorkspacesTab({
       <ConfirmDialog
         isOpen={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
-        title="Delete workspace"
-        message={`Delete "${deleteTarget?.label ?? deleteTarget?.id}" with its messages, uploaded files, and stored keys? Your project folder stays. This cannot be undone.`}
-        confirmLabel="Delete"
+        title={`Delete ${deleteTarget?.label ?? deleteTarget?.id}?`}
+        message="Its messages, uploaded files and stored keys are deleted too. Your project folder stays. You cannot undo this."
+        confirmLabel="Delete workspace"
+        danger
         busy={Boolean(deletingId)}
         onConfirm={() => {
           if (!deleteTarget) return;
