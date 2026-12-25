@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { homedir, platform } from 'node:os';
 import { mkdirSync, writeFileSync, unlinkSync, existsSync } from 'node:fs';
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 
 export interface StartupResult {
   success: boolean;
@@ -192,6 +192,8 @@ function isLinuxRegistered(): boolean {
 
 // ── Windows (Registry Run key) ───────────────────────────────────
 
+const WINDOWS_RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+
 function buildWindowsCommand(): string {
   const [nodeBin, scriptPath] = resolveUjimaCommand();
   return [nodeBin, scriptPath, 'start', '--background']
@@ -203,11 +205,12 @@ function ensureWindowsRegistered(): StartupResult {
   ensureLogDir();
   try {
     const execStr = buildWindowsCommand();
-    const regCmd =
-      'reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "Ujima Agents" /t REG_SZ /d "' +
-      execStr +
-      '" /f';
-    execSync(regCmd, { stdio: 'ignore', timeout: 10_000 });
+    // No shell: `execStr` holds quotes of its own when a path has spaces.
+    execFileSync(
+      'reg',
+      ['add', WINDOWS_RUN_KEY, '/v', 'Ujima Agents', '/t', 'REG_SZ', '/d', execStr, '/f'],
+      { stdio: 'ignore', timeout: 10_000 },
+    );
     return { success: true };
   } catch (err) {
     return { success: false, error: err instanceof Error ? err.message : String(err) };

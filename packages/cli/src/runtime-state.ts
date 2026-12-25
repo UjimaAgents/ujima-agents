@@ -66,21 +66,26 @@ export function pidsToStop(data: PidFileData): number[] {
 /** Allows for clock adjustments between the two readings. */
 const PID_CLOCK_SLACK_MS = 60_000;
 
+/** How our own processes appear in `ps`. Next.js renames the web server. */
+const OWN_COMMAND = /ujima|next-server/i;
+
 /**
  * True when the process that has this PID now started after the PID file was
  * written: the system gave the number to another program, so don't signal it.
+ * On Linux the reported start time moves with the clock, so a later time alone
+ * is no proof: the command must be somebody else's too.
  */
 export function isReusedPid(pid: number, recordedAt: string | undefined): boolean {
   const recorded = Date.parse(recordedAt ?? '');
-  const startedAt =
-    process.platform === 'win32'
-      ? Date.now() - uptime() * 1000 // no start time to read: at least catch a restart
-      : Date.parse(
-          spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
-            encoding: 'utf8',
-            env: { ...process.env, LC_ALL: 'C' },
-          }).stdout ?? '',
-        );
+  if (process.platform === 'win32') {
+    // No start time to read: at least catch a restart.
+    return Date.now() - uptime() * 1000 > recorded + PID_CLOCK_SLACK_MS;
+  }
+  const read = (column: string) =>
+    spawnSync('ps', ['-ww', '-o', `${column}=`, '-p', String(pid)], {
+      encoding: 'utf8',
+      env: { ...process.env, LC_ALL: 'C' },
+    }).stdout ?? '';
   // An unreadable time is NaN, which compares false: treat the PID as ours.
-  return startedAt > recorded + PID_CLOCK_SLACK_MS;
+  return Date.parse(read('lstart')) > recorded + PID_CLOCK_SLACK_MS && !OWN_COMMAND.test(read('args'));
 }

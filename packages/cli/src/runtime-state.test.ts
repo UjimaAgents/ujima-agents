@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -53,7 +54,16 @@ describe('isReusedPid', () => {
 
   // Windows has no start time to read, so only a restart since then can be detected.
   it.skipIf(process.platform === 'win32')('spots a process that started after its PID was recorded', () => {
-    expect(isReusedPid(process.pid, dayAgo)).toBe(true);
+    const other = spawn('sleep', ['30']);
+    const ours = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30_000)', '/lib/@ujima/agents/api/main.js']);
+    try {
+      expect(isReusedPid(other.pid!, dayAgo)).toBe(true);
+      // The clock moved forward after the start; the process is still ours.
+      expect(isReusedPid(ours.pid!, dayAgo)).toBe(false);
+    } finally {
+      other.kill();
+      ours.kill();
+    }
   });
 
   it('accepts the process that was running when the PID was recorded', () => {

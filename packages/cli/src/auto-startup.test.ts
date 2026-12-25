@@ -7,6 +7,7 @@ const mockWriteFileSync = vi.fn((..._args: unknown[]) => undefined);
 const mockUnlinkSync = vi.fn((..._args: unknown[]) => undefined);
 const mockMkdirSync = vi.fn((..._args: unknown[]) => undefined);
 const mockExecSync = vi.fn((..._args: unknown[]): unknown => undefined);
+const mockExecFileSync = vi.fn((..._args: unknown[]): unknown => undefined);
 
 vi.mock('node:os', () => ({
   platform: () => mockPlatform(),
@@ -22,6 +23,7 @@ vi.mock('node:fs', () => ({
 
 vi.mock('node:child_process', () => ({
   execSync: (...args: unknown[]) => mockExecSync(...args),
+  execFileSync: (...args: unknown[]) => mockExecFileSync(...args),
 }));
 
 import {
@@ -220,13 +222,22 @@ describe('Windows (Registry Run key)', () => {
     mockExistsSync.mockReturnValue(false);
   });
 
-  it('registerStartup adds Registry Run key', () => {
-    const result = registerStartup();
-    expect(result.success).toBe(true);
-    expect(mockExecSync).toHaveBeenCalledWith(
-      expect.stringContaining('reg add'),
-      expect.any(Object),
-    );
+  it('registerStartup keeps the quotes of a path with spaces', () => {
+    const script = 'C:\\Users\\testuser\\ujima.js';
+    process.argv = ['node', script];
+    const execPath = Object.getOwnPropertyDescriptor(process, 'execPath')!;
+    Object.defineProperty(process, 'execPath', { ...execPath, value: 'C:\\Program Files\\nodejs\\node.exe' });
+    try {
+      expect(registerStartup().success).toBe(true);
+    } finally {
+      Object.defineProperty(process, 'execPath', execPath);
+    }
+    const [program, args] = mockExecFileSync.mock.calls.at(-1) as [string, string[]];
+    expect([program, args[0], args[args.indexOf('/d') + 1]]).toEqual([
+      'reg',
+      'add',
+      `"C:\\Program Files\\nodejs\\node.exe" ${script} start --background`,
+    ]);
   });
 
   it('unregisterStartup deletes the Registry Run key', () => {

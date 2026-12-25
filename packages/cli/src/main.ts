@@ -408,6 +408,7 @@ async function preflightStart(argv: string[]): Promise<void> {
       console.info(`Finish setup in your browser: ${chalk.cyan.underline(target)}`);
     }
     if (!shouldSkipOpenBrowser(argv)) openBrowser(target);
+    if (argv.includes('--register-startup')) registerStartupOnceReady(true);
     process.exit(0);
   }
 
@@ -432,17 +433,33 @@ async function preflightStart(argv: string[]): Promise<void> {
   }
 }
 
-/** Ask once (interactive packaged start only) whether to start on boot. Never registers silently. */
-async function maybeAskStartupPreference(explicitStartupFlag: boolean): Promise<void> {
+/**
+ * On macOS registering also runs `ujima start --background` at once, so do it
+ * only when this start already answers: two starts would fight over the ports.
+ */
+function registerStartupOnceReady(ready: boolean): void {
+  const result = ready ? registerStartup() : { success: false, error: 'Ujima did not finish starting' };
+  if (result.success) {
+    console.info(`${chalk.green('✓')} ${chalk.bold('Ujima will start automatically when your computer boots')}`);
+    return;
+  }
+  writeLines(process.stderr, [
+    `${chalk.yellow('⚠')} ${chalk.bold('Could not register auto-startup')}${chalk.gray(`: ${result.error ?? 'unknown error'}`)}`,
+    `  Try again: ${chalk.cyan('ujima startup register')}`,
+  ]);
+}
+
+/** Ask once (interactive packaged start only) whether to start on boot. Returns true for an explicit yes. */
+async function maybeAskStartupPreference(explicitStartupFlag: boolean): Promise<boolean> {
   const homeDir = resolveHomeDir();
   if (explicitStartupFlag) {
     writePreferences(homeDir, { startupPromptAnswered: true });
-    return;
+    return false;
   }
   const interactive = isInteractive();
-  if (!interactive) return;
+  if (!interactive) return false;
   const preferences = readPreferences(homeDir);
-  if (preferences.startupPromptAnswered === true) return;
+  if (preferences.startupPromptAnswered === true) return false;
   if (
     !shouldAskStartupPrompt({
       interactive,
@@ -451,26 +468,17 @@ async function maybeAskStartupPreference(explicitStartupFlag: boolean): Promise<
       explicitStartupFlag,
     })
   ) {
-    return;
+    return false;
   }
   const answer = await askLine('Start Ujima automatically when your computer boots? [y/N] ');
   writePreferences(homeDir, { startupPromptAnswered: true });
-  if (isYes(answer)) {
-    const result = registerStartup();
-    if (result.success) {
-      console.info(`${chalk.green('✓')} ${chalk.bold('Ujima will start automatically when your computer boots')}`);
-    } else {
-      process.stderr.write(
-        `${chalk.yellow('⚠')} ${chalk.bold('Could not register auto-startup')}${chalk.gray(`: ${result.error ?? 'unknown error'}`)}\n`,
-      );
-    }
-  }
   console.info(chalk.dim('Change this later: ujima startup register | ujima startup unregister'));
+  return isYes(answer);
 }
 
 const BACKGROUND_READY_TIMEOUT_MS = 60_000;
 
-async function startBackground(runtimeDir: string, opts: StartOptions): Promise<void> {
+async function startBackground(runtimeDir: string, opts: StartOptions): Promise<boolean> {
   const apiEntry = join(runtimeDir, 'api', 'main.js');
   const webRuntimeDir = join(runtimeDir, 'web');
   const webEntry = resolveWebServerEntry(webRuntimeDir);
@@ -548,7 +556,7 @@ async function startBackground(runtimeDir: string, opts: StartOptions): Promise<
         '\n',
     );
     process.stdout.write(chalk.gray('  Stop: ') + chalk.cyan('ujima stop') + '\n');
-    return;
+    return false;
   }
 
   process.stdout.write(
@@ -570,6 +578,7 @@ async function startBackground(runtimeDir: string, opts: StartOptions): Promise<
   process.stdout.write(
     chalk.gray('  Stop: ') + chalk.cyan('ujima stop') + '\n',
   );
+  return true;
 }
 
 /** Remove the PID file only if it still describes this supervisor. */
@@ -587,10 +596,11 @@ async function cmdStartPackaged(runtimeDir: string, argv: string[], explicitStar
   const opts = parseStartArgv(argv);
 
   await preflightStart(argv);
-  await maybeAskStartupPreference(explicitStartupFlag);
+  const register = (await maybeAskStartupPreference(explicitStartupFlag)) || opts.registerStartup;
 
   if (opts.background) {
-    await startBackground(runtimeDir, opts);
+    const ready = await startBackground(runtimeDir, opts);
+    if (register) registerStartupOnceReady(ready);
     return;
   }
 
@@ -650,6 +660,8 @@ async function cmdStartPackaged(runtimeDir: string, argv: string[], explicitStar
     argv,
     apiHealthUrl: `${baseUrl()}/health`,
     onboardingStatus: currentOnboardingStatus,
+  }).then(({ ready }) => {
+    if (register) registerStartupOnceReady(ready);
   });
 
   let shuttingDown = false;
@@ -671,7 +683,7 @@ async function cmdStartPackaged(runtimeDir: string, argv: string[], explicitStar
 }
 
 async function cmdStartMonorepo(root: string, argv: string[]): Promise<void> {
-  const { passthrough } = parseStartArgv(argv);
+  const { passthrough, registerStartup: register } = parseStartArgv(argv);
   printSplash();
   printReadyLine('Starting Ujima');
   printInfoRow('Mode:', `monorepo dev (${root})`, { dim: true });
@@ -680,6 +692,8 @@ async function cmdStartMonorepo(root: string, argv: string[]): Promise<void> {
     argv,
     apiHealthUrl: `${baseUrl()}/health`,
     onboardingStatus: currentOnboardingStatus,
+  }).then(({ ready }) => {
+    if (register) registerStartupOnceReady(ready);
   });
 
   const child = spawn('bun', ['run', 'dev', ...passthrough], {
@@ -803,27 +817,6 @@ async function cmdStop(): Promise<void> {
 async function cmdStart(argv: string[]): Promise<void> {
   const explicitStartupFlag =
     argv.includes('--register-startup') || argv.includes('--unregister-startup');
-
-  // Handle --register-startup and --unregister-startup explicitly
-  if (argv.includes('--register-startup')) {
-    const result = registerStartup();
-    if (result.success) {
-      process.stdout.write(
-        chalk.green('✓') +
-          chalk.bold(' Registered Ujima to start automatically on boot') +
-          '\n',
-      );
-    } else {
-      process.stderr.write(
-        chalk.red('✗') +
-          chalk.bold(' Failed to register auto-startup') +
-          chalk.gray(': ' + (result.error ?? 'unknown error')) +
-          '\n',
-      );
-    }
-    // Remove the flag so it doesn't interfere with the daemon
-    argv = argv.filter((a) => a !== '--register-startup');
-  }
 
   if (argv.includes('--unregister-startup')) {
     const result = unregisterStartup();
