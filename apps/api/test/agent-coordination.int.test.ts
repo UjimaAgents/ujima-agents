@@ -12,6 +12,10 @@ interface ModelRequest {
   messages: { role: string; content: unknown }[];
 }
 
+/** What the fake model answers: plain text, or one tool call. */
+type ModelReply = string | { tool: string; args: Record<string, unknown> };
+type ReplyFn = (request: ModelRequest) => ModelReply | Promise<ModelReply>;
+
 const tempDirs: string[] = [];
 const servers: Server[] = [];
 
@@ -36,8 +40,8 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-/** A local OpenAI-compatible server. `reply` returns the assistant text for one request. */
-async function startModel(reply: (request: ModelRequest) => string | Promise<string>) {
+/** A local OpenAI-compatible server. */
+async function startModel(reply: ReplyFn) {
   const requests: ModelRequest[] = [];
   const server = createServer((req, res) => {
     let raw = '';
@@ -50,11 +54,20 @@ async function startModel(reply: (request: ModelRequest) => string | Promise<str
       }
       const request = JSON.parse(raw) as ModelRequest;
       requests.push(request);
-      const text = await reply(request);
+      const answer = await reply(request);
+      const delta =
+        typeof answer === 'string'
+          ? { role: 'assistant', content: answer }
+          : {
+              role: 'assistant',
+              tool_calls: [
+                { index: 0, id: `call-${requests.length}`, type: 'function', function: { name: answer.tool, arguments: JSON.stringify(answer.args) } },
+              ],
+            };
       const chunk = (delta: object, finish: string | null) =>
         `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
       res.setHeader('content-type', 'text/event-stream');
-      res.end(`${chunk({ role: 'assistant', content: text }, null)}${chunk({}, 'stop')}data: [DONE]\n\n`);
+      res.end(`${chunk(delta, null)}${chunk({}, typeof answer === 'string' ? 'stop' : 'tool_calls')}data: [DONE]\n\n`);
     });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -65,7 +78,7 @@ async function startModel(reply: (request: ModelRequest) => string | Promise<str
 /** The daemon's real service wiring on top of the local model server. */
 async function createTeam(
   agentNames: string[],
-  reply: (request: ModelRequest) => string | Promise<string> = () => 'ok',
+  reply: ReplyFn = () => 'ok',
 ) {
   const model = await startModel(reply);
   const base = await createOnboardedFixture({
@@ -115,8 +128,36 @@ async function createTeam(
       seen = model.requests.length;
     }
   };
-  return { ...base, services, requests: model.requests, runs, settled };
+  /** A run that is busy in `threadId`, so its agent can call tools from the test. */
+  const startParentRun = (agentId: string, threadId = 'general') =>
+    base.repo.saveRun({
+      id: `parent-${agentId}`,
+      organizationId: base.organizationId,
+      agentId,
+      threadId,
+      status: 'running',
+      step: 'running',
+      summary: '',
+      startedAt: new Date().toISOString(),
+    });
+  const delegate = async (parent: { id: string; agentId: string; threadId?: string }, input: Record<string, unknown>) => {
+    const result = await services.tools.invoke({
+      organizationId: base.organizationId,
+      runId: parent.id,
+      memberId: parent.agentId,
+      threadId: parent.threadId,
+      toolCallId: `call-${Math.random()}`,
+      toolId: 'agent.delegate',
+      action: 'execute',
+      resourceType: 'mcp',
+      input,
+    });
+    return (result.output as { result: Record<string, unknown> }).result;
+  };
+  return { ...base, services, requests: model.requests, runs, settled, startParentRun, delegate };
 }
+
+const lastText = (request: ModelRequest) => JSON.stringify(request.messages.slice(-6));
 
 const EIGHT_AGENTS = ['ava', 'ben', 'cam', 'dee', 'eli', 'fay', 'gus', 'hal'];
 
@@ -143,5 +184,25 @@ describe('waking agents from a channel post', () => {
     });
     await team.settled();
     expect(team.runs().map((run) => run.agentId).sort()).toEqual(EIGHT_AGENTS);
+  });
+});
+
+describe('agent.delegate', () => {
+  const task = 'Count the TODO comments';
+
+  it('reports a finished delegate and keeps follow-ups in its channel thread', async () => {
+    const team = await createTeam(['ava', 'ben'], () => 'Done.');
+    const parent = team.startParentRun('ava');
+    const started = await team.delegate(parent, { action: 'start', target: 'ben', task, timeout_ms: 5_000 });
+    expect(started.status).toBe('completed');
+    expect(await team.delegate(parent, { action: 'status', task_id: started.task_id })).toMatchObject({
+      status: 'completed',
+      reply_content: 'Done.',
+    });
+
+    const sent = await team.delegate(parent, { action: 'send', task_id: started.task_id, message: 'Also count FIXMEs' });
+    const followUp = team.repo.getMessage(team.organizationId, String(sent.messageId));
+    expect(followUp?.threadId).toBe(started.thread_id);
+    expect(followUp?.channelId).toBe('general');
   });
 });
