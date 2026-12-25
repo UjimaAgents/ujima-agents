@@ -2,10 +2,13 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolvePackagedRuntimeDir } from '../../packages/cli/src/runtime-paths.ts';
 import { copyArtifacts } from './assemble-platform-tarballs.ts';
 import { buildFormula } from './generate-homebrew-formula.ts';
+
+// These tests run under Node and never start a shell command.
+vi.mock('bun', () => ({ $: undefined }));
 
 let dir: string;
 beforeEach(() => {

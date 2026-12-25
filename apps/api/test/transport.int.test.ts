@@ -194,13 +194,14 @@ describe('transport (in-process)', () => {
         socket.on('connect', resolve);
         socket.on('connect_error', reject);
       });
-      const presence = {
+      const usage = {
         organizationId,
-        channelId: 'general',
-        memberId: 'frontend-engineer',
-        state: 'online',
+        runId: 'run-1',
+        agentId: 'frontend-engineer',
+        inputTokens: 10,
+        outputTokens: 2,
       };
-      const received = new Promise((resolve) => socket.on('channel:presence', resolve));
+      const received = new Promise((resolve) => socket.on('run:tokens', resolve));
       const badRequest = new Promise((resolve) => socket.on('error', resolve));
 
       // Messages arrive in order, so the error reply proves the first one was handled.
@@ -208,8 +209,8 @@ describe('transport (in-process)', () => {
       socket.emit('subscribe', {});
       expect(await badRequest).toMatchObject({ code: 'ERR_BAD_REQUEST' });
 
-      realtime.emit('channel:presence', presence);
-      expect(await received).toEqual(presence);
+      realtime.emit('run:tokens', usage);
+      expect(await received).toEqual(usage);
     } finally {
       socket.disconnect();
     }
