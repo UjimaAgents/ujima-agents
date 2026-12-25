@@ -6,7 +6,6 @@ import Fastify, {
 import {Server as SocketIOServer} from "socket.io";
 import type {Repository, RuntimeHost, Logger} from "@ujima/runtime-core";
 import type {
-  ActiveSpiritRegistry,
   ApprovalService,
   AuthService,
   BootstrapService,
@@ -20,7 +19,6 @@ import type {
   SchedulerService,
   SettingsService,
   SpiritService,
-  TaskSessionService,
   TeamStore,
   WorkspaceService,
   WorkflowEngineService,
@@ -49,7 +47,6 @@ import {registerOnboardingRoutes} from "./routes/onboarding.js";
 import {registerRunRoutes} from "./routes/runs.js";
 import {registerRoleRoutes} from "./routes/roles.js";
 import {registerSettingsRoutes} from "./routes/settings.js";
-import {registerTaskSessionRoutes} from "./routes/task-sessions.js";
 import {registerMcpRoutes} from "./routes/mcps.js";
 import {registerGovernanceRoutes} from "./routes/governance.js";
 import {registerPluginRoutes} from "./routes/plugins.js";
@@ -99,10 +96,7 @@ export interface TransportOptions {
       };
       settings: SettingsService;
       workspaces: WorkspaceService;
-      taskSessions: TaskSessionService;
       goals: GoalSystemService;
-      spirits: SpiritService;
-      activeSpirits: ActiveSpiritRegistry;
       mcpRegistry: McpRegistryService;
       tierCuration: TierCurationService;
       governance: GovernanceService;
@@ -336,10 +330,6 @@ export function createTransport(opts: TransportOptions): Transport {
           repo: opts.apiServices.repo,
           settings: services.settings,
           auth: services.auth,
-        });
-        registerTaskSessionRoutes(api, {
-          taskSessions: services.taskSessions,
-          repo: opts.apiServices.repo,
         });
         registerMcpRoutes(api, {
           auth: services.auth,

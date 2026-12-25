@@ -27,7 +27,6 @@ export {
 export * from './runs.js';
 export * from './settings.js';
 export { orgWorkspaceId, organizationIdFromWorkspaceId } from '@ujima/shared';
-export * from './task-sessions.js';
 export * from './mcps.js';
 export * from './plugins.js';
 export * from './schedules.js';
