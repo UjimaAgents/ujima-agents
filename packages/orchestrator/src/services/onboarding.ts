@@ -163,7 +163,7 @@ export function buildStarterTeam(
         instructions: STARTER_ROLE_INSTRUCTIONS,
         ...(provider ? { provider } : {}),
         ...(model ? { model } : {}),
-        workspaceScopes: ['.'],
+        workspaceScopes: [],
         tools: [],
         channels: [STARTER_CHANNEL.name],
         skills: [],

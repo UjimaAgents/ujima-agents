@@ -114,7 +114,7 @@ export function roleFromTemplate(
     description: template.description,
     instructions,
     kind: "agent",
-    workspaceScopes: template.workspaceScopes ?? [],
+    workspaceScopes: template.workspaceScopes,
     tools: template.tools ?? [],
     channels: ["general"],
     skills: template.skills ?? [],

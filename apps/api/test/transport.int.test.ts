@@ -173,6 +173,8 @@ describe('transport (in-process)', () => {
     const summaries = JSON.parse(summariesBody) as { presets: Array<Record<string, unknown>> };
     expect(summaries.presets).toHaveLength(presets.presets.length);
     expect(summaries.presets.some((preset) => 'instructions' in preset)).toBe(false);
+    // The dashboard copies this into the role. Without it, the agent has no folder.
+    expect(new Set(summaries.presets.map((preset) => String(preset.workspaceScopes)))).toEqual(new Set(['.']));
     expect(Buffer.byteLength(summariesBody)).toBeLessThan(200_000);
 
     const presetRes = await fetch(`${baseUrl}/api/roles/presets/frontend-engineer`, { headers });

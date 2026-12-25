@@ -11,7 +11,7 @@ function resolverFor(provider: Record<string, unknown>, model: string) {
   };
   const repo = {
     getMember: () => ({ id: 'ada', name: 'Ada', kind: 'agent' }),
-    getProviderCredential: () => 'test-key',
+    getProviderCredential: () => (provider.kind === 'ollama' ? null : 'test-key'),
     listProviderCredentials: () => ({ main: true }),
     listMembers: () => [],
   };
@@ -53,6 +53,16 @@ describe('createSpiritModelResolver fallback', () => {
 
   it('uses the given provider and model instead of those of the member', async () => {
     expect(await resolve('main')).toMatchObject({ modelId: 'claude-haiku-4-5' });
+  });
+
+  it('accepts a local provider that has no key', async () => {
+    const model = await resolverFor({ kind: 'ollama' }, 'llama3.1')({
+      organizationId: 'org-1',
+      memberId: 'ada',
+      role: 'worker',
+      fallback: { provider: 'main', model: 'qwen3:8b' },
+    });
+    expect(model).toMatchObject({ modelId: 'qwen3:8b' });
   });
 
   it('takes no third provider when the given one is not set up', async () => {
