@@ -52,7 +52,7 @@ export interface RunAgentExecutionConfig {
   abortSignal?: AbortSignal;
   onChunk?: (chunk: AgentLoopChunk) => PromiseLike<void> | void;
   onStepFinish?: (step: AgentLoopStep, steps: AgentLoopStep[]) => PromiseLike<void> | void;
-  loadInterruptMessages?: (step: AgentLoopStep) => Promise<ModelMessage[]> | ModelMessage[];
+  loadInterruptMessages?: () => Promise<ModelMessage[]> | ModelMessage[];
   detectExternalPause?: () => HumanPause | null;
   logLabel: string;
   memberLabel: string;

@@ -46,7 +46,6 @@ export interface RunContext {
   system: string;
   messages: ModelMessage[];
   debugLogger: AgentLoopLogger;
-  promptHistoryMessages: Message[];
   contextMessages: ModelMessage[];
   wakeReplyPolicy: WakeReplyPolicy;
   isDelegateTurn: boolean;
@@ -203,7 +202,6 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
     system,
     messages,
     debugLogger,
-    promptHistoryMessages,
     contextMessages,
     wakeReplyPolicy,
     isDelegateTurn,

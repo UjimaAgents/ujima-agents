@@ -275,7 +275,8 @@ export async function runAgentLoop(input: {
   providerOptions?: Parameters<typeof streamText>[0]['providerOptions'];
   toolChoice?: Parameters<typeof streamText>[0]['toolChoice'];
   abortSignal?: AbortSignal;
-  loadInterruptMessages?: (step: AgentLoopStep) => Promise<ModelMessage[]> | ModelMessage[];
+  /** Returns the messages that arrived since the last call. The next step sees them. */
+  loadInterruptMessages?: () => Promise<ModelMessage[]> | ModelMessage[];
   onChunk?: (chunk: AgentLoopChunk) => PromiseLike<void> | void;
   onStepFinish?: (step: AgentLoopStep, steps: AgentLoopStep[]) => PromiseLike<void> | void;
   detectExternalPause?: () => HumanPause | null;
@@ -284,42 +285,13 @@ export async function runAgentLoop(input: {
   const messages = sanitizeModelMessages(input.messages);
   const userStopWhen = input.stopWhen;
   const onChunk = input.onChunk;
-  let pendingInterrupts: ModelMessage[] = [];
   // The SDK builds the messages again at each step and leaves out what an earlier step added.
   const interrupts: { after: number; messages: ModelMessage[] }[] = [];
 
-  const readInterrupts = async (step: AgentLoopStep): Promise<ModelMessage[]> =>
-    sanitizeModelMessages(await input.loadInterruptMessages?.(step) ?? []);
-
-  const loadInterruptsForStep = async (step: AgentLoopStep): Promise<ModelMessage[]> => {
-    if (pendingInterrupts.length) {
-      const out = pendingInterrupts;
-      pendingInterrupts = [];
-      return out;
-    }
-    return readInterrupts(step);
-  };
-
-  const hasInterruptsForStep = async (step: AgentLoopStep): Promise<boolean> => {
-    if (pendingInterrupts.length) return true;
-    const loaded = await readInterrupts(step);
-    if (!loaded.length) return false;
-    pendingInterrupts = loaded;
-    return true;
-  };
-
   const stopWhen: NonNullable<Parameters<typeof streamText>[0]['stopWhen']> = async (info) => {
-    const completedSteps = [...steps, ...(info.steps as AgentLoopStep[])];
-    if (humanPauseFromSteps(completedSteps)) return true;
+    if (humanPauseFromSteps(steps)) return true;
     if (input.detectExternalPause?.()) return true;
-    for (const step of completedSteps) {
-      if (stepTerminatesRun(step)) return true;
-    }
-    for (const step of completedSteps) {
-      if (!stepHasFinalText(step)) continue;
-      if (input.loadInterruptMessages && await hasInterruptsForStep(step)) return false;
-      return true;
-    }
+    if (steps.some(stepTerminatesRun)) return true;
     if (typeof userStopWhen === 'function') {
       try {
         return await (userStopWhen as unknown as (i: typeof info) => boolean | Promise<boolean>)(info);
@@ -360,9 +332,7 @@ export async function runAgentLoop(input: {
         if (stepNumber === 0) return undefined;
         const pause = input.detectExternalPause?.();
         if (pause) throwHumanPause(pause);
-        const previousStep = steps.at(-1);
-        if (!previousStep) return undefined;
-        const arrived = await loadInterruptsForStep(previousStep);
+        const arrived = sanitizeModelMessages(await input.loadInterruptMessages?.() ?? []);
         if (arrived.length) interrupts.push({ after: nextMessages.length, messages: arrived });
         if (!interrupts.length) return undefined;
         return { messages: sanitizeModelMessages(withInterrupts(nextMessages, interrupts)) };

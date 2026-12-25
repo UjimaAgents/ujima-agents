@@ -1,5 +1,4 @@
 import { isOneToOneThread, type RunState, type WakeReason } from '@ujima/shared';
-import { clearRunInterruptCursor, getRunInterruptCursor } from '../utils/interrupt-run-state.js';
 
 export interface PendingThreadAlert {
   organizationId: string;
@@ -57,17 +56,6 @@ function toPendingAlert(intent: WakeIntentRecord): PendingThreadAlert {
   };
 }
 
-function isAfterCursor(
-  intent: WakeIntentRecord,
-  cursor: { createdAt: string; id: string } | undefined,
-): boolean {
-  if (!cursor) return true;
-  return (
-    intent.messageCreatedAt > cursor.createdAt ||
-    (intent.messageCreatedAt === cursor.createdAt && intent.messageId > cursor.id)
-  );
-}
-
 function parallelDrainMode(
   repo: PendingThreadAlertRepository,
   organizationId: string,
@@ -118,16 +106,12 @@ export async function drainPendingThreadAlertAfterRun(
   run: RunState,
   wake: WakeQueuedMember,
 ): Promise<void> {
-  const cursor = getRunInterruptCursor(run.id);
-  clearRunInterruptCursor(run.id);
   if (!DRAINABLE_RUN_STATUSES.has(run.status) || !run.threadId) return;
 
-  // Only the agent of this run has read the messages up to its cursor, and
-  // only that agent was stopped. The wakes of the others stay in the queue.
-  for (const intent of repo.listPendingWakeIntents(run.organizationId, run.threadId)) {
-    if (intent.memberId !== run.agentId) continue;
-    if (run.status === 'cancelled' || !isAfterCursor(intent, cursor)) {
-      repo.markWakeIntentDropped(run.organizationId, intent.id);
+  // Only this agent was stopped. The wakes of the others stay in the queue.
+  if (run.status === 'cancelled') {
+    for (const intent of repo.listPendingWakeIntents(run.organizationId, run.threadId)) {
+      if (intent.memberId === run.agentId) repo.markWakeIntentDropped(run.organizationId, intent.id);
     }
   }
   dispatchNextThreadAlerts(repo, run.organizationId, run.threadId, wake);

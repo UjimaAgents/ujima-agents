@@ -20,8 +20,6 @@ import type {
 } from './repository-reader.js';
 import { resolveVisiblePromptChannels } from '../utils/visible-prompt-channels.js';
 import { collectCursorPages } from '../utils/cursor-pages.js';
-import { selectPromptContextMessages } from '../utils/prompt-context.js';
-import { createMessageCursor } from '../utils/interrupt-loader.js';
 import { buildRunContext } from './agent-run-context.js';
 import { extractReasoningChunk } from '../utils/extract-reasoning.js';
 import { appendArtifactFileToolCall } from './artifact-file-card.js';
@@ -154,7 +152,7 @@ export interface AgentTurnLoopInput {
   channelId: string;
   threadId: string;
   memberId: string;
-  interruptCursor: ReturnType<typeof createMessageCursor>;
+  promptMessageIds: ReadonlySet<string>;
   contextMessages: ModelMessage[];
   sourceMessage: Message | null;
   extraPrompt?: string;
@@ -292,8 +290,6 @@ export class AgentTurn {
         limit: 600,
       }),
     );
-    const recent = selectPromptContextMessages(threadMessages);
-    const interruptCursor = createMessageCursor(recent);
     const spirit = this.host.spawn({
       organizationId: input.organizationId,
       taskSessionId: input.taskSessionId,
@@ -423,7 +419,7 @@ export class AgentTurn {
         channelId: session.channelId,
         threadId: session.channelId,
         memberId: input.memberId,
-        interruptCursor,
+        promptMessageIds: new Set(threadMessages.map((message) => message.id)),
         contextMessages: runCtx.contextMessages,
         sourceMessage,
         extraPrompt: input.extraPrompt,

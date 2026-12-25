@@ -43,6 +43,18 @@ describe('run lifecycle on the production service graph', () => {
     });
   }
 
+  /** Sends a message while the agent runs, and returns once it waits in the wake queue. */
+  async function sendAndQueue(stack: ServiceStack, body: string, metadata?: { goalMode: boolean }): Promise<void> {
+    stack.services.conversations.sendDirectMessage({
+      organizationId: stack.organizationId,
+      senderId: stack.ownerId,
+      recipientId: ALICE,
+      content: body,
+      metadata,
+    });
+    await vi.waitFor(() => expect(stack.repo.listPendingWakeIntents(stack.organizationId)).toHaveLength(1));
+  }
+
   const shellCall = (id: string, command: string) => toolCallParts(id, 'shell', { command });
 
   it('runs each approved tool once when a second approval lands while the first tool runs', async () => {
@@ -277,6 +289,52 @@ describe('run lifecycle on the production service graph', () => {
     expect(runsOf(stack, 'bob').map((run) => [run.wakeReason, run.sourceMessageId])).toEqual([
       ['mention', answers[0]!.id],
     ]);
+  });
+
+  it('shows a running agent the message that arrives during its run, once, and does not wake it again', async () => {
+    const list = (id: string) => toolCallParts(id, 'channel_list', {});
+    const { model, prompts } = makeScriptedModel([
+      textParts('Hello.'),
+      async () => {
+        await sendAndQueue(stack, 'Also check the footer.');
+        return list('one');
+      },
+      list('two'),
+      textParts('Header and footer are fine.'),
+    ]);
+    const stack = await start({ [ALICE]: model });
+    stack.dm(ALICE, 'Hello.');
+    await waitForRun(stack, ALICE, 'completed');
+    stack.dm(ALICE, 'Check the header.');
+    await vi.waitFor(() =>
+      expect(runsOf(stack, ALICE).map((run) => run.status)).toEqual(['completed', 'completed']), 5_000);
+
+    const usersSaid = prompts.slice(1).map((prompt) =>
+      prompt.filter((message) => message.role === 'user').map((message) => JSON.stringify(message.content)));
+    const timesSaid = (body: string) =>
+      usersSaid.map((messages) => messages.filter((content) => content.includes(`${body}"`)).length);
+    expect(timesSaid('Check the header.')).toEqual([1, 1, 1]);
+    expect(timesSaid('Also check the footer.')).toEqual([0, 1, 1]);
+    expect(stack.repo.listPendingWakeIntents(stack.organizationId)).toEqual([]);
+  });
+
+  it.each([
+    ['arrives during the last step', undefined, [textParts('Header is fine.')]],
+    ['asks for a goal', { goalMode: true }, [toolCallParts('one', 'channel_list', {}), textParts('Header is fine.')]],
+  ])('gives a message its own run when it %s', async (_name, metadata, [first, ...rest]) => {
+    const { model } = makeScriptedModel([
+      async () => {
+        await sendAndQueue(stack, 'Also check the footer.', metadata);
+        return first!;
+      },
+      ...rest,
+      textParts('Footer is fine.'),
+    ]);
+    const stack = await start({ [ALICE]: model });
+    stack.dm(ALICE, 'Check the header.');
+
+    await vi.waitFor(() =>
+      expect(runsOf(stack, ALICE).map((run) => run.status)).toEqual(['completed', 'completed']), 5_000);
   });
 
   it('keeps waiting runs answerable across a restart and fails only the run that was executing', async () => {

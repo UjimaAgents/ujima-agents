@@ -30,10 +30,7 @@ import {
   listEffectiveAgentToolIds,
 } from '../tools/index.js';
 import type { ApiRepository } from './repository-reader.js';
-import {
-  createMessageCursor,
-  loadChannelInterruptModelMessages,
-} from '../utils/interrupt-loader.js';
+import { takeInterruptMessages } from '../utils/interrupt-loader.js';
 import { wrapToolCallsAsCards } from '../utils/step-tool-calls.js';
 import { buildAgentStepMessages, prepareAgentStepPublication } from './agent-step-publish.js';
 import { buildAgentMessage } from './message-factory.js';
@@ -282,7 +279,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     channelId: string;
     threadId: string;
     memberId: string;
-    interruptCursor: ReturnType<typeof createMessageCursor>;
+    promptMessageIds: ReadonlySet<string>;
     contextMessages: ModelMessage[];
     sourceMessage: Message | null;
     extraPrompt?: string;
@@ -378,13 +375,12 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
         emitTokens(params.organizationId, params.runId, params.channelId, member.id, currentSteps);
       },
       loadInterruptMessages: () =>
-        loadChannelInterruptModelMessages({
+        takeInterruptMessages({
           repo: this.repo,
           organizationId: params.organizationId,
-          channelId: params.channelId,
+          threadId: params.threadId,
           agentId: member.id,
-          cursor: params.interruptCursor,
-          runId: params.runId,
+          promptMessageIds: params.promptMessageIds,
         }),
       logLabel: 'spirit-agent-run',
       memberLabel: params.memberId,
@@ -511,7 +507,6 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       threadMessages,
     });
 
-    const interruptCursor = createMessageCursor(runCtx.promptHistoryMessages);
     const debugLogger = runCtx.debugLogger;
 
     const onStepFinish: ((step: AgentLoopStep, steps: AgentLoopStep[]) => Promise<void>) | undefined =
@@ -531,7 +526,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       channelId: cultureChannelId ?? input.threadId,
       threadId: input.threadId,
       memberId: input.agentId,
-      interruptCursor,
+      promptMessageIds: new Set(threadMessages.map((message) => message.id)),
       contextMessages: runCtx.contextMessages,
       sourceMessage,
       debugLogger,
