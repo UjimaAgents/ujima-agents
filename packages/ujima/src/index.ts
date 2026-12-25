@@ -1,4 +1,4 @@
-export { DEFAULT_TOOL_CATALOG, ROLE_PRESETS, PERSONALITY_PRESETS } from './constants.js';
+export { DEFAULT_TOOL_CATALOG, PERSONALITY_PRESETS } from './constants.js';
 
 export {
   loadAgentTeam,
@@ -53,7 +53,6 @@ export {
 } from './personality.js';
 
 export {
-  listRolePresets,
   listStarterRolePresets,
   listRoleIndustries,
   getRolePreset,

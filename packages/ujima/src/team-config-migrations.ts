@@ -1,5 +1,4 @@
 import { DEFAULT_TOOL_CATALOG } from './constants.js';
-import { DEFAULT_ROLE_TOOLS } from './roles/shared.js';
 import { DEPRECATED_TOOL_ALIASES, REMOVED_TOOL_IDS, listCustomRoleToolIds } from '@ujima/shared';
 
 // Bumped from 3 → 4 to trigger the role-class default-fill migration.
@@ -110,7 +109,7 @@ export function upgradeLegacyDefaultRoleTools<T extends Record<string, unknown>>
   if (!Array.isArray(role.tools)) return role;
   let tools = [...(role.tools as string[])];
   if (isLegacyDefaultRoleToolList(tools)) {
-    tools = [...DEFAULT_ROLE_TOOLS];
+    tools = [];
   }
   tools = listCustomRoleToolIds(
     [...new Set(tools.map((t) => normalizeToolId(t)).filter((t): t is string => t !== null))],

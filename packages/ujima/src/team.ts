@@ -13,7 +13,6 @@ import { DEFAULT_TOOL_CATALOG } from './constants.js';
 import { normalizeAgents, type AgentConfig } from './agents.js';
 import { normalizeProviders } from './providers.js';
 import { createOrganizationChart } from './organization-chart.js';
-import { DEFAULT_ROLE_CHANNELS, DEFAULT_ROLE_TOOLS } from './roles/shared.js';
 import { defineRole, listStarterRolePresets, normalizeRoles } from './roles.js';
 import { migrateAgentTeamConfig, TEAM_CONFIG_VERSION } from './team-config-migrations.js';
 import {
@@ -168,8 +167,8 @@ const EMPTY_WORKSPACE_PLACEHOLDER_ROLE = defineRole({
   instructions:
     'Work within the workspace boundary. Prefer minimal, correct changes and clear communication.',
   workspaceScopes: ['.'],
-  tools: [...DEFAULT_ROLE_TOOLS],
-  channels: [...DEFAULT_ROLE_CHANNELS],
+  tools: [],
+  channels: ['general'],
   kind: 'agent',
   id: 'agent',
 });
