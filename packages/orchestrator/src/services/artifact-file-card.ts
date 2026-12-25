@@ -1,9 +1,8 @@
 import path from 'node:path';
-import { existsSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { type GoalStatus, type Message, type MessageCard, type MessageToolCall } from '@ujima/shared';
-import { assertWorkspaceBoundary } from '@ujima/shared/workspace';
+import { assertWorkspaceBoundary, canonicalWorkspacePath } from '@ujima/shared/workspace';
 import { buildArtifactMessage } from './message-factory.js';
 
 interface ToolCallLike {
@@ -54,7 +53,7 @@ export async function appendArtifactFileToolCall(
   if (!resourcePath) return undefined;
 
   const resolvedPath = assertWorkspaceBoundary(workspaceRoot, resourcePath);
-  const rootPath = existsSync(workspaceRoot) ? realpathSync(path.resolve(workspaceRoot)) : path.resolve(workspaceRoot);
+  const rootPath = canonicalWorkspacePath(workspaceRoot, '.');
   const relativePath = normalizePath(path.relative(rootPath, resolvedPath));
 
   // Accept any .md file in the workspace or any file under .ujima-goals/

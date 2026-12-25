@@ -15,12 +15,12 @@ export function isPathInsideRoot(root: string, candidatePath: string): boolean {
 }
 
 /**
- * The path with every link followed, also for a file that does not exist yet.
+ * The path with every link followed and every name as the disk spells it, also for a file that does not exist yet.
  * A link to a missing file counts too: writing to it creates the file it names.
  */
 export function realPathOf(file: string): string {
   try {
-    return realpathSync(file);
+    return realpathSync.native(file);
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
@@ -88,7 +88,7 @@ export function assertWorkspaceBoundary(root: string, candidatePath: string): st
     return resolvedCandidate;
   }
 
-  const realRoot = realpathSync(normalizedRoot);
+  const realRoot = realPathOf(normalizedRoot);
   const realCandidate = realPathOf(resolvedCandidate);
   if (!isPathInsideRoot(realRoot, realCandidate)) {
     throw new Error(`Path "${candidatePath}" escapes workspace root "${realRoot}"`);

@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
+import { canonicalWorkspacePath } from '@ujima/shared/workspace';
+import { foldFileName } from '@ujima/shared/workspace-file-filters';
 
 export type ProcedureScope = 'org' | 'channel' | 'agent';
 
@@ -67,32 +69,24 @@ function procedureFilePath(workspaceRoot: string, scope: ProcedureScope, scopeId
   return join(proceduresDirFor(workspaceRoot, scope, scopeId), `${name}.md`);
 }
 
-function memoryBankParts(filePath: string): string[] | null {
-  const parts = filePath.split(/[\\/]+/).filter(Boolean);
-  const aiIdx = parts.indexOf('ai');
-  if (aiIdx < 0 || parts[aiIdx + 1] !== 'memory-bank') return null;
-  return parts.slice(aiIdx + 2);
+/** Where a file lies inside `ai/memory-bank`, or null when it is outside. */
+function memoryBankPath(workspaceRoot: string, filePath: string): { scope: string; owner?: string; rest: string[] } | null {
+  const inWorkspace = relative(canonicalWorkspacePath(workspaceRoot, '.'), canonicalWorkspacePath(workspaceRoot, filePath));
+  const [ai, bank, scope = '', owner, ...rest] = inWorkspace.split(/[\\/]+/);
+  if (foldFileName(ai ?? '') !== 'ai' || foldFileName(bank ?? '') !== 'memory-bank') return null;
+  return { scope: foldFileName(scope), owner, rest: [owner ?? '', ...rest].map(foldFileName) };
 }
 
-export function isProceduresPath(filePath: string): boolean {
-  const parts = memoryBankParts(filePath);
-  if (!parts) return false;
-  const scopeRoot = parts[0];
-  if (scopeRoot !== 'org' && scopeRoot !== 'channels' && scopeRoot !== 'agents') return false;
-  return parts.includes('procedures');
+export function isProceduresPath(workspaceRoot: string, filePath: string): boolean {
+  const bank = memoryBankPath(workspaceRoot, filePath);
+  return !!bank && ['org', 'channels', 'agents'].includes(bank.scope) && bank.rest.includes('procedures');
 }
 
-export function isAgentRestrictedProcedurePath(memberId: string, filePath: string): boolean {
-  const parts = memoryBankParts(filePath);
-  if (!parts) return false;
-  const scopeRoot = parts[0];
-  if (scopeRoot === 'org' || scopeRoot === 'channels') return true;
-  if (scopeRoot === 'agents') {
-    const ownerSegment = parts[1];
-    if (!ownerSegment) return false;
-    return ownerSegment !== safeSegment(memberId);
-  }
-  return false;
+export function isAgentRestrictedProcedurePath(workspaceRoot: string, memberId: string, filePath: string): boolean {
+  const bank = memoryBankPath(workspaceRoot, filePath);
+  if (bank?.scope === 'org' || bank?.scope === 'channels') return true;
+  // The owner is compared as written, because `Bob` and `bob` can be two agents.
+  return bank?.scope === 'agents' && !!bank.owner && bank.owner !== safeSegment(memberId);
 }
 
 function parseFrontmatter(raw: string): {

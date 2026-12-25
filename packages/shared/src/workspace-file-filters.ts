@@ -89,9 +89,16 @@ const SENSITIVE_PATTERNS: RegExp[] = [
   /(^|[._-])private[._-]key(\.|$)/i,
 ];
 
+/**
+ * One spelling for all names that macOS or Windows treat as the same file: `.ENV` opens `.env`, and `.ſsh`
+ * (with a long s) opens `.ssh`. Upper case turns such letters into plain ones, which lower case alone does not.
+ */
+export function foldFileName(name: string): string {
+  return name.toLowerCase().toUpperCase().toLowerCase();
+}
+
 export function isSensitiveWorkspacePath(filePath: string): boolean {
-  // macOS and Windows open `.ENV` when asked for `.env`.
-  const parts = filePath.toLowerCase().split(/[\\/]+/).filter(Boolean);
+  const parts = foldFileName(filePath).split(/[\\/]+/).filter(Boolean);
   const name = parts[parts.length - 1] ?? '';
   if (!name) return false;
 

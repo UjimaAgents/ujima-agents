@@ -41,7 +41,7 @@ function indexWorkspaceWrite(
       repo.deleteWorkspaceFile?.(ctx.invocation.organizationId, workspacePath);
       return;
     }
-    if (isProceduresPath(workspacePath)) {
+    if (isProceduresPath(ctx.team.workspace.root, workspacePath)) {
       repo.deleteWorkspaceFile?.(ctx.invocation.organizationId, workspacePath);
       return;
     }
@@ -213,27 +213,22 @@ export const writeTool: OrchestratorTool<typeof WriteSchema> = {
     if (!invocation.resourcePath) {
       throw new Error('file_path is required (the workspace file path)');
     }
-    assertAgentWritePermitted(invocation.memberId, invocation.resourcePath);
+    assertAgentWritePermitted(team.workspace.root, invocation.memberId, invocation.resourcePath);
 
     const resolved = resolveWorkspacePath(team.workspace.root, invocation.resourcePath);
     const before = await readExistingText(resolved);
     const after = String(invocation.input?.content ?? '');
-    if (before === after) {
-      return {
-        success: true,
-        changed: false,
-        path: resolved,
-      };
-    }
+    const changed = before !== after;
 
+    // Also with the same content: a workflow tells by the file's time that its step wrote the output.
     await mkdir(dirname(resolved), { recursive: true });
     await writeFile(resolved, after, 'utf8');
     indexWorkspaceWrite(ctx, invocation.resourcePath, after);
     return {
       success: true,
-      changed: true,
+      changed,
       path: resolved,
-      diff: createPatch(invocation.resourcePath, before, after),
+      ...(changed && { diff: createPatch(invocation.resourcePath, before, after) }),
     };
   },
 };
@@ -267,7 +262,7 @@ async function applyEdits(ctx: ToolExecutionContext, edits: unknown): Promise<un
   if (!invocation.resourcePath) {
     throw new Error('file_path is required (the workspace file path)');
   }
-  assertAgentWritePermitted(invocation.memberId, invocation.resourcePath);
+  assertAgentWritePermitted(team.workspace.root, invocation.memberId, invocation.resourcePath);
 
   const resolved = resolveWorkspacePath(team.workspace.root, invocation.resourcePath);
   const before = await readExistingText(resolved);
@@ -303,8 +298,8 @@ function resolveWorkspacePath(workspaceRoot: string, resourcePath: string): stri
   return assertWorkspaceBoundary(workspaceRoot, resourcePath);
 }
 
-export function assertAgentWritePermitted(memberId: string, resourcePath: string): void {
-  if (isAgentRestrictedProcedurePath(memberId, resourcePath)) {
+export function assertAgentWritePermitted(workspaceRoot: string, memberId: string, resourcePath: string): void {
+  if (isAgentRestrictedProcedurePath(workspaceRoot, memberId, resourcePath)) {
     throw new Error(
       'agents may only write under ai/memory-bank/agents/<self>/. Use procedure add for your own procedures; ask a human to change org/channel culture.',
     );

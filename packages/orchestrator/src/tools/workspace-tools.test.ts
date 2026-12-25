@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { editTool, multieditTool, writeTool } from './workspace-tools.js';
@@ -84,6 +84,24 @@ describe('workspace edit tools', () => {
     expect(
       multieditTool.toInvocation(multieditTool.schema.parse({ file_path: 'a.txt', edits: [edit] })).input,
     ).toEqual({ edits: [edit] });
+  });
+
+  it('writes the file also when the content stays the same, or is empty', async () => {
+    root = await mkdtemp(join(tmpdir(), 'ujima-edit-'));
+    const file = join(root, 'report.md');
+    const write = (content: string) =>
+      writeTool.execute({
+        invocation: { organizationId: 'org-1', memberId: 'agent-1', resourcePath: 'report.md', input: { content } } as never,
+        team: { workspace: { root } } as never,
+        conversations: {} as never,
+      } as never);
+
+    await write('');
+    expect(await readFile(file, 'utf8')).toBe('');
+    await write('All good.');
+    await utimes(file, 1, 1);
+    expect(await write('All good.')).toMatchObject({ success: true, changed: false });
+    expect((await stat(file)).mtimeMs).toBeGreaterThan(1000);
   });
 
   it('does not index sensitive workspace writes for recall', async () => {

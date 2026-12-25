@@ -222,7 +222,7 @@ export function checkToolPolicy(
       };
     }
     const target = access.canonicalPath ?? resourcePath;
-    const pathForSensitivityCheck = relative(team.workspace.root, target);
+    const pathForSensitivityCheck = relative(canonicalWorkspacePath(team.workspace.root, '.'), target);
     // Ujima runs its team config, and Git runs hooks and commands from `.git`, so a write there is a command.
     if (action === 'write' && (isTeamConfigFile(target) || /(^|[\\/])\.git([\\/]|$)/i.test(pathForSensitivityCheck))) {
       return {

@@ -73,7 +73,7 @@ export const downloadTool: OrchestratorTool<typeof DownloadSchema> = {
     if (!invocation.resourcePath) {
       throw new Error('file_path is required (the destination workspace file path)');
     }
-    assertAgentWritePermitted(invocation.memberId, invocation.resourcePath);
+    assertAgentWritePermitted(team.workspace.root, invocation.memberId, invocation.resourcePath);
     const target = assertWorkspaceBoundary(team.workspace.root, invocation.resourcePath);
 
     // Written next to the target and moved into place, so a failure leaves the old file as it was.

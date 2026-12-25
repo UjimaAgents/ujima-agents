@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, mkdir, realpath, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadAgentTeam, type AgentTeamHandle } from '@ujima/framework';
@@ -38,7 +39,8 @@ describe('checkToolPolicy', () => {
     } as Record<string, unknown>);
   }
 
-  it.each(['ujima.config.js', 'apps/Ujima.Config.TS', '.git/hooks/pre-commit', 'apps/web/.GIT/config'])(
+  // macOS opens `ujima.config.ts` for the names with a joined "fi" and a long "s".
+  it.each(['ujima.config.js', 'apps/Ujima.Config.TS', 'ujima.con\ufb01g.ts', 'ujima.config.t\u017f', '.git/hooks/pre-commit', 'apps/web/.GIT/config'])(
     'asks before a write to %s, which can run commands',
     (path) => {
       const team = teamWithRole({ name: 'eng', title: 'Eng', instructions: 'Build.', workspaceScopes: ['.'], tools: [], channels: ['general'] });
@@ -47,6 +49,27 @@ describe('checkToolPolicy', () => {
       expect(write('apps/web/gitignore.ts')).toMatchObject({ allowed: true, requiresApproval: false });
     },
   );
+
+  it.each(['.\u017fsh/id', '.aw\u017f/credentials', 'credential\u017f.json', 'id_r\u017fa', '.htpa\u00dfwd', '.ENV'])(
+    'asks before a read of %s, which macOS opens as a secret file',
+    (path) => {
+      const team = teamWithRole({ name: 'eng', title: 'Eng', instructions: 'Build.', workspaceScopes: ['.'], tools: [], channels: ['general'] });
+      expect(checkToolPolicy(team, 'eng', 'view', 'read', join(workspaceRoot, path))).toMatchObject({ requiresApproval: true });
+    },
+  );
+
+  it('accepts paths of a project whose root is configured in another case', async (test) => {
+    const shouted = workspaceRoot.replace('ujima-policy-root', 'UJIMA-POLICY-ROOT');
+    if (!existsSync(shouted)) test.skip();
+    const root = await realpath(workspaceRoot);
+    workspaceRoot = shouted;
+    const team = teamWithRole({ name: 'eng', title: 'Eng', instructions: 'Build.', workspaceScopes: ['apps/web'], tools: [], channels: ['general'] });
+    const read = (path: string) => checkToolPolicy(team, 'eng', 'view', 'read', path);
+    for (const base of [root, shouted]) {
+      expect(read(join(base, 'apps/web/index.ts'))).toMatchObject({ allowed: true, requiresApproval: false });
+      expect(read(join(base, 'apps/api'))).toMatchObject({ allowed: false });
+    }
+  });
 
   it('evaluates relative workspace scopes against the workspace root instead of process cwd', () => {
     const team = loadAgentTeam({
