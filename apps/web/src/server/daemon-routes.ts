@@ -101,6 +101,7 @@ const DAEMON_ROUTES: readonly [methods: string, path: string, options?: DaemonRo
   ["PATCH", "settings/mcps/tier-curation-suggestions/{suggestionId}"],
   ["PATCH DELETE", "settings/mcps/{serverId}"],
   ["POST", "settings/mcps/{serverId}/test"],
+  ["POST DELETE", "settings/mcps/{serverId}/sign-in"],
   ["GET", "settings/mcps/{serverId}/tools"],
   ["PATCH DELETE", "settings/mcps/{serverId}/tools/{toolName}/classification"],
   ["GET POST", "settings/agents/{agentId}/mcps"],

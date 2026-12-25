@@ -1,10 +1,12 @@
 "use client";
 
 import { ChevronDown, ChevronRight, Lightbulb, Plug, Plus, Trash2, Upload } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, memo } from "react";
 import type {
   AgentMcpAttachmentsResponse,
   McpServerListResponse,
+  StartConnectorSignInResponse,
   TestMcpResponse,
 } from "@ujima/api-schema";
 import type { AgentMcpAttachment, McpServerPublic, Member } from "@ujima/shared";
@@ -70,8 +72,16 @@ export const McpsTab = memo(function McpsTab({
     [members],
   );
   const catalog = useMcpCatalog(orgId);
-  const [subtab, setSubtab] = useState<Subtab>("tools");
-  const [error, setError] = useState<string | null>(null);
+  // Set when the owner comes back from the sign-in page of a connector.
+  const signInOutcome = useSearchParams().get("signIn");
+  const [subtab, setSubtab] = useState<Subtab>(signInOutcome ? "servers" : "tools");
+  const [error, setError] = useState<string | null>(
+    signInOutcome === "failed" ? "Sign-in did not finish. Start it again from the connector." : null,
+  );
+  useEffect(() => {
+    // Shown once, not again on a reload.
+    if (signInOutcome) window.history.replaceState(null, "", "?tab=mcps");
+  }, [signInOutcome]);
 
   // Servers-subtab local state — kept inline so the existing lifecycle
   // ops (test/delete/edit/import/attach/detach) work unchanged.
@@ -214,10 +224,49 @@ export const McpsTab = memo(function McpsTab({
       await catalog.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "MCP test failed.");
+      // The test may have found that the connector needs sign-in.
+      await refreshServers().catch(() => undefined);
     } finally {
       setBusy(null);
     }
   }, [orgId, refreshServers, catalog]);
+
+  const signIn = async (serverId: string) => {
+    setError(null);
+    setBusy(`sign-in:${serverId}`);
+    try {
+      const { authorizationUrl } = await settingsFetch<StartConnectorSignInResponse>(
+        `/api/settings/mcps/${encodeURIComponent(serverId)}/sign-in`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ organizationId: orgId, origin: window.location.origin }),
+        },
+        "Failed to start sign-in.",
+      );
+      window.location.assign(authorizationUrl);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to start sign-in.");
+      setBusy(null);
+    }
+  };
+
+  const signOut = async (serverId: string) => {
+    setError(null);
+    setBusy(`sign-in:${serverId}`);
+    try {
+      await settingsFetchVoid(
+        `/api/settings/mcps/${encodeURIComponent(serverId)}/sign-in?organizationId=${encodeURIComponent(orgId)}`,
+        { method: "DELETE" },
+        "Failed to sign out.",
+      );
+      await refreshServers();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to sign out.");
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const reattachServer = async (mcpServerId: string) => {
     setError(null);
@@ -367,6 +416,12 @@ export const McpsTab = memo(function McpsTab({
                           <span className="flex flex-wrap items-center gap-1.5">
                             <SettingsBadge variant={statusVariant(server.status)}>{server.status}</SettingsBadge>
                             <SettingsBadge>{server.transport}</SettingsBadge>
+                            {server.signIn === "needed" ? (
+                              <SettingsBadge variant="warning">Needs sign-in</SettingsBadge>
+                            ) : null}
+                            {server.signIn === "signed_in" ? (
+                              <SettingsBadge variant="success">Signed in</SettingsBadge>
+                            ) : null}
                             <span>
                               {(catalog.catalogByServer[server.id]?.toolCount ?? toolCounts[server.id]) != null
                                 ? `${catalog.catalogByServer[server.id]?.toolCount ?? toolCounts[server.id]} tools`
@@ -392,6 +447,16 @@ export const McpsTab = memo(function McpsTab({
                                 )}
                               </button>
                             ) : null}
+                            {server.signIn ? (
+                              <SettingsSecondaryButton
+                                disabled={busy === `sign-in:${server.id}`}
+                                onClick={() =>
+                                  void (server.signIn === "needed" ? signIn(server.id) : signOut(server.id))
+                                }
+                              >
+                                {server.signIn === "needed" ? "Sign in" : "Sign out"}
+                              </SettingsSecondaryButton>
+                            ) : null}
                             <SettingsSecondaryButton onClick={() => setFormServer(server)}>
                               Edit
                             </SettingsSecondaryButton>
@@ -411,6 +476,9 @@ export const McpsTab = memo(function McpsTab({
                           </>
                         }
                       />
+                      {server.signIn === "needed" ? (
+                        <p className="ml-4 pb-1 pl-4 text-xs text-zinc-600 dark:text-zinc-300">{server.lastTestError}</p>
+                      ) : null}
                       {expanded && tools?.length ? (
                         <ul className="ml-4 space-y-1 border-l border-zinc-200 py-1 pl-4 text-xs text-zinc-600 dark:border-zinc-800 dark:text-zinc-300">
                           {tools.map((tool) => (
