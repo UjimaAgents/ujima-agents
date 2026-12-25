@@ -77,6 +77,7 @@ export class SpiritServiceBase {
   protected readonly supervisorMutex = new AsyncMutex();
   protected readonly supervisorLastAlertAt = new Map<string, number>();
   protected readonly deferredApprovalResumes = new Set<string>();
+  private readonly approvedReplays = new Set<string>();
   protected readonly runAbortControllers = new Map<string, AbortController>();
   protected runCompletedHook?: (run: RunState) => Promise<void> | void;
   protected readonly attachmentApprovalRequester?: SpiritServiceOptions['attachmentApprovalRequester'];
@@ -313,21 +314,21 @@ export class SpiritServiceBase {
     return { wakeReason: runWakeReason(run) };
   }
 
-  protected async replayApprovedToolsForRun(run: RunState): Promise<void> {
-    await this.replayApprovedToolSteps(
+  protected replayApprovedToolsForRun(run: RunState): Promise<boolean> {
+    return this.replayApprovedToolSteps(
       run.organizationId,
       run.id,
       this.toolInvocationContextForRun(run),
     );
   }
 
-  protected async replayApprovedToolsForSpirit(spirit: Spirit): Promise<void> {
+  protected replayApprovedToolsForSpirit(spirit: Spirit): Promise<boolean> {
     const runId = spirit.runId ?? spirit.id;
     const run = this.repo.getRun(spirit.organizationId, runId);
     const context = run
       ? this.toolInvocationContextForRun(run)
       : this.toolInvocationContextForSpirit(spirit);
-    await this.replayApprovedToolSteps(spirit.organizationId, runId, context);
+    return this.replayApprovedToolSteps(spirit.organizationId, runId, context);
   }
 
   protected listStepsAwaitingApprovedReplay(organizationId: string, runId: string) {
@@ -352,39 +353,65 @@ export class SpiritServiceBase {
     });
   }
 
+  /**
+   * Runs the approved tools of a run, each one once. A step stays marked as
+   * awaiting until its tool returns, so an approval that lands meanwhile must
+   * not start a second replay: the running one picks it up. Returns false in
+   * that case, and the caller must leave resuming the run to the first replay.
+   */
   protected async replayApprovedToolSteps(
     organizationId: string,
     runId: string,
     context: Pick<ToolInvocationInput, 'taskSessionId' | 'spiritRole' | 'wakeReason'>,
-  ): Promise<void> {
-    const audit = createConnectorAuditWriter({ repo: this.repo });
-    for (const step of this.listStepsAwaitingApprovedReplay(organizationId, runId)) {
-      const invocation: ToolInvocationInput = {
-        organizationId: step.organizationId,
-        runId: step.runId,
-        memberId: step.agentId,
-        threadId: step.threadId,
-        ...context,
-        toolCallId: step.toolCallId,
-        toolId: step.toolId,
-        action: step.action,
-        resourceType: step.resourceType,
-        resourcePath: step.resourcePath || undefined,
-        input: step.input,
-        bypassPermission: true,
-      };
-      let result: ToolInvocationResult | undefined;
-      let replayError: unknown;
-      try {
-        result = await this.tools.invoke(invocation);
-      } catch (err) {
-        replayError = err;
-        // ToolService persists failures; continue replay so a single
-        // bad step doesn't strand sibling approvals on the same run.
+  ): Promise<boolean> {
+    const key = this.runKey(organizationId, runId);
+    if (this.approvedReplays.has(key)) return false;
+    this.approvedReplays.add(key);
+    try {
+      const replayed = new Set<string>();
+      for (;;) {
+        const step = this.listStepsAwaitingApprovedReplay(organizationId, runId).find(
+          (item) => !replayed.has(item.id),
+        );
+        if (!step) return true;
+        replayed.add(step.id);
+        await this.replayApprovedToolStep(step, context);
       }
-      this.completeMcpReplay(invocation, result, replayError, audit);
-      this.persistReplayResultIfMissing(step, invocation, result, replayError);
+    } finally {
+      this.approvedReplays.delete(key);
+      this.deferredApprovalResumes.delete(key);
     }
+  }
+
+  private async replayApprovedToolStep(
+    step: RunStep,
+    context: Pick<ToolInvocationInput, 'taskSessionId' | 'spiritRole' | 'wakeReason'>,
+  ): Promise<void> {
+    const invocation: ToolInvocationInput = {
+      organizationId: step.organizationId,
+      runId: step.runId,
+      memberId: step.agentId,
+      threadId: step.threadId,
+      ...context,
+      toolCallId: step.toolCallId,
+      toolId: step.toolId,
+      action: step.action,
+      resourceType: step.resourceType,
+      resourcePath: step.resourcePath || undefined,
+      input: step.input,
+      bypassPermission: true,
+    };
+    let result: ToolInvocationResult | undefined;
+    let replayError: unknown;
+    try {
+      result = await this.tools.invoke(invocation);
+    } catch (err) {
+      replayError = err;
+      // ToolService persists failures; continue replay so a single
+      // bad step doesn't strand sibling approvals on the same run.
+    }
+    this.completeMcpReplay(invocation, result, replayError, createConnectorAuditWriter({ repo: this.repo }));
+    this.persistReplayResultIfMissing(step, invocation, result, replayError);
   }
 
   private completeMcpReplay(

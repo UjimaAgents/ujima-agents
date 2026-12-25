@@ -121,7 +121,7 @@ export interface DirectAgentTurnHost {
     currentSteps: readonly { usage?: unknown }[],
   ): void;
   consumeDeferredApprovalResume(organizationId: string, runId: string): boolean;
-  executePendingApprovedRunTools(run: RunState): Promise<RunState>;
+  replayApprovedToolsForRun(run: RunState): Promise<boolean>;
   completeRun(run: RunState, summary: string, terminatingTool: string | null): RunState;
   completeSilentRun(
     run: RunState,
@@ -633,6 +633,8 @@ export class AgentTurn {
     if (currentRun && ['completed', 'failed', 'cancelled'].includes(currentRun.status)) {
       return currentRun;
     }
+    const pause = this.host.detectRunPauseForHuman(run.organizationId, run.id);
+    if (pause) return this.waitForHuman(run, pause);
 
     this.host.applyDashboardTeamOverrides(run.organizationId);
     const { team, member } = this.host.resolveDirectRunContext(run.organizationId, run.agentId);
@@ -821,8 +823,8 @@ export class AgentTurn {
       }
 
       if (this.host.consumeDeferredApprovalResume(run.organizationId, run.id)) {
-        const afterApprovedTools = await this.host.executePendingApprovedRunTools(running);
-        return this.executeDirectTurn(afterApprovedTools);
+        await this.host.replayApprovedToolsForRun(running);
+        return await this.executeDirectTurn(running);
       }
 
       const statuses = collectToolStatuses(result);
@@ -987,29 +989,27 @@ export class AgentTurn {
 
       return this.host.completeRun(running, terminatingTool ?? reply, terminatingTool);
     } catch (error) {
-      if (findToolApprovalRequiredError(error)) {
-        if (this.host.consumeDeferredApprovalResume(run.organizationId, run.id)) {
-          const afterApprovedTools = await this.host.executePendingApprovedRunTools(running);
-          return this.executeDirectTurn(afterApprovedTools);
-        }
-        return this.host.waitForApproval(running, pendingApprovalRunSummary(this.host.repo, running.organizationId, running.id));
-      }
-      const inputError = findToolInputRequiredError(error);
-      if (inputError) {
-        const question = this.host.repo.getInteractiveQuestion(run.organizationId, inputError.questionId);
-        return this.host.waitForInput(running, question?.questionText ?? 'Waiting for user input');
-      }
       const latestAfterError = this.host.repo.getRun(run.organizationId, run.id);
-      if (latestAfterError?.status === 'cancelled') {
+      if (latestAfterError && ['failed', 'cancelled'].includes(latestAfterError.status)) {
         publishStreamedTrace({
           repo: this.host.repo,
           conversations: this.host.conversations,
           run: latestAfterError,
           trace: streamedTrace,
-          outcome: 'stopped',
+          outcome: latestAfterError.status === 'cancelled' ? 'stopped' : 'failed',
         });
         return latestAfterError;
       }
+      const approvalError = findToolApprovalRequiredError(error);
+      if (approvalError) {
+        if (this.host.consumeDeferredApprovalResume(run.organizationId, run.id)) {
+          await this.host.replayApprovedToolsForRun(running);
+          return await this.executeDirectTurn(running);
+        }
+        return this.waitForHuman(running, { kind: 'approval', id: approvalError.approvalId });
+      }
+      const inputError = findToolInputRequiredError(error);
+      if (inputError) return this.waitForHuman(running, { kind: 'input', id: inputError.questionId });
       publishStreamedTrace({
         repo: this.host.repo,
         conversations: this.host.conversations,
@@ -1036,6 +1036,14 @@ export class AgentTurn {
     } finally {
       this.host.unregisterAbortController(abortKey);
     }
+  }
+
+  private waitForHuman(run: RunState, pause: HumanPause): RunState {
+    if (pause.kind === 'approval') {
+      return this.host.waitForApproval(run, pendingApprovalRunSummary(this.host.repo, run.organizationId, run.id));
+    }
+    const question = this.host.repo.getInteractiveQuestion(run.organizationId, pause.id);
+    return this.host.waitForInput(run, question?.questionText ?? 'Waiting for user input');
   }
 
   private waitingOutcome(

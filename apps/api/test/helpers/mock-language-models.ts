@@ -57,22 +57,30 @@ export function toolCallParts(toolCallId: string, toolName: string, input: unkno
   ];
 }
 
-type ModelPrompt = Parameters<MockLanguageModelV3['doStream']>[0]['prompt'];
+type ModelCallOptions = Parameters<MockLanguageModelV3['doStream']>[0];
+type ModelPrompt = ModelCallOptions['prompt'];
 type ScriptedStep =
   | LanguageModelV3StreamPart[]
-  | ((prompt: ModelPrompt) => LanguageModelV3StreamPart[] | Promise<LanguageModelV3StreamPart[]>);
+  | ((options: ModelCallOptions) => LanguageModelV3StreamPart[] | Promise<LanguageModelV3StreamPart[]>);
+
+/** A model call that never answers and ends only when the run is aborted. */
+export function untilAborted({ abortSignal }: ModelCallOptions): Promise<LanguageModelV3StreamPart[]> {
+  return new Promise((_, reject) => {
+    abortSignal?.addEventListener('abort', () => reject(abortSignal.reason as Error), { once: true });
+  });
+}
 
 /** Plays one script entry per model call and records the prompt of every call. */
 export function makeScriptedModel(script: ScriptedStep[]): { model: LanguageModel; prompts: ModelPrompt[] } {
   const prompts: ModelPrompt[] = [];
   const model = new MockLanguageModelV3({
-    doStream: async ({ prompt }) => {
+    doStream: async (options) => {
       const step = script[prompts.length];
-      prompts.push(prompt);
+      prompts.push(options.prompt);
       if (!step) throw new Error(`scripted model has no step ${prompts.length}`);
       return {
         stream: simulateReadableStream<LanguageModelV3StreamPart>({
-          chunks: typeof step === 'function' ? await step(prompt) : step,
+          chunks: typeof step === 'function' ? await step(options) : step,
         }),
       };
     },

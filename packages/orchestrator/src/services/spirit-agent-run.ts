@@ -81,7 +81,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       unregisterAbortController: (key) => this.runAbortControllers.delete(key),
       saveRunAndEmit: this.saveRunAndEmit.bind(this),
       consumeDeferredApprovalResume: this.consumeDeferredApprovalResume.bind(this),
-      executePendingApprovedRunTools: this.executePendingApprovedRunTools.bind(this),
+      replayApprovedToolsForRun: this.replayApprovedToolsForRun.bind(this),
       resolveTerminatingTool: this.resolveTerminatingTool.bind(this),
       getRooms: this.getRooms.bind(this),
       invokeRunTerminalHook: this.invokeRunTerminalHook.bind(this),
@@ -268,11 +268,6 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     });
     this.invokeRunTerminalHook(failed);
     return failed;
-  }
-
-  protected async executePendingApprovedRunTools(run: RunState): Promise<RunState> {
-    await this.replayApprovedToolsForRun(run);
-    return run;
   }
 
   protected async executeAgentLoop(params: {

@@ -36,15 +36,8 @@ export class SpiritService extends SpiritServiceSupervisor {
         return failed;
       }
 
-      await this.replayApprovedToolsForSpirit(spirit);
-
-      if (spirit.status === 'running') {
-        return spirit;
-      }
-
-      if (spirit.status !== 'waiting_for_approval') {
-        return spirit;
-      }
+      const replayed = await this.replayApprovedToolsForSpirit(spirit);
+      if (!replayed || spirit.status !== 'waiting_for_approval') return spirit;
 
       return this.run({
         organizationId,
@@ -62,27 +55,22 @@ export class SpiritService extends SpiritServiceSupervisor {
       return this.failRun(run, 'Approval rejected by user');
     }
 
-    if (run.status === 'running') {
-      const key = this.runKey(organizationId, runId);
-      if (this.runAbortControllers.has(key)) {
-        this.deferredApprovalResumes.add(key);
-        return run;
-      }
-      const afterApprovedTools = await this.executePendingApprovedRunTools(run);
-      return this.advanceRun(afterApprovedTools);
-    }
+    return this.resumeDirectRun(run, 'waiting_for_approval');
+  }
 
-    if (run.status !== 'waiting_for_approval') {
+  /** Runs the tools a human released, then lets the model continue with their results. */
+  private async resumeDirectRun(
+    run: RunState,
+    waitingStatus: 'waiting_for_approval' | 'waiting_for_input',
+  ): Promise<RunState> {
+    if (run.status !== 'running' && run.status !== waitingStatus) return run;
+    const key = this.runKey(run.organizationId, run.id);
+    if (this.runAbortControllers.has(key)) {
+      this.deferredApprovalResumes.add(key);
       return run;
     }
-
-    const afterApprovedTools = await this.executePendingApprovedRunTools(run);
-    return this.advanceRun({
-      ...afterApprovedTools,
-      status: 'running',
-      step: 'running',
-      summary: afterApprovedTools.summary,
-    });
+    if (!(await this.replayApprovedToolsForRun(run))) return run;
+    return this.advanceRun(run);
   }
 
   async resumeAfterInput(
@@ -118,7 +106,7 @@ export class SpiritService extends SpiritServiceSupervisor {
       this.repo.saveSpirit(running);
       this.emit(SocketEventNames.spiritUpdated, running);
 
-      await this.replayApprovedToolsForSpirit(running);
+      if (!(await this.replayApprovedToolsForSpirit(running))) return running;
       return this.run({
         organizationId,
         taskSessionId: running.taskSessionId,
@@ -133,22 +121,7 @@ export class SpiritService extends SpiritServiceSupervisor {
       return this.failRun(run, 'Implementation rejected by user');
     }
 
-    if (run.status === 'running') {
-      const afterApprovedTools = await this.executePendingApprovedRunTools(run);
-      return this.advanceRun(afterApprovedTools);
-    }
-
-    if (run.status !== 'waiting_for_input') {
-      return run;
-    }
-
-    const afterApprovedTools = await this.executePendingApprovedRunTools(run);
-    return this.advanceRun({
-      ...afterApprovedTools,
-      status: 'running',
-      step: 'running',
-      summary: 'Run resumed after user input',
-    });
+    return this.resumeDirectRun(run, 'waiting_for_input');
   }
 
   async createRun(input: CreateRunInput): Promise<RunState> {
