@@ -219,9 +219,9 @@ describe('the budget of agent-started turns', () => {
     }
     team.repo.saveRun({ ...team.startParentRun('ava'), status: 'completed' });
   };
-  const notices = (team: Team) =>
+  const notices = (team: Team, threadId = 'general') =>
     team.repo
-      .listMessages(team.organizationId, 'general', undefined, 200)
+      .listMessages(team.organizationId, threadId, undefined, 200)
       .data.filter((message) => message.kind === 'system' && message.content.includes('without a message from a person'));
   const handTo = (request: ModelRequest, name: string, body: string): ModelReply => ({
     tool: 'channel_reply',
@@ -276,6 +276,31 @@ describe('the budget of agent-started turns', () => {
 
     post(team, '@ava go on');
     await vi.waitFor(() => expect(agentStarted()).toBeGreaterThan(27 + 30), 10_000);
+  });
+
+  it('also stops two agents in a DM, and a human message in any channel lets them go on', async () => {
+    const thread = 'dm:ava:ben';
+    const team = await createTeam(['ava', 'ben'], (request) =>
+      handTo(request, lastText(request).includes('<from>ava') ? 'ava' : 'ben', 'what do you think about the next part?'),
+    );
+    team.services.conversations.sendDirectMessage({
+      organizationId: team.organizationId,
+      senderId: 'ava',
+      recipientId: 'ben',
+      content: 'Can you look at the release plan with me?',
+    });
+    await vi.waitFor(() => expect(notices(team, thread)).toHaveLength(1), 25_000);
+    await team.settled();
+    expect(team.runs(thread)).toHaveLength(30);
+
+    post(team, 'I am back. @ava go on');
+    team.services.conversations.sendDirectMessage({
+      organizationId: team.organizationId,
+      senderId: 'ava',
+      recipientId: 'ben',
+      content: 'Shall we go on with the plan?',
+    });
+    await vi.waitFor(() => expect(team.runs(thread).length).toBeGreaterThan(30), 10_000);
   });
 });
 
