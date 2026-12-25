@@ -78,6 +78,7 @@ export async function resolveWorkflowGate(
   await transitionWorkflowRun(
     card.workflowScope.workflowRunId,
     resolution === "reject" ? "reject" : "approve",
+    card.id,
   );
 }
 

@@ -153,7 +153,6 @@ export function shouldForwardEvent(
     case SocketEventNames.runSilentCompletion:
     case SocketEventNames.runEmptyCompletion:
     case SocketEventNames.mirrorSuppressed:
-    case SocketEventNames.echoSuppressed:
     case SocketEventNames.supervisorReplied: {
       const body = payload as {
         threadId?: string;

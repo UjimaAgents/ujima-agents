@@ -55,6 +55,7 @@ export function useWorkflowRun(runId: string) {
 
   const act = useCallback(
     async (action: WorkflowTransitionAction, rejectionReason?: string) => {
+      if (!detail) return;
       let reason: string | undefined = rejectionReason;
       if (action === "reject" && rejectionReason === undefined) {
         const input = window.prompt("Reason for rejection?");
@@ -63,7 +64,7 @@ export function useWorkflowRun(runId: string) {
       }
       setBusy(true);
       try {
-        await transitionWorkflowRun(runId, action, reason);
+        await transitionWorkflowRun(runId, action, detail.run.updatedAt, reason);
         await load();
       } catch (err) {
         setError(err instanceof Error ? err.message : "Action failed.");
@@ -71,7 +72,7 @@ export function useWorkflowRun(runId: string) {
         setBusy(false);
       }
     },
-    [runId, load],
+    [runId, detail, load],
   );
 
   return { detail, loading, error, busy, act, reload: load, setError };

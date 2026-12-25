@@ -12,7 +12,6 @@ import {
   type Member,
   type Message,
   type RunState,
-  type WakeReason,
 } from '@ujima/shared';
 import { randomUUID } from 'node:crypto';
 import { AsyncMutex } from '../utils/async-mutex.js';
@@ -42,7 +41,6 @@ import {
   drainPendingThreadAlertAfterRun,
   drainPendingThreadAlertsAtStartup,
   enqueuePendingThreadAlert,
-  hasPendingThreadAlert,
   type PendingThreadAlert,
   type PendingThreadAlertRepository,
 } from './pending-member-alerts.js';
@@ -61,7 +59,6 @@ import { filterVisibleMessages } from '../utils/message-visibility.js';
 import type { TeamStore } from './team-store.js';
 import type { DelegateKind } from '../utils/delegate-turn.js';
 import { getDelegateKind } from '../utils/delegate-turn.js';
-import { ChildTaskService } from './child-task-service.js';
 import {
   createPermissionGatedToolService,
   saveBlockedToolRunStep,
@@ -316,7 +313,40 @@ interface WakeMemberDeps {
   realtime: Pick<ApiServiceContext['realtime'], 'emit'>;
   repo: PendingThreadAlertRepository &
     Pick<ApiRepository, 'listActiveRuns'> &
-    Partial<Pick<ApiRepository, 'getMessage'>>;
+    Partial<Pick<ApiRepository, 'getMessage' | 'getMember' | 'getLatestHumanMessageInThread' | 'agentTurnsSinceHumanMessage'>>;
+  conversations?: Pick<ConversationService, 'publishMessage'>;
+}
+
+/**
+ * Turns agents may start in one thread before a person has to write again.
+ *
+ * A reply that hands a task on wakes the next agent and also the one it answers,
+ * so a handoff takes 2 turns. 30 lets a task pass through a team of 8 (14 turns)
+ * and once more for corrections. Two agents that only answer each other stop
+ * after 15 exchanges.
+ */
+const AGENT_TURN_BUDGET = 30;
+
+/** Returns why an agent may not wake another one now, and says so in the thread once. */
+function agentTurnBudgetError(deps: WakeMemberDeps, input: WakeMemberInput): string | undefined {
+  const { organizationId, threadId } = input;
+  if (deps.repo.getMember?.(organizationId, input.byMemberId)?.kind !== AGENT_KIND) return undefined;
+  const spent = deps.repo.agentTurnsSinceHumanMessage?.(organizationId, threadId);
+  if (!spent || spent.turns < AGENT_TURN_BUDGET) return undefined;
+
+  const where = deps.repo.getLatestHumanMessageInThread?.(organizationId, threadId) ? 'here' : 'in any channel';
+  const notice = `Agents took ${AGENT_TURN_BUDGET} turns here without a message from a person, so they stopped. Write ${where} to let them go on.`;
+  // One notice for each time the budget runs out.
+  const id = `agent-turn-budget:${threadId}:${spent.since}`;
+  if (!deps.repo.getMessage?.(organizationId, id)) {
+    deps.conversations?.publishMessage(
+      { ...buildSystemMessage({ organizationId, threadId, channelId: input.channelId, content: notice }), id },
+      [],
+      undefined,
+      { wakePolicy: 'never' },
+    );
+  }
+  return notice;
 }
 
 const createRunMutex = new AsyncMutex();
@@ -371,6 +401,9 @@ function resolveWakeSequencing(
   input: WakeMemberInput,
   repo: WakeMemberDeps['repo'],
 ): WakeSequencingMode {
+  // The run that waits for a delegate can be in the same DM. In turn order the
+  // delegate would start only after that run had given up on it.
+  if (delegateMetadata(repo.getMessage?.(input.organizationId, input.messageId))) return 'parallel';
   if (isOneToOneThread(input.threadId)) return 'serialized';
   const thread = repo.getThread?.(input.organizationId, input.threadId);
   const channelId = input.channelId ?? thread?.channelId ?? input.threadId;
@@ -438,20 +471,6 @@ function resolveDelegateMessage(
   };
 }
 
-function delegateResultBase(
-  delegateId: string,
-  ctx: { threadId: string; recipientId: string; agentName: string },
-  delegateIndex?: number,
-): Pick<AgentDelegateResult, 'agent' | 'agent_id' | 'thread_id' | 'message_id' | 'delegate_index'> {
-  return {
-    agent: ctx.agentName,
-    agent_id: ctx.recipientId,
-    thread_id: ctx.threadId,
-    message_id: delegateId,
-    ...(delegateIndex !== undefined ? { delegate_index: delegateIndex } : {}),
-  };
-}
-
 function runIsTerminal(status: string): boolean {
   return !['queued', 'running', 'waiting_for_approval', 'waiting_for_input'].includes(status);
 }
@@ -465,6 +484,7 @@ interface DelegateMetadata {
   parentRunId?: string;
   parentChannelId?: string;
   markerPosted?: boolean;
+  returned?: boolean;
   kind?: DelegateKind;
   index?: number;
   status?:
@@ -478,10 +498,17 @@ interface DelegateMetadata {
     | 'waiting_for_approval'
     | 'waiting_for_input'
     | 'cancelled';
+  error?: string;
+}
+
+const FINAL_DELEGATE_STATUSES = new Set<DelegateMetadata['status']>(['completed', 'delegate_failed', 'cancelled']);
+
+function delegateMetadata(message: { metadata?: Message['metadata'] } | null | undefined): DelegateMetadata | undefined {
+  return message?.metadata?.delegate as DelegateMetadata | undefined;
 }
 
 function delegateIndex(message: { metadata?: Message['metadata'] } | null | undefined): number | undefined {
-  return (message?.metadata?.delegate as DelegateMetadata | undefined)?.index;
+  return delegateMetadata(message)?.index;
 }
 
 /** First non-empty line of a delegation task, trimmed to a chat-friendly length. */
@@ -546,58 +573,69 @@ function postDelegateDoneMarker(
   }
 }
 
-function publishParentDelegateHandback(input: {
-  repo: ApiRepository;
-  conversations: ConversationService;
-  organizationId: string;
-  parentRun: RunState;
-  delegateAgentId: string;
-  delegateAgentName: string;
-  sourceMessageId: string;
-  replyContent?: string;
-  fallbackSummary?: string;
-}): Message | null {
-  const parentThreadId = input.parentRun.threadId;
-  if (!parentThreadId) return null;
-  const thread = input.repo.getThread(input.organizationId, parentThreadId);
-  if (!thread) return null;
-  const content = (input.replyContent?.trim() || input.fallbackSummary?.trim());
-  if (!content) return null;
-  const handback = buildSystemMessage({
-    organizationId: input.organizationId,
-    threadId: parentThreadId,
-    channelId: thread.channelId ?? undefined,
-    content: [
-      `Delegate result from ${input.delegateAgentName}:`,
-      content,
-    ].join('\n'),
-    metadata: {
-      runId: input.parentRun.id,
-    },
+/** Delegations a run started, from the results its `agent.delegate` calls stored. */
+function startedDelegateIds(repo: Pick<ApiRepository, 'listRunSteps'>, run: RunState): string[] {
+  const ids = repo.listRunSteps(run.organizationId, run.id).flatMap((step) => {
+    if (step.toolId !== 'agent.delegate') return [];
+    const output = step.output as { task_id?: string; task_ids?: string[]; messageId?: string } | undefined;
+    return [output?.task_id, output?.messageId, ...(output?.task_ids ?? [])];
   });
-  return input.conversations.publishMessage(handback, [], undefined, {
-    suppressDmAlerts: true,
-    wakePolicy: 'never',
-  });
+  return [...new Set(ids.filter((id): id is string => !!id))];
 }
 
+/** Reads the message again first: the delegate may have finished since the caller loaded it. */
 function updateDelegateMessageStatus(
-  repo: Pick<ApiRepository, 'updateMessage'>,
-  message: Message,
+  repo: Pick<ApiRepository, 'getMessage' | 'updateMessage'>,
+  organizationId: string,
+  messageId: string,
   status: NonNullable<DelegateMetadata['status']>,
-): Message {
-  const delegate = message.metadata?.delegate as DelegateMetadata | undefined;
-  return repo.updateMessage({
+  error?: string,
+): void {
+  const message = repo.getMessage(organizationId, messageId);
+  const delegate = delegateMetadata(message);
+  if (!message || !delegate || FINAL_DELEGATE_STATUSES.has(delegate.status)) return;
+  repo.updateMessage({
     ...message,
     metadata: {
       ...message.metadata,
-      delegate: {
-        ...delegate,
-        id: message.id,
-        status,
-      } as NonNullable<Message['metadata']>['delegate'],
+      delegate: { ...delegate, id: message.id, status, ...(error ? { error } : {}) },
     } as Message['metadata'],
   });
+}
+
+function markDelegateReturned(
+  repo: Pick<ApiRepository, 'getMessage' | 'updateMessage'>,
+  organizationId: string,
+  messageId: string,
+): void {
+  const message = repo.getMessage(organizationId, messageId);
+  const delegate = delegateMetadata(message);
+  if (!message || !delegate || delegate.returned) return;
+  repo.updateMessage({
+    ...message,
+    metadata: { ...message.metadata, delegate: { ...delegate, returned: true } } as Message['metadata'],
+  });
+}
+
+type WakeMember = (alert: WakeMemberInput) => Promise<string | undefined>;
+
+/**
+ * Start a delegate without waiting for it: a wake settles only when the whole
+ * run has ended. Nobody awaits the outcome, so a delegate that could not start
+ * is recorded on its message, where wait, status and join find it.
+ */
+function startDelegate(repo: ApiRepository, wakeMember: WakeMember, alert: WakeMemberInput): void {
+  const fail = (error: string) => {
+    updateDelegateMessageStatus(repo, alert.organizationId, alert.messageId, 'delegate_failed', error);
+    retireTempAgent(repo, alert.organizationId, alert.memberId);
+  };
+  // The async wrapper turns a synchronous throw into a rejection.
+  void (async () => wakeMember(alert))().then(
+    (error) => {
+      if (error) fail(error);
+    },
+    (error) => fail(errMessage(error)),
+  );
 }
 
 function emitMemberAlertFailed(
@@ -633,10 +671,11 @@ function emitMemberAlertFailed(
   );
 }
 
+/** Resolves when the woken run has ended. Returns the error when it failed or could not start. */
 export async function wakeMemberWithFailureEvents(
   deps: WakeMemberDeps,
   input: WakeMemberInput,
-): Promise<void> {
+): Promise<string | undefined> {
   let dispatch: Awaited<ReturnType<SpiritService['handleAlert']>>;
   try {
     dispatch = await deps.spirits.handleAlert({
@@ -656,19 +695,24 @@ export async function wakeMemberWithFailureEvents(
       'supervisor_dispatch',
       errMessage(error),
     );
-    return;
+    return errMessage(error);
   }
 
   if (dispatch.kind === 'debounced') {
     enqueuePendingThreadAlert(deps.repo, pendingMemberAlertWithCreatedAt(input, deps.repo));
-    return;
+    return undefined;
   }
 
   if (dispatch.kind !== 'no-active-spirit') {
-    return;
+    return undefined;
   }
 
-  const createWakeRun = async (): Promise<void> => {
+  const createWakeRun = async (): Promise<string | undefined> => {
+    const budgetError = agentTurnBudgetError(deps, input);
+    if (budgetError) {
+      emitMemberAlertFailed(deps.realtime, input, 'run_create', budgetError);
+      return budgetError;
+    }
     let run: Awaited<ReturnType<SpiritService['createRun']>>;
     try {
       run = await deps.runs.createRun({
@@ -682,7 +726,7 @@ export async function wakeMemberWithFailureEvents(
       });
     } catch (error) {
       emitMemberAlertFailed(deps.realtime, input, 'run_create', errMessage(error));
-      return;
+      return errMessage(error);
     }
 
     if (run.status === 'failed') {
@@ -693,7 +737,9 @@ export async function wakeMemberWithFailureEvents(
         run.summary || 'Run failed',
         run.id,
       );
+      return run.summary || 'Run failed';
     }
+    return undefined;
   };
 
   const sequencing = resolveWakeSequencing(input, deps.repo);
@@ -702,155 +748,111 @@ export async function wakeMemberWithFailureEvents(
     // must not start two runs in one conversation — that's a duplicate wake.
     if (agentHasActiveRunInThread(deps.repo, input.organizationId, input.threadId, input.memberId)) {
       enqueuePendingThreadAlert(deps.repo, pendingMemberAlertWithCreatedAt(input, deps.repo));
-      return;
+      return undefined;
     }
     // Parallel runs for different agents in the same thread still go through
     // the mutex so the check/create window is closed across the whole thread.
-    await createRunMutex.run(createRunMutexKey(input, sequencing), async () => {
+    return createRunMutex.run(createRunMutexKey(input, sequencing), async () => {
       if (agentHasActiveRunInThread(deps.repo, input.organizationId, input.threadId, input.memberId)) {
         enqueuePendingThreadAlert(deps.repo, pendingMemberAlertWithCreatedAt(input, deps.repo));
-        return;
+        return undefined;
       }
-      await createWakeRun();
+      return createWakeRun();
     });
-    return;
   }
 
   // Agent-originated turns speak one at a time — any active run in the
   // thread blocks the successor.
   if (threadHasActiveRun(deps.repo, input.organizationId, input.threadId)) {
     enqueuePendingThreadAlert(deps.repo, pendingMemberAlertWithCreatedAt(input, deps.repo));
-    return;
+    return undefined;
   }
 
-  await createRunMutex.run(createRunMutexKey(input, sequencing), async () => {
+  return createRunMutex.run(createRunMutexKey(input, sequencing), async () => {
     if (threadHasActiveRun(deps.repo, input.organizationId, input.threadId)) {
       enqueuePendingThreadAlert(deps.repo, pendingMemberAlertWithCreatedAt(input, deps.repo));
-      return;
+      return undefined;
     }
-    await createWakeRun();
+    return createWakeRun();
   });
 }
 
-async function waitForAgentDelegateReply(input: {
-  repo: ApiRepository;
-  organizationId: string;
+interface DelegateRef {
   agentId: string;
   agentName: string;
   threadId: string;
-  delegateMessage: { id: string; createdAt: string };
-  parentRunId: string;
-  delegateIndex?: number;
-  timeoutMs?: number;
-  pollIntervalMs?: number;
-  isTempAgent?: boolean;
-}): Promise<AgentDelegateResult> {
-  let startedAt = Date.now();
-  const timeoutMs = input.timeoutMs ?? AGENT_DELEGATE_TIMEOUT_MS;
-  const pollIntervalMs = input.pollIntervalMs ?? AGENT_DELEGATE_POLL_INTERVAL_MS;
+  message: Message;
+}
 
-  const retireIfTemp = () => {
-    if (input.isTempAgent) {
-      retireTempAgent(input.repo, input.organizationId, input.agentId);
-    }
+/** What is known now about a delegation. `dispatched` means it has no result yet. */
+function readDelegateResult(repo: ApiRepository, ref: DelegateRef): AgentDelegateResult {
+  const { organizationId, id } = ref.message;
+  const index = delegateMetadata(ref.message)?.index;
+  const base = {
+    agent: ref.agentName,
+    agent_id: ref.agentId,
+    thread_id: ref.threadId,
+    message_id: id,
+    ...(index !== undefined ? { delegate_index: index } : {}),
   };
+  const run = delegateRunForMessage(repo, organizationId, ref.threadId, id);
+  if (run?.status === 'failed' || run?.status === 'cancelled') {
+    return { ...base, status: 'delegate_failed', run_status: run.status, error: run.summary };
+  }
+  if (run && runIsWaitingOnHuman(run.status)) {
+    return { ...base, status: run.status, run_status: run.status, error: run.summary };
+  }
+  // No run of its own: the agent was already at work in this thread and answers
+  // the message from there, or the delegate has not started, or it could not.
+  const activeRun = run ?? repo.findActiveRunForMemberThread(organizationId, ref.agentId, ref.threadId);
+  if (activeRun && !runIsTerminal(activeRun.status)) {
+    return { ...base, status: 'dispatched', run_status: activeRun.status };
+  }
+  const reply = latestDelegateReply(repo, organizationId, ref.threadId, ref.agentId, ref.message);
+  if (reply) {
+    return { ...base, status: 'completed', reply_id: reply.id, reply_content: reply.content };
+  }
+  if (run) return { ...base, status: 'no_reply' };
+  const delegate = delegateMetadata(repo.getMessage(organizationId, id));
+  return delegate?.status === 'delegate_failed'
+    ? { ...base, status: 'delegate_failed', error: delegate.error }
+    : { ...base, status: 'dispatched' };
+}
 
+/**
+ * Read a delegation for the agent that started it. A result it has now seen is
+ * marked `returned`, so the end of its run does not hand the result back again.
+ */
+function collectDelegateResult(
+  repo: ApiRepository,
+  conversations: Pick<ConversationService, 'sendMessage'>,
+  ref: DelegateRef,
+): AgentDelegateResult {
+  const result = readDelegateResult(repo, ref);
+  if (result.status === 'completed' || result.status === 'no_reply' || result.status === 'delegate_failed') {
+    markDelegateReturned(repo, ref.message.organizationId, ref.message.id);
+  }
+  if (result.status === 'completed') {
+    postDelegateDoneMarker(repo, conversations, ref.message.organizationId, ref.message.id, result.reply_content);
+  }
+  return result;
+}
+
+async function waitForAgentDelegateReply(
+  repo: ApiRepository,
+  conversations: Pick<ConversationService, 'sendMessage'>,
+  ref: DelegateRef,
+  timeoutMs = AGENT_DELEGATE_TIMEOUT_MS,
+  pollIntervalMs = AGENT_DELEGATE_POLL_INTERVAL_MS,
+): Promise<AgentDelegateResult> {
+  const startedAt = Date.now();
   while (Date.now() - startedAt < timeoutMs) {
-    const isAlertQueued = hasPendingThreadAlert(
-      input.repo,
-      input.organizationId,
-      input.agentId,
-      input.threadId,
-      input.delegateMessage.id,
-    );
-    if (isAlertQueued) {
-      startedAt = Date.now();
-    }
-    const reply = latestDelegateReply(
-      input.repo,
-      input.organizationId,
-      input.threadId,
-      input.agentId,
-      input.delegateMessage,
-    );
-    const activeRun = input.repo.findActiveRunForMemberThread(
-      input.organizationId,
-      input.agentId,
-      input.threadId,
-    );
-    const blockingRun = activeRun?.id === input.parentRunId ? null : activeRun;
-    const delegateRun = delegateRunForMessage(
-      input.repo,
-      input.organizationId,
-      input.threadId,
-      input.delegateMessage.id,
-    );
-    if (runIsWaitingOnHuman(delegateRun?.status)) {
-      return {
-        status: delegateRun.status,
-        agent: input.agentName,
-        agent_id: input.agentId,
-        thread_id: input.threadId,
-        message_id: input.delegateMessage.id,
-        ...(input.delegateIndex !== undefined ? { delegate_index: input.delegateIndex } : {}),
-        run_status: delegateRun.status,
-        error: delegateRun.summary,
-      };
-    }
-    if (delegateRun?.status === 'failed' || delegateRun?.status === 'cancelled') {
-      retireIfTemp();
-      return {
-        status: 'delegate_failed',
-        agent: input.agentName,
-        agent_id: input.agentId,
-        thread_id: input.threadId,
-        message_id: input.delegateMessage.id,
-        ...(input.delegateIndex !== undefined ? { delegate_index: input.delegateIndex } : {}),
-        run_status: delegateRun.status,
-        error: delegateRun.summary,
-      };
-    }
-    if (reply && !blockingRun) {
-      retireIfTemp();
-      return {
-        status: 'completed',
-        agent: input.agentName,
-        agent_id: input.agentId,
-        thread_id: input.threadId,
-        message_id: input.delegateMessage.id,
-        ...(input.delegateIndex !== undefined ? { delegate_index: input.delegateIndex } : {}),
-        reply_id: reply.id,
-        reply_content: reply.content,
-      };
-    }
-    if (
-      !reply &&
-      !blockingRun &&
-      delegateRun &&
-      runIsTerminal(delegateRun.status)
-    ) {
-      retireIfTemp();
-      return {
-        status: 'no_reply',
-        agent: input.agentName,
-        agent_id: input.agentId,
-        thread_id: input.threadId,
-        message_id: input.delegateMessage.id,
-        ...(input.delegateIndex !== undefined ? { delegate_index: input.delegateIndex } : {}),
-      };
-    }
+    const result = collectDelegateResult(repo, conversations, ref);
+    if (result.status !== 'dispatched') return result;
     await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
   }
-
-  retireIfTemp();
-  return {
-    status: 'timed_out',
-    agent: input.agentName,
-    agent_id: input.agentId,
-    thread_id: input.threadId,
-    message_id: input.delegateMessage.id,
-    ...(input.delegateIndex !== undefined ? { delegate_index: input.delegateIndex } : {}),
-  };
+  const result = collectDelegateResult(repo, conversations, ref);
+  return result.status === 'dispatched' ? { ...result, status: 'timed_out' } : result;
 }
 
 function isTempAgentRole(roleName: string): boolean {
@@ -876,26 +878,7 @@ function retireTempAgent(repo: ApiRepository, organizationId: string, agentId: s
 export async function runAgentDelegateTurn(input: {
   repo: ApiRepository;
   conversations: ConversationService;
-  childTasks?: ChildTaskService;
-  wakeMember: (alert: {
-    organizationId: string;
-    memberId: string;
-    threadId: string;
-    channelId?: string;
-    messageId: string;
-    byMemberId: string;
-    reason: string;
-    wakeReason: WakeReason;
-  }) => Promise<void> | void;
-  createRun: (run: {
-    organizationId: string;
-    agentId: string;
-    threadId: string;
-    summary?: string;
-    wakeReason?: WakeReason;
-    sourceMessageId?: string;
-    byMemberId?: string;
-  }) => Promise<unknown>;
+  wakeMember: WakeMember;
   organizationId: string;
   fromMemberId: string;
   to?: string;
@@ -922,7 +905,6 @@ export async function runAgentDelegateTurn(input: {
     throw new Error('Cannot delegate to yourself. Delegate to a different agent.');
   }
 
-  const isTempAgent = isTempAgentMember(target);
   const delegateKind = input.kind ?? inferTempAgentDelegateKind(target) ?? 'worker';
 
   // Decide where the delegation runs. When the delegator is working in a
@@ -1013,30 +995,10 @@ export async function runAgentDelegateTurn(input: {
         parentRunId: input.runId,
         kind: delegateKind,
         ...(input.index !== undefined ? { index: input.index } : {}),
-        status: 'queued',
+        status: 'running',
       } as NonNullable<Message['metadata']>['delegate'],
     } as Message['metadata'],
   });
-  delegateMessage = updateDelegateMessageStatus(input.repo, delegateMessage, 'running');
-
-  // Create first-class child-task record alongside message metadata.
-  // The child-task record becomes the source of truth; message metadata
-  // is kept for backwards compatibility during the migration.
-  const childTaskId = delegateMessage.id;
-  if (input.childTasks) {
-    input.childTasks.createChildTask({
-      id: childTaskId,
-      organizationId: input.organizationId,
-      parentRunId: input.runId,
-      parentMemberId: input.fromMemberId,
-      targetAgentId: target.id,
-      targetAgentKind: delegateKind,
-      threadId,
-      waitMode: input.mode === 'non_blocking' ? 'detach' : 'wait',
-      label: shortTask,
-      keepAgent: isTempAgent,
-    });
-  }
 
   // Clickable pointer in the main channel feed so the delegation is
   // visible without flooding the channel with the delegate's turns.
@@ -1060,7 +1022,7 @@ export async function runAgentDelegateTurn(input: {
     });
   }
 
-  await input.wakeMember({
+  startDelegate(input.repo, input.wakeMember, {
     organizationId: input.organizationId,
     memberId: target.id,
     threadId,
@@ -1071,9 +1033,8 @@ export async function runAgentDelegateTurn(input: {
     wakeReason: useChannelThread ? 'mention' : 'dm',
   });
 
+  const ref: DelegateRef = { agentId: target.id, agentName: target.name, threadId, message: delegateMessage };
   if (input.mode === 'non_blocking') {
-    updateDelegateMessageStatus(input.repo, delegateMessage, 'dispatched');
-    input.childTasks?.updateStatus(input.organizationId, childTaskId, 'running');
     return {
       status: 'dispatched',
       agent: target.name,
@@ -1084,51 +1045,22 @@ export async function runAgentDelegateTurn(input: {
     };
   }
 
-  const result = await waitForAgentDelegateReply({
-    repo: input.repo,
-    organizationId: input.organizationId,
-    agentId: target.id,
-    agentName: target.name,
-    threadId,
-    delegateMessage,
-    parentRunId: input.runId,
-    delegateIndex: input.index,
-    timeoutMs: input.timeoutMs,
-    pollIntervalMs: input.pollIntervalMs,
-    isTempAgent,
-  });
-  delegateMessage = updateDelegateMessageStatus(input.repo, delegateMessage, result.status);
-  if (result.status === 'completed') {
-    input.childTasks?.recordResult(input.organizationId, childTaskId, result.reply_content ?? '');
-  } else if (result.status === 'delegate_failed') {
-    input.childTasks?.setError(input.organizationId, childTaskId, result.error ?? 'delegate_failed');
-  } else if (result.status === 'timed_out') {
-    input.childTasks?.updateStatus(input.organizationId, childTaskId, 'running');
-  } else if (result.status === 'waiting_for_approval' || result.status === 'waiting_for_input') {
-    input.childTasks?.updateStatus(input.organizationId, childTaskId, result.status);
-  }
-  if (result.status === 'completed') {
-    postDelegateDoneMarker(
-      input.repo,
-      input.conversations,
-      input.organizationId,
-      delegateMessage.id,
-      result.reply_content,
-    );
-  }
+  const result = await waitForAgentDelegateReply(
+    input.repo,
+    input.conversations,
+    ref,
+    input.timeoutMs,
+    input.pollIntervalMs,
+  );
+  updateDelegateMessageStatus(input.repo, input.organizationId, delegateMessage.id, result.status);
   return result;
 }
 
 export function createApiServices(context: ApiServicesContext): ApiServices {
   const wakeMemberPort = new WirePort<
-    [Parameters<typeof wakeMemberWithFailureEvents>[1]],
-    Promise<void> | void
+    Parameters<WakeMember>,
+    ReturnType<WakeMember>
   >('wakeMember');
-  type CreateDelegateRun = Parameters<typeof runAgentDelegateTurn>[0]['createRun'];
-  const createDelegateRunPort = new WirePort<
-    Parameters<CreateDelegateRun>,
-    ReturnType<CreateDelegateRun>
-  >('createDelegateRun');
   const summarizeConversationPort = new WirePort<
     Parameters<NonNullable<ConversationServiceOptions['summarizeConversation']>>,
     ReturnType<NonNullable<ConversationServiceOptions['summarizeConversation']>>
@@ -1137,7 +1069,9 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
   // eslint-disable-next-line prefer-const
   let handleMessagePublished: ((msg: Message) => void) | undefined;
   const conversations = new ConversationService(context.repo, context.realtime, {
-    onMemberAlerted: (input) => wakeMemberPort.call(input),
+    onMemberAlerted: async (input) => {
+      await wakeMemberPort.call(input);
+    },
     onMessagePublished: (msg) => handleMessagePublished?.(msg),
     summarizeConversation: (...args) => summarizeConversationPort.call(...args),
     autoCompactConversations: true,
@@ -1150,8 +1084,6 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
       });
     },
   });
-
-  const childTasks = new ChildTaskService(context.repo);
 
   const delegateAgentTurn = async (input: {
     organizationId: string;
@@ -1169,117 +1101,17 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     runAgentDelegateTurn({
       repo: context.repo,
       conversations,
-      childTasks,
       wakeMember: (input) => wakeMemberPort.call(input),
-      createRun: (...args) => createDelegateRunPort.call(...args),
       ...input,
     });
 
-  const getDelegateStatus = async (
-    orgId: string,
-    delegateId: string,
-  ): Promise<AgentDelegateResult> => {
-    // Try child-task record first (first-class source of truth).
-    const task = childTasks.getChildTask(orgId, delegateId);
-    if (task) {
-      const targetAgent = context.repo.getMember(orgId, task.targetAgentId);
-      const base: Pick<AgentDelegateResult, 'agent' | 'agent_id' | 'thread_id' | 'message_id'> = {
-        agent: targetAgent?.name ?? task.targetAgentId,
-        agent_id: task.targetAgentId,
-        thread_id: task.threadId,
-        message_id: delegateId,
-      };
-      if (task.status === 'completed' && task.result) {
-        return { ...base, status: 'completed', reply_content: task.result };
-      }
-      if (task.status === 'completed') {
-        return { ...base, status: 'completed', reply_content: task.result };
-      }
-      if (task.status === 'failed') {
-        return { ...base, status: 'delegate_failed', error: task.error };
-      }
-      if (task.status === 'cancelled') {
-        return { ...base, status: 'delegate_failed', error: 'cancelled' };
-      }
-      const activeRun = context.repo.findActiveRunForMemberThread?.(
-        orgId,
-        task.targetAgentId,
-        task.threadId,
-      );
-      if (activeRun) {
-        if (runIsWaitingOnHuman(activeRun.status)) {
-          return { ...base, status: activeRun.status, run_status: activeRun.status };
-        }
-        return { ...base, status: 'dispatched', run_status: activeRun.status };
-      }
-      return { ...base, status: 'no_reply' };
-    }
-
-    // Fall back to legacy message-metadata-based resolution.
+  const delegateRef = (orgId: string, delegateId: string): DelegateRef => {
     const ctx = resolveDelegateMessage(context.repo, orgId, delegateId);
-    const base = delegateResultBase(delegateId, ctx, delegateIndex(ctx.msg));
-    const activeRun = context.repo.findActiveRunForMemberThread?.(
-      orgId,
-      ctx.recipientId,
-      ctx.threadId,
-    );
-    const delegateRun = delegateRunForMessage(
-      context.repo,
-      orgId,
-      ctx.threadId,
-      delegateId,
-    );
-    const reply = latestDelegateReply(
-      context.repo,
-      orgId,
-      ctx.threadId,
-      ctx.recipientId,
-      { id: delegateId, createdAt: ctx.msg.createdAt },
-    );
-    if (delegateRun?.status === 'failed' || delegateRun?.status === 'cancelled') {
-      return {
-        ...base,
-        status: 'delegate_failed',
-        run_status: delegateRun.status,
-        error: delegateRun.summary,
-      };
-    }
-    if (runIsWaitingOnHuman(delegateRun?.status)) {
-      return {
-        ...base,
-        status: delegateRun.status,
-        run_status: delegateRun.status,
-        error: delegateRun.summary,
-      };
-    }
-    if (reply && !activeRun) {
-      // Non-blocking delegations resolve here; post the in-channel
-      // completion pointer once (idempotent via the markerPosted flag).
-      postDelegateDoneMarker(context.repo, conversations, orgId, delegateId, reply.content);
-      return {
-        ...base,
-        status: 'completed',
-        reply_id: reply.id,
-        reply_content: reply.content,
-      };
-    }
-    if (activeRun) {
-      if (runIsWaitingOnHuman(activeRun.status)) {
-        return {
-          ...base,
-          status: activeRun.status,
-          run_status: activeRun.status,
-          error: activeRun.summary,
-        };
-      }
-      return {
-        ...base,
-        status: 'dispatched',
-        run_status: activeRun.status,
-      };
-    }
-    return { ...base, status: 'no_reply' };
+    return { agentId: ctx.recipientId, agentName: ctx.agentName, threadId: ctx.threadId, message: ctx.msg };
   };
+
+  const getDelegateStatus = async (orgId: string, delegateId: string): Promise<AgentDelegateResult> =>
+    collectDelegateResult(context.repo, conversations, delegateRef(orgId, delegateId));
 
   const waitForDelegatesImpl = async (
     orgId: string,
@@ -1288,37 +1120,15 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     pollIntervalMs?: number,
   ): Promise<AgentDelegateResult[]> =>
     Promise.all(
-      delegateIds.map(async (delegateId) => {
-        const task = childTasks.getChildTask(orgId, delegateId);
-        if (task) {
-          const agent = context.repo.getMember(orgId, task.targetAgentId);
-          return waitForAgentDelegateReply({
-            repo: context.repo,
-            organizationId: orgId,
-            agentId: task.targetAgentId,
-            agentName: agent?.name ?? task.targetAgentId,
-            threadId: task.threadId,
-            delegateMessage: { id: delegateId, createdAt: task.createdAt },
-            parentRunId: task.parentRunId,
-            timeoutMs,
-            pollIntervalMs,
-            isTempAgent: isTempAgentMember(agent),
-          });
-        }
-        const ctx = resolveDelegateMessage(context.repo, orgId, delegateId);
-        return waitForAgentDelegateReply({
-          repo: context.repo,
-          organizationId: orgId,
-          agentId: ctx.recipientId,
-          agentName: ctx.agentName,
-          threadId: ctx.threadId,
-          delegateMessage: { id: delegateId, createdAt: ctx.msg.createdAt },
-          parentRunId: '',
-          delegateIndex: delegateIndex(ctx.msg),
+      delegateIds.map((delegateId) =>
+        waitForAgentDelegateReply(
+          context.repo,
+          conversations,
+          delegateRef(orgId, delegateId),
           timeoutMs,
           pollIntervalMs,
-        });
-      }),
+        ),
+      ),
     );
 
   const cancelRunPort = new WirePort<Parameters<DelegateHandlers['cancelRun']>, RunState>('cancelRun');
@@ -1327,13 +1137,6 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     orgId: string,
     delegateId: string,
   ): Promise<{ stopped: boolean; runId?: string }> => {
-    // Cancel the child-task record if it exists.
-    const task = childTasks.getChildTask(orgId, delegateId);
-    if (task) {
-      childTasks.updateStatus(orgId, delegateId, 'cancelled');
-    }
-
-    // Fall back to legacy message-metadata-based resolution.
     const ctx = resolveDelegateMessage(context.repo, orgId, delegateId);
     // Older delegate threads may point at retired ephemeral members.
     retireTempAgent(context.repo, orgId, ctx.recipientId);
@@ -1351,8 +1154,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     delegateId: string,
     limit?: number,
   ) => {
-    const task = childTasks.getChildTask(orgId, delegateId);
-    const threadId = task?.threadId ?? resolveDelegateMessage(context.repo, orgId, delegateId).threadId;
+    const { threadId } = resolveDelegateMessage(context.repo, orgId, delegateId);
     const page = context.repo.listMessages(orgId, threadId, undefined, limit ?? 50);
     return page.data.map((message) => ({
       id: message.id,
@@ -1369,28 +1171,14 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     message: string,
     fromMemberId: string,
   ): Promise<{ sent: boolean; messageId: string }> => {
-    // Resolve via child task first, fall back to message metadata.
-    const task = childTasks.getChildTask(orgId, delegateId);
-    const threadId = task?.threadId;
-    const recipientId = task?.targetAgentId;
-    // Only fall back to message-metadata resolution if we have no thread info.
-    const ctx = !threadId
-      ? resolveDelegateMessage(context.repo, orgId, delegateId, fromMemberId)
-      : {
-          threadId,
-          recipientId: recipientId ?? '',
-          msg: null as unknown as NonNullable<ReturnType<typeof resolveDelegateMessage>>['msg'],
-          agentName: context.repo.getMember(orgId, recipientId ?? '')?.name ?? recipientId ?? '',
-        };
-    const existingDelegate = ctx.msg?.metadata?.delegate as DelegateMetadata | undefined;
+    const ctx = resolveDelegateMessage(context.repo, orgId, delegateId, fromMemberId);
+    const existingDelegate = ctx.msg.metadata?.delegate as DelegateMetadata | undefined;
     const parentChannelId = existingDelegate?.parentChannelId;
     const followUpDelegateMeta = {
-      parentRunId: task?.parentRunId ?? existingDelegate?.parentRunId,
+      parentRunId: existingDelegate?.parentRunId,
       ...(parentChannelId ? { parentChannelId } : {}),
-      kind: task
-        ? (task.targetAgentKind as DelegateKind)
-        : getDelegateKind(ctx.msg),
-      index: ctx.msg ? delegateIndex(ctx.msg) : undefined,
+      kind: getDelegateKind(ctx.msg),
+      index: delegateIndex(ctx.msg),
       status: 'queued' as const,
     };
     // Channel-scoped delegations keep follow-ups inside the
@@ -1398,7 +1186,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     // matching the initial seed message — so the conversation stays in one
     // visible thread instead of peeling off into a private DM. DM
     // delegations (no parentChannelId) stay private via sendDirectMessage.
-    let followUp = parentChannelId
+    const followUp = parentChannelId
       ? conversations.sendMessage({
           organizationId: orgId,
           threadId: ctx.threadId,
@@ -1416,18 +1204,18 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
           ignore: true,
           metadata: { delegate: followUpDelegateMeta },
         });
-    followUp = context.repo.updateMessage({
+    context.repo.updateMessage({
       ...followUp,
       metadata: {
         ...followUp.metadata,
         delegate: {
-          ...(followUp.metadata?.delegate as DelegateMetadata | undefined),
+          ...delegateMetadata(followUp),
           id: followUp.id,
+          status: 'running',
         } as NonNullable<Message['metadata']>['delegate'],
       } as Message['metadata'],
     });
-    updateDelegateMessageStatus(context.repo, followUp, 'running');
-    await wakeMemberPort.call({
+    startDelegate(context.repo, (alert) => wakeMemberPort.call(alert), {
       organizationId: orgId,
       memberId: ctx.recipientId,
       threadId: ctx.threadId,
@@ -1615,7 +1403,6 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
       attachmentCapture: attachmentCaptureClosure,
     },
   );
-  createDelegateRunPort.bind((run) => spirits.createRun(run));
   cancelRunPort.bind((...args) => spirits.cancelRun(...args));
 
   const runs = spirits;
@@ -1648,6 +1435,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     runs: spirits,
     realtime: context.realtime,
     repo: context.repo,
+    conversations,
   };
 
   // Wake routing — replaces the simple `runs.createRun` fan-out.
@@ -1656,9 +1444,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
   // `debounced` result means the supervisor intentionally suppressed
   // the alert (second mention in a 2s burst) — falling through there
   // would spawn a duplicate run that defeats the debounce.
-  wakeMemberPort.bind(async (input) => {
-    await wakeMemberWithFailureEvents(wakeMemberDeps, input);
-  });
+  wakeMemberPort.bind((input) => wakeMemberWithFailureEvents(wakeMemberDeps, input));
 
   const authDomain = createAuthDomain({
     repo: context.repo,
@@ -1672,7 +1458,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     repo: context.repo,
     teamStore: context.teamStore,
     conversations,
-    spirits,
+    wakeMember: (alert) => wakeMemberPort.call(alert),
     tools,
     ai,
     goals,
@@ -1944,6 +1730,49 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
   // run_steps + messages tables we already keep.
   // trajectory is already constructed inside createSchedulerDomain.
 
+  /** Give results the delegating agent has not seen to it, once its own run is over. */
+  const handBackDelegateResults = (parentRun: RunState, delegateIds: string[]): void => {
+    if (!runIsTerminal(parentRun.status) || parentRun.status === 'cancelled') return;
+    const { organizationId, threadId } = parentRun;
+    const thread = threadId ? context.repo.getThread(organizationId, threadId) : null;
+    if (!threadId || !thread) return;
+    const results = delegateIds.flatMap((delegateId) => {
+      const message = context.repo.getMessage(organizationId, delegateId);
+      if (!message || delegateMetadata(message)?.returned) return [];
+      const result = collectDelegateResult(context.repo, conversations, delegateRef(organizationId, delegateId));
+      return ['completed', 'no_reply', 'delegate_failed'].includes(result.status) ? [result] : [];
+    });
+    const last = results.at(-1);
+    if (!last) return;
+    const handback = conversations.publishMessage(
+      buildSystemMessage({
+        organizationId,
+        threadId,
+        channelId: thread.channelId ?? undefined,
+        content: results
+          .map((result) => `Delegate result from ${result.agent}:\n${result.reply_content?.trim() || result.error?.trim() || 'No reply.'}`)
+          .join('\n\n'),
+        metadata: { runId: parentRun.id },
+      }),
+      [],
+      undefined,
+      { suppressDmAlerts: true, wakePolicy: 'never' },
+    );
+    // Not awaited: the wake settles only when the parent's next run has ended.
+    void Promise.resolve(
+      wakeMemberPort.call({
+        organizationId,
+        memberId: parentRun.agentId,
+        threadId,
+        channelId: thread.channelId ?? threadId,
+        messageId: handback.id,
+        byMemberId: last.agent_id,
+        reason: 'delegate_complete',
+        wakeReason: 'delegate_complete',
+      }),
+    ).catch((error) => console.error('[delegate] could not wake the delegating agent:', errMessage(error)));
+  };
+
   // Late-bind the run-completed hook. The single hook routes to
   // the workflow engine (child-run → node-run correlation + completion
   // decisions), drain-pending-member-alert, memory-review's turn
@@ -1959,63 +1788,33 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
       status: run.status,
     });
 
-    const sourceMessageId = run.sourceMessageId;
-    if (sourceMessageId) {
-      const sourceMsg = context.repo.getMessage(run.organizationId, sourceMessageId);
-      if (sourceMsg?.metadata?.delegate) {
-        updateDelegateMessageStatus(
-          context.repo,
-          sourceMsg,
-          run.status === 'completed'
-            ? 'completed'
-            : run.status === 'cancelled'
-              ? 'cancelled'
-              : 'delegate_failed',
-        );
+    const sourceMsg = run.sourceMessageId
+      ? context.repo.getMessage(run.organizationId, run.sourceMessageId)
+      : null;
+    const delegate = delegateMetadata(sourceMsg);
+    if (sourceMsg && delegate) {
+      updateDelegateMessageStatus(
+        context.repo,
+        run.organizationId,
+        sourceMsg.id,
+        run.status === 'completed' || run.status === 'cancelled' || runIsWaitingOnHuman(run.status)
+          ? run.status
+          : 'delegate_failed',
+      );
+      // A run that waits for a person is not over: it goes on after the answer.
+      if (runIsTerminal(run.status)) {
         retireTempAgent(context.repo, run.organizationId, run.agentId);
-      }
-      const parentRunId = sourceMsg?.metadata?.delegate?.parentRunId;
-      if (run.status !== 'cancelled' && sourceMsg && parentRunId) {
-        const parentRun = context.repo.getRun(run.organizationId, parentRunId);
-        const delegateThreadId = run.threadId;
-        const parentThreadId = parentRun?.threadId;
-        if (parentRun && delegateThreadId && parentThreadId && runIsTerminal(parentRun.status) && parentRun.status !== 'cancelled') {
-          const reply = latestDelegateReply(
-            context.repo,
-            run.organizationId,
-            delegateThreadId,
-            run.agentId,
-            { id: sourceMessageId, createdAt: sourceMsg.createdAt },
-          );
-          const handback = publishParentDelegateHandback({
-            repo: context.repo,
-            conversations,
-            organizationId: run.organizationId,
-            parentRun,
-            delegateAgentId: run.agentId,
-            delegateAgentName: context.repo.getMember(run.organizationId, run.agentId)?.name ?? run.agentId,
-            sourceMessageId,
-            replyContent: reply?.content,
-            fallbackSummary: run.summary,
-          });
-          const threadId = parentThreadId;
-          const parentThread = context.repo.getThread(run.organizationId, threadId);
-          await wakeMemberPort.call({
-            organizationId: run.organizationId,
-            memberId: parentRun.agentId,
-            threadId,
-            channelId: parentThread?.channelId ?? threadId,
-            messageId: handback?.id ?? sourceMessageId,
-            byMemberId: run.agentId,
-            reason: 'delegate_complete',
-            wakeReason: 'delegate_complete',
-          });
-        }
+        const parentRun = delegate.parentRunId
+          ? context.repo.getRun(run.organizationId, delegate.parentRunId)
+          : null;
+        if (parentRun && run.status !== 'cancelled') handBackDelegateResults(parentRun, [sourceMsg.id]);
       }
     }
-    await drainPendingThreadAlertAfterRun(context.repo, run, (pending) =>
-      wakeMemberWithFailureEvents(wakeMemberDeps, pending),
-    );
+    // Delegates that ended while this run was still at work and that it never asked about.
+    handBackDelegateResults(run, startedDelegateIds(context.repo, run));
+    await drainPendingThreadAlertAfterRun(context.repo, run, async (pending) => {
+      await wakeMemberWithFailureEvents(wakeMemberDeps, pending);
+    });
     try {
       const team = context.teamStore.getTeam(run.organizationId);
       const workspaceRoot = team?.workspace.root;

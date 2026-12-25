@@ -138,6 +138,9 @@ export const SchedulesTab = memo(function SchedulesTab() {
                     <span className="font-mono text-[11px]">
                       {schedule.cronExpression} · runs {schedule.runCount} · next {formatDate(schedule.nextRunAt)}
                     </span>
+                    {schedule.lastError ? (
+                      <span className="block text-xs text-destructive">Error: {schedule.lastError}</span>
+                    ) : null}
                   </span>
                 }
                 badge={<SettingsBadge variant={statusVariant(schedule.status)}>{schedule.status}</SettingsBadge>}

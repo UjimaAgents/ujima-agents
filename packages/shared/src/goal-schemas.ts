@@ -44,6 +44,9 @@ export const GoalSchema = z.object({
 });
 export type Goal = z.infer<typeof GoalSchema>;
 
+/** After this many reminders without a change, a task is left for a person to look at. */
+export const MAX_TASK_NUDGES = 3;
+
 export const GoalTaskSchema = z.object({
   id: IdSchema,
   organizationId: IdSchema,
@@ -60,6 +63,8 @@ export const GoalTaskSchema = z.object({
   // Set by GoalSystemService.nudgeAssignee. The frontend uses it to
   // render a "next nudge in M:SS" countdown on pending task cards.
   lastNudgedAt: TimestampSchema.optional(),
+  /** Reminders sent since the task last changed status or assignee. */
+  nudgeCount: z.number().int().nonnegative().optional(),
 });
 export type GoalTask = z.infer<typeof GoalTaskSchema>;
 

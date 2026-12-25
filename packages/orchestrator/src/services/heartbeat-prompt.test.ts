@@ -16,8 +16,10 @@ describe('HEARTBEAT_SYSTEM_PROMPT', () => {
     expect(HEARTBEAT_SYSTEM_PROMPT).toContain('stay silent');
   });
 
-  it('instructs not to use channel.reply without meaningful content', () => {
-    expect(HEARTBEAT_SYSTEM_PROMPT).toContain('Do not call channel.reply unless');
+  it('names the tools that exist for posting and for staying silent', () => {
+    expect(HEARTBEAT_SYSTEM_PROMPT).toContain('channel.reply');
+    expect(HEARTBEAT_SYSTEM_PROMPT).toContain('channel.close');
+    expect(HEARTBEAT_SYSTEM_PROMPT).not.toContain('channel.post');
   });
 
   it('mentions heartbeat mode', () => {

@@ -410,7 +410,9 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
         action: parsed.data.action,
         idempotencyKey: parsed.data.idempotency_key,
         rejectionReason: parsed.data.rejection_reason,
+        caller: { kind: 'person', memberId: auth.member.id },
       });
+      if (!result.ok) throw httpError(409, result.error ?? 'This action does not fit the state of the run.');
       return result;
     },
   });

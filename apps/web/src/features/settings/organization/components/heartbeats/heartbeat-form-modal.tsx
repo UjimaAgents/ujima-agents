@@ -11,6 +11,7 @@ export interface HeartbeatFormValues {
   cronExpression: string;
   prompt: string;
   channelId: string;
+  memberId: string;
 }
 
 const CRON_PRESETS = [
@@ -32,6 +33,7 @@ export function HeartbeatFormModal({
   isOpen,
   onClose,
   mode,
+  agents,
   channels,
   initialValues,
   onSubmit,
@@ -39,6 +41,7 @@ export function HeartbeatFormModal({
   isOpen: boolean;
   onClose: () => void;
   mode: "create" | "edit";
+  agents: Array<{ id: string; name: string }>;
   channels: Array<{ id: string; name: string }>;
   initialValues: HeartbeatFormValues;
   onSubmit: (values: HeartbeatFormValues) => Promise<void>;
@@ -48,6 +51,7 @@ export function HeartbeatFormModal({
     <HeartbeatFormModalActive
       onClose={onClose}
       mode={mode}
+      agents={agents}
       channels={channels}
       initialValues={initialValues}
       onSubmit={onSubmit}
@@ -58,12 +62,14 @@ export function HeartbeatFormModal({
 function HeartbeatFormModalActive({
   onClose,
   mode,
+  agents,
   channels,
   initialValues,
   onSubmit,
 }: {
   onClose: () => void;
   mode: "create" | "edit";
+  agents: Array<{ id: string; name: string }>;
   channels: Array<{ id: string; name: string }>;
   initialValues: HeartbeatFormValues;
   onSubmit: (values: HeartbeatFormValues) => Promise<void>;
@@ -75,6 +81,10 @@ function HeartbeatFormModalActive({
   );
   const [prompt, setPrompt] = useState(initialValues.prompt);
   const [channelId, setChannelId] = useState(initialValues.channelId);
+  // Earlier versions saved the person who made the heartbeat, who is not a choice here.
+  const [memberId, setMemberId] = useState(
+    agents.some((agent) => agent.id === initialValues.memberId) ? initialValues.memberId : "",
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -85,7 +95,7 @@ function HeartbeatFormModalActive({
 
   const submit = async () => {
     const resolvedCron = schedulePreset === "custom" ? cronExpression.trim() : schedulePreset;
-    if (!name.trim() || !resolvedCron || !prompt.trim() || !channelId) return;
+    if (!name.trim() || !resolvedCron || !prompt.trim() || !channelId || !memberId) return;
     setSaving(true);
     setError(null);
     try {
@@ -94,6 +104,7 @@ function HeartbeatFormModalActive({
         cronExpression: resolvedCron,
         prompt: prompt.trim(),
         channelId,
+        memberId,
       });
       close();
     } catch (err) {
@@ -107,7 +118,7 @@ function HeartbeatFormModalActive({
     name.trim() &&
       prompt.trim() &&
       channelId &&
-      channels.length > 0 &&
+      memberId &&
       (schedulePreset !== "custom" || cronExpression.trim()),
   );
 
@@ -141,6 +152,16 @@ function HeartbeatFormModalActive({
           </div>
         </FieldShell>
 
+        <FieldShell label="Agent" htmlFor="heartbeat-agent" hint="This agent runs the prompt, and posts only when it has something to report.">
+          <Select
+            id="heartbeat-agent"
+            value={memberId}
+            onChange={(e) => setMemberId(e.target.value)}
+            placeholder="Select an agent"
+            options={agents.map((agent) => ({ value: agent.id, label: agent.name }))}
+          />
+        </FieldShell>
+
         <FieldShell label="Prompt" htmlFor="heartbeat-prompt">
           <TextArea
             id="heartbeat-prompt"
@@ -165,6 +186,9 @@ function HeartbeatFormModalActive({
 
         {error ? <p className="text-xs text-red-600 dark:text-red-400">{error}</p> : null}
 
+        {agents.length === 0 ? (
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">Add an agent first.</p>
+        ) : null}
         {channels.length === 0 ? (
           <p className="text-xs text-zinc-500 dark:text-zinc-400">Add a channel first.</p>
         ) : null}

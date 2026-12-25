@@ -474,7 +474,7 @@ describe('ConversationService @all mentions', () => {
     expect(alerts).toEqual(['agent-2']);
   });
 
-  it('demotes repeated agent-agent DM wakes quickly so the next agent can pass', async () => {
+  it('wakes agents in a DM the same way each time', async () => {
     const { alertWakeReasons, service } = createConversationFixture();
 
     await service.sendDirectMessage({
@@ -500,7 +500,7 @@ describe('ConversationService @all mentions', () => {
     expect(alertWakeReasons).toEqual([
       { memberId: 'agent-2', wakeReason: 'dm' },
       { memberId: 'agent-1', wakeReason: 'dm' },
-      { memberId: 'agent-2', wakeReason: 'channel-read' },
+      { memberId: 'agent-2', wakeReason: 'dm' },
     ]);
   });
 

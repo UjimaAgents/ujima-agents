@@ -165,7 +165,7 @@ describe('E3 channels and mentions', () => {
     ).toThrow(/channel not found/i);
   });
 
-  it('fans out mentions, wakes channel readers, and replies in the same channel', async () => {
+  it('wakes only the mentioned agent, which replies in the same channel', async () => {
     const fixture = await createFixture({ agentNames: ['frontend-alice', 'frontend-bob'] });
     tempDirs.push(fixture.archiveRoot);
     const realtime = createRealtimeCollector();
@@ -192,16 +192,12 @@ describe('E3 channels and mentions', () => {
 
     await waitFor(() => {
       const messages = fixture.repo.listChannelMessages(fixture.organizationId, 'general', { limit: 10 }).data;
-      expect(messages).toHaveLength(3);
-      expect(messages.some((message) => message.senderId === 'frontend-alice')).toBe(true);
-      expect(messages.some((message) => message.senderId === 'frontend-bob')).toBe(true);
+      expect(messages).toHaveLength(2);
       expect(messages.some((message) => message.content === 'ack from frontend-alice')).toBe(true);
-      expect(messages.some((message) => message.content === 'ack from frontend-bob')).toBe(true);
     });
 
     expect(alerted).toEqual([
       { memberId: 'frontend-alice', wakeReason: 'mention' },
-      { memberId: 'frontend-bob', wakeReason: 'channel-read' },
     ]);
     const mentions = fixture.repo.listMessageMentions(initial.id);
     expect(mentions).toHaveLength(1);
@@ -303,7 +299,7 @@ describe('E3 channels and mentions', () => {
     expect(alerted).toEqual([]);
   });
 
-  it('throttles the 11th mention in 60 seconds and posts a system message to general', async () => {
+  it('never throttles mentions from a person', async () => {
     const fixture = await createFixture({ agentNames: ['frontend-alice'] });
     tempDirs.push(fixture.archiveRoot);
     const realtime = createRealtimeCollector();
@@ -323,18 +319,7 @@ describe('E3 channels and mentions', () => {
       });
     }
 
-    await waitFor(() => {
-      const generalMessages = fixture.repo.listChannelMessages(fixture.organizationId, 'general', {
-        limit: 20,
-      }).data;
-      expect(generalMessages.some((message) => message.kind === 'system')).toBe(true);
-    });
-
-    expect(alerted).toHaveLength(10);
-    const throttled = fixture.repo.listChannelMessages(fixture.organizationId, 'general', {
-      limit: 20,
-    }).data.find((message) => message.kind === 'system');
-    expect(throttled?.content).toMatch(/member\.alert_throttled/i);
+    await waitFor(() => expect(alerted).toHaveLength(11));
   });
 
   it('keeps the history of two workspaces apart when both use the channel id general', async () => {

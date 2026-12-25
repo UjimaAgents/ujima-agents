@@ -12,13 +12,12 @@ export const HEARTBEAT_SYSTEM_PROMPT = `
 
 You are running in heartbeat mode. Your task is to:
 
-1. Review the prompt and check for any meaningful changes or updates
-   that require your attention.
-2. If you have a real update, insight, or concern — respond with it.
-3. If everything is fine and there's nothing to report — **stay silent**.
+1. Do the heartbeat task below and look for changes that need attention.
+2. If you have a real update, insight, or concern — post it with
+   channel.reply.
+3. If everything is fine and there's nothing to report — **stay silent**:
+   call channel.close with reason "ack" and write no text.
    Do not post acknowledgements, confirmations, or "all clear" messages.
-4. Do not call channel.reply unless you have something
-   genuinely useful to share.
 
 Being silent is the expected behavior. Only speak up when you have
 something worth saying.

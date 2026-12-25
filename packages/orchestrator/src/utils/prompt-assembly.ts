@@ -44,7 +44,11 @@ export function buildPromptMessages(input: {
   const lastHistoryMessage = out.at(-1);
   if (lastHistoryMessage) out[out.length - 1] = { ...lastHistoryMessage, providerOptions: PROMPT_CACHE_BOUNDARY };
   if (input.contextMessages?.length) out.push(...input.contextMessages);
-  if (input.currentRequestMessage) {
+  if (input.currentRequestMessage?.kind === 'system') {
+    // Schedules, goal tasks and delegate results wake an agent with a system
+    // message. The history leaves those out, but here it is the request.
+    out.push({ role: 'user', content: `From Ujima (system):\n${input.currentRequestMessage.content}` });
+  } else if (input.currentRequestMessage) {
     out.push(...toModelMessages([input.currentRequestMessage], currentMemberId, { speakerNames }));
   } else if (input.currentRequest) {
     out.push(input.currentRequest);

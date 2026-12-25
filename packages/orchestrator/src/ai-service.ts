@@ -1,5 +1,5 @@
 import {randomUUID} from "node:crypto";
-import type {LanguageModel, ToolSet} from "ai";
+import {stepCountIs, type LanguageModel, type ToolSet} from "ai";
 import {buildAgentSystemPrompt} from "@ujima/framework";
 import {AgentLoopLogger} from "./debug/agent-loop-logger.js";
 import {runAgentLoop} from "./services/agent-loop.js";
@@ -168,7 +168,8 @@ export class AiService {
         system,
         messages,
         tools: toolDefs,
-        stopWhen: () => false,
+        // Nobody watches this turn, so it must not go on for ever.
+        stopWhen: stepCountIs(10),
         maxOutputTokens: 800,
         temperature: 0.2,
         toolChoice: "auto",

@@ -99,7 +99,7 @@ const DRAINABLE_RUN_STATUSES = new Set<RunState['status']>([
   'waiting_for_input',
 ]);
 
-type WakeQueuedMember = (input: PendingThreadAlert) => Promise<void>;
+type WakeQueuedMember = (input: PendingThreadAlert) => Promise<unknown>;
 
 export async function drainPendingThreadAlertAfterRun(
   repo: PendingThreadAlertRepository,

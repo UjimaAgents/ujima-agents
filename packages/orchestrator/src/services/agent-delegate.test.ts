@@ -160,8 +160,7 @@ function repoFixture(
       return { ...delegateMessage, id: 'marker-1', metadata: input.metadata } as Message;
     }),
   };
-  const createRun = vi.fn(async () => null);
-  return { repo, conversations, delegateMessage, messages, createRun, ensuredThreads };
+  return { repo, conversations, delegateMessage, messages, ensuredThreads };
 }
 
 describe('agent delegation', () => {
@@ -172,14 +171,13 @@ describe('agent delegation', () => {
       content: 'done',
       createdAt: '2026-05-31T10:00:01.000Z',
     });
-    const { repo, conversations, createRun } = repoFixture({ reply });
+    const { repo, conversations } = repoFixture({ reply });
     const wakeMember = vi.fn();
 
     const result = await runAgentDelegateTurn({
       repo: repo as unknown as ApiRepository,
       conversations: conversations as unknown as ConversationService,
       wakeMember,
-      createRun,
       organizationId: orgId,
       fromMemberId: caller.id,
       to: target.name,
@@ -218,7 +216,6 @@ describe('agent delegation', () => {
       repo: repo as unknown as ApiRepository,
       conversations: conversations as unknown as ConversationService,
       wakeMember,
-      createRun: vi.fn(async () => null),
       organizationId: orgId,
       fromMemberId: caller.id,
       to: target.id,
@@ -258,13 +255,12 @@ describe('agent delegation', () => {
   });
 
   it('tags explorer delegates in metadata', async () => {
-    const { repo, conversations, createRun } = repoFixture();
+    const { repo, conversations } = repoFixture();
 
     await runAgentDelegateTurn({
       repo: repo as unknown as ApiRepository,
       conversations: conversations as unknown as ConversationService,
       wakeMember: vi.fn(),
-      createRun,
       organizationId: orgId,
       fromMemberId: caller.id,
       to: target.name,
@@ -287,14 +283,13 @@ describe('agent delegation', () => {
   });
 
   it('requires an existing target agent', async () => {
-    const { repo, conversations, createRun } = repoFixture();
+    const { repo, conversations } = repoFixture();
 
     await expect(
       runAgentDelegateTurn({
         repo: repo as unknown as ApiRepository,
         conversations: conversations as unknown as ConversationService,
         wakeMember: vi.fn(),
-        createRun,
         organizationId: orgId,
         fromMemberId: caller.id,
         message: 'check this later',
@@ -308,7 +303,7 @@ describe('agent delegation', () => {
   });
 
   it('rejects self-delegation', async () => {
-    const { repo, conversations, createRun } = repoFixture();
+    const { repo, conversations } = repoFixture();
     repo.listMembers.mockReturnValue([caller]);
 
     await expect(
@@ -316,7 +311,6 @@ describe('agent delegation', () => {
         repo: repo as unknown as ApiRepository,
         conversations: conversations as unknown as ConversationService,
         wakeMember: vi.fn(),
-        createRun,
         organizationId: orgId,
         fromMemberId: caller.id,
         to: caller.id,
@@ -326,7 +320,6 @@ describe('agent delegation', () => {
     ).rejects.toThrow(/cannot delegate to yourself/i);
 
     expect(conversations.sendDirectMessage).not.toHaveBeenCalled();
-    expect(createRun).not.toHaveBeenCalled();
   });
 
   it('queues interrupts through wake routing when the target is already active', async () => {
@@ -340,7 +333,7 @@ describe('agent delegation', () => {
       summary: 'running',
       startedAt: '2026-05-31T10:00:00.000Z',
     } as RunState;
-    const { repo, conversations, createRun } = repoFixture({ activeRun });
+    const { repo, conversations } = repoFixture({ activeRun });
     repo.findActiveRunForMemberThread
       .mockReturnValueOnce(activeRun)
       .mockReturnValue(null);
@@ -350,7 +343,6 @@ describe('agent delegation', () => {
       repo: repo as unknown as ApiRepository,
       conversations: conversations as unknown as ConversationService,
       wakeMember,
-      createRun,
       organizationId: orgId,
       fromMemberId: caller.id,
       to: target.id,
@@ -360,7 +352,6 @@ describe('agent delegation', () => {
 
     expect(conversations.sendDirectMessage).toHaveBeenCalledTimes(1);
     expect(wakeMember).toHaveBeenCalled();
-    expect(createRun).not.toHaveBeenCalled();
     expect(result.status).toBe('no_reply');
   });
 
@@ -377,13 +368,12 @@ describe('agent delegation', () => {
       endedAt: '2026-05-31T10:00:01.000Z',
       sourceMessageId: 'delegate-1',
     } as RunState;
-    const { repo, conversations, createRun } = repoFixture({ runs: [failedRun] });
+    const { repo, conversations } = repoFixture({ runs: [failedRun] });
 
     const result = await runAgentDelegateTurn({
       repo: repo as unknown as ApiRepository,
       conversations: conversations as unknown as ConversationService,
       wakeMember: vi.fn(),
-      createRun,
       organizationId: orgId,
       fromMemberId: caller.id,
       to: target.id,
@@ -410,13 +400,12 @@ describe('agent delegation', () => {
       startedAt: '2026-05-31T10:00:00.000Z',
       sourceMessageId: 'delegate-1',
     } as RunState;
-    const { repo, conversations, createRun } = repoFixture({ activeRun: waitingRun, runs: [waitingRun] });
+    const { repo, conversations } = repoFixture({ activeRun: waitingRun, runs: [waitingRun] });
 
     const result = await runAgentDelegateTurn({
       repo: repo as unknown as ApiRepository,
       conversations: conversations as unknown as ConversationService,
       wakeMember: vi.fn(),
-      createRun,
       organizationId: orgId,
       fromMemberId: caller.id,
       to: target.id,
@@ -428,6 +417,71 @@ describe('agent delegation', () => {
       status: 'waiting_for_approval',
       run_status: 'waiting_for_approval',
       error: 'Waiting for approval',
+    });
+  });
+
+  describe('starting the delegate', () => {
+    const start = (
+      fixture: ReturnType<typeof repoFixture>,
+      wakeMember: Parameters<typeof runAgentDelegateTurn>[0]['wakeMember'],
+      mode: 'blocking' | 'non_blocking',
+    ) =>
+      runAgentDelegateTurn({
+        repo: fixture.repo as unknown as ApiRepository,
+        conversations: fixture.conversations as unknown as ConversationService,
+        wakeMember,
+        organizationId: orgId,
+        fromMemberId: caller.id,
+        to: target.id,
+        message: 'long job',
+        runId: 'run-1',
+        mode,
+        timeoutMs: 40,
+        pollIntervalMs: 5,
+      });
+    const neverEnds = () => new Promise<never>(() => undefined);
+    const delegateStatus = (fixture: ReturnType<typeof repoFixture>) =>
+      fixture.messages.find((item) => item.id === 'delegate-1')?.metadata?.delegate?.status;
+
+    it('does not wait for the run in non_blocking mode', async () => {
+      const fixture = repoFixture({ runs: [] });
+      expect((await start(fixture, neverEnds, 'non_blocking')).status).toBe('dispatched');
+    });
+
+    it('stops waiting after the timeout in blocking mode, and leaves the delegate running', async () => {
+      const fixture = repoFixture({ runs: [] });
+      expect((await start(fixture, neverEnds, 'blocking')).status).toBe('timed_out');
+      expect(fixture.repo.saveMember).not.toHaveBeenCalled();
+    });
+
+    it('stops waiting after the timeout when the delegate is queued', async () => {
+      const fixture = repoFixture({ runs: [] });
+      fixture.repo.hasPendingWakeIntent.mockReturnValue(true);
+      expect((await start(fixture, neverEnds, 'blocking')).status).toBe('timed_out');
+    });
+
+    it.each([
+      ['throws', () => { throw new Error('no such model'); }],
+      ['rejects', async () => { throw new Error('no such model'); }],
+      ['reports why no run started', async () => 'no such model'],
+    ])('reports a wake that %s', async (_name, wakeMember) => {
+      const fixture = repoFixture({ runs: [] });
+      const result = await start(fixture, wakeMember as never, 'blocking');
+      expect(result).toMatchObject({ status: 'delegate_failed', error: 'no such model' });
+      expect(delegateStatus(fixture)).toBe('delegate_failed');
+    });
+
+    it('does not overwrite the final status of a delegate that already finished', async () => {
+      const fixture = repoFixture({ runs: [] });
+      const finishAtOnce = () => {
+        const seed = fixture.messages.find((item) => item.id === 'delegate-1')!;
+        fixture.repo.updateMessage({
+          ...seed,
+          metadata: { ...seed.metadata, delegate: { ...seed.metadata?.delegate, status: 'completed' } },
+        });
+      };
+      await start(fixture, finishAtOnce, 'non_blocking');
+      expect(delegateStatus(fixture)).toBe('completed');
     });
   });
 
@@ -458,11 +512,11 @@ describe('agent delegation', () => {
         action: 'execute',
         resourceType: 'mcp',
         input: {
-          action: 'spawn',
-          delegates: [
-            { to: target.id, message: 'one' },
-            { to: target.id, message: 'two' },
-            { to: target.id, message: 'three' },
+          action: 'start_many',
+          tasks: [
+            { target: target.id, task: 'one' },
+            { target: target.id, task: 'two' },
+            { target: target.id, task: 'three' },
           ],
         },
       } as never,

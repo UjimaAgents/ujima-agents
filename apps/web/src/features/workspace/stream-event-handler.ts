@@ -174,7 +174,6 @@ export function handleStreamEvent(
     case "run:silent_completion":
     case "run:empty_completion":
     case "agent:mirror_suppressed":
-    case "agent:echo_suppressed":
     case "supervisor:replied": {
       actions.appendActivity(socketEventToActivity(envelope.event, envelope.payload));
       return;

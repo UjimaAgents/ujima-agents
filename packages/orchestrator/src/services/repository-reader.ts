@@ -12,7 +12,6 @@ import type {
   ChannelKind,
   ChannelMemberMode,
   ChannelMemberSettings,
-  ChildTask,
   ConfigFieldOwnership,
   ConversationThread,
   GovernancePolicy,
@@ -336,6 +335,7 @@ export interface ApiRepository extends ConversationRepository {
     limit?: number,
   ): PaginatedRuns;
   listActiveRuns(organizationId: string): RunState[];
+  agentTurnsSinceHumanMessage(organizationId: string, threadId: string): { turns: number; since: string };
   listThreadRuns(
     organizationId: string,
     threadId: string,
@@ -711,13 +711,6 @@ export interface ApiRepository extends ConversationRepository {
     mcpId: string,
     toolName: string,
   ): GovernanceRuleRow | null;
-
-  // First-class child-task records (replaces message-metadata delegation).
-  saveChildTask?(task: ChildTask): ChildTask;
-  getChildTask?(organizationId: string, taskId: string): ChildTask | null;
-  listChildTasksByParentRun?(organizationId: string, parentRunId: string): ChildTask[];
-  listChildTasksByTargetAgent?(organizationId: string, targetAgentId: string): ChildTask[];
-  updateChildTask?(organizationId: string, taskId: string, updates: Partial<ChildTask>): ChildTask | null;
 }
 
 // ── Narrow port types ─────────────────────────────────────────────

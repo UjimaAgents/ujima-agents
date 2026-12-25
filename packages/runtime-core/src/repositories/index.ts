@@ -87,8 +87,8 @@ import {
 } from './procedure-revisions.js';
 import { listRunSteps, listRunStepsByRunIds, saveRunStep } from './run-steps.js';
 import {
-  findActiveRunForMemberThread, getRun, listActiveRuns, listRuns, listRunsByIds, listThreadRuns,
-  saveRun,
+  agentTurnsSinceHumanMessage, findActiveRunForMemberThread, getRun, listActiveRuns, listRuns,
+  listRunsByIds, listThreadRuns, saveRun,
 } from './runs.js';
 import {
   deleteScheduledJob, getScheduledJob, listDueJobsGlobally, listScheduledJobs, saveScheduledJob,
@@ -210,8 +210,8 @@ const databaseFunctions = {
   // run-steps
   listRunSteps, listRunStepsByRunIds, saveRunStep,
   // runs
-  findActiveRunForMemberThread, getRun, listActiveRuns, listRuns, listRunsByIds, listThreadRuns,
-  saveRun,
+  agentTurnsSinceHumanMessage, findActiveRunForMemberThread, getRun, listActiveRuns, listRuns,
+  listRunsByIds, listThreadRuns, saveRun,
   // scheduled-jobs
   deleteScheduledJob, getScheduledJob, listDueJobsGlobally, listScheduledJobs, saveScheduledJob,
   // self-improvement-reviews

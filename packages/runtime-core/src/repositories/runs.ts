@@ -121,6 +121,37 @@ export function findActiveRunForMemberThread(
   return row ? rowToRun(row) : null;
 }
 
+/**
+ * Turns in a thread that other agents started since a person last wrote there.
+ * Nobody writes in a DM between agents or in a delegate's thread, so there a
+ * human message anywhere in the organization counts.
+ */
+export function agentTurnsSinceHumanMessage(
+  db: DbHandle,
+  organizationId: string,
+  threadId: string,
+): { turns: number; since: string } {
+  const { since } = db
+    .prepare(
+      `SELECT COALESCE(
+         (SELECT MAX(created_at) FROM messages WHERE organization_id = ? AND thread_id = ? AND kind = 'human'),
+         (SELECT MAX(created_at) FROM messages WHERE organization_id = ? AND kind = 'human'),
+         ''
+       ) AS since`,
+    )
+    .get(organizationId, threadId, organizationId) as { since: string };
+  // Workflow steps have no wake reason: their graph limits them.
+  const { turns } = db
+    .prepare(
+      `SELECT COUNT(*) AS turns FROM runs
+       JOIN members ON members.id = runs.by_member_id AND members.kind = 'agent'
+       WHERE runs.organization_id = ? AND runs.thread_id = ? AND runs.started_at > ?
+         AND runs.wake_reason IS NOT NULL`,
+    )
+    .get(organizationId, threadId, since) as { turns: number };
+  return { turns: Number(turns), since };
+}
+
 export function listActiveRuns(db: DbHandle, organizationId: string): RunState[] {
   const placeholders = ACTIVE_RUN_STATUSES.map(() => '?').join(', ');
   const rows = db

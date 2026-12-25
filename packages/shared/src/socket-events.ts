@@ -62,7 +62,6 @@ export const SocketEventNames = Object.freeze({
   runSilentCompletion: 'run:silent_completion',
   runEmptyCompletion: 'run:empty_completion',
   mirrorSuppressed: 'agent:mirror_suppressed',
-  echoSuppressed: 'agent:echo_suppressed',
 });
 
 export type SocketEventName = (typeof SocketEventNames)[keyof typeof SocketEventNames];
@@ -304,20 +303,6 @@ export const MirrorSuppressedEventSchema = z.object({
 });
 export type MirrorSuppressedEvent = z.infer<typeof MirrorSuppressedEventSchema>;
 
-// Per-pair back-pressure tripped: A→B has bounced too many
-// vacuous-mention wakes in a short window. Next wake demoted to
-// channel-read so the counterparty can `channel.pass` cleanly.
-export const EchoSuppressedEventSchema = z.object({
-  organizationId: IdSchema,
-  channelId: IdSchema.optional(),
-  threadId: IdSchema.optional(),
-  fromMemberId: IdSchema,
-  toMemberId: IdSchema,
-  countInWindow: z.number().int().nonnegative(),
-  occurredAt: TimestampSchema,
-});
-export type EchoSuppressedEvent = z.infer<typeof EchoSuppressedEventSchema>;
-
 export const WakeSuppressedReasonSchema = z.enum([
   'roster',
   'self-channel',
@@ -436,5 +421,4 @@ export const SocketEventSchemas = Object.freeze({
   [SocketEventNames.runSilentCompletion]: RunSilentCompletionEventSchema,
   [SocketEventNames.runEmptyCompletion]: RunEmptyCompletionEventSchema,
   [SocketEventNames.mirrorSuppressed]: MirrorSuppressedEventSchema,
-  [SocketEventNames.echoSuppressed]: EchoSuppressedEventSchema,
 });
