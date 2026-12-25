@@ -161,8 +161,9 @@ export const workflowTransitionTool: OrchestratorTool<typeof TransitionSchema> =
       action: input.action,
       idempotencyKey: input.idempotency_key,
       rejectionReason: input.rejection_reason,
+      caller: { kind: 'agent', memberId: invocation.memberId },
     });
-    return { ok: result.ok, idempotent: result.idempotent };
+    return { ok: result.ok, idempotent: result.idempotent, error: result.error };
   },
 };
 

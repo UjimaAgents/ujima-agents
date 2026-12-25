@@ -148,6 +148,12 @@ const START = {
   threadId: 'th1',
 };
 
+const PERSON = {kind: 'person', memberId: 'u1'} as const;
+
+function gate(id: string, approverAgentId?: string) {
+  return {id, kind: 'approval', position: {x: 0, y: 0}, config: {approverAgentId}};
+}
+
 // --- Tests ----------------------------------------------------------------
 
 describe('WorkflowEngineService', () => {
@@ -259,7 +265,7 @@ describe('WorkflowEngineService', () => {
     );
     const {workflowRunId} = await engine.startRun({...START, inlineGraph: g, name: 'build'});
 
-    await engine.transition({organizationId: 'org1', workflowRunId, action: 'abort', idempotencyKey: 'k1'});
+    await engine.transition({caller: PERSON, organizationId: 'org1', workflowRunId, action: 'abort', idempotencyKey: 'k1'});
 
     expect(store.getWorkflowRun('org1', workflowRunId)!.status).toBe('failed');
     expect(updates.some((u) => u.status === 'failed')).toBe(true);
@@ -380,7 +386,7 @@ describe('WorkflowEngineService', () => {
     expect(store.getWorkflowRun('org1', workflowRunId)!.status).toBe('awaiting_approval');
     expect(spawns.some((s) => s.agentId === 'eng')).toBe(false);
 
-    const res = await engine.transition({organizationId: 'org1', workflowRunId, action: 'approve', idempotencyKey: 'k1'});
+    const res = await engine.transition({caller: PERSON, organizationId: 'org1', workflowRunId, action: 'approve', idempotencyKey: 'k1'});
     expect(res.ok).toBe(true);
     expect(spawns.some((s) => s.agentId === 'eng')).toBe(true);
     expect(store.getWorkflowRun('org1', workflowRunId)!.status).toBe('running');
@@ -396,9 +402,9 @@ describe('WorkflowEngineService', () => {
     const {workflowRunId} = await engine.startRun({...START, inlineGraph: g, name: 'gated'});
     await engine.onNodeComplete({organizationId: 'org1', workflowRunId, nodeRunId: spawns[0]!.nodeRunId, summary: 'x'});
 
-    await engine.transition({organizationId: 'org1', workflowRunId, action: 'approve', idempotencyKey: 'k1'});
+    await engine.transition({caller: PERSON, organizationId: 'org1', workflowRunId, action: 'approve', idempotencyKey: 'k1'});
     const afterFirst = spawns.length;
-    const second = await engine.transition({organizationId: 'org1', workflowRunId, action: 'approve', idempotencyKey: 'k1'});
+    const second = await engine.transition({caller: PERSON, organizationId: 'org1', workflowRunId, action: 'approve', idempotencyKey: 'k1'});
     expect(second.idempotent).toBe(true);
     expect(spawns.length).toBe(afterFirst);
   });
@@ -433,7 +439,7 @@ describe('WorkflowEngineService', () => {
     await engine.onNodeComplete({organizationId: 'org1', workflowRunId, nodeRunId: spawns[0]!.nodeRunId, summary: 'fail'});
     expect(store.getWorkflowRun('org1', workflowRunId)!.status).toBe('paused');
 
-    await engine.transition({organizationId: 'org1', workflowRunId, action: 'retry', idempotencyKey: 'r1'});
+    await engine.transition({caller: PERSON, organizationId: 'org1', workflowRunId, action: 'retry', idempotencyKey: 'r1'});
     expect(spawns).toHaveLength(2); // pm respawned
     await engine.onNodeComplete({organizationId: 'org1', workflowRunId, nodeRunId: spawns[1]!.nodeRunId, summary: 'ok'});
     expect(store.getWorkflowRun('org1', workflowRunId)!.status).toBe('completed');
@@ -449,7 +455,7 @@ describe('WorkflowEngineService', () => {
     const {workflowRunId} = await engine.startRun({...START, inlineGraph: g, name: 'x'});
     await engine.onNodeComplete({organizationId: 'org1', workflowRunId, nodeRunId: spawns[0]!.nodeRunId, summary: 'fail'});
 
-    await engine.transition({organizationId: 'org1', workflowRunId, action: 'skip', idempotencyKey: 's1'});
+    await engine.transition({caller: PERSON, organizationId: 'org1', workflowRunId, action: 'skip', idempotencyKey: 's1'});
     expect(goals).toHaveLength(1);
     expect(store.getWorkflowRun('org1', workflowRunId)!.status).toBe('completed');
   });
@@ -520,7 +526,7 @@ describe('WorkflowEngineService', () => {
     expect(approverSpawns).toHaveLength(1);
     expect(approverSpawns[0]!.approverAgentId).toBe('lead');
     // the approver approves via a transition -> eng dispatched
-    await engine.transition({organizationId: 'org1', workflowRunId, action: 'approve', idempotencyKey: 'k1'});
+    await engine.transition({caller: PERSON, organizationId: 'org1', workflowRunId, action: 'approve', idempotencyKey: 'k1'});
     expect(spawns.some((s) => s.agentId === 'eng')).toBe(true);
   });
 
@@ -662,5 +668,80 @@ describe('WorkflowEngineService', () => {
     await engine.handleAgentRunCompleted({organizationId: 'org1', runId: 'unrelated-run', status: 'completed'});
     expect(store.listWorkflowNodeRuns(workflowRunId).find((n) => n.nodeId === 'pm')!.status).toBe('running');
     expect(goals).toHaveLength(0);
+  });
+
+  describe('who may move a run, and when', () => {
+    /** trigger -> pm -> gate -> eng, stopped at the gate. */
+    async function runAtGate(approverAgentId?: string) {
+      const fakes = makeEffects();
+      const engine = new WorkflowEngineService(store, fakes.effects);
+      const g = graph(
+        [trigger, agent('pm'), gate('gate', approverAgentId), agent('eng')],
+        [edge('t', 'pm'), edge('pm', 'gate'), edge('gate', 'eng')],
+      );
+      const {workflowRunId} = await engine.startRun({...START, inlineGraph: g, name: 'gated'});
+      await engine.onNodeComplete({organizationId: 'org1', workflowRunId, nodeRunId: fakes.spawns[0]!.nodeRunId, summary: 'PM done'});
+      const act = (action: 'approve' | 'reject' | 'retry' | 'skip' | 'abort', caller: {kind: 'person' | 'agent'; memberId: string}, key = `${action}-${caller.memberId}`) =>
+        engine.transition({organizationId: 'org1', workflowRunId, action, idempotencyKey: key, caller});
+      const status = () => store.getWorkflowRun('org1', workflowRunId)!.status;
+      return {...fakes, engine, workflowRunId, act, status};
+    }
+    const asAgent = (memberId: string) => ({kind: 'agent', memberId}) as const;
+
+    it('refuses an agent that approves its own work at a gate meant for a person', async () => {
+      const run = await runAtGate();
+      const result = await run.act('approve', asAgent('pm'));
+      expect(result.ok).toBe(false);
+      expect(result.error).toMatch(/person/i);
+      expect(run.status()).toBe('awaiting_approval');
+      expect(run.spawns.some((s) => s.agentId === 'eng')).toBe(false);
+    });
+
+    it('lets only the named approver agent resolve its gate', async () => {
+      const run = await runAtGate('lead');
+      expect((await run.act('approve', asAgent('pm'))).ok).toBe(false);
+      expect((await run.act('reject', asAgent('pm'))).ok).toBe(false);
+      expect(run.status()).toBe('awaiting_approval');
+      expect((await run.act('approve', asAgent('lead'))).ok).toBe(true);
+      expect(run.spawns.some((s) => s.agentId === 'eng')).toBe(true);
+    });
+
+    it('does not let an agent skip past a rejected gate', async () => {
+      const run = await runAtGate();
+      await run.act('reject', PERSON);
+      expect((await run.act('skip', asAgent('pm'))).ok).toBe(false);
+      expect(run.spawns.some((s) => s.agentId === 'eng')).toBe(false);
+      expect((await run.act('skip', PERSON)).ok).toBe(true);
+    });
+
+    it('refuses to revive an aborted run', async () => {
+      const run = await runAtGate();
+      await run.act('abort', PERSON);
+      for (const action of ['approve', 'reject', 'retry', 'skip', 'abort'] as const) {
+        const result = await run.act(action, PERSON, `late-${action}`);
+        expect(result.ok, action).toBe(false);
+        expect(result.error, action).toMatch(/finished/i);
+      }
+      expect(run.status()).toBe('failed');
+      expect(run.spawns.some((s) => s.agentId === 'eng')).toBe(false);
+    });
+
+    it('keeps an aborted run aborted when its agent stops afterwards', async () => {
+      const {effects, spawns} = makeEffects();
+      const engine = new WorkflowEngineService(store, effects);
+      const {workflowRunId} = await engine.startRun({...START, inlineGraph: graph([trigger, agent('pm')], [edge('t', 'pm')]), name: 'x'});
+      await engine.transition({organizationId: 'org1', workflowRunId, action: 'abort', idempotencyKey: 'a', caller: PERSON});
+      await engine.onNodeComplete({organizationId: 'org1', workflowRunId, nodeRunId: spawns[0]!.nodeRunId, failed: true, failureReason: 'agent_run_cancelled'});
+      expect(store.getWorkflowRun('org1', workflowRunId)!.status).toBe('failed');
+    });
+
+    it('refuses approve when no gate is waiting', async () => {
+      const {effects} = makeEffects();
+      const engine = new WorkflowEngineService(store, effects);
+      const {workflowRunId} = await engine.startRun({...START, inlineGraph: graph([trigger, agent('pm')], [edge('t', 'pm')]), name: 'x'});
+      const result = await engine.transition({organizationId: 'org1', workflowRunId, action: 'approve', idempotencyKey: 'a', caller: PERSON});
+      expect(result.ok).toBe(false);
+      expect(result.error).toMatch(/no approval gate/i);
+    });
   });
 });
