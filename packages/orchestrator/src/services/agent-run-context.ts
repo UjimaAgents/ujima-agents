@@ -5,7 +5,7 @@ import { AgentLoopLogger } from '../debug/agent-loop-logger.js';
 import type { McpServerSummary } from './spirit-mcp-helpers.js';
 import type { AgentTurnStore } from './repository-reader.js';
 import type { WakeReplyPolicy } from '../utils/wake-reply-policy.js';
-import { resolveWakeReplyPolicy } from '../utils/wake-reply-policy.js';
+import { isAgentOnlyDmThread, resolveWakeReplyPolicy } from '../utils/wake-reply-policy.js';
 import { AGENT_KIND } from '@ujima/shared';
 import { isDelegateMessage } from './run-reply-guard.js';
 import {
@@ -98,16 +98,13 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
   const availableToolIds = Object.keys(toolDefs);
   const isDelegateTurn = isDelegateMessage(sourceMessage);
 
-  const dmPeerIsAgent = channelId
-    ? ((mid: string) => repo.getMember(organizationId, mid)?.kind === AGENT_KIND)
-    : (() => false);
-
   const wakeReplyPolicy = resolveWakeReplyPolicy({
     threadId,
     wakeReason,
-    dmPeerIsAgent: isDelegateTurn
-      ? false
-      : dmPeerIsAgent(agentId),
+    dmPeerIsAgent: !isDelegateTurn && isAgentOnlyDmThread(
+      threadId,
+      (memberId) => repo.getMember(organizationId, memberId)?.kind === AGENT_KIND,
+    ),
   });
 
   const culture = await loadCultureForSystemPrompt({
@@ -144,7 +141,7 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
 
   const threadStateBlock = buildThreadStateBlock({
     messages: threadMessages,
-    currentMember: { id: agentId, name: '' },
+    currentMember: { id: agentId, name: repo.getMember(organizationId, agentId)?.name },
     sourceMessageId: sourceMessage?.id,
     threadId,
     members: repo.listMembers(organizationId),
