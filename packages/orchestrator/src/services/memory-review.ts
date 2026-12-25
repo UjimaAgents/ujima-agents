@@ -181,15 +181,6 @@ export class MemoryReviewService {
     }
   }
 
-  /**
-   * For tests + admin tooling.
-   */
-  getCounter(organizationId: string, memberId: string, channelId: string): number {
-    return this.counters.get(`${organizationId}|${memberId}|${channelId}`) ?? 0;
-  }
-  resetCounter(organizationId: string, memberId: string, channelId: string): void {
-    this.counters.delete(`${organizationId}|${memberId}|${channelId}`);
-  }
 }
 
 function countToolCalls(

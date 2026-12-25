@@ -16,7 +16,6 @@
     "clean": "rm -rf dist .turbo *.tsbuildinfo"
   },
   "dependencies": {
-    "@ujima/framework": "workspace:*",
     "@ujima/shared": "workspace:*",
     "zod": "^3.23.8"
   }

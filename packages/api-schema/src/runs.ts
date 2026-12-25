@@ -23,13 +23,6 @@ export const RunTraceEntrySchema = z.object({
 });
 export type RunTraceEntry = z.infer<typeof RunTraceEntrySchema>;
 
-export const RunTraceListQuerySchema = z.object({
-  organizationId: IdSchema,
-  cursor: z.string().optional(),
-  limit: z.coerce.number().int().positive().max(20).optional(),
-});
-export type RunTraceListQuery = z.infer<typeof RunTraceListQuerySchema>;
-
 export const RunTraceListResponseSchema = createPaginatedSchema(RunTraceEntrySchema);
 export type RunTraceListResponse = z.infer<typeof RunTraceListResponseSchema>;
 

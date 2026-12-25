@@ -41,27 +41,6 @@ const RunTraceListResponseSchema = createPaginatedSchema(
   }),
 );
 const RunListResponseSchema = createPaginatedSchema(RunStateSchema);
-const RunDetailResponseSchema = z.object({
-  run: RunStateSchema,
-  approvals: z.array(ApprovalRequestSchema),
-  messages: z.array(MessageSchema),
-  activeAgents: z.array(
-    z.object({
-      memberId: IdSchema,
-      statusLabel: z.string().min(1),
-    }),
-  ),
-  tokens: z.object({
-    perMemberId: z.record(IdSchema, z.number().int().nonnegative()),
-  }),
-  tools: z.record(
-    z.string(),
-    z.object({
-      count: z.number().int().nonnegative(),
-      pending: z.number().int().nonnegative(),
-    }),
-  ),
-});
 
 export interface RunRoutesOptions {
   repo: Repository;
@@ -120,29 +99,6 @@ export function registerRunRoutes(
       const run = runs.getRun(req.query.organizationId, req.params.runId);
       if (!run) throw httpError(404, 'Run not found');
       return run;
-    },
-  });
-
-  register({
-    method: 'get',
-    path: '/runs/:runId/detail',
-    auth: { kind: 'none' },
-    schema: {
-      description: 'Get a run with its related approvals and messages',
-      tags: ['Runs'],
-      params: RunIdParamsSchema,
-      querystring: RunDetailQuerySchema,
-      response: {
-        200: RunDetailResponseSchema,
-        400: ApiErrorSchema,
-        404: ApiErrorSchema,
-      },
-    },
-    error: { fallback: 400 },
-    handler: async (req) => {
-      const detail = runs.getRunDetail(req.query.organizationId, req.params.runId);
-      if (!detail) throw httpError(404, 'Run not found');
-      return detail;
     },
   });
 

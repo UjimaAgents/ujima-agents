@@ -16,7 +16,7 @@ import {
 } from '@ujima/shared';
 import type { RealtimeService } from './context.js';
 import { selfChannelId } from './member-channels.js';
-import { buildMessage, buildSystemMessage } from './message-factory.js';
+import { buildMessage } from './message-factory.js';
 import { formatTimestampedContent, isCompactionSummarySystemMessage } from './conversation-summary.js';
 import type {
   ConversationStore,
@@ -613,33 +613,6 @@ export class ConversationService {
     return true;
   }
 
-  emitEchoSuppressed(input: {
-    organizationId: string;
-    fromMemberId: string;
-    toMemberId: string;
-    channelId?: string;
-    threadId?: string;
-    countInWindow: number;
-  }): void {
-    this.realtime.emit(
-      SocketEventNames.echoSuppressed,
-      {
-        organizationId: input.organizationId,
-        channelId: input.channelId,
-        threadId: input.threadId,
-        fromMemberId: input.fromMemberId,
-        toMemberId: input.toMemberId,
-        countInWindow: input.countInWindow,
-        occurredAt: new Date().toISOString(),
-      },
-      [
-        orgRoom(input.organizationId),
-        ...(input.channelId ? [channelRoom(input.channelId)] : []),
-        ...(input.threadId ? [threadRoom(input.threadId)] : []),
-      ],
-    );
-  }
-
   /**
    * Shadow-mode verification result for a `channel.pass` decision.
    * Emitted as a `decision:verification_result` socket event for
@@ -673,42 +646,6 @@ export class ConversationService {
       [
         orgRoom(input.organizationId),
         memberRoom(input.memberId),
-        ...(input.channelId ? [channelRoom(input.channelId)] : []),
-        ...(input.threadId ? [threadRoom(input.threadId)] : []),
-      ],
-    );
-  }
-
-  /** Realtime emit for `channel.handoff` tool execution. */
-  emitAgentHandoff(input: {
-    organizationId: string;
-    runId: string;
-    messageId: string;
-    channelId?: string;
-    threadId?: string;
-    fromMemberId: string;
-    toMemberId: string;
-    reason: string;
-    complete: boolean;
-  }): void {
-    this.realtime.emit(
-      SocketEventNames.agentHandoff,
-      {
-        organizationId: input.organizationId,
-        channelId: input.channelId,
-        threadId: input.threadId,
-        fromMemberId: input.fromMemberId,
-        toMemberId: input.toMemberId,
-        runId: input.runId,
-        messageId: input.messageId,
-        complete: input.complete,
-        reason: input.reason,
-        occurredAt: new Date().toISOString(),
-      },
-      [
-        orgRoom(input.organizationId),
-        memberRoom(input.fromMemberId),
-        memberRoom(input.toMemberId),
         ...(input.channelId ? [channelRoom(input.channelId)] : []),
         ...(input.threadId ? [threadRoom(input.threadId)] : []),
       ],
@@ -977,67 +914,6 @@ export class ConversationService {
     );
   }
 
-  /** Persisted DM with `kind: system` (e.g. approval relay to owner). */
-  sendDirectSystemMessage(input: {
-    organizationId: string;
-    memberIdA: string;
-    memberIdB: string;
-    content: string;
-    suppressDmAlerts?: boolean;
-    attachmentIds?: string[];
-  }) {
-    requireOrganization(this.repo, input.organizationId);
-
-    const memberA = this.repo.getMember(input.organizationId, input.memberIdA);
-    const memberB = this.repo.getMember(input.organizationId, input.memberIdB);
-    if (!memberA) {
-      throw new Error(`Member not found: ${input.memberIdA}`);
-    }
-    if (!memberB) {
-      throw new Error(`Member not found: ${input.memberIdB}`);
-    }
-
-    const channelId = getDirectMessageThreadId(memberA.id, memberB.id);
-    const memberIds = [...new Set([memberA.id, memberB.id])].sort();
-    const dmChannelName =
-      memberA.id === memberB.id ? `${memberA.name} (self delegation)` : [memberA.name, memberB.name].sort().join(' / ');
-    const now = new Date().toISOString();
-
-    const channel = this.repo.saveChannel(
-      ChannelSchema.parse({
-        id: channelId,
-        organizationId: input.organizationId,
-        name: dmChannelName,
-        kind: 'dm',
-        topic: '',
-        memberIds,
-      }),
-    );
-    this.repo.setChannelMembers(input.organizationId, channelId, memberIds);
-
-    this.repo.ensureThread({
-      id: channel.id,
-      organizationId: input.organizationId,
-      channelId: channel.id,
-      title: dmChannelName,
-      memberIds,
-      createdAt: now,
-    });
-
-    const message = buildSystemMessage({
-      organizationId: input.organizationId,
-      threadId: channel.id,
-      channelId: channel.id,
-      content: input.content,
-      createdAt: now,
-    });
-
-    return this.publishMessage(message, [], input.attachmentIds, {
-      suppressDmAlerts: input.suppressDmAlerts,
-      skipMentionResolution: true,
-    });
-  }
-
   sendSelfNote(input: {
     organizationId: string;
     memberId: string;
@@ -1111,54 +987,6 @@ export class ConversationService {
     return archiveConversation(this.compactionContext(), input.organizationId, input.threadId, input.memberId, input.mode);
   }
 
-  editMessage(input: {
-    organizationId: string;
-    messageId: string;
-    editorId: string;
-    content: string;
-  }) {
-    const existing = this.requireMessage(input.organizationId, input.messageId);
-    if (existing.senderId !== input.editorId) {
-      throw new Error(`Message "${input.messageId}" cannot be edited by "${input.editorId}"`);
-    }
-    const explicitMentionIds = this.mentionResolver.inferExplicitMentionIds(input.organizationId, existing);
-    const channel = existing.channelId ? this.repo.getChannel(input.organizationId, existing.channelId) : null;
-    const typedMentions = this.mentionResolver.resolveMentionRecords({
-      organizationId: input.organizationId,
-      messageId: existing.id,
-      content: input.content,
-      createdAt: existing.createdAt,
-      channel,
-      senderKind: existing.senderKind,
-      explicitMentionIds,
-    });
-    const updated = this.repo.updateMessage({
-      ...existing,
-      content: input.content,
-      mentions: uniqueMentionIds(typedMentions),
-      editedAt: new Date().toISOString(),
-    });
-    this.repo.replaceMessageMentions(existing.id, typedMentions);
-    return updated;
-  }
-
-  deleteMessage(input: {
-    organizationId: string;
-    messageId: string;
-    deletedBy: string;
-  }) {
-    const existing = this.requireMessage(input.organizationId, input.messageId);
-    if (existing.senderId !== input.deletedBy) {
-      throw new Error(`Message "${input.messageId}" cannot be deleted by "${input.deletedBy}"`);
-    }
-    const updated = this.repo.updateMessage({
-      ...existing,
-      content: '[deleted]',
-      deletedAt: new Date().toISOString(),
-    });
-    return updated;
-  }
-
   private getPublishRooms(message: Message, channel: Channel | null): string[] {
     if (channel?.kind === 'dm' || channel?.kind === 'self') {
       return [
@@ -1174,14 +1002,6 @@ export class ConversationService {
       ...(message.channelId ? [channelRoom(message.channelId)] : []),
       threadRoom(message.threadId),
     ];
-  }
-
-  private resolveMessageMentions(
-    organizationId: string,
-    message: Message,
-    channel: Channel | null,
-  ): MessageMention[] {
-    return this.mentionResolver.resolveMessageMentions(organizationId, message, channel);
   }
 
   private resolveMentionNames(
@@ -1385,8 +1205,4 @@ function mergeRankedPaginatedMessages(
     hasMore: unique.length > limit || live.hasMore || archived.hasMore,
     ...(Object.keys(searchRanks).length > 0 ? { searchRanks } : {}),
   };
-}
-
-function uniqueMentionIds(mentions: MessageMention[]): string[] {
-  return [...new Set(mentions.map((mention) => mention.memberId))];
 }

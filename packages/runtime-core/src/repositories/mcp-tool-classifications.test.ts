@@ -45,11 +45,12 @@ describe('mcp_tool_classifications repository', () => {
     ]);
     expect(n).toBe(2);
 
-    const list = repo.listMcpToolClassifications(orgId);
-    expect(list).toHaveLength(2);
-    const getFile = list.find((r) => r.toolName === 'get_file');
+    const getFile = repo.getMcpToolClassification(orgId, server.id, 'get_file');
     expect(getFile?.risk).toBe('read');
     expect(getFile?.source).toBe('inferred');
+    const deleteFile = repo.getMcpToolClassification(orgId, server.id, 'delete_file');
+    expect(deleteFile?.risk).toBe('destructive');
+    expect(deleteFile?.source).toBe('inferred');
   });
 
   it('manual overrides survive re-seeding (the load-bearing safety property)', () => {

@@ -24,9 +24,6 @@ export const PROVIDER_OPTIONS: readonly ProviderCatalogOption[] = [
  */
 export type ProviderAuthModeUI = "apikey" | "codex" | "claude-code";
 
-/** @deprecated Use ProviderAuthModeUI */
-export type OpenAIAuthMode = "apikey" | "codex";
-
 /**
  * Resolve the internal provider token from the UI provider + auth mode.
  */

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { isKeylessProviderKind, isOneToOneThread, type Message, type ReasoningEffort, type SpiritRole } from "@ujima/shared";
+import { isKeylessProviderKind, type Message, type ReasoningEffort, type SpiritRole } from "@ujima/shared";
 import { LLMError, selectLanguageModel } from '@ujima/llm';
 import { normalizeProviderKey, type AgentTeamHandle } from '@ujima/framework';
 import { generateText, streamText, tool } from 'ai';
@@ -200,11 +200,6 @@ interface ProbeCacheEntry {
   expiresAt: number;
 }
 const providerHealthCache = new Map<string, ProbeCacheEntry>();
-
-/** Test seam — clear the module-level probe cache between cases. */
-export function __clearProviderHealthCache(): void {
-  providerHealthCache.clear();
-}
 
 /**
  * Default fallback probe: fire a 1-token completion against the built
@@ -536,7 +531,7 @@ export interface BuildToolDefContext {
   spiritRole?: SpiritRole;
   /**
    * Optional reader handle so per-invocation `OrchestratorTool.buildSchema`
-   * factories (e.g. `channel.handoff` recipient enum) can resolve
+   * factories (e.g. the `goal.start` assignee check) can resolve
    * roster state at tool-build time. Optional for backwards
    * compatibility with narrower call sites.
    */
@@ -554,7 +549,7 @@ export function buildToolDefinition(
 
   if (toolDef) {
     // If the tool exposes a per-invocation schema factory, use it
-    // — this is how `channel.handoff` constrains `to:` to the actual
+    // — this is how `goal.start` constrains assignees to the actual
     // org roster at decode time. Falls back to the static schema
     // when no factory or when no repo handle was plumbed through.
     const inputSchema =
@@ -563,7 +558,6 @@ export function buildToolDefinition(
             organizationId: ctx.organizationId,
             memberId: ctx.memberId,
             repo: ctx.repo,
-            conversationKind: isOneToOneThread(ctx.threadId) ? 'dm' : 'channel',
           })
         : toolDef.schema;
     return tool({

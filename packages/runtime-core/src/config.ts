@@ -3,7 +3,6 @@ import { resolve } from 'node:path';
 import { loadAgentTeamFromFile, type AgentTeamHandle } from '@ujima/framework';
 
 const DEFAULT_TEAM_CONFIG_FILES = ['ujima.config.ts', 'ujima.config.js'] as const;
-const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/;
 
 const configPathFromEnv = (): string | undefined =>
   process.env.UJIMA_TEAM_CONFIG ?? process.env.UJIMA_CONFIG_FILE;
@@ -32,9 +31,4 @@ export async function maybeLoadTeam(
   if (resolvedPath) return loadAgentTeamFromFile(resolvedPath);
   if (configPath?.trim()) throw new Error(`Team config not found: ${resolve(configPath)}`);
   return null;
-}
-
-export function isAllowedLocalOrigin(origin: string | null | undefined): boolean {
-  if (!origin) return true;
-  return LOCAL_ORIGIN.test(origin);
 }

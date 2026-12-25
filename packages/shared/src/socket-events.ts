@@ -3,11 +3,8 @@ import {
   ApprovalRequestSchema,
   ChannelSchema,
   IdSchema,
-  MemberSchema,
   MessageSchema,
-  PresenceStateSchema,
   RunStateSchema,
-  SpiritSchema,
   TimestampSchema,
   ToolCallSchema,
   ToolResultSchema,
@@ -39,7 +36,6 @@ export function runRoom(runId: string) {
 
 export const SocketEventNames = Object.freeze({
   channelMessage: 'channel:message',
-  channelPresence: 'channel:presence',
   threadMessage: 'thread:message',
   dmMessage: 'dm:message',
   approvalRequested: 'approval:requested',
@@ -51,25 +47,17 @@ export const SocketEventNames = Object.freeze({
   workflowNodeUpdated: 'workflow:node_updated',
   runChunk: 'run:chunk',
   runTokens: 'run:tokens',
-  memberUpdated: 'member:updated',
   memberAlerted: 'member.alerted',
   memberAlertFailed: 'member.alert_failed',
   memberMustReplyFailed: 'member.must_reply_failed',
   channelArchived: 'channel.archived',
   toolCalled: 'tool:called',
   toolResult: 'tool:result',
-  spiritStarted: 'spirit:started',
-  spiritUpdated: 'spirit:updated',
-  spiritCompleted: 'spirit:completed',
-  spiritRetired: 'spirit:retired',
-  spiritDispatch: 'spirit:dispatch',
   supervisorReplied: 'supervisor:replied',
-  scheduledJobExecuted: 'schedule:executed',
   agentPassed: 'agent:passed',
   agentPassedWithText: 'agent:passed_with_text',
   agentAck: 'agent:ack',
   decisionVerification: 'decision:verification_result',
-  agentHandoff: 'agent:handoff',
   wakeSuppressed: 'wake:suppressed',
   runSilentCompletion: 'run:silent_completion',
   runEmptyCompletion: 'run:empty_completion',
@@ -137,14 +125,6 @@ export const DMMessageEventSchema = z.object({
 });
 export type DMMessageEvent = z.infer<typeof DMMessageEventSchema>;
 
-export const ChannelPresenceEventSchema = z.object({
-  organizationId: IdSchema,
-  channelId: IdSchema,
-  memberId: IdSchema,
-  state: PresenceStateSchema,
-});
-export type ChannelPresenceEvent = z.infer<typeof ChannelPresenceEventSchema>;
-
 export const ApprovalRequestedEventSchema = z.object({
   organizationId: IdSchema,
   threadId: IdSchema.optional(),
@@ -190,12 +170,6 @@ export const RunTokenUsageEventSchema = z.object({
   outputTokens: z.number().int().min(0),
 });
 export type RunTokenUsageEvent = z.infer<typeof RunTokenUsageEventSchema>;
-
-export const MemberUpdatedEventSchema = z.object({
-  organizationId: IdSchema,
-  member: MemberSchema,
-});
-export type MemberUpdatedEvent = z.infer<typeof MemberUpdatedEventSchema>;
 
 export const MemberAlertedEventSchema = z.object({
   organizationId: IdSchema,
@@ -254,12 +228,6 @@ export const ToolResultEventSchema = z.object({
 });
 export type ToolResultEvent = z.infer<typeof ToolResultEventSchema>;
 
-export const SpiritEventSchema = z.object({
-  organizationId: IdSchema,
-  spirit: SpiritSchema,
-});
-export type SpiritEvent = z.infer<typeof SpiritEventSchema>;
-
 export const SupervisorRepliedEventSchema = z.object({
   organizationId: IdSchema,
   taskSessionId: IdSchema,
@@ -303,20 +271,6 @@ export const AgentPassedWithTextEventSchema = z.object({
   occurredAt: TimestampSchema,
 });
 export type AgentPassedWithTextEvent = z.infer<typeof AgentPassedWithTextEventSchema>;
-
-export const AgentHandoffEventSchema = z.object({
-  organizationId: IdSchema,
-  channelId: IdSchema.optional(),
-  threadId: IdSchema.optional(),
-  fromMemberId: IdSchema,
-  toMemberId: IdSchema,
-  runId: IdSchema,
-  messageId: IdSchema,
-  complete: z.boolean(),
-  reason: z.string().min(1),
-  occurredAt: TimestampSchema,
-});
-export type AgentHandoffEvent = z.infer<typeof AgentHandoffEventSchema>;
 
 // `channel.ack` — silent terminator the agent calls when @mentioned
 // but has nothing new to add. Satisfies the mandatory-reply contract
@@ -388,22 +342,6 @@ export const WakeSuppressedEventSchema = z.object({
 });
 export type WakeSuppressedEvent = z.infer<typeof WakeSuppressedEventSchema>;
 
-export const SpiritDispatchKindSchema = z.enum([
-  'replied',
-  'no-active-spirit',
-  'debounced',
-]);
-export type SpiritDispatchKind = z.infer<typeof SpiritDispatchKindSchema>;
-
-export const SpiritDispatchEventSchema = z.object({
-  organizationId: IdSchema,
-  memberId: IdSchema,
-  taskSessionId: IdSchema.optional(),
-  kind: SpiritDispatchKindSchema,
-  occurredAt: TimestampSchema,
-});
-export type SpiritDispatchEvent = z.infer<typeof SpiritDispatchEventSchema>;
-
 export const RunSilentCompletionEventSchema = z.object({
   organizationId: IdSchema,
   runId: IdSchema,
@@ -468,18 +406,8 @@ export const MemberMustReplyFailedEventSchema = z.object({
 });
 export type MemberMustReplyFailedEvent = z.infer<typeof MemberMustReplyFailedEventSchema>;
 
-export const ScheduledJobExecutedEventSchema = z.object({
-  organizationId: IdSchema,
-  jobName: z.string().min(1),
-  channelId: IdSchema.optional(),
-  prompt: z.string(),
-  jobType: z.string().default('schedule'),
-});
-export type ScheduledJobExecutedEvent = z.infer<typeof ScheduledJobExecutedEventSchema>;
-
 export const SocketEventSchemas = Object.freeze({
   [SocketEventNames.channelMessage]: ChannelMessageEventSchema,
-  [SocketEventNames.channelPresence]: ChannelPresenceEventSchema,
   [SocketEventNames.threadMessage]: ThreadMessageEventSchema,
   [SocketEventNames.dmMessage]: DMMessageEventSchema,
   [SocketEventNames.approvalRequested]: ApprovalRequestedEventSchema,
@@ -491,25 +419,17 @@ export const SocketEventSchemas = Object.freeze({
   [SocketEventNames.workflowNodeUpdated]: WorkflowNodeUpdatedEventSchema,
   [SocketEventNames.runChunk]: RunChunkEventSchema,
   [SocketEventNames.runTokens]: RunTokenUsageEventSchema,
-  [SocketEventNames.memberUpdated]: MemberUpdatedEventSchema,
   [SocketEventNames.memberAlerted]: MemberAlertedEventSchema,
   [SocketEventNames.memberAlertFailed]: MemberAlertFailedEventSchema,
   [SocketEventNames.memberMustReplyFailed]: MemberMustReplyFailedEventSchema,
   [SocketEventNames.channelArchived]: ChannelUpdatedEventSchema,
   [SocketEventNames.toolCalled]: ToolCalledEventSchema,
   [SocketEventNames.toolResult]: ToolResultEventSchema,
-  [SocketEventNames.spiritStarted]: SpiritEventSchema,
-  [SocketEventNames.spiritUpdated]: SpiritEventSchema,
-  [SocketEventNames.spiritCompleted]: SpiritEventSchema,
-  [SocketEventNames.spiritRetired]: SpiritEventSchema,
-  [SocketEventNames.spiritDispatch]: SpiritDispatchEventSchema,
   [SocketEventNames.supervisorReplied]: SupervisorRepliedEventSchema,
-  [SocketEventNames.scheduledJobExecuted]: ScheduledJobExecutedEventSchema,
   [SocketEventNames.agentPassed]: AgentPassedEventSchema,
   [SocketEventNames.agentPassedWithText]: AgentPassedWithTextEventSchema,
   [SocketEventNames.agentAck]: AgentAckEventSchema,
   [SocketEventNames.decisionVerification]: DecisionVerificationEventSchema,
-  [SocketEventNames.agentHandoff]: AgentHandoffEventSchema,
   [SocketEventNames.wakeSuppressed]: WakeSuppressedEventSchema,
   [SocketEventNames.runSilentCompletion]: RunSilentCompletionEventSchema,
   [SocketEventNames.runEmptyCompletion]: RunEmptyCompletionEventSchema,

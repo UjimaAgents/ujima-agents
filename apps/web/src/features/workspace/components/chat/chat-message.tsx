@@ -526,7 +526,7 @@ export function systemMessageBodyMarkdown(content: string): string | null {
   return rest.length > 0 ? rest : null;
 }
 
-/** Matches `formatApprovalRelayMarkdown` shell relay body (`packages/shared` approval-scope). */
+/** Reads the shell approval relay body (`Cwd:` and `Command:` lines) of older messages. */
 function parseRelayShellBody(body: string): { cwd: string; commandLine: string } | null {
   const cwdMatch = body.match(/^Cwd:\s*(.+)$/m);
   const cmdMatch = body.match(/^Command:\s*(.+)$/m);

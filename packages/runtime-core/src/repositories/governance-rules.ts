@@ -1,5 +1,5 @@
 import type { SqliteDbHandle as DbHandle } from '@ujima/context-store';
-import { now, rowString } from './common.js';
+import { rowString } from './common.js';
 
 type Row = Record<string, unknown>;
 
@@ -68,54 +68,4 @@ export function deleteGovernanceRule(
   ).run(organizationId, agentId, mcpId, toolName);
 
   return rowToRule(row);
-}
-
-/**
- * Upsert a governance rule. Inserts or replaces on unique conflict.
- */
-export function saveGovernanceRule(
-  db: DbHandle,
-  rule: {
-    id: string;
-    organizationId: string;
-    agentId: string;
-    mcpId: string;
-    toolName: string;
-    state: string;
-    reason?: string;
-    updatedBy?: string;
-  },
-): GovernanceRuleRow {
-  const timestamp = now();
-  db.prepare(
-    `INSERT INTO governance_rules (id, organization_id, agent_id, mcp_id, tool_name, state, reason, updated_at, updated_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(organization_id, agent_id, mcp_id, tool_name) DO UPDATE SET
-       state = excluded.state,
-       reason = excluded.reason,
-       updated_at = excluded.updated_at,
-       updated_by = excluded.updated_by`,
-  ).run(
-    rule.id,
-    rule.organizationId,
-    rule.agentId,
-    rule.mcpId,
-    rule.toolName,
-    rule.state,
-    rule.reason ?? null,
-    timestamp,
-    rule.updatedBy ?? null,
-  );
-
-  return {
-    id: rule.id,
-    organizationId: rule.organizationId,
-    agentId: rule.agentId,
-    mcpId: rule.mcpId,
-    toolName: rule.toolName,
-    state: rule.state,
-    reason: rule.reason ?? null,
-    updatedAt: timestamp,
-    updatedBy: rule.updatedBy ?? null,
-  };
 }

@@ -104,17 +104,6 @@ export function enqueuePendingThreadAlert(
   repo.enqueueWakeIntent(ensureMessageCreatedAt(alert));
 }
 
-export function takePendingThreadAlert(
-  repo: PendingThreadAlertRepository,
-  organizationId: string,
-  threadId: string,
-): PendingThreadAlert | undefined {
-  const intent = repo.listPendingWakeIntents(organizationId, threadId)[0];
-  if (!intent) return undefined;
-  repo.markWakeIntentDispatched(organizationId, intent.id);
-  return toPendingAlert(intent);
-}
-
 export function clearPendingThreadAlerts(
   repo: PendingThreadAlertRepository,
   organizationId: string,

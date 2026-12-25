@@ -677,17 +677,6 @@ export class GoalSystemService {
     return answeredQuestion;
   }
 
-  supersede(organizationId: string, questionId: string): InteractiveQuestion {
-    const question = this.repo.getInteractiveQuestion(organizationId, questionId);
-    if (!question) throw new Error(`Question not found: ${questionId}`);
-    if (question.status !== 'pending') throw new Error('Question is no longer pending');
-    return this.repo.saveInteractiveQuestion({
-      ...question,
-      status: 'superseded',
-      updatedAt: new Date().toISOString(),
-    });
-  }
-
   private syncGoalStatus(organizationId: string, goalId: string): void {
     const goal = this.repo.getGoal(organizationId, goalId);
     if (!goal || goal.status === 'cancelled') return;

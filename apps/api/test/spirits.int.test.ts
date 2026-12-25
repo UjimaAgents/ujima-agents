@@ -18,7 +18,6 @@ import {
   ToolServiceImpl,
   createApiServices,
   createTeamStore,
-  pickProviderModel,
   taskRunChannelId,
   type ApiRepository,
   type ApprovalRequester,
@@ -880,29 +879,6 @@ describe('SpiritService alert dispatch — Phase 2.C', () => {
     expect(ALWAYS_AVAILABLE_AGENT_TOOLS).toContain('memory.recall');
   });
 
-  it('pickProviderModel returns supervisorModel when available, falls back to defaultModel', () => {
-    expect(
-      pickProviderModel({
-        teamRole: { model: 'opus' },
-        provider: { defaultModel: 'opus', supervisorModel: 'haiku' } as never,
-        role: 'supervisor',
-      }),
-    ).toBe('haiku');
-    expect(
-      pickProviderModel({
-        teamRole: {},
-        provider: { defaultModel: 'opus' },
-        role: 'supervisor',
-      }),
-    ).toBe('opus');
-    expect(
-      pickProviderModel({
-        teamRole: { model: 'opus' },
-        provider: { defaultModel: 'opus', supervisorModel: 'haiku' } as never,
-        role: 'worker',
-      }),
-    ).toBe('opus');
-  });
 
   // -------------------------------------------------------------------
   // NEW (audit fix #3): debounced alerts must NOT fall through to wake

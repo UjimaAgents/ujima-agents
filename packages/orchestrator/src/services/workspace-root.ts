@@ -40,10 +40,6 @@ export class WorkspaceRootRequiredError extends Error {
   }
 }
 
-export function isWorkspaceRootRequiredError(err: unknown): err is WorkspaceRootRequiredError {
-  return !!err && typeof err === 'object' && (err as { code?: string }).code === ERR_NO_WORKSPACE_ROOT;
-}
-
 export function isPathEscapeError(err: unknown): err is PathEscapeError {
   return !!err && typeof err === 'object' && (err as { code?: string }).code === ERR_PATH_ESCAPE;
 }
@@ -84,15 +80,6 @@ export function assertWorkspaceRootPathExists(workspaceRoot: string): string {
     throw new Error(`workspace root "${resolved}" does not exist on disk`);
   }
   return resolved;
-}
-
-export function requireExistingOrganizationWorkspaceRoot(
-  repo: Pick<ApiRepository, 'getOrganization'>,
-  organizationId: string,
-): Organization {
-  const organization = getOrganizationWithWorkspaceRoot(repo, organizationId);
-  assertWorkspaceRootPathExists(organization.workspace.root);
-  return organization;
 }
 
 export function upsertWorkspaceMemberScopes(
@@ -159,6 +146,3 @@ export async function createMemberBoundaryPathResolver(
     workspaceMember.roleScopePaths,
   );
 }
-
-/** @deprecated Use {@link createMemberBoundaryPathResolver}. */
-export const createMemberPathResolver = createMemberBoundaryPathResolver;

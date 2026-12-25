@@ -6,11 +6,10 @@ import {
   type Spirit,
   AGENT_KIND,
 } from '@ujima/shared';
-import { isLiveRunStatus, isLiveSpiritStatus } from './live-status.js';
+import { isLiveSpiritStatus } from './live-status.js';
 import { findToolApprovalRequiredError, findToolInputRequiredError } from './tool-loop-result.js';
 import { pendingApprovalRunSummary } from './approval-summary.js';
-import type { CreateRunInput, RunDetail } from './spirit-types.js';
-import { aggregateToolUsage } from './spirit-run-detail.js';
+import type { CreateRunInput } from './spirit-types.js';
 import type { RunSpiritOutcome } from './spirit-types.js';
 import { SpiritServiceSupervisor } from './spirit-supervisor.js';
 
@@ -116,7 +115,6 @@ export class SpiritService extends SpiritServiceSupervisor {
         updatedAt: new Date().toISOString(),
       };
       this.repo.saveSpirit(running);
-      this.emit(SocketEventNames.spiritUpdated, running);
 
       await this.replayApprovedToolsForSpirit(running);
       return this.run({
@@ -217,7 +215,7 @@ export class SpiritService extends SpiritServiceSupervisor {
     return {
       ...page,
       data: page.data.flatMap((run) => {
-        const detail = this.getRunTraceDetail(organizationId, run.id, false);
+        const detail = this.getRunTraceDetail(organizationId, run.id);
         return detail ? [detail] : [];
       }),
     };
@@ -227,7 +225,7 @@ export class SpiritService extends SpiritServiceSupervisor {
     return this.repo.getRun(organizationId, runId);
   }
 
-  getRunTraceDetail(organizationId: string, runId: string, includeMessages = true) {
+  getRunTraceDetail(organizationId: string, runId: string) {
     const run = this.repo.getRun(organizationId, runId);
     if (!run) {
       return null;
@@ -236,25 +234,15 @@ export class SpiritService extends SpiritServiceSupervisor {
     const approvals = this.repo
       .listPendingApprovals(organizationId)
       .filter((approval) => approval.runId === runId);
-    const messages = includeMessages && run.threadId ? this.listAllThreadMessages(organizationId, run.threadId) : [];
     const steps = this.repo.listRunSteps(organizationId, runId);
-    const message =
-      includeMessages || !run.threadId
-        ? [...messages]
-            .reverse()
-            .find(
-              (item) =>
-                item.metadata?.runId === run.id &&
-                item.senderId === run.agentId &&
-                item.senderKind === AGENT_KIND &&
-                item.kind === AGENT_KIND,
-            )
-        : this.findLatestThreadMessageForRun(organizationId, run.threadId, run.id, run.agentId);
+    const message = run.threadId
+      ? this.findLatestThreadMessageForRun(organizationId, run.threadId, run.id, run.agentId)
+      : undefined;
 
     return {
       run,
       approvals,
-      messages,
+      messages: [],
       steps,
       ...(message ? { message } : {}),
     };
@@ -305,7 +293,6 @@ export class SpiritService extends SpiritServiceSupervisor {
       };
       this.repo.saveSpirit(cancelledSpirit);
       this.registry.unregister(cancelledSpirit.organizationId, cancelledSpirit.memberId, cancelledSpirit.id);
-      this.emit(SocketEventNames.spiritCompleted, cancelledSpirit);
       this.maybeFinalizeTaskSession(cancelledSpirit.organizationId, cancelledSpirit.taskSessionId, 'Stopped by user');
     }
 
@@ -331,61 +318,6 @@ export class SpiritService extends SpiritServiceSupervisor {
     this.invokeRunTerminalHook(cancelled);
 
     return cancelled;
-  }
-
-  getRunDetail(organizationId: string, runId: string): RunDetail | null {
-    const trace = this.getRunTraceDetail(organizationId, runId);
-    if (!trace) return null;
-    const { run, approvals, messages, steps, message } = trace;
-
-    const spirit = this.repo.getSpiritByRunId(organizationId, runId);
-    if (!spirit) {
-      return {
-        run,
-        approvals,
-        messages,
-        steps,
-        ...(message ? { message } : {}),
-        activeAgents: isLiveRunStatus(run.status)
-          ? [{ memberId: run.agentId, statusLabel: run.status }]
-          : [],
-        tokens: { perMemberId: { [run.agentId]: 0 } },
-        tools: aggregateToolUsage(messages),
-      } satisfies RunDetail;
-    }
-
-    const session = this.repo.getTaskSession(organizationId, spirit.taskSessionId);
-    const sessionSpirits = this.repo.listSpiritsForSession(organizationId, spirit.taskSessionId);
-    const runIds = new Set(sessionSpirits.map((current) => current.runId).filter(Boolean));
-    const sessionApprovals = this.repo
-      .listPendingApprovals(organizationId)
-      .filter((approval) => approval.runId && runIds.has(approval.runId));
-    const sessionMessages = session
-      ? this.listAllChannelMessages(organizationId, session.channelId)
-      : messages;
-
-    const activeAgents = sessionSpirits
-      .filter((current) => isLiveRunStatus(current.status))
-      .map((current) => ({
-        memberId: current.memberId,
-        statusLabel: current.role === 'supervisor' ? `supervisor:${current.status}` : current.status,
-      }));
-
-    const perMemberId: Record<string, number> = {};
-    for (const current of sessionSpirits) {
-      perMemberId[current.memberId] = (perMemberId[current.memberId] ?? 0) + current.tokensUsed;
-    }
-
-    return {
-      run,
-      approvals: sessionApprovals,
-      messages: sessionMessages,
-      steps,
-      ...(message ? { message } : {}),
-      activeAgents,
-      tokens: { perMemberId },
-      tools: aggregateToolUsage(sessionMessages),
-    } satisfies RunDetail;
   }
 
   protected async advanceRun(

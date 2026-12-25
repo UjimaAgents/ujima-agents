@@ -1,21 +1,12 @@
-import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
-  AGENT_KIND,
   ChannelPassReasonSchema,
-  MessageSchema,
-  channelRoom,
   getDirectMessageThreadId,
-  isDirectMessageThread,
-  memberRoom,
   normalizeDmChannelRef,
-  orgRoom,
   resolveDmPeerMemberId,
-  threadRoom,
 } from '@ujima/shared';
-import type { BuildSchemaContext } from './types.js';
 import type { AgentTeamHandle } from '@ujima/framework';
 import type { ApiRepository } from '../services/repository-reader.js';
 import { verifyChannelPass } from '../utils/decision-verifier.js';
@@ -90,25 +81,10 @@ const ChannelAttachmentsSchema = z
       'context. Max 10 attachments per message.',
   );
 
-const ChannelPostSchema = z.object({
-  channel_id: z.string().min(1),
-  body: z.string().min(1),
-  mentions: z.array(z.string().min(1)).default([]),
-  attachments: ChannelAttachmentsSchema,
-});
-
 const ChannelReplySchema = z.object({
   message_id: z.string().min(1),
   body: z.string().min(1),
   mentions: z.array(z.string().min(1)).default([]),
-  attachments: ChannelAttachmentsSchema,
-});
-
-const ChannelDmSchema = z.object({
-  member_id: z.string().min(1),
-  body: z.string().min(1),
-  mentions: z.array(z.string().min(1)).default([]),
-  ignore: z.boolean().optional(),
   attachments: ChannelAttachmentsSchema,
 });
 
@@ -158,78 +134,6 @@ const ChannelCloseSchema = z
       path: ['cited_message_ids'],
     },
   );
-
-// `channel.pass` is the first-class "silent" outcome: an agent that
-// has nothing to add to a channel message calls this tool with a
-// reason and the run terminates the current session without
-// publishing chat text. The run-loop sees it via
-// `RUN_TERMINATING_TOOL_NAMES` and skips the forced-reply fallback
-// in `run.ts`.
-//
-// L13: `already_handled` and `duplicate_reply` require a non-empty
-// `note` so the model has to demonstrate it actually checked,
-// instead of collapsing every silence to `not_addressed_to_me`.
-//
-// Hallucination-grounding additions (provider-agnostic):
-//   - `cited_message_ids`: optional array of message ids from the
-//     <thread-state> block that justify this pass. Required for
-//     reasons that make factual claims about prior thread state
-//     (`already_handled`, `duplicate_reply`).
-//   - `quoted_text`: optional short verbatim quote from the cited
-//     message. Substring-validated against the actual message
-//     content by the shadow-mode verifier — a fabricated quote
-//     is detectable deterministically without an LLM call.
-const ChannelPassSchema = z
-  .object({
-    reason: ChannelPassReasonSchema,
-    note: z.string().max(280).optional(),
-    cited_message_ids: z
-      .array(z.string().min(1))
-      .max(5)
-      .optional()
-      .describe(
-        'Message ids from <thread-state> that justify this pass. Required when reason is "already_handled" or "duplicate_reply".',
-      ),
-    quoted_text: z
-      .string()
-      .max(200)
-      .optional()
-      .describe(
-        'Short verbatim quote from one of the cited messages. Substring-checked against the actual message content.',
-      ),
-  })
-    .refine(
-      (value) =>
-        !(value.reason === 'already_handled' || value.reason === 'duplicate_reply') ||
-        (typeof value.note === 'string' && value.note.trim().length > 0),
-    {
-      message:
-        'channel.pass reason "already_handled" or "duplicate_reply" requires a non-empty note',
-      path: ['note'],
-    },
-  )
-    .refine(
-      (value) =>
-        !(value.reason === 'already_handled' || value.reason === 'duplicate_reply') ||
-        (Array.isArray(value.cited_message_ids) && value.cited_message_ids.length > 0),
-    {
-      message:
-        'channel.pass reason "already_handled" or "duplicate_reply" requires cited_message_ids referencing the message(s) that already covered this',
-      path: ['cited_message_ids'],
-    },
-  );
-
-// `channel.handoff` wraps `channel.reply` for explicit sequential
-// hand-offs. The tool stamps `[HANDOFF]` (or `[DONE]` when complete)
-// into the published content from the server side — the model never
-// types the literal token, so we can't accidentally truncate a
-// follow-up tool call with a stop sequence (L6).
-const ChannelHandoffSchema = z.object({
-  to: z.string().min(1),
-  reason: z.string().min(1).max(120),
-  deliverable: z.string().min(1),
-  complete: z.boolean().optional(),
-});
 
 type ChannelCloseReason = z.infer<typeof ChannelCloseReasonSchema>;
 
@@ -358,57 +262,6 @@ function lookupMemberId(
     .find((member) => member.name.toLowerCase() === normalized.toLowerCase())?.id;
 }
 
-function resolveMemberId(
-  repo: ApiRepository,
-  organizationId: string,
-  memberRef: string,
-): string {
-  const memberId = lookupMemberId(repo, organizationId, memberRef);
-  if (!memberId) {
-    throw new Error(`Member not found: ${memberRef}`);
-  }
-  return memberId;
-}
-
-function rosterMemberHandles(
-  ctx: BuildSchemaContext,
-  filter: (member: { kind: string; retiredAt?: string | null; id: string }) => boolean,
-): string[] {
-  return ctx.repo
-    .listMembers(ctx.organizationId)
-    .filter((member) => filter(member) && !member.retiredAt && member.id !== ctx.memberId)
-    .flatMap((member) =>
-      member.name && member.name !== member.id ? [member.id, member.name] : [member.id],
-    );
-}
-
-function rosterAgentHandles(ctx: BuildSchemaContext): string[] {
-  return rosterMemberHandles(ctx, (member) => member.kind === AGENT_KIND);
-}
-
-function rosterDmHandles(ctx: BuildSchemaContext): string[] {
-  return rosterMemberHandles(ctx, () => true);
-}
-
-function buildDmSchemaForOrg(ctx: BuildSchemaContext) {
-  // In a channel, agents must collaborate in-channel via `@`-mentions —
-  // not peel off into private DMs (which hide the work, bury approvals,
-  // and burn tokens). Constrain the recipient enum to `self` only so the
-  // model can still keep private scratch notes but cannot DM a teammate.
-  // DM threads keep the full roster. Mirrors the `channel.handoff`
-  // decode-time recipient constraint.
-  if (ctx.conversationKind === 'channel') {
-    return ChannelDmSchema.extend({
-      member_id: z.enum(['self']),
-    });
-  }
-  const handles = rosterDmHandles(ctx);
-  if (handles.length === 0) return ChannelDmSchema;
-  return ChannelDmSchema.extend({
-    member_id: z.enum(handles as [string, ...string[]]),
-  });
-}
-
 /**
  * Resolve the agent-attachments param into materialised rows for
  * sendMessage. The failure shape is deliberately loud so the model
@@ -441,7 +294,7 @@ async function resolveAndPinAttachments(
       recovery: {
         instruction:
           'MESSAGE NOT SENT. The agent-attachments subsystem is unavailable in this runtime. ' +
-          'Retry channel.reply / channel.post / channel.dm WITHOUT the `attachments` param ' +
+          'Retry channel.reply WITHOUT the `attachments` param ' +
           '— just the body — and tell the user the runtime cannot deliver file attachments.',
         body_you_tried_to_send: body,
       },
@@ -479,13 +332,13 @@ async function resolveAndPinAttachments(
       error: result.error,
       recovery: {
         instruction:
-          'MESSAGE NOT SENT. Your channel.reply / channel.post / channel.dm call did NOT post to the channel because the attachments param failed validation. ' +
+          'MESSAGE NOT SENT. Your channel.reply call did NOT post to the channel because the attachments param failed validation. ' +
           'Do NOT retry with the same arguments — that will fail the same way. ' +
           'Recovery options: ' +
           '(1) narrow a workspace_glob to match fewer files (max 10), ' +
           '(2) replace the glob with several specific workspace_path refs, one per file, ' +
           '(3) drop the `attachments` param entirely and send the body as a text-only message, then mention the file delivery failure to the user. ' +
-          'After choosing one of (1)-(3), issue a NEW channel.reply / channel.post / channel.dm call.',
+          'After choosing one of (1)-(3), issue a NEW channel.reply call.',
         body_you_tried_to_send: body,
       },
     };
@@ -591,91 +444,22 @@ function rollbackResolvedAttachments(
   }
 }
 
-export const channelPostTool: OrchestratorTool<typeof ChannelPostSchema> = {
-  id: 'channel.post',
-  schema: ChannelPostSchema,
-  toInvocation: (args) => ({
-    action: 'message',
-    resourceType: 'message',
-    // Channel ids are not filesystem paths — never pass them as
-    // `resourcePath`, or `assertWorkspaceBoundary` will reject `general`,
-    // `dm:…`, etc. Channel-scoped policy lives on the IAM matrix instead.
-    //
-    // `permissionMcpId: 'channels'` groups all channel.* tools under one
-    // pseudo-MCP for the IAM matrix. `permissionToolName` is intentionally
-    // NOT overridden: the permissions middleware checks `toolName` against
-    // `allowed_tools`, which contains the full ids (`channel.post`, …) — a
-    // short name like `'post'` would always be rejected before
-    // checkToolPolicy runs.
-    permissionMcpId: 'channels',
-    input: args,
-  }),
-  execute: async (ctx) => {
-    const { invocation, team, repo, conversations } = ctx;
-    const body = String(invocation.input.body);
-    const channelId = resolveChannelId(
-      team,
-      repo,
-      invocation.organizationId,
-      invocation.memberId,
-      String(invocation.input.channel_id),
-    );
-    const threadId = invocation.threadId ?? channelId;
-    const suppressed = conversations.tryMirrorSuppress?.({
-      organizationId: invocation.organizationId,
-      runId: invocation.runId,
-      senderId: invocation.memberId,
-      threadId,
-      channelId,
-      body,
-    });
-    if (suppressed) {
-      return { status: 'mirror_suppressed', terminator: 'channel.ack' };
-    }
-    const resolveResult = await resolveAndPinAttachments(
-      ctx,
-      invocation.input.attachments as AttachmentRefInput[] | undefined,
-      body,
-    );
-    if (!resolveResult.ok) {
-      return resolveResult;
-    }
-    let message;
-    try {
-      message = conversations.postToChannel({
-        organizationId: invocation.organizationId,
-        senderId: invocation.memberId,
-        channelId,
-        body,
-        mentions: Array.isArray(invocation.input.mentions)
-          ? invocation.input.mentions.filter((value): value is string => typeof value === 'string')
-          : [],
-        attachmentIds: resolveResult.attachmentIds,
-        metadata: { runId: invocation.runId },
-      });
-    } catch (err) {
-      rollbackResolvedAttachments(ctx, resolveResult.materializations);
-      throw err;
-    }
-    const messageId =
-      message && typeof message === 'object' && 'id' in message
-        ? String((message as { id: unknown }).id)
-        : null;
-    if (messageId) {
-      pinResolvedAttachments(ctx, resolveResult.materializations, messageId);
-    }
-    return message;
-  },
-};
-
 export const channelReplyTool: OrchestratorTool<typeof ChannelReplySchema> = {
   id: 'channel.reply',
   schema: ChannelReplySchema,
   toInvocation: (args) => ({
     action: 'message',
     resourceType: 'message',
-    // Message ids are not filesystem paths — see channelPostTool. Same
-    // rationale for not overriding permissionToolName.
+    // Message ids are not filesystem paths — never pass them as
+    // `resourcePath`, or `assertWorkspaceBoundary` will reject them.
+    // Channel-scoped policy lives on the IAM matrix instead.
+    //
+    // `permissionMcpId: 'channels'` groups all channel.* tools under one
+    // pseudo-MCP for the IAM matrix. `permissionToolName` is intentionally
+    // NOT overridden: the permissions middleware checks `toolName` against
+    // `allowed_tools`, which contains the full ids (`channel.reply`, …) — a
+    // short name like `'reply'` would always be rejected before
+    // checkToolPolicy runs.
     permissionMcpId: 'channels',
     input: args,
   }),
@@ -741,106 +525,6 @@ export const channelReplyTool: OrchestratorTool<typeof ChannelReplySchema> = {
   },
 };
 
-export const channelDmTool: OrchestratorTool<typeof ChannelDmSchema> = {
-  id: 'channel.dm',
-  schema: ChannelDmSchema,
-  buildSchema: buildDmSchemaForOrg,
-  toInvocation: (args) => ({
-    action: 'message',
-    resourceType: 'message',
-    // See channelPostTool — keep permissionToolName as the full tool id.
-    permissionMcpId: 'channels',
-    input: args,
-  }),
-  execute: async (ctx) => {
-    const { invocation, repo, conversations } = ctx;
-    const body = String(invocation.input.body);
-    const recipientRef = String(invocation.input.member_id);
-    const recipientId =
-      recipientRef === 'self' ? 'self' : resolveMemberId(repo, invocation.organizationId, recipientRef);
-    const runThreadId = repo.getRun?.(invocation.organizationId, invocation.runId)?.threadId;
-    const currentThreadId = invocation.threadId || runThreadId;
-    const caller = repo.getMember(invocation.organizationId, invocation.memberId);
-    const callerIsAgent = caller?.kind === AGENT_KIND;
-
-    // Defense-in-depth: even though the decode-time schema drops the
-    // roster for channel runs (buildDmSchemaForOrg), catch any path that
-    // bypasses it (improvised tool calls, supervisor turns, MCP). When
-    // the run originates in a channel, agents must not open a private DM
-    // to a teammate — they collaborate in-channel via `@`-mentions.
-    // Self-notes (`self`) stay allowed everywhere.
-    if (callerIsAgent && recipientId !== 'self' && !isDirectMessageThread(currentThreadId)) {
-      return {
-        status: 'dm_blocked_in_channel',
-        message_sent: false,
-        error:
-          'Direct messages to teammates are disabled while working in a channel — this keeps the work visible and avoids siloed side-conversations.',
-        recovery: {
-          instruction:
-            'Post in the channel with channel.post or channel.reply and `@`-mention the teammate instead. Use channel.dm only for private notes to yourself (member_id: "self"), or agent.delegate to hand off a task.',
-          body_you_tried_to_send: body,
-        },
-      };
-    }
-
-    const dmThreadId =
-      recipientId === 'self'
-        ? `self:${invocation.memberId}`
-        : getDirectMessageThreadId(invocation.memberId, recipientId);
-    const suppressed = conversations.tryMirrorSuppress?.({
-      organizationId: invocation.organizationId,
-      runId: invocation.runId,
-      senderId: invocation.memberId,
-      threadId: dmThreadId,
-      channelId: dmThreadId,
-      body,
-    });
-    if (suppressed) {
-      return { status: 'mirror_suppressed', terminator: 'channel.ack' };
-    }
-    const resolveResult = await resolveAndPinAttachments(
-      ctx,
-      invocation.input.attachments as AttachmentRefInput[] | undefined,
-      body,
-    );
-    if (!resolveResult.ok) {
-      return resolveResult;
-    }
-    let message;
-    try {
-      message = conversations.sendDirectMessage({
-        organizationId: invocation.organizationId,
-        senderId: invocation.memberId,
-        recipientId,
-        content: body,
-        ignore: invocation.input.ignore === true,
-        mentions: Array.isArray(invocation.input.mentions)
-          ? invocation.input.mentions.filter((value): value is string => typeof value === 'string')
-          : [],
-        attachmentIds: resolveResult.attachmentIds,
-        metadata: { runId: invocation.runId },
-      });
-    } catch (err) {
-      rollbackResolvedAttachments(ctx, resolveResult.materializations);
-      throw err;
-    }
-    const messageId =
-      message && typeof message === 'object' && 'id' in message
-        ? String((message as { id: unknown }).id)
-        : null;
-    if (messageId) {
-      pinResolvedAttachments(ctx, resolveResult.materializations, messageId);
-    }
-    return {
-      status: 'sent',
-      message_sent: true,
-      message_id: messageId ?? null,
-      thread_id: message.threadId,
-      recipient_id: recipientId,
-    };
-  },
-};
-
 export const channelListTool: OrchestratorTool<typeof ChannelListSchema> = {
   id: 'channel.list',
   schema: ChannelListSchema,
@@ -848,7 +532,7 @@ export const channelListTool: OrchestratorTool<typeof ChannelListSchema> = {
     // List is a read; tag the audit row accordingly.
     action: 'read',
     resourceType: 'message',
-    // See channelPostTool — keep permissionToolName as the full tool id.
+    // See channelReplyTool — keep permissionToolName as the full tool id.
     permissionMcpId: 'channels',
     input: args,
   }),
@@ -876,7 +560,7 @@ export const channelReadTool: OrchestratorTool<typeof ChannelReadSchema> = {
   schema: ChannelReadSchema,
   toInvocation: (args) => ({
     // Read is a read; tag the audit row accordingly. Channel ids are not
-    // filesystem paths — see channelPostTool. Same rationale for not
+    // filesystem paths — see channelReplyTool. Same rationale for not
     // overriding permissionToolName.
     action: 'read',
     resourceType: 'message',
@@ -922,296 +606,6 @@ export const channelCloseTool: OrchestratorTool<typeof ChannelCloseSchema> = {
         quotedText: parsed.quoted_text,
       },
     );
-  },
-};
-
-// L1/L12: `channel.pass` is a silent run terminator. It does NOT
-// call `publishMessage` — instead it records an audit-only step
-// and emits `agent.passed` so the UI can show "Agent X stood down"
-// without polluting the channel timeline. The run-loop in
-// `run.ts` checks for this tool in `RUN_TERMINATING_TOOL_NAMES`
-// and skips the forced-reply path.
-export const channelPassTool: OrchestratorTool<typeof ChannelPassSchema> = {
-  id: 'channel.pass',
-  schema: ChannelPassSchema,
-  toInvocation: (args) => ({
-    action: 'message',
-    resourceType: 'message',
-    permissionMcpId: 'channels',
-    input: args,
-  }),
-  execute: ({ invocation, repo, conversations }) => {
-    const reason = ChannelPassReasonSchema.parse(invocation.input.reason);
-    const note =
-      typeof invocation.input.note === 'string' ? String(invocation.input.note) : undefined;
-    const citedMessageIds = Array.isArray(invocation.input.cited_message_ids)
-      ? invocation.input.cited_message_ids.filter(
-          (value): value is string => typeof value === 'string',
-        )
-      : undefined;
-    const quotedText =
-      typeof invocation.input.quoted_text === 'string'
-        ? String(invocation.input.quoted_text)
-        : undefined;
-    const run = repo.getRun(invocation.organizationId, invocation.runId);
-    const threadId = invocation.threadId ?? run?.threadId;
-    const channelId = threadId
-      ? repo.getThread(invocation.organizationId, threadId)?.channelId
-      : undefined;
-
-    // Post-review enforcement — out_of_scope is no longer a valid
-    // silent terminator when the agent was explicitly addressed.
-    // Agents were channel.pass'ing with reason: out_of_scope on
-    // legitimate questions (e.g. "Layla, what does X do?" where X
-    // sits outside the PM role), producing zero visible reply and
-    // making the channel feel broken. The model must instead use
-    // channel.reply with a one-line redirect.
-    if (reason === 'out_of_scope' && run?.sourceMessageId) {
-      const source = repo.getMessage(invocation.organizationId, run.sourceMessageId);
-      const addressed = (source?.mentions ?? []).includes(invocation.memberId);
-      if (addressed) {
-        return {
-          status: 'rejected' as const,
-          error:
-            'channel.pass(reason: out_of_scope) is not allowed when you were explicitly addressed. Use channel.reply with a one-line redirect (e.g. "That\'s outside my scope as <role>; @<better-fit> would be a better contact.") instead.',
-        };
-      }
-    }
-
-    // Persist the pass on the run row so metrics queries can find it.
-    if (run) {
-      repo.saveRun({
-        ...run,
-        terminatingTool: 'channel.pass',
-      });
-    }
-
-    // Realtime hook — UI renders this as a collapsed "stood down" affordance.
-    void conversations.emitAgentPassed({
-      organizationId: invocation.organizationId,
-      memberId: invocation.memberId,
-      runId: invocation.runId,
-      channelId,
-      threadId,
-      reason,
-      note,
-    });
-
-    // Shadow-mode verification: compare the claimed reason against
-    // thread-state ground truth. Emits a `decision.verification_result`
-    // event with verified=bool + structured failureKinds. NO ENFORCEMENT
-    // in this phase — we collect data first, then decide which
-    // failures justify hard-rejection.
-    if (threadId) {
-      const agentMember = repo.getMember(invocation.organizationId, invocation.memberId);
-      const verificationResult = verifyChannelPass(
-        {
-          organizationId: invocation.organizationId,
-          agentId: invocation.memberId,
-          agentName: agentMember?.name,
-          threadId,
-          reason,
-          citedMessageIds,
-          quotedText,
-          sourceMessageId: run?.sourceMessageId ?? undefined,
-        },
-        repo,
-      );
-      void conversations.emitDecisionVerification({
-        organizationId: invocation.organizationId,
-        memberId: invocation.memberId,
-        runId: invocation.runId,
-        channelId,
-        threadId,
-        decision: 'channel.pass',
-        claimedReason: reason,
-        verified: verificationResult.verified,
-        failureKinds: verificationResult.failureKinds,
-      });
-    }
-
-    return { status: 'passed', reason, note };
-  },
-};
-
-// `channel.ack` — silent terminator for mandatory-reply turns that
-// ends the current session.
-//
-// When an agent is @mentioned but has nothing substantive to add
-// (the prior message is a status update with no question, no new
-// information, no decision needed), the model would otherwise be
-// forced to emit `channel.reply` with vacuous text — and that text
-// would itself re-mention the parent sender, waking them, looping
-// the chain. `channel.ack` lets the model satisfy the mandatory-
-// reply contract structurally: a terminating tool fired, the run
-// closes, the UI shows "Phoebe acknowledged" — and no new wake-
-// able channel message is produced.
-//
-// Unlike `channel.pass` (which requires a structured `reason` and
-// shadow-mode verification because it can be misused to opt out of
-// real questions), `channel.ack` accepts only an optional brief
-// `note` and is allowed even in mandatory-reply mode (palette-
-// stripping logic in spirit.ts/ai-service.ts must keep it
-// available; `channel.pass` stays stripped).
-const ChannelAckSchema = z.object({
-  note: z
-    .string()
-    .max(140)
-    .optional()
-    .describe(
-      'Optional short, private note recorded with the ack — not posted to the channel. Use when you want to leave an audit-trail justification (e.g. "noted, waiting on file from human").',
-    ),
-});
-
-export const channelAckTool: OrchestratorTool<typeof ChannelAckSchema> = {
-  id: 'channel.ack',
-  schema: ChannelAckSchema,
-  toInvocation: (args) => ({
-    action: 'message',
-    resourceType: 'message',
-    permissionMcpId: 'channels',
-    input: args,
-  }),
-  execute: ({ invocation, repo, conversations }) => {
-    const note =
-      typeof invocation.input.note === 'string' && invocation.input.note.trim().length > 0
-        ? invocation.input.note.trim()
-        : undefined;
-    const run = repo.getRun(invocation.organizationId, invocation.runId);
-    const threadId = invocation.threadId ?? run?.threadId;
-    const channelId = threadId
-      ? repo.getThread(invocation.organizationId, threadId)?.channelId
-      : undefined;
-
-    if (run) {
-      repo.saveRun({
-        ...run,
-        terminatingTool: 'channel.ack',
-      });
-    }
-
-    void conversations.emitAgentAck({
-      organizationId: invocation.organizationId,
-      memberId: invocation.memberId,
-      runId: invocation.runId,
-      channelId,
-      threadId,
-      note,
-    });
-
-    return { status: 'acked', note };
-  },
-};
-
-// L6/L7: `channel.handoff` is the workflow-shaped hand-off
-// primitive. It posts a `channel.reply` whose published content is
-// suffixed with `[HANDOFF]` or `[DONE]` (when `complete === true`)
-// and recorded with `metadata.handoff`. The TOOL appends the
-// token, not the model — so we can't accidentally cut off a
-// follow-up tool call with a stop sequence. It also terminates the
-// current session.
-function buildHandoffSchemaForOrg(ctx: BuildSchemaContext) {
-  const handles = rosterAgentHandles(ctx);
-  if (handles.length === 0) {
-    return ChannelHandoffSchema;
-  }
-  return ChannelHandoffSchema.extend({
-    to: z.enum(handles as [string, ...string[]]),
-  });
-}
-
-export const channelHandoffTool: OrchestratorTool<typeof ChannelHandoffSchema> = {
-  id: 'channel.handoff',
-  schema: ChannelHandoffSchema,
-  buildSchema: buildHandoffSchemaForOrg,
-  toInvocation: (args) => ({
-    action: 'message',
-    resourceType: 'message',
-    permissionMcpId: 'channels',
-    input: args,
-  }),
-  execute: ({ invocation, repo, conversations }) => {
-    const toRef = String(invocation.input.to);
-    const reason = String(invocation.input.reason);
-    const deliverable = String(invocation.input.deliverable);
-    const complete = invocation.input.complete === true;
-    const token = complete ? '[DONE]' : '[HANDOFF]';
-    const body = `${deliverable}\n\n${token}`;
-
-    const run = repo.getRun(invocation.organizationId, invocation.runId);
-    const threadId = invocation.threadId ?? run?.threadId;
-    if (!threadId) {
-      throw new Error('channel.handoff requires an active thread');
-    }
-
-    const thread = repo.getThread(invocation.organizationId, threadId);
-    if (!thread) {
-      throw new Error(`channel.handoff: thread not found: ${threadId}`);
-    }
-
-    const recipientId = resolveMemberId(repo, invocation.organizationId, toRef);
-
-    const sender = repo.getMember(invocation.organizationId, invocation.memberId);
-    const senderKind = sender?.kind ?? AGENT_KIND;
-
-    const message = MessageSchema.parse({
-      id: randomUUID(),
-      organizationId: invocation.organizationId,
-      threadId,
-      channelId: thread.channelId,
-      senderId: invocation.memberId,
-      senderKind,
-      kind: senderKind,
-      content: body,
-      mentions: [recipientId],
-      // `runId` mirrors the per-step persistence in spirit.ts and the
-      // other terminating channel tools (channel.reply / .post / .dm).
-      // Without it, run-detail views can't associate the handoff
-      // message with its originating run, so `/runs/:id` shows no
-      // visible reply even though the tool posted one.
-      metadata: {
-        runId: invocation.runId,
-        handoff: {
-          from: invocation.memberId,
-          to: recipientId,
-          reason,
-          complete,
-        },
-      },
-      createdAt: new Date().toISOString(),
-    });
-
-    const published = conversations.publishMessage(message);
-
-    // Record terminating tool on the run row for metrics.
-    if (run) {
-      repo.saveRun({
-        ...run,
-        terminatingTool: 'channel.handoff',
-      });
-    }
-
-    void conversations.emitAgentHandoff({
-      organizationId: invocation.organizationId,
-      runId: invocation.runId,
-      messageId: published.id,
-      channelId: thread.channelId,
-      threadId,
-      fromMemberId: invocation.memberId,
-      toMemberId: recipientId,
-      reason,
-      complete,
-    });
-
-    // Touch the imported room helpers so an editor doesn't drop them on
-    // accidental re-exports. The publish path uses them implicitly via
-    // ConversationService.
-    void channelRoom;
-    void memberRoom;
-    void orgRoom;
-    void threadRoom;
-
-    return { status: 'handoff_sent', messageId: published.id, complete };
   },
 };
 

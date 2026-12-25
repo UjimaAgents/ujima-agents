@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { SocketEventNames, channelRoom, orgRoom, type ScheduledJob } from '@ujima/shared';
+import { type ScheduledJob } from '@ujima/shared';
 import type { ApiRepository } from './repository-reader.js';
 import type { ConversationService } from './conversation.js';
-import type { RealtimeService } from './context.js';
 
 export function computeNextCronRun(cronExpression: string, after: Date = new Date()): Date | null {
   const matcher = parseCronExpression(cronExpression);
@@ -163,7 +162,6 @@ export class SchedulerService {
   constructor(
     private readonly repo: ApiRepository,
     private readonly conversations: ConversationService,
-    private readonly realtime: RealtimeService,
     options: SchedulerServiceOptions = {},
   ) {
     this.pollIntervalMs = options.pollIntervalMs ?? 30000;
@@ -254,12 +252,10 @@ export class SchedulerService {
     const jobType = job.type ?? 'schedule';
     if (jobType === 'heartbeat') {
       await this.onHeartbeat?.(job);
-      this.emitJobExecuted(job, jobType);
       return;
     }
     if (jobType === 'self_improvement') {
       await this.onSelfImprovement?.(job);
-      this.emitJobExecuted(job, jobType);
       return;
     }
 
@@ -295,17 +291,5 @@ export class SchedulerService {
         content: `**⏰ Scheduled: ${job.name}**\n\n${job.prompt}`,
       });
     }
-
-    this.emitJobExecuted(job, jobType);
-  }
-
-  private emitJobExecuted(job: ScheduledJob, jobType: string): void {
-    this.realtime.emit(SocketEventNames.scheduledJobExecuted, {
-      organizationId: job.organizationId,
-      jobName: job.name,
-      channelId: job.channelId,
-      prompt: job.prompt,
-      jobType,
-    }, [orgRoom(job.organizationId), ...(job.channelId ? [channelRoom(job.channelId)] : [])]);
   }
 }

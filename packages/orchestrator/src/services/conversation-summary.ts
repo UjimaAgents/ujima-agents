@@ -3,12 +3,10 @@ import {
   CONVERSATION_ARCHIVE_MARKER,
   CONVERSATION_SUMMARY_MARKER,
   SELF_NOTE_SUMMARY_MARKER,
-  hasMessageMarker,
   isArchivedConversationContent,
   isCompactedConversationContent,
   isCompactedSelfNoteContent,
   isCompactionSummaryContent,
-  isConversationSummaryContent,
   isSelfSummaryNoteContent,
   type Message,
   type RunStep,
@@ -91,20 +89,12 @@ export function toReadableEnglishTimestamp(iso: string): string {
   }).format(date);
 }
 
-export function isMessageWithMarker(message: Message, marker: string): boolean {
-  return hasMessageMarker(message.content, marker);
-}
-
 export function isSelfSummaryNote(message: Message): boolean {
   return isSelfSummaryNoteContent(message.content);
 }
 
 export function isCompactedSelfNote(message: Message): boolean {
   return isCompactedSelfNoteContent(message.content);
-}
-
-export function isConversationSummary(message: Message): boolean {
-  return isConversationSummaryContent(message.content);
 }
 
 export function isCompactedConversation(message: Message): boolean {
@@ -179,32 +169,6 @@ export function buildSelfNoteSummary(messages: Message[]): string {
         bullets: [
           "Open questions from the earlier batch are listed below. The recent raw notes may have answers by now.",
         ],
-      },
-    ],
-  });
-}
-
-export function buildConversationClearSummary(messages: Message[]): string {
-  return buildStructuredConversationSummary({
-    marker: CONVERSATION_ARCHIVE_MARKER,
-    title: `Cleared ${messages.length} earlier messages.`,
-    messages: [],
-    sections: [
-      {
-        heading: "Objective",
-        bullets: ["No objective recorded — conversation was cleared by the user."],
-      },
-      {
-        heading: "Important Details",
-        bullets: ["Conversation history was cleared by the user."],
-      },
-      {
-        heading: "Work State",
-        bullets: ["- Completed: (none)", "- Active: (none)", "- Blocked: (none)"],
-      },
-      {
-        heading: "Next Move",
-        bullets: ["Continue from the next user message."],
       },
     ],
   });

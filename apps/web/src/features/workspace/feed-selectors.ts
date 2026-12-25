@@ -79,28 +79,3 @@ export function collectConversationAttachments(messages: ChatMessageData[]) {
   }
   return attachments;
 }
-
-export function collectBlockedRunReasons(activity: ActivityEvent[]): Map<string, string> {
-  const reasons = new Map<string, string>();
-  for (const event of activity) {
-    if (event.type !== "tool_result") continue;
-    const body = event.payload as {
-      runId?: string;
-      toolResult?: { isError?: boolean; result?: unknown };
-    };
-    if (!body.runId || !body.toolResult?.isError) continue;
-    const reason = toolErrorText(body.toolResult.result);
-    if (!reason || reasons.has(body.runId)) continue;
-    reasons.set(body.runId, reason);
-  }
-  return reasons;
-}
-
-function toolErrorText(result: unknown): string | undefined {
-  if (typeof result === "string") return result;
-  if (!result || typeof result !== "object") return undefined;
-  const record = result as { error?: unknown; reason?: unknown };
-  if (typeof record.error === "string") return record.error;
-  if (typeof record.reason === "string") return record.reason;
-  return undefined;
-}

@@ -22,28 +22,6 @@ export const noopLogger: Logger = {
   },
 };
 
-export interface ConsoleLoggerOptions {
-  level?: LogLevel;
-  now?: () => Date;
-  write?: (line: string) => void;
-  baseFields?: LogFields;
-}
-
-export function createConsoleLogger(opts: ConsoleLoggerOptions = {}): Logger {
-  const minLevel = LEVEL_ORDER[opts.level ?? 'info'];
-  const now = opts.now ?? (() => new Date());
-  const write = opts.write ?? ((line: string) => process.stdout.write(line + '\n'));
-  const baseFields = opts.baseFields ?? {};
-  return makeLogger(minLevel, now, baseFields, (level, message, fields) => {
-    const ts = now().toISOString();
-    const merged = { ...baseFields, ...(fields ?? {}) };
-    const extra = Object.keys(merged).length
-      ? ' ' + Object.entries(merged).map(([k, v]) => `${k}=${formatValue(v)}`).join(' ')
-      : '';
-    write(`${ts} ${level.toUpperCase().padEnd(5)} ${message}${extra}`);
-  });
-}
-
 export interface JsonLoggerOptions {
   level?: LogLevel;
   now?: () => Date;
@@ -114,15 +92,4 @@ function makeLogger(
       });
     },
   };
-}
-
-function formatValue(v: unknown): string {
-  if (typeof v === 'string') return v.includes(' ') ? JSON.stringify(v) : v;
-  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
-  if (v === null || v === undefined) return String(v);
-  try {
-    return JSON.stringify(v);
-  } catch {
-    return String(v);
-  }
 }

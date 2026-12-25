@@ -301,18 +301,4 @@ export function registerGoalRoutes(api: FastifyInstance, deps: GoalRouteDeps): v
       };
     },
   });
-
-  register({
-    method: 'post',
-    path: '/questions/:id/supersede',
-    auth: { kind: 'member' },
-    error: goalError,
-    handler: async (req, { authState, reply }) => {
-      const auth = authState as AuthedMember;
-      if (!requireQuestionAccess(deps, reply, auth.user.organizationId, req.params.id, auth.member.id)) return;
-      return {
-        question: deps.goals.supersede(auth.user.organizationId, req.params.id),
-      };
-    },
-  });
 }

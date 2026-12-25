@@ -17,19 +17,6 @@ export interface PaginatedChannels {
   hasMore: boolean;
 }
 
-export interface ListChannelsOptions {
-  cursor?: string;
-  limit?: number;
-  /**
-   * Channel kinds to exclude at the SQL layer. Filtering must happen here
-   * (not after pagination) so `hasMore` / `nextCursor` are computed against
-   * the same result set the caller actually sees. Otherwise — once a `self`
-   * or `dm` channel exists — the cursor can land on a hidden row and the
-   * caller skips visible channels on the next page.
-   */
-  excludeKinds?: readonly ChannelKind[];
-}
-
 export function saveChannel(db: DbHandle, channel: Channel): Channel {
   const payload = ChannelSchema.parse(channel);
   const timestamp = now();

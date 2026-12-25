@@ -178,28 +178,6 @@ export class MentionResolver {
   }
 
   /**
-   * Preserve mention IDs that were explicitly set on a message but cannot be
-   * inferred from the current body text (used when editing a message).
-   */
-  inferExplicitMentionIds(organizationId: string, message: Message): string[] {
-    const channel = message.channelId
-      ? this.repo.getChannel(organizationId, message.channelId)
-      : null;
-    const parsedFromBody = new Set(
-      this.resolveMentionIds(
-        organizationId,
-        message.content,
-        channel,
-        message.senderKind,
-        [],
-      ),
-    );
-    return message.mentions.filter(
-      (memberId) => !parsedFromBody.has(memberId),
-    );
-  }
-
-  /**
    * Resolve display names for @mention handles found in content.
    */
   resolveMentionNames(

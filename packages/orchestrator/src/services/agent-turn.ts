@@ -233,7 +233,6 @@ export interface AgentTurnHost {
     run: RunState,
   ): RunState;
   getRooms(run: RunState): string[];
-  emitSpirit(event: string, spirit: Spirit): void;
   publishStepBubble(input: {
     step: AgentLoopStep;
     spirit: { taskSessionId: string; runId?: string | null };
@@ -324,7 +323,6 @@ export class AgentTurn {
         });
       }
     }
-    this.host.emitSpirit(SocketEventNames.spiritUpdated, running);
 
     const runId = spirit.runId ?? spirit.id;
     const resolvedAllowlist = this.host.resolveToolAllowlist(
@@ -506,7 +504,6 @@ export class AgentTurn {
           this.host.invokeRunTerminalHook(completedRun);
         }
       }
-      this.host.emitSpirit(SocketEventNames.spiritCompleted, completed);
       this.host.maybeFinalizeTaskSession(
         completed.organizationId,
         completed.taskSessionId,
@@ -545,7 +542,6 @@ export class AgentTurn {
             });
           }
         }
-        this.host.emitSpirit(SocketEventNames.spiritUpdated, waiting);
         return this.waitingOutcome(waiting, runState);
       }
       if (findToolApprovalRequiredError(err)) {
@@ -567,7 +563,6 @@ export class AgentTurn {
             });
           }
         }
-        this.host.emitSpirit(SocketEventNames.spiritUpdated, waiting);
         return this.waitingOutcome(waiting, runState, pausedTerminatingTool);
       }
 
@@ -616,7 +611,6 @@ export class AgentTurn {
           });
         }
       }
-      this.host.emitSpirit(SocketEventNames.spiritCompleted, failed);
       this.host.maybeFinalizeTaskSession(failed.organizationId, failed.taskSessionId, message);
       debugLogger.setError(message);
       debugLogger.flush().catch(() => undefined);
@@ -1064,7 +1058,6 @@ export class AgentTurn {
     runState.cancel(run.summary || 'Stopped by user');
     const cancelled = this.host.saveTerminalSpirit(runState, running);
     this.host.saveRunAndEmit(SocketEventNames.runCompleted, run);
-    this.host.emitSpirit(SocketEventNames.spiritCompleted, cancelled);
     this.host.maybeFinalizeTaskSession(
       cancelled.organizationId,
       cancelled.taskSessionId,

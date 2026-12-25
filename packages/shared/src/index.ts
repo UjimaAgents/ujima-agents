@@ -3,7 +3,6 @@ export * from "./provider-kinds.js";
 export * from "./types.js";
 export * from "./conversation-markers.js";
 export {
-  EMPTY_ACTIVITY_FILTER,
   appendEvents,
   compareActivityEvents,
   filterActivity,
@@ -79,7 +78,6 @@ export {
   buildEnvironmentContext,
   buildEnvironmentTimestamp,
   buildEnvironmentTimezone,
-  COLLABORATION_PROTOCOL,
   buildCollaborationProtocol,
   buildSharedAgentSystemPrompt,
   type ConversationKind,

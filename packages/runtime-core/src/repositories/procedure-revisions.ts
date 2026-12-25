@@ -9,25 +9,6 @@ import { rowString } from './common.js';
 
 type Row = Record<string, unknown>;
 
-function rowToRevision(row: Row): ProcedureRevision {
-  const enforcedRaw = row['enforced'];
-  const enforced =
-    typeof enforcedRaw === 'number' ? enforcedRaw === 1 : Boolean(enforcedRaw);
-  return ProcedureRevisionSchema.parse({
-    id: rowString(row, 'id'),
-    organizationId: rowString(row, 'organization_id'),
-    scope: rowString(row, 'scope'),
-    scopeId: rowString(row, 'scope_id'),
-    name: rowString(row, 'name'),
-    version: Number(row['version'] ?? 1),
-    bodySnapshot: rowString(row, 'body_snapshot'),
-    description: rowString(row, 'description'),
-    enforced,
-    updatedBy: rowString(row, 'updated_by'),
-    updatedAt: rowString(row, 'updated_at'),
-  });
-}
-
 function rowToApplied(row: Row): RunProcedureApplied {
   const enforcedRaw = row['enforced'];
   const enforced =
@@ -69,37 +50,6 @@ export function appendProcedureRevision(
     payload.updatedAt,
   );
   return payload;
-}
-
-export function listProcedureRevisions(
-  db: DbHandle,
-  input: {
-    organizationId: string;
-    scope: string;
-    scopeId: string;
-    name: string;
-    limit?: number;
-  },
-): ProcedureRevision[] {
-  const limit = input.limit ?? 25;
-  const rows = db
-    .prepare(
-      `SELECT * FROM procedure_revisions
-        WHERE organization_id = ?
-          AND scope = ?
-          AND scope_id = ?
-          AND name = ?
-        ORDER BY version DESC
-        LIMIT ?`,
-    )
-    .all(
-      input.organizationId,
-      input.scope,
-      input.scopeId,
-      input.name,
-      limit,
-    ) as Row[];
-  return rows.map(rowToRevision);
 }
 
 export function recordRunProceduresApplied(

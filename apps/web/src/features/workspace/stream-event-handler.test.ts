@@ -57,7 +57,6 @@ function makeActions() {
   const calls: string[] = [];
   const actions: StreamEventActions = {
     appendActivity: (event: ActivityEvent) => calls.push(`activity:${event.type}`),
-    appendMember: (member: Member) => calls.push(`member:${member.id}`),
     appendRunChunk: (chunk) => calls.push(`chunk:${chunk.kind}:${chunk.delta ?? ""}`),
     flushRunChunks: (key) => calls.push(`flush:${key}`),
     receiveMessage: (tempId, message) => calls.push(`message:${tempId ?? "-"}:${message.id}`),

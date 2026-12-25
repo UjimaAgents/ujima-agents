@@ -47,13 +47,6 @@ export async function saveMemory(db: DbHandle, entry: MemoryEntry): Promise<Memo
   return await writeMemoryEntry(db, entry);
 }
 
-export function getMemory(db: DbHandle, organizationId: string, memoryId: string): MemoryEntry | null {
-  const row = db
-    .prepare('SELECT * FROM memory_entries WHERE id = ? AND organization_id = ?')
-    .get(memoryId, organizationId) as Row | null;
-  return row ? rowToMemoryEntry(row) : null;
-}
-
 export function listMemories(db: DbHandle, organizationId: string, memberId: string): MemoryEntry[] {
   const rows = db
     .prepare(

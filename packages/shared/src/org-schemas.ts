@@ -61,13 +61,6 @@ export const ToolActionSchema = z.enum([
 ]);
 export type ToolAction = z.infer<typeof ToolActionSchema>;
 
-export const ProviderScopeSchema = z.enum([
-  "organization",
-  "workspace",
-  "member",
-]);
-export type ProviderScope = z.infer<typeof ProviderScopeSchema>;
-
 export const ConfigOwnerSchema = z.enum(["config", "dashboard"]);
 export type ConfigOwner = z.infer<typeof ConfigOwnerSchema>;
 
@@ -290,13 +283,6 @@ export const AgentAttachmentSchema = z.object({
 });
 export type AgentAttachment = z.infer<typeof AgentAttachmentSchema>;
 
-export const MessageAttachmentSchema = z.object({
-  messageId: IdSchema,
-  attachmentId: IdSchema,
-  sortOrder: z.number().int().nonnegative().default(0),
-});
-export type MessageAttachment = z.infer<typeof MessageAttachmentSchema>;
-
 export const HandoffMetadataSchema = z.object({
   from: IdSchema,
   to: IdSchema,
@@ -455,14 +441,6 @@ export const MessageMentionSchema = z.object({
   createdAt: TimestampSchema.optional(),
 });
 export type MessageMention = z.infer<typeof MessageMentionSchema>;
-
-export const ProviderBindingSchema = z.object({
-  provider: z.string().min(1),
-  model: z.string().min(1),
-  apiKeyRef: z.string().min(1).optional(),
-  scope: ProviderScopeSchema.default("workspace"),
-});
-export type ProviderBinding = z.infer<typeof ProviderBindingSchema>;
 
 export const ToolCapabilitySchema = z.object({
   id: IdSchema,
@@ -891,46 +869,6 @@ export const WorkspaceFileSchema = z.object({
   updatedAt: TimestampSchema,
 });
 export type WorkspaceFile = z.infer<typeof WorkspaceFileSchema>;
-
-export const WorkspaceFileNodeSchema = z.lazy(
-  (): z.ZodType<WorkspaceFileNode> =>
-    z.object({
-      kind: z.enum(["file", "folder"]),
-      name: z.string().min(1),
-      path: z.string().min(1),
-      children: z.array(WorkspaceFileNodeSchema),
-    })
-);
-export interface WorkspaceFileNode {
-  kind: "file" | "folder";
-  name: string;
-  path: string;
-  children: WorkspaceFileNode[];
-}
-
-// -----------------------------------------------------------------------
-// Decision log — Bet 6
-//
-// Append-only record of channel decisions, harvested from messages
-// by the same regex pattern the existing compaction extractor uses
-// at conversation-summary.ts:216. Survives L1 compaction so the
-// load-bearing "we decided X" lines can never be lost to summariser
-// drift. `supersedesId` lets a later decision shadow an earlier one
-// without delete.
-// -----------------------------------------------------------------------
-
-export const DecisionLogEntrySchema = z.object({
-  id: IdSchema,
-  organizationId: IdSchema,
-  channelId: IdSchema,
-  decidedAt: TimestampSchema,
-  decidedBy: IdSchema,
-  decisionText: z.string().min(1),
-  sourceMessageId: IdSchema,
-  supersedesId: IdSchema.optional(),
-  createdAt: TimestampSchema,
-});
-export type DecisionLogEntry = z.infer<typeof DecisionLogEntrySchema>;
 
 // -----------------------------------------------------------------------
 // Procedures as Culture (docs/procedures-as-culture.md)

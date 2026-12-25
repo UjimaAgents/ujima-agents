@@ -193,5 +193,3 @@ export function buildCollaborationProtocol(
   return [COLLABORATION_PROTOCOL_HEADER, ...bullets, "", ...DELEGATION_GUIDANCE].join("\n");
 }
 
-/** Default channel collaboration protocol. */
-export const COLLABORATION_PROTOCOL = buildCollaborationProtocol("channel");

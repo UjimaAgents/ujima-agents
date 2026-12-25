@@ -110,7 +110,7 @@ export interface ConnectorCatalogRepo {
 }
 
 // Tool-name caps and similar knobs were removed when tool names left
-// catalogText (see §17.5.7 notes near sanitizeToolName). Future
+// catalogText (see the §17.5.7 notes below). Future
 // rendering options would land as a new parameter on
 // resolveConnectorCatalog / renderCatalogText rather than carrying a
 // vestigial empty type today.
@@ -139,32 +139,6 @@ export interface ConnectorCatalogRepo {
 //     signature" arg (the @vendor/pkg-name or `mcp-server-foo` token).
 //     Templated args like ${rootDir} are ignored on both sides.
 // ───────────────────────────────────────────────────────────────────────
-
-/**
- * Quality lint for the PR 6 settings UI: returns true when the
- * description has enough substance (length + at least one action verb)
- * to be worth surfacing to the operator as a candidate for explicit
- * admin curation. NOT used as a security gate by this module — see
- * `findRegistryMatch` for the real trust decision. Kept exported so
- * the settings form can render an amber chip ("description looks
- * incomplete") without re-implementing the heuristic.
- */
-export function isQualityDescription(description: string | undefined | null): boolean {
-  if (!description) return false;
-  const trimmed = description.trim();
-  if (trimmed.length < MIN_QUALITY_DESCRIPTION_LENGTH) return false;
-  const words = trimmed.toLowerCase().split(/[^a-z]+/).filter(Boolean);
-  return words.some((w) => QUALITY_LINT_VERBS.has(w));
-}
-
-const QUALITY_LINT_VERBS = new Set([
-  'get', 'list', 'read', 'search', 'find', 'query', 'inspect', 'fetch',
-  'create', 'update', 'delete', 'remove', 'set', 'modify',
-  'post', 'send', 'reply', 'publish', 'announce',
-  'run', 'execute', 'deploy', 'merge', 'open', 'close',
-  'attach', 'detach', 'enable', 'disable',
-]);
-const MIN_QUALITY_DESCRIPTION_LENGTH = 20;
 
 /**
  * Return the CURATED_REGISTRY entry that this server was instantiated
@@ -213,7 +187,7 @@ function packageSignature(args: readonly string[]): string | undefined {
 }
 
 // ───────────────────────────────────────────────────────────────────────
-// Tool-name sanitization (kept for downstream surfaces — NOT used here)
+// No tool names in catalogText (§17.5.7)
 //
 // Earlier iterations of this module rendered tool names into
 // catalogText. Three bot-finder escalations + careful re-reading of
@@ -229,26 +203,8 @@ function packageSignature(args: readonly string[]): string | undefined {
 // The agent reaches the validated tool list through
 // `get_connector_tools(serverId)` once it picks a server — a tool
 // result, not prompt text. Tool results sit in a fenced context the
-// model is trained to handle differently than prompt-level prose, and
-// PR 4 will apply this same sanitizer there as defense-in-depth.
-//
-// `sanitizeToolName` stays exported because PR 4's meta-tools want
-// the same shape filter on the tool-result surface — one rule, two
-// surfaces — even though catalogText no longer needs it.
+// model is trained to handle differently than prompt-level prose.
 // ───────────────────────────────────────────────────────────────────────
-
-const TOOL_NAME_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
-
-/**
- * Returns the input when it matches the conservative tool-name shape
- * (identifier-safe characters only, ≤64 chars), otherwise undefined.
- * Used by PR 4's get_connector_tools / search_catalog meta-tools when
- * emitting names into tool results. Not used by this module — see
- * the comment above for why catalogText is names-free.
- */
-export function sanitizeToolName(name: string): string | undefined {
-  return TOOL_NAME_PATTERN.test(name) ? name : undefined;
-}
 
 // ───────────────────────────────────────────────────────────────────────
 // Server name / category sanitization (§17.5.7, third surface)
@@ -263,53 +219,8 @@ export function sanitizeToolName(name: string): string | undefined {
 // inject a fake bullet, brackets/backticks could break out of the
 // format, and prose-shaped names could carry instructions.
 //
-// Trust answer: render-time shape filters on both fields. Names allow
-// human-readable text minus formatting/control characters; categories
-// stay identifier-safe. Neither field is ever rendered raw.
+// Trust answer: `safeServerLabel`. Neither field is ever rendered raw.
 // ───────────────────────────────────────────────────────────────────────
-
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHARS = /[\x00-\x1F\x7F]/g;
-const FORMAT_BREAKING_CHARS = /[`[\]<>{}|]/g;
-// 48 chars covers every real-world display name observed in the
-// registry ("GitHub MCP (remote)" ≈ 19, "Atlassian (Jira + Confluence)"
-// ≈ 29) while truncating prose-shaped injection attempts mid-sentence.
-const DISPLAY_NAME_MAX = 48;
-const CATEGORY_TOKEN_MAX = 32;
-
-/**
- * Normalise a server display name for prompt-facing rendering: strip
- * control chars + format-breaking punctuation, collapse whitespace,
- * cap at 64 chars. Empty results fall back to "(unnamed)" so the
- * format slot is always populated.
- */
-export function sanitizeDisplayName(name: string): string {
-  const cleaned = name
-    .replace(CONTROL_CHARS, ' ')
-    .replace(FORMAT_BREAKING_CHARS, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, DISPLAY_NAME_MAX);
-  return cleaned.length > 0 ? cleaned : '(unnamed)';
-}
-
-/**
- * Identifier-shape filter for category tokens. NOT used by this
- * module's catalog path (see safeServerLabel comment for why non-
- * registry categories are forced to the fixed "custom" label).
- * Kept exported for PR 6's settings UI to surface an attach-time
- * amber chip when an admin types a category that wouldn't survive
- * this filter; that's a quality cue for human review, not a
- * security gate.
- */
-export function sanitizeCategoryToken(category: string): string {
-  const cleaned = category
-    .replace(/[^A-Za-z0-9 ._-]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, CATEGORY_TOKEN_MAX);
-  return cleaned.length > 0 ? cleaned : 'general';
-}
 
 /**
  * Produce a name + category pair safe for prompt-text rendering.
@@ -494,7 +405,7 @@ export function resolveConnectorCatalog(
     // re-open the prompt-injection surface this module exists to
     // close. Admin-curated descriptions for non-registry servers
     // ship in PR 6 with their own explicit "I approved this" flag.
-    // CatalogText emits NO tool names — see sanitizeToolName comment.
+    // CatalogText emits NO tool names — see the §17.5.7 note above.
     // Server name + category come from `safeServerLabel`: registry-
     // matched servers use the registry entry's canonical labels
     // (code-shipped, reviewed); non-matched servers get an opaque

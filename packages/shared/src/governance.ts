@@ -9,8 +9,6 @@ export interface AuditFilter {
   search?: string;
 }
 
-export const EMPTY_AUDIT_FILTER: AuditFilter = {};
-
 export function filterAuditRecords(records: AuditRecord[], filter: AuditFilter): AuditRecord[] {
   const agents = filter.agents?.length ? new Set(filter.agents) : undefined;
   const tools = filter.tools?.length ? new Set(filter.tools) : undefined;
@@ -98,11 +96,6 @@ export interface RateSample {
   at: string;
   calls: number;
   tokens: number;
-}
-
-export interface RateSeries {
-  agentId: string;
-  samples: RateSample[];
 }
 
 export function callsInLastMinute(samples: RateSample[], nowMs: number = Date.now()): number {

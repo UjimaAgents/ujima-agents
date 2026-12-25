@@ -5,10 +5,8 @@ import {
   resolveScheduledJobNextRunAt,
   SchedulerService,
 } from './scheduler.js';
-import { channelRoom, orgRoom, SocketEventNames } from '@ujima/shared';
 import type { ApiRepository } from './repository-reader.js';
 import type { ConversationService } from './conversation.js';
-import type { RealtimeService } from './context.js';
 
 describe('parseCronExpression', () => {
   it('returns null for invalid field count', () => {
@@ -68,7 +66,6 @@ describe('resolveScheduledJobNextRunAt', () => {
 describe('SchedulerService', () => {
   let mockRepo: ApiRepository;
   let mockConversations: ConversationService;
-  let mockRealtime: RealtimeService;
   let scheduler: SchedulerService;
   let onHeartbeat: ReturnType<typeof vi.fn>;
   let onSelfImprovement: ReturnType<typeof vi.fn>;
@@ -107,13 +104,9 @@ describe('SchedulerService', () => {
       publishMessage: vi.fn().mockReturnValue(undefined),
     } as unknown as ConversationService;
 
-    mockRealtime = {
-      emit: vi.fn(),
-    } as unknown as RealtimeService;
-
     onHeartbeat = vi.fn().mockResolvedValue(undefined);
     onSelfImprovement = vi.fn().mockResolvedValue(undefined);
-    scheduler = new SchedulerService(mockRepo, mockConversations, mockRealtime, {
+    scheduler = new SchedulerService(mockRepo, mockConversations, {
       pollIntervalMs: 5000,
       onHeartbeat,
       onSelfImprovement,
@@ -163,15 +156,6 @@ describe('SchedulerService', () => {
         }),
       );
     }, { timeout: 2000 });
-    expect(mockRealtime.emit).toHaveBeenCalledWith(
-      SocketEventNames.scheduledJobExecuted,
-      expect.objectContaining({
-        organizationId: 'org-1',
-        jobName: 'Standup',
-        channelId: 'channel-1',
-      }),
-      [orgRoom('org-1'), channelRoom('channel-1')],
-    );
     scheduler.stop();
   });
 
@@ -370,32 +354,13 @@ describe('SchedulerService', () => {
       expect(mockConversations.sendMessage).not.toHaveBeenCalled();
     });
 
-    it('emits scheduledJobExecuted with the correct jobType', async () => {
-      mockRepo.listDueJobsGlobally = vi.fn().mockReturnValue([heartbeatJob]);
-      scheduler.start();
-
-      await vi.waitFor(() => {
-        expect(mockRealtime.emit).toHaveBeenCalled();
-      }, { timeout: 2000 });
-      scheduler.stop();
-
-      const realtimeCall = vi.mocked(mockRealtime.emit).mock.calls.find(
-        ([event]) => event === SocketEventNames.scheduledJobExecuted,
-      );
-      expect(realtimeCall).toBeDefined();
-      expect(realtimeCall![1]).toMatchObject({
-        jobType: 'heartbeat',
-        jobName: 'Daily Check',
-      });
-    });
-
     it('handles overdue heartbeat without a channel (no sendMessage)', async () => {
       const noChannelJob = { ...heartbeatJob, channelId: undefined };
       mockRepo.listDueJobsGlobally = vi.fn().mockReturnValue([noChannelJob]);
       scheduler.start();
 
       await vi.waitFor(() => {
-        expect(mockRealtime.emit).toHaveBeenCalled();
+        expect(onHeartbeat).toHaveBeenCalledWith(noChannelJob);
       }, { timeout: 2000 });
       scheduler.stop();
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { OrganizationSchema, McpServerSchema, type McpToolDescriptor } from '@ujima/shared';
-import { openDatabase } from '@ujima/context-store';
+import { openDatabase, type SqliteDbHandle } from '@ujima/context-store';
 import {
   buildMcpToolDefinitionsV2,
   type McpRuntimeConnection,
@@ -50,6 +50,7 @@ function stubToolService(): ToolService & {
 }
 
 interface Fixture {
+  db: SqliteDbHandle;
   repo: Repository;
   orgId: string;
   memberId: string;
@@ -58,7 +59,8 @@ interface Fixture {
 }
 
 function setup(): Fixture {
-  const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+  const db = openDatabase({ dbPath: ':memory:' });
+  const repo = new Repository(db);
   const orgId = `org_${randomUUID()}`;
   const memberId = `mem_${randomUUID()}`;
   const now = new Date().toISOString();
@@ -78,7 +80,17 @@ function setup(): Fixture {
     presence: 'offline',
     createdAt: now,
   });
-  return { repo, orgId, memberId, tools: stubToolService(), pool: stubPool() };
+  return { db, repo, orgId, memberId, tools: stubToolService(), pool: stubPool() };
+}
+
+function classifiedToolNames(fixture: Fixture, serverId: string): string[] {
+  const rows = fixture.db
+    .prepare(
+      `SELECT tool_name FROM mcp_tool_classifications
+        WHERE organization_id = ? AND mcp_server_id = ? ORDER BY tool_name`,
+    )
+    .all(fixture.orgId, serverId) as { tool_name: string }[];
+  return rows.map((row) => row.tool_name);
 }
 
 function attachServer(
@@ -272,12 +284,7 @@ describe('buildMcpToolDefinitionsV2 — tier partition + meta-tools', () => {
       },
     );
 
-    const classifications = f.repo
-      .listMcpToolClassifications(f.orgId)
-      .filter((c) => c.mcpServerId === 'srv_seed_native');
-    expect(classifications.map((c) => c.toolName).sort()).toEqual(
-      ['read_thing', 'write_thing'].sort(),
-    );
+    expect(classifiedToolNames(f, 'srv_seed_native')).toEqual(['read_thing', 'write_thing']);
   });
 
   it('dispatch tier also seeds mcp_tool_classifications so risk_defaults fires on first invoke', async () => {
@@ -309,12 +316,7 @@ describe('buildMcpToolDefinitionsV2 — tier partition + meta-tools', () => {
       },
     );
 
-    const classifications = f.repo
-      .listMcpToolClassifications(f.orgId)
-      .filter((c) => c.mcpServerId === 'srv_seed_dispatch');
-    expect(classifications.map((c) => c.toolName).sort()).toEqual(
-      ['delete_message', 'post_message'],
-    );
+    expect(classifiedToolNames(f, 'srv_seed_dispatch')).toEqual(['delete_message', 'post_message']);
   });
 
   it('native tool execute routes through ToolService.invoke with the synthetic mcp:<id>:<name> shape', async () => {

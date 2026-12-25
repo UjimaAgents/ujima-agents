@@ -1,5 +1,4 @@
 import type { OnboardingRequest } from "@ujima/api-schema";
-import { isKeylessProviderKind } from "@ujima/shared/browser";
 import {
   normalizeProviderKey,
   normalizeProviderToken,
@@ -7,10 +6,7 @@ import {
 import {
   OWNER_MANAGER_SENTINEL,
   type OnboardingDraft,
-  type TeamProviderDraft,
 } from "./types";
-
-export const MIN_TEAM_AGENTS = 1;
 
 const PROVIDER_NAME_MAP: Record<string, string> = {
   anthropic: "anthropic",
@@ -34,19 +30,6 @@ export function normalizeProviderName(value: string): string | null {
   // provider.name already stores the internal token (openai / openai-codex / …)
   const normalized = normalizeProviderKey(value);
   return PROVIDER_NAME_MAP[normalized] ?? null;
-}
-
-export function isProviderDraftComplete(provider: TeamProviderDraft): boolean {
-  const name = provider.name.trim();
-  const normalized = normalizeProviderName(name);
-  return Boolean(
-    name &&
-      normalized &&
-      (isKeylessProviderKind(normalized) ||
-        normalized === "openai-codex" ||
-        normalized === "anthropic-claude-code" ||
-        provider.apiKey.trim()),
-  );
 }
 
 function toRoleTitle(name: string) {

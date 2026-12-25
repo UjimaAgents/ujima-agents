@@ -33,65 +33,12 @@ export interface GenerateMemoryReviewInput {
   abortSignal?: AbortSignal;
 }
 
-/**
- * Resolves the MCP tool palette for a given (org, member, role). Late-
- * bound via `AiService.setMcpToolResolver` after construction to break
- * the AiService ↔ SpiritService construction cycle — both can't be
- * constructed first, so we wire the resolver post-hoc once both exist.
- * When the resolver is unset, MCP tools simply don't appear in the
- * wake-run palette (legacy behavior).
- */
-export interface ResolvedMcpServerSummary {
-  serverName: string;
-  serverId: string;
-  toolNames: string[];
-}
-
-export type McpToolResolver = (ctx: {
-  organizationId: string;
-  memberId: string;
-  runId: string;
-  threadId: string;
-  taskSessionId: string;
-  role: SpiritRole;
-}) => Promise<{
-  toolSet: ToolSet;
-  servers: ResolvedMcpServerSummary[];
-  /**
-   * Pre-rendered V2 dispatch catalog block for the system prompt
-   * (mcp_connector_dispatch_plan.md §5.3 / §7.4). Empty / undefined
-   * on the legacy spawn so the prompt stays byte-for-byte unchanged
-   * for tier-blind orgs.
-   *
-   * Without this the wake-run path knew about `invoke_connector_tool`
-   * but had no way to learn which serverIds were dispatch-attached
-   * — agents had to be told the UUID by hand. Threading the catalog
-   * here lets the system prompt list them inline (same shape the
-   * run-loop entry already does at spirit-agent-run.ts:230).
-   */
-  catalogText?: string;
-}>;
-
 export class AiService {
-  private mcpToolResolver?: McpToolResolver;
-
   constructor(
     private readonly teamStore: TeamStore,
     private readonly repo: ApiRepository,
     private readonly tools: ToolService,
-    mcpToolResolver?: McpToolResolver,
-  ) {
-    this.mcpToolResolver = mcpToolResolver;
-  }
-
-  /**
-   * Plug in the MCP tool palette resolver. Production wiring sets this
-   * to `spirits.buildMcpToolDefinitions.bind(spirits)` after both
-   * services exist (see services/index.ts).
-   */
-  setMcpToolResolver(resolver: McpToolResolver | undefined): void {
-    this.mcpToolResolver = resolver;
-  }
+  ) {}
 
   async generateMemoryReview(
     input: GenerateMemoryReviewInput

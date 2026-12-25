@@ -40,12 +40,6 @@ const CHANNEL_BUDGET_BYTES = 750;
 const AGENT_BUDGET_BYTES = 500;
 const LAW_HARD_CAP = 3;
 
-export const PROCEDURE_BUDGETS = Object.freeze({
-  org: ORG_BUDGET_BYTES,
-  channel: CHANNEL_BUDGET_BYTES,
-  agent: AGENT_BUDGET_BYTES,
-});
-
 export function isValidProcedureName(name: string): boolean {
   return PROCEDURE_NAME_PATTERN.test(name);
 }

@@ -40,8 +40,6 @@ export { MODEL_OPTIONS_BY_PROVIDER, defaultModelForProvider, getModelOptionsForP
 export { WorkflowNodeRunSchema, WorkflowRunSchema, type WorkflowNodeRun, type WorkflowRun } from '@ujima/shared';
 export { WorkflowRunMarkerSchema, type WorkflowRunMarker } from '@ujima/shared';
 
-export const API_VERSION = 'v1';
-
 export const ErrorCodeSchema = z.enum([
   'ERR_UNAUTHORIZED',
   'ERR_FORBIDDEN',
@@ -136,13 +134,7 @@ export const WorkspaceSuggestionsResponseSchema = z.object({
 });
 export type WorkspaceSuggestionsResponse = z.infer<typeof WorkspaceSuggestionsResponseSchema>;
 
-export const ActivateWorkspaceResponseSchema = z.object({
-  workspace: WorkspaceSchema,
-  workspaceRoot: z.string(),
-});
-export type ActivateWorkspaceResponse = z.infer<typeof ActivateWorkspaceResponseSchema>;
 
 export const DEFAULT_BIND_HOST = '127.0.0.1';
 export const DEFAULT_BIND_PORT = 7511;
-export const BEARER_TOKEN_ENV = 'UJIMA_TOKEN';
 export const TOKEN_FILENAME = 'token';

@@ -350,31 +350,4 @@ export function createPermissionMiddleware(
   };
 }
 
-export function checkPermission(input: {
-  agent: AgentDef;
-  mcpId: string;
-  toolName: string;
-  args: unknown;
-}): PermissionDecision {
-  const { agent, toolName } = input;
-  if (agent.permissions.blocked_tools.includes(toolName)) {
-    return {
-      allowed: false,
-      reason: `Tool "${toolName}" is blocked for agent "${agent.id}"`,
-      code: 'blocked_tool',
-    };
-  }
-  if (
-    agent.permissions.allowed_tools.length > 0 &&
-    !agent.permissions.allowed_tools.includes(toolName)
-  ) {
-    return {
-      allowed: false,
-      reason: `Tool "${toolName}" is not in allowed_tools for agent "${agent.id}"`,
-      code: 'not_allowed_tool',
-    };
-  }
-  return { allowed: true };
-}
-
 export * from './workspace-policy.js';

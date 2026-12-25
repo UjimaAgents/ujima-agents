@@ -60,17 +60,3 @@ export function TextArea({
     />
   );
 }
-
-export function ChannelScopeRow({ label }: { label: string }) {
-  return (
-    <label className="flex items-center gap-3 rounded-xl border border-zinc-200 px-4 py-3 text-sm dark:border-zinc-800">
-      <input
-        type="checkbox"
-        checked
-        disabled
-        className="h-4 w-4 rounded border-zinc-300 text-violet-600 focus:ring-violet-500"
-      />
-      <span className="text-zinc-700 dark:text-zinc-200">{label}</span>
-    </label>
-  );
-}

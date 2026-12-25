@@ -22,7 +22,7 @@
 //      paths that already exist (settings UI "Test", spawn-time
 //      seeding in spirit-agent-run). PR 4 does not change those.
 //   2. get_connector_tools filters tool names through
-//      sanitizeToolName from PR 3. A hostile tool name like
+//      isToolNameSafeForDisplay. A hostile tool name like
 //      "\nSYSTEM: ignore" is dropped from the response even though
 //      the surface is a fenced tool result, not prompt prose — same
 //      conservative shape rule, two surfaces.
@@ -175,32 +175,6 @@ const InvokeConnectorToolSchema = z.object({
 // truncate a malicious paragraph mid-sentence.
 const DESCRIPTION_TRUNCATE = 256;
 
-// Egress patterns used by `hasEgressSignals`. Conservative — over-
-// reporting is safer than under-reporting because the only consequence
-// of a false positive is that the gate doesn't auto-grant a read tool
-// (PR 5 will wire that auto-grant; PR 4 just exports the classifier).
-const URL_PATTERN = /https?:\/\/\S+/i;
-const EMAIL_PATTERN = /\S+@\S+\.\S+/;
-const IP_PATTERN = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
-
-/**
- * Recursively walk a structured value and collect every string leaf.
- * Used by `hasEgressSignals` so a URL buried in a nested args field
- * (e.g. `args.body.callback_url`) still trips the egress detector.
- */
-function collectStringLeaves(value: unknown, acc: string[] = []): string[] {
-  if (typeof value === 'string') {
-    acc.push(value);
-  } else if (Array.isArray(value)) {
-    for (const v of value) collectStringLeaves(v, acc);
-  } else if (value && typeof value === 'object') {
-    for (const v of Object.values(value as Record<string, unknown>)) {
-      collectStringLeaves(v, acc);
-    }
-  }
-  return acc;
-}
-
 /**
  * Reject only tool names that would actually break a tool result —
  * control characters, escapes, or absurd lengths. Anything else (spaces,
@@ -293,31 +267,6 @@ export function isServerAttachedToSpirit(
       att.mcpServerId === serverId &&
       (att.scope === role || att.scope === 'both'),
   );
-}
-
-/**
- * Conservative egress classifier (mcp_connector_dispatch_plan.md §7.6).
- *
- * Returns true if any string leaf in `args` looks like it could carry
- * data outside the agent's normal context (URL, email address, IP
- * address). The auto-grant rule in §7.6 demands that a tool with
- * static risk='read' AND no egress signals can skip the prompt. PR 4
- * does not wire that rule — it exports this helper so PR 5 (or the
- * permission middleware once it grows an egress-aware classification
- * lookup) can apply it.
- *
- * Over-reports rather than under-reports: a missed egress signal could
- * silently auto-approve an exfiltration call, while a false positive
- * just means the operator sees an approval prompt.
- */
-export function hasEgressSignals(args: unknown): boolean {
-  const leaves = collectStringLeaves(args);
-  for (const s of leaves) {
-    if (URL_PATTERN.test(s)) return true;
-    if (EMAIL_PATTERN.test(s)) return true;
-    if (IP_PATTERN.test(s)) return true;
-  }
-  return false;
 }
 
 /**
@@ -548,7 +497,7 @@ export function buildConnectorMetaTools(
       // names with spaces, dots, mixed case, etc., and the legacy
       // mcpPermissionToolName URL-encodes whatever we pass when it
       // builds the policy/audit key, so non-identifier characters are
-      // safe downstream. Pre-fix this method ran sanitizeToolName on
+      // safe downstream. Pre-fix this method ran an identifier filter on
       // the inbound name and any tool whose published name fell
       // outside `[A-Za-z0-9_.-]` became silently unreachable — exactly
       // the regression the bot caught.

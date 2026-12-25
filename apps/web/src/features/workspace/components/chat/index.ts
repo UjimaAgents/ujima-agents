@@ -1,4 +1,4 @@
-export { Avatar, AvatarStack, StatusBadge, TagBadge, ConversationIcon, getAvatarColor, getInitials } from "./primitives";
+export { Avatar, StatusBadge, TagBadge, getAvatarColor, getInitials } from "./primitives";
 export type { StatusVariant, TagVariant } from "./primitives";
 
 export { ChatTabs } from "./chat-tabs";
@@ -15,20 +15,8 @@ export { ApprovalCard } from "./approval-card";
 export type { ApprovalCardData } from "./approval-card";
 export { ApprovalQueue } from "./approval-queue";
 
-export { ConnectorCatalogRow } from "./connector-catalog-row";
-export type {
-  ConnectorCatalogRowData,
-  ConnectorCatalogDispatchEntry,
-} from "./connector-catalog-row";
-
-export { ConnectorActionRow } from "./connector-action-row";
-export type {
-  ConnectorActionRowData,
-  ConnectorActionStatus,
-} from "./connector-action-row";
-
-export { ChangesTab, DetailsSidebar, TraceStep, RunSummary, BoundaryCard } from "./details-sidebar";
-export type { DetailsSidebarProps, RunSummaryData } from "./details-sidebar";
+export { ChangesTab, DetailsSidebar, TraceStep } from "./details-sidebar";
+export type { DetailsSidebarProps } from "./details-sidebar";
 export type { TraceStepData } from "./trace-types";
 
 export { CollapsibleHeaderActions } from "./collapsible-header-actions";

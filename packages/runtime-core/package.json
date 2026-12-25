@@ -18,7 +18,6 @@
   "dependencies": {
     "@ujima/context-store": "workspace:*",
     "@ujima/framework": "workspace:*",
-    "@ujima/llm": "workspace:*",
     "@ujima/mcp-client": "workspace:*",
     "@ujima/permissions": "workspace:*",
     "@ujima/shared": "workspace:*",

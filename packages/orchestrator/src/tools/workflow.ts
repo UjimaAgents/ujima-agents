@@ -165,11 +165,3 @@ export const workflowTransitionTool: OrchestratorTool<typeof TransitionSchema> =
     return { ok: result.ok, idempotent: result.idempotent };
   },
 };
-
-export const WORKFLOW_TOOLS = {
-  'workflow.run': workflowRunTool,
-  'workflow.list': workflowListTool,
-  'workflow.view': workflowViewTool,
-  'workflow.advance': workflowAdvanceTool,
-  'workflow.transition': workflowTransitionTool,
-} as const;

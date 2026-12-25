@@ -50,17 +50,6 @@ export class RunStatePersister {
     return spirit;
   }
 
-  saveRunning(spirit: Spirit): Spirit {
-    const running = SpiritSchema.parse({
-      ...spirit,
-      status: 'running' as const,
-      updatedAt: new Date().toISOString(),
-    });
-    this.deps.members.saveSpirit(running);
-    this.deps.registry.register(running);
-    return running;
-  }
-
   saveTerminal(runState: SpiritRunState, running: Spirit): Spirit {
     const spirit = {
       ...runState.applyToSpirit(running),
@@ -90,36 +79,8 @@ export class RunStatePersister {
     );
   }
 
-  emitRunCompleted(organizationId: string, run: RunState): void {
-    this.deps.realtime.emit(
-      SocketEventNames.runCompleted,
-      { organizationId, run },
-      this.getRooms(run),
-    );
-  }
-
-  emitSpiritUpdated(spirit: Spirit): void {
-    this.deps.realtime.emit(
-      SocketEventNames.spiritUpdated,
-      spirit,
-      [], // Emit to all org members
-    );
-  }
-
-  emitSpiritCompleted(spirit: Spirit): void {
-    this.deps.realtime.emit(
-      SocketEventNames.spiritCompleted,
-      spirit,
-      [], // Emit to all org members
-    );
-  }
-
   // maybeFinalizeTaskSession is handled by the callers directly
   // via the SpiritServiceBase method.
-
-  updateRunRow(run: RunState): void {
-    this.deps.runs.saveRun(run);
-  }
 
   getRun(organizationId: string, runId: string): RunState | null {
     return this.deps.runs.getRun(organizationId, runId);

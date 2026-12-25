@@ -54,11 +54,6 @@ export interface WorkflowStore {
 
   saveWorkflowNodeRun(nodeRun: WorkflowNodeRun): WorkflowNodeRun;
   getWorkflowNodeRun(workflowRunId: string, id: string): WorkflowNodeRun | null;
-  getWorkflowNodeRunByNode(
-    workflowRunId: string,
-    nodeId: string,
-    attempt: number,
-  ): WorkflowNodeRun | null;
   /** Reverse lookup: the node run whose agent child run is `childRunId`. */
   getWorkflowNodeRunByChildRun(childRunId: string): WorkflowNodeRun | null;
   listWorkflowNodeRuns(workflowRunId: string): WorkflowNodeRun[];
@@ -366,20 +361,6 @@ export function getWorkflowNodeRun(
   const row = db
     .prepare('SELECT * FROM workflow_node_runs WHERE workflow_run_id = ? AND id = ?')
     .get(workflowRunId, id) as Row | null;
-  return row ? rowToNodeRun(row) : null;
-}
-
-export function getWorkflowNodeRunByNode(
-  db: DbHandle,
-  workflowRunId: string,
-  nodeId: string,
-  attempt: number,
-): WorkflowNodeRun | null {
-  const row = db
-    .prepare(
-      'SELECT * FROM workflow_node_runs WHERE workflow_run_id = ? AND node_id = ? AND attempt = ?',
-    )
-    .get(workflowRunId, nodeId, attempt) as Row | null;
   return row ? rowToNodeRun(row) : null;
 }
 

@@ -16,9 +16,6 @@
     "clean": "rm -rf dist .turbo *.tsbuildinfo"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^3.0.71",
-    "@ai-sdk/google": "^3.0.64",
-    "@ai-sdk/openai": "^3.0.53",
     "@ujima/agent-core": "workspace:*",
     "@ujima/framework": "workspace:*",
     "@ujima/llm": "workspace:*",

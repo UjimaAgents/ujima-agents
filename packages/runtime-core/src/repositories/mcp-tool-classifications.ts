@@ -39,29 +39,6 @@ export function getMcpToolClassification(
   return row ? rowToClassification(row) : null;
 }
 
-export function listMcpToolClassifications(
-  db: DbHandle,
-  organizationId: string,
-  mcpServerId?: string,
-): McpToolClassification[] {
-  const rows = mcpServerId
-    ? (db
-        .prepare(
-          `SELECT * FROM mcp_tool_classifications
-             WHERE organization_id = ? AND mcp_server_id = ?
-             ORDER BY tool_name ASC`,
-        )
-        .all(organizationId, mcpServerId) as Row[])
-    : (db
-        .prepare(
-          `SELECT * FROM mcp_tool_classifications
-             WHERE organization_id = ?
-             ORDER BY mcp_server_id ASC, tool_name ASC`,
-        )
-        .all(organizationId) as Row[]);
-  return rows.map(rowToClassification);
-}
-
 export function upsertMcpToolClassification(
   db: DbHandle,
   payload: McpToolClassification,
@@ -147,16 +124,4 @@ export function seedInferredClassifications(
     throw err;
   }
   return inserted;
-}
-
-export function deleteMcpToolClassification(
-  db: DbHandle,
-  organizationId: string,
-  mcpServerId: string,
-  toolName: string,
-): void {
-  db.prepare(
-    `DELETE FROM mcp_tool_classifications
-       WHERE organization_id = ? AND mcp_server_id = ? AND tool_name = ?`,
-  ).run(organizationId, mcpServerId, toolName);
 }

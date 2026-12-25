@@ -1,4 +1,4 @@
-import { Hash, Users, UserCircle, ChevronDown, ChevronRight, type LucideIcon } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { TERMINAL_PANEL, TERMINAL_SECTION } from "./terminal-chrome";
 
 /** Reusable avatar colors — consistent across channel, DM, and agent views. */
@@ -101,46 +101,6 @@ export function Avatar({
       {getInitials(name)}
     </div>
   );
-}
-
-/* ── Avatar stack (multiple members) ───────────────────────────────── */
-export function AvatarStack({
-  members,
-  max = 4,
-}: {
-  members: { id: string; name: string }[];
-  max?: number;
-}) {
-  const visible = members.slice(0, max);
-  const remaining = Math.max(members.length - max, 0);
-  return (
-    <div className="flex items-center -space-x-2">
-      {visible.map((m, i) => (
-        <div
-          key={m.id}
-          className={`h-7 w-7 rounded-full border-2 border-white dark:border-[#09090b] flex items-center justify-center text-[10px] font-bold text-white ${getAvatarColor(i)}`}
-        >
-          {m.name.charAt(0).toUpperCase()}
-        </div>
-      ))}
-      {remaining > 0 && (
-        <div className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-zinc-100 text-[10px] font-bold text-zinc-500 dark:border-[#09090b] dark:bg-zinc-800">
-          +{remaining}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* ── Channel / DM header icon resolver ─────────────────────────────── */
-export function ConversationIcon({  type,
-  className = "h-5 w-5 text-zinc-400",
-}: {
-  type: "channel" | "dm" | "group";
-  className?: string;
-}) {
-  const Icon: LucideIcon = type === "channel" ? Hash : type === "group" ? Users : UserCircle;
-  return <Icon className={className} />;
 }
 
 /* ── Terminal-style tool pane shell (shared header/body frame) ─────── */
