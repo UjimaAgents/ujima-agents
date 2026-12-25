@@ -22,6 +22,8 @@ export interface ModelResolverInput {
   memberId: string;
   role: SpiritRole;
   reasoningEffort?: ReasoningEffort;
+  /** Summaries and reviews: prefer a cheap model from the same provider. */
+  background?: boolean;
 }
 
 export type ModelResolver = (input: ModelResolverInput) => LanguageModel | Promise<LanguageModel>;

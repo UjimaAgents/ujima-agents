@@ -1,19 +1,14 @@
 import {randomUUID} from "node:crypto";
-import {type ToolSet} from "ai";
-import {buildAgentSystemPrompt, normalizeProviderKey} from "@ujima/framework";
+import type {LanguageModel, ToolSet} from "ai";
+import {buildAgentSystemPrompt} from "@ujima/framework";
 import {AgentLoopLogger} from "./debug/agent-loop-logger.js";
 import {type SpiritRole} from "@ujima/shared";
 import {runAgentLoop} from "./services/agent-loop.js";
 import type {ApiRepository} from "./services/repository-reader.js";
 import type {TeamStore} from "./services/team-store.js";
 import type {ToolService} from "./services/tool-service.js";
-import {
-  toModelMessages,
-  resolveSpiritModel,
-  buildToolDefinitions,
-  makeProviderModelsInUseLookup,
-  defaultResolveModelId,
-} from "./utils/to-model-messages.js";
+import {toModelMessages, buildToolDefinitions} from "./utils/to-model-messages.js";
+import {createSpiritModelResolver, runOnBackgroundModel} from "./utils/create-spirit-model-resolver.js";
 import {requireTeam} from "./utils/require-team.js";
 import {resolveVisiblePromptChannels} from "./utils/visible-prompt-channels.js";
 import {buildCacheableSystem, loadProceduresForSystemPrompt} from "./utils/system-prompt-builder.js";
@@ -97,6 +92,16 @@ export class AiService {
   async generateMemoryReview(
     input: GenerateMemoryReviewInput
   ): Promise<Awaited<ReturnType<typeof runAgentLoop>>> {
+    const resolveModel = createSpiritModelResolver(this.teamStore, this.repo);
+    return runOnBackgroundModel(
+      (background) =>
+        resolveModel({ organizationId: input.organizationId, memberId: input.memberId, role: "worker", background }),
+      (model) => this.runMemoryReview(input, model),
+      input.abortSignal
+    );
+  }
+
+  private async runMemoryReview(input: GenerateMemoryReviewInput, model: LanguageModel) {
     const team = requireTeam(this.teamStore, input.organizationId);
     const organization = this.repo.getOrganization(input.organizationId);
     if (!organization) {
@@ -116,29 +121,6 @@ export class AiService {
     if (!role) {
       throw new Error(`Role not found: ${agent.roleName}`);
     }
-
-    const model = await resolveSpiritModel({
-      organizationId: input.organizationId,
-      memberId: input.memberId,
-      role: "worker" as SpiritRole,
-      member,
-      team,
-      getProviderCredential: (orgId, key) =>
-        this.repo.getProviderCredential(orgId, key),
-      resolveProviderName: (m, r) =>
-        normalizeProviderKey(m.llm ?? r.provider ?? ""),
-      // Reuse the shared resolver so the member→role→default ladder (and
-      // the fallback's member-model drop) stays identical to every other
-      // call site — an inline copy previously drifted and leaked a
-      // cross-provider model onto the fallback.
-      resolveModelId: defaultResolveModelId,
-      listConfiguredProviders: () =>
-        this.repo.listProviderCredentials(input.organizationId),
-      listProviderModelsInUse: makeProviderModelsInUseLookup(
-        this.repo,
-        input.organizationId
-      ),
-    });
 
     const reviewToolIds = [
       "memory.write",

@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isOneToOneThread, type Message, type ReasoningEffort, type SpiritRole } from "@ujima/shared";
 import { LLMError, selectLanguageModel } from '@ujima/llm';
-import { normalizeProviderKey, type AgentTeamHandle } from '@ujima/framework';
+import { normalizeProviderKey, type AgentTeamHandle, type ProviderConfig } from '@ujima/framework';
 import { generateText, streamText, tool } from 'ai';
 import type {
   FilePart,
@@ -270,7 +270,7 @@ export async function resolveSpiritModel(params: {
   reasoningEffort?: ReasoningEffort;
   resolveModelId: (
     teamRole: { model?: string },
-    provider: { defaultModel?: string; supervisorModel?: string; supervisor_model?: string },
+    provider: ProviderConfig & { supervisorModel?: string; supervisor_model?: string },
     role: SpiritRole,
     memberModel?: string,
   ) => string | undefined;

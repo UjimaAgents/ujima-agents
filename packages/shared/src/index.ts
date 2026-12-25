@@ -45,6 +45,7 @@ export {
   MODEL_OPTIONS_BY_PROVIDER,
   defaultModelForProvider,
   getModelOptionsForProvider,
+  backgroundModelFor,
 } from "./model-catalog.js";
 export type {ProviderModelOption} from "./model-catalog.js";
 export type {ProviderAuthMode} from "./provider-kinds.js";
