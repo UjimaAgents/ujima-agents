@@ -208,9 +208,9 @@ export function registerConversationRoutes(
     },
   }, async (req, reply) => {
     try {
-      assertReadyWorkspaceRoot(repo, req.body.organizationId);
       const authState = requireConversationSession(auth, req, reply, req.body.organizationId);
       if ('code' in authState) return authState;
+      assertReadyWorkspaceRoot(repo, req.body.organizationId);
       const senderId = authState.member.id;
       // L10 — client-supplied idempotency key. If the client sent
       // `clientMessageId` and a message with the same thread-scoped

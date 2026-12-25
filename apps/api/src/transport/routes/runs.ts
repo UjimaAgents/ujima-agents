@@ -85,7 +85,7 @@ export function registerRunRoutes(
   register({
     method: 'get',
     path: '/runs',
-    auth: { kind: 'none' },
+    auth: { kind: 'org-session', organizationId: orgQuery },
     schema: {
       description: 'List runs for an organization',
       tags: ['Runs'],
@@ -93,6 +93,8 @@ export function registerRunRoutes(
       response: {
         200: RunListResponseSchema,
         400: ApiErrorSchema,
+        401: ApiErrorSchema,
+        403: ApiErrorSchema,
       },
     },
     error: { fallback: 400 },
@@ -103,7 +105,7 @@ export function registerRunRoutes(
   register({
     method: 'get',
     path: '/runs/:runId',
-    auth: { kind: 'none' },
+    auth: { kind: 'org-session', organizationId: orgQuery },
     schema: {
       description: 'Get a run by ID',
       tags: ['Runs'],
@@ -112,6 +114,8 @@ export function registerRunRoutes(
       response: {
         200: RunStateSchema,
         400: ApiErrorSchema,
+        401: ApiErrorSchema,
+        403: ApiErrorSchema,
         404: ApiErrorSchema,
       },
     },
@@ -126,7 +130,7 @@ export function registerRunRoutes(
   register({
     method: 'get',
     path: '/runs/:runId/detail',
-    auth: { kind: 'none' },
+    auth: { kind: 'org-session', organizationId: orgQuery },
     schema: {
       description: 'Get a run with its related approvals and messages',
       tags: ['Runs'],
@@ -135,6 +139,8 @@ export function registerRunRoutes(
       response: {
         200: RunDetailResponseSchema,
         400: ApiErrorSchema,
+        401: ApiErrorSchema,
+        403: ApiErrorSchema,
         404: ApiErrorSchema,
       },
     },
@@ -149,7 +155,7 @@ export function registerRunRoutes(
   register({
     method: 'get',
     path: '/threads/:threadId/traces',
-    auth: { kind: 'none' },
+    auth: { kind: 'org-session', organizationId: orgQuery },
     schema: {
       description: 'List run traces for a thread',
       tags: ['Runs'],
@@ -158,6 +164,8 @@ export function registerRunRoutes(
       response: {
         200: RunTraceListResponseSchema,
         400: ApiErrorSchema,
+        401: ApiErrorSchema,
+        403: ApiErrorSchema,
         404: ApiErrorSchema,
       },
     },
@@ -228,7 +236,7 @@ export function registerRunRoutes(
   register({
     method: 'get',
     path: '/approvals',
-    auth: { kind: 'none' },
+    auth: { kind: 'org-session', organizationId: orgQuery },
     schema: {
       description: 'List pending approvals',
       tags: ['Runs'],
@@ -236,6 +244,8 @@ export function registerRunRoutes(
       response: {
         200: z.array(ApprovalRequestSchema),
         400: ApiErrorSchema,
+        401: ApiErrorSchema,
+        403: ApiErrorSchema,
       },
     },
     error: { fallback: 400 },

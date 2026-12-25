@@ -189,6 +189,7 @@ describe('approval resolution route', () => {
     const runResponse = await fetch(`${baseUrl}/api/runs/run-1?organizationId=${organizationId}`, {
       headers: {
         authorization: `Bearer ${TOKEN}`,
+        'x-ujima-session': sessionToken,
       },
     });
     expect(runResponse.status).toBe(200);
@@ -201,6 +202,7 @@ describe('approval resolution route', () => {
     const approvalsResponse = await fetch(`${baseUrl}/api/approvals?organizationId=${organizationId}`, {
       headers: {
         authorization: `Bearer ${TOKEN}`,
+        'x-ujima-session': sessionToken,
       },
     });
     expect(approvalsResponse.status).toBe(200);
