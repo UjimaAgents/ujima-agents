@@ -12,9 +12,9 @@ function agentLoopDir(): string {
   );
 }
 
-// Default ON for dev; set UJIMA_AGENT_LOOP_LOGS=0 to disable.
+// Off unless asked for: the files hold full prompts and tool output in plain text.
 function isEnabled(): boolean {
-  return process.env.UJIMA_AGENT_LOOP_LOGS !== '0';
+  return process.env.UJIMA_AGENT_LOOP_LOGS === '1';
 }
 
 export interface AgentLoopLogEntry {
