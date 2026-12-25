@@ -1,16 +1,13 @@
 "use client";
 
 import { RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 export function ReloadButton() {
   return (
-    <button
-      type="button"
-      onClick={() => window.location.reload()}
-      className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-violet-700"
-    >
-      <RefreshCw className="h-4 w-4" />
-      Reload
-    </button>
+    <Button size="lg" onClick={() => window.location.reload()}>
+      <RefreshCw aria-hidden="true" />
+      Try again
+    </Button>
   );
 }

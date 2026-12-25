@@ -1,7 +1,6 @@
 import { defaultModelForProvider, type ShellApprovalMode } from "@ujima/shared/browser";
 
 export type OnboardingStepId = "owner" | "organization" | "provider" | "agent" | "review";
-export type TeamTabId = "agents" | "channels" | "org-chart" | "policies" | "providers";
 
 /**
  * Stable sentinel stored in `TeamReportDraft.managerName` when a row reports
@@ -19,7 +18,9 @@ export const OWNER_MANAGER_SENTINEL = "@owner";
 export interface OnboardingStep {
   id: OnboardingStepId;
   title: string;
-  description: string;
+  /** The question at the top of the step. */
+  heading: string;
+  description?: string;
 }
 
 export interface TeamRoleDraft {
@@ -106,28 +107,23 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
   {
     id: "owner",
     title: "Your account",
-    description: "Create the owner account that controls agents, approvals, and organization settings.",
+    heading: "First, who are you?",
+    description: "You own this team. You decide what it may do, and you answer its questions.",
   },
   {
     id: "organization",
     title: "Organization",
-    description: "Name your organization and choose the project folder agents can work in.",
+    heading: "Where will the team work?",
+    description: "Name your organization and choose the project folder.",
   },
   {
     id: "provider",
     title: "Model provider",
-    description: "Connect the model provider your first agent will use, then test the connection.",
+    heading: "Connect a model provider",
+    description: "Agents think with a model. Choose who runs it.",
   },
-  {
-    id: "agent",
-    title: "Starter agent",
-    description: "Pick a role, a name, and the model your first agent will use.",
-  },
-  {
-    id: "review",
-    title: "Review & create",
-    description: "Check your setup, then create your organization.",
-  },
+  { id: "agent", title: "First agent", heading: "Meet your first agent" },
+  { id: "review", title: "Review", heading: "Does this look right?" },
 ];
 
 export const INITIAL_DRAFT: OnboardingDraft = {

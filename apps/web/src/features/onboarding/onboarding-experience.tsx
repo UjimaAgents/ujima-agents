@@ -3,15 +3,15 @@
 import { normalizeOrgShellApprovalMode } from "@ujima/shared";
 import type { OnboardingTestProviderResponse } from "@ujima/api-schema";
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
-import { Home, Sparkles } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { Logo } from "@/components/ui/agent-face";
 import { loadPresetInstructions } from "@/features/team/role-instructions";
 import { ClientApiError, clientFetchJson } from "@/lib/client-api";
 import { useIsHydrated } from "@/lib/use-is-hydrated";
 import { buildOnboardingRequest, normalizeProviderName } from "./api-contract";
 import { ActivationOnboardingForm, type OnboardingSubmitError } from "./components/activation-onboarding-form";
-import { OnboardingStepper, OnboardingStepProgress } from "./components/onboarding-stepper";
+import { OnboardingStage } from "./components/onboarding-stage";
+import { StepDots } from "./components/step-dots";
 import {
   IDLE_PROVIDER_TEST,
   applyTestedModels,
@@ -32,24 +32,17 @@ import {
   type OnboardingDraft,
   type OnboardingStepId,
   type RolePresetTemplate,
-  type TeamTabId,
 } from "./types";
 
-const TEAM_TABS: TeamTabId[] = ["agents", "channels", "org-chart", "policies", "providers"];
 const ONBOARDING_STORAGE_KEY = "ujima-web-onboarding-session-v3";
 
 interface PersistedOnboardingState {
   activeStep: OnboardingStepId;
-  activeTeamTab: TeamTabId;
   draft: OnboardingDraft;
 }
 
 function isStepId(value: unknown): value is OnboardingStepId {
   return typeof value === "string" && ONBOARDING_STEPS.some((step) => step.id === value);
-}
-
-function isTeamTabId(value: unknown): value is TeamTabId {
-  return typeof value === "string" && TEAM_TABS.includes(value as TeamTabId);
 }
 
 function normalizeDraft(raw: unknown, baseline: OnboardingDraft): OnboardingDraft {
@@ -177,11 +170,7 @@ function normalizeDraft(raw: unknown, baseline: OnboardingDraft): OnboardingDraf
 
 
 function getDefaultSession(baseline: OnboardingDraft = INITIAL_DRAFT): PersistedOnboardingState {
-  return {
-    activeStep: "owner",
-    activeTeamTab: "agents",
-    draft: baseline,
-  };
+  return { activeStep: "owner", draft: baseline };
 }
 
 interface RestoredSession {
@@ -210,11 +199,7 @@ function readPersistedSession(baseline: OnboardingDraft = INITIAL_DRAFT): Restor
     const stepIndex = (id: OnboardingStepId) => ONBOARDING_STEPS.findIndex((step) => step.id === id);
 
     return {
-      session: {
-        activeStep,
-        activeTeamTab: isTeamTabId(parsed.activeTeamTab) ? parsed.activeTeamTab : "agents",
-        draft,
-      },
+      session: { activeStep, draft },
       droppedSecrets: {
         // The user got past the owner step, so they had typed a password.
         password: stepIndex(activeStep) > stepIndex("owner"),
@@ -402,69 +387,75 @@ export function OnboardingExperience({
     return null;
   }
 
-  const stepperProps = {
-    steps: ONBOARDING_STEPS,
-    activeStep,
-    isStepAccessible: (stepId: OnboardingStepId) => canOpenStep(stepId, completion),
-    isStepComplete: (stepId: OnboardingStepId) => completion[stepId],
-    onStepClick: handleStepClick,
-  };
+  const dots = (
+    <StepDots
+      activeStep={activeStep}
+      isStepAccessible={(stepId) => canOpenStep(stepId, completion)}
+      onStepClick={handleStepClick}
+    />
+  );
+  const extras = (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <ThemeToggle />
+      <a
+        href="https://x.com/vincent_presh"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="p-2.5 text-sub text-mute hover:text-ink hover:underline"
+      >
+        Need help?
+      </a>
+    </div>
+  );
 
   return (
-    <main className="flex h-full min-h-0 flex-col bg-[#fafafa] p-2 dark:bg-[#050816] sm:p-3 md:p-4">
-      <div className="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-[0_8px_30px_rgba(15,23,42,0.05)] dark:border-zinc-800 dark:bg-zinc-950 md:rounded-[20px]">
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-zinc-200 px-3 py-3 dark:border-zinc-800 sm:px-4 md:px-5 md:py-3.5">
-          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-violet-600 text-white sm:h-8 sm:w-8">
-              <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-            </div>
-            <p className="truncate text-base font-semibold text-zinc-950 dark:text-zinc-50 sm:text-lg">Ujima Agents</p>
-          </div>
+    <main className="flex min-h-dvh flex-col bg-ground text-ink md:h-dvh md:flex-row md:overflow-hidden">
+      <header className="flex items-center gap-3 px-3.5 pt-3 md:hidden">
+        <Logo size={30} />
+        {dots}
+        <span className="ml-auto text-sub text-mute" aria-hidden="true">
+          {stepIndex + 1} of {ONBOARDING_STEPS.length}
+        </span>
+      </header>
 
-          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            <ThemeToggle />
-            <Link
-              href="/"
-              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 py-1.5 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 sm:gap-2 sm:px-4 sm:py-2"
-            >
-              <Home className="h-4 w-4" />
-              <span className="hidden sm:inline">Go home</span>
-              <span className="sr-only sm:hidden">Go home</span>
-            </Link>
+      <aside aria-label="Your team" className="flex shrink-0 px-3.5 pt-3 md:w-90 md:py-4 md:pr-2 md:pl-4 lg:w-108">
+        <div className="flex min-w-0 flex-1 flex-col rounded-3xl bg-tint-strong p-4 md:overflow-y-auto md:rounded-[36px] md:px-8 md:pt-6.5">
+          <div className="flex items-center gap-2.5 text-section font-black max-md:hidden">
+            <Logo size={34} />
+            Ujima
           </div>
-        </header>
-
-        <div className="lg:hidden">
-          <OnboardingStepProgress {...stepperProps} />
+          <OnboardingStage step={activeStep} draft={draft} providerTest={providerTest} />
+          <div className="max-md:hidden">{extras}</div>
         </div>
+      </aside>
 
-        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-          <div className="hidden w-52 shrink-0 overflow-y-auto lg:block xl:w-60">
-            <OnboardingStepper {...stepperProps} />
-          </div>
-
-          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-white dark:bg-zinc-950">
-            <ActivationOnboardingForm
-              key={activeStepConfig.id}
-              step={activeStepConfig}
-              draft={draft}
-              roleTemplates={roleTemplates}
-              onChange={(nextDraft) => setSession((current) => ({ ...current, draft: nextDraft }))}
-              canGoBack={stepIndex > 0}
-              onBack={handleBack}
-              onNext={handleNext}
-              onEditStep={goToStep}
-              onSubmit={() => void handleSubmit(draft)}
-              isSubmitting={isSubmitting}
-              submitError={submitError}
-              droppedSecrets={initial.droppedSecrets}
-              canCreate={ONBOARDING_STEPS.every((step) => step.id === "review" || completion[step.id])}
-              providerTest={providerTest}
-              onTestProvider={() => void handleTestProvider()}
-              onSubscriptionStatus={handleSubscriptionStatus}
-            />
-          </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-5 px-3.5 pt-4 pb-4 md:overflow-y-auto md:pt-9 md:pr-12 md:pb-7 md:pl-10">
+        <div className="flex items-center gap-4 max-md:hidden">
+          {dots}
+          <span className="text-sub text-mute" aria-hidden="true">
+            Step {stepIndex + 1} of {ONBOARDING_STEPS.length}
+          </span>
         </div>
+        <ActivationOnboardingForm
+          key={activeStepConfig.id}
+          step={activeStepConfig}
+          draft={draft}
+          roleTemplates={roleTemplates}
+          onChange={(nextDraft) => setSession((current) => ({ ...current, draft: nextDraft }))}
+          canGoBack={stepIndex > 0}
+          onBack={handleBack}
+          onNext={handleNext}
+          onEditStep={goToStep}
+          onSubmit={() => void handleSubmit(draft)}
+          isSubmitting={isSubmitting}
+          submitError={submitError}
+          droppedSecrets={initial.droppedSecrets}
+          canCreate={ONBOARDING_STEPS.every((step) => step.id === "review" || completion[step.id])}
+          providerTest={providerTest}
+          onTestProvider={() => void handleTestProvider()}
+          onSubscriptionStatus={handleSubscriptionStatus}
+        />
+        <div className="md:hidden">{extras}</div>
       </div>
     </main>
   );
