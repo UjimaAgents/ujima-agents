@@ -3,12 +3,10 @@ import { configureClaudeCodeTools } from '@ujima/llm';
 import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
 
 /**
- * Consolidated agent-loop host. Task mode (`runAiSdkLoop` in ai-sdk-loop.ts)
- * and spirit mode (`runAgentWithRetry` in the orchestrator) both delegate the
- * shared machinery here: the Claude-code tool-executor adapter, the
- * temperature-support decision, and the context-length retry/compaction
- * policy. Mode-specific concerns (permissions, audit, events, interrupts)
- * stay in each mode's entry point.
+ * Agent-loop machinery behind `runAgentWithRetry` (agent-loop.ts): the
+ * Claude-code tool-executor adapter, the temperature-support decision, and
+ * the context-length retry/compaction policy. Permissions, audit, events and
+ * interrupts stay in the caller.
  */
 
 /**

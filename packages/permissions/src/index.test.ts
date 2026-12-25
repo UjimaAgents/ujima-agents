@@ -311,3 +311,48 @@ describe('permission middleware — classification + risk_defaults', () => {
   });
 
 });
+
+describe('agent tool allowlist and audit trail', () => {
+  let db: UjimaDb;
+  let mw: PermissionMiddleware;
+
+  beforeEach(() => {
+    db = openDb({ dbPath: ':memory:' });
+    mw = createPermissionMiddleware({ audit: db.audit, agentState: db.agentState });
+  });
+
+  afterEach(async () => {
+    await db.close();
+  });
+
+  it('blocks a tool missing from allowed_tools and audits allowed and denied checks', async () => {
+    const input = {
+      agent: agent({
+        permissions: {
+          allowed_tools: ['read'],
+          blocked_tools: [],
+          rate_limit: { max_session_tokens: 1000 },
+        },
+      }),
+      mcp: { id: 'fs' },
+      taskId: 't1',
+      sessionId: 's1',
+    };
+
+    expect((await mw.check({ ...input, toolName: 'read', args: { path: 'x' } })).allowed).toBe(true);
+    const denied = await mw.check({ ...input, toolName: 'write', args: { path: 'y' } });
+    expect(denied).toMatchObject({ allowed: false, code: 'not_allowed_tool' });
+
+    const rows = db.raw
+      .prepare(
+        `SELECT event_type, agent_id, task_id, session_id, tool_name, tool_input, allowed, block_reason
+           FROM task_audit_events ORDER BY rowid`,
+      )
+      .all() as Record<string, unknown>[];
+    const common = { event_type: 'permission_check', agent_id: 'agent-1', task_id: 't1', session_id: 's1' };
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ ...common, tool_name: 'read', tool_input: '{"path":"x"}', allowed: 1, block_reason: null });
+    expect(rows[1]).toMatchObject({ ...common, tool_name: 'write', tool_input: '{"path":"y"}', allowed: 0 });
+    expect(rows[1]?.block_reason).toContain('allowed_tools');
+  });
+});

@@ -122,24 +122,6 @@
         "ai": "^6.0.168",
       },
     },
-    "packages/agent-runtime": {
-      "name": "@ujima/agent-runtime",
-      "version": "0.0.72",
-      "dependencies": {
-        "@ujima/agent-core": "workspace:*",
-        "@ujima/context-store": "workspace:*",
-        "@ujima/event-bus": "workspace:*",
-        "@ujima/llm": "workspace:*",
-        "@ujima/mcp-client": "workspace:*",
-        "@ujima/permissions": "workspace:*",
-        "@ujima/shared": "workspace:*",
-        "ai": "^6.0.168",
-        "zod": "^3.23.8",
-      },
-      "devDependencies": {
-        "@ai-sdk/provider": "^3.0.8",
-      },
-    },
     "packages/api-schema": {
       "name": "@ujima/api-schema",
       "version": "0.0.72",
@@ -191,14 +173,6 @@
         "better-sqlite3": "12.9.0",
       },
     },
-    "packages/event-bus": {
-      "name": "@ujima/event-bus",
-      "version": "0.0.72",
-      "dependencies": {
-        "@ujima/context-store": "workspace:*",
-        "@ujima/shared": "workspace:*",
-      },
-    },
     "packages/license": {
       "name": "@ujima/license",
       "version": "0.0.72",
@@ -242,9 +216,7 @@
         "@ai-sdk/google": "^3.0.64",
         "@ai-sdk/openai": "^3.0.53",
         "@ujima/agent-core": "workspace:*",
-        "@ujima/agent-runtime": "workspace:*",
         "@ujima/context-store": "workspace:*",
-        "@ujima/event-bus": "workspace:*",
         "@ujima/framework": "workspace:*",
         "@ujima/llm": "workspace:*",
         "@ujima/mcp-client": "workspace:*",
@@ -255,6 +227,7 @@
         "zod": "^3.23.8",
       },
       "devDependencies": {
+        "@ai-sdk/provider": "^3.0.8",
         "@types/diff": "^8.0.0",
       },
     },
@@ -263,7 +236,6 @@
       "version": "0.0.72",
       "dependencies": {
         "@ujima/context-store": "workspace:*",
-        "@ujima/event-bus": "workspace:*",
         "@ujima/shared": "workspace:*",
       },
     },
@@ -755,8 +727,6 @@
 
     "@ujima/agent-core": ["@ujima/agent-core@workspace:packages/agent-core"],
 
-    "@ujima/agent-runtime": ["@ujima/agent-runtime@workspace:packages/agent-runtime"],
-
     "@ujima/agents": ["@ujima/agents@workspace:packages/distribution"],
 
     "@ujima/api": ["@ujima/api@workspace:apps/api"],
@@ -764,8 +734,6 @@
     "@ujima/api-schema": ["@ujima/api-schema@workspace:packages/api-schema"],
 
     "@ujima/context-store": ["@ujima/context-store@workspace:packages/context-store"],
-
-    "@ujima/event-bus": ["@ujima/event-bus@workspace:packages/event-bus"],
 
     "@ujima/framework": ["@ujima/framework@workspace:packages/ujima"],
 

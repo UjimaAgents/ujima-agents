@@ -1,24 +1,3 @@
-export { runTask } from './run-task';
-export { resolveManualTeam, groupAgentsByMCP } from './manual-mode';
-export type { ManualTeamResolution } from './manual-mode';
-export { wireApprovalsGate } from './approvals-gate';
-export type { ApprovalsGateInputs, ApprovalsGateHandle } from './approvals-gate';
-export { synthesizeTask } from './synthesis';
-export type { SynthesizeInputs } from './synthesis';
-export { planAssignments } from './plan';
-export type { PlanAssignment, PlanInputs, PlanResult } from './plan';
-export {
-  ORCHESTRATOR_EVENT_CHANNEL,
-  type OrchestratorDeps,
-  type RunTaskInputs,
-  type RunTaskResult,
-  type SessionHandle,
-  type TaskStatus,
-  type TaskSynthesis,
-  type OrchestratorEvent,
-  type OrchestratorEventType,
-} from './types';
-
 export { AiService } from './ai-service.js';
 export {
   WorkflowEngineService,

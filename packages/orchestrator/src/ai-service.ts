@@ -21,9 +21,8 @@ import {selectPromptContextMessages} from "./utils/prompt-context.js";
 import {configureClaudeCodeTools} from "@ujima/llm";
 
 // Resolver now delegates to the canonical `@ujima/llm` surface so every
-// AI-SDK-driven code path (this `/api/runs` service, the upcoming
-// agent-runtime `ai-sdk-loop`, the conflict referee, the task promoter)
-// agrees on the provider kind → model wiring.
+// AI-SDK-driven code path (this `/api/runs` service, the conflict referee,
+// the task promoter) agrees on the provider kind → model wiring.
 
 export interface GenerateMemoryReviewInput {
   organizationId: string;

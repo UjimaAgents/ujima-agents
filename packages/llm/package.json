@@ -8,17 +8,6 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    },
-    "./legacy": {
-      "types": "./dist/legacy/index.d.ts",
-      "default": "./dist/legacy/index.js"
-    }
-  },
-  "typesVersions": {
-    "*": {
-      "legacy": [
-        "./dist/legacy/index.d.ts"
-      ]
     }
   },
   "files": [

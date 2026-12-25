@@ -23,7 +23,7 @@ const PROMPTS: Record<string, string> = {
     'Do a full diagnostic sweep of this workspace:',
     '- List all available channels and procedures',
     '- Recall from memory what you know about this project',
-    '- List all files in packages/agent-runtime/src/',
+    '- List all files in packages/agent-core/src/',
     '- Read the three largest .ts files in that directory',
     '- Summarize what each does and how they connect',
     '- Finally, create a file called diagnostic-report.md with your findings',
@@ -59,7 +59,7 @@ const PROMPTS: Record<string, string> = {
     '- Finally, create tool-routing-report.md documenting which tools worked',
   ].join('\n'),
   'rapid-calls': [
-    'Read every .ts file in packages/agent-runtime/src/ one by one.',
+    'Read every .ts file in packages/agent-core/src/ one by one.',
     'List the filename and first export of each.',
     'Do not skip any file. Read them all in sequence.',
   ].join('\n'),
