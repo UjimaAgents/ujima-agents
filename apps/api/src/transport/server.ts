@@ -3,7 +3,7 @@ import Fastify, {
   type FastifyInstance,
   type FastifyRequest,
 } from "fastify";
-import {Server as SocketIOServer, type Socket} from "socket.io";
+import {Server as SocketIOServer} from "socket.io";
 import type {Repository, RuntimeHost, Logger} from "@ujima/runtime-core";
 import type {
   ActiveSpiritRegistry,
@@ -26,13 +26,10 @@ import type {
   WorkflowEngineService,
 } from "@ujima/orchestrator";
 import { isTelegramPollingEnabled } from "@ujima/orchestrator";
-import type {UjimaEvent} from "@ujima/shared";
 import {
   DEFAULT_BIND_HOST,
   DEFAULT_BIND_PORT,
-  EventSubscribeQuerySchema,
   HealthResponseSchema,
-  type WsFrame,
 } from "@ujima/api-schema";
 import {z} from "zod";
 import swagger from "@fastify/swagger";
@@ -52,14 +49,12 @@ import {registerOnboardingRoutes} from "./routes/onboarding.js";
 import {registerRunRoutes} from "./routes/runs.js";
 import {registerRoleRoutes} from "./routes/roles.js";
 import {registerSettingsRoutes} from "./routes/settings.js";
-import {registerTaskRoutes} from "./routes/tasks.js";
 import {registerTaskSessionRoutes} from "./routes/task-sessions.js";
 import {registerMcpRoutes} from "./routes/mcps.js";
 import {registerGovernanceRoutes} from "./routes/governance.js";
 import {registerPluginRoutes} from "./routes/plugins.js";
 import {registerCultureRoutes} from "./routes/culture.js";
 import {registerWorkspaceRoutes} from "./routes/workspaces.js";
-import {registerAgentRoutes} from "./routes/agents.js";
 import {registerChannelMemberModeRoutes} from "./routes/channel-member-modes.js";
 import {registerOauthRoutes} from "./routes/oauth.js";
 import {registerScheduleRoutes} from "./routes/schedules.js";
@@ -72,7 +67,6 @@ import {
 import {registerGoalRoutes} from "./routes/goals.js";
 import {registerWorkflowRoutes} from "./routes/workflows.js";
 
-const WS_QUEUE_CAP = 256;
 const STARTED_AT = Date.now();
 const EventHandshakeResponseSchema = z.object({
   status: z.literal("ready"),
@@ -164,7 +158,6 @@ export function createTransport(opts: TransportOptions): Transport {
         version: "1.0.0",
       },
       tags: [
-        {name: "Agents"},
         {name: "Attachments"},
         {name: "Conversations"},
         {name: "Onboarding"},
@@ -173,7 +166,6 @@ export function createTransport(opts: TransportOptions): Transport {
         {name: "Schedules"},
         {name: "Settings"},
         {name: "System"},
-        {name: "Tasks"},
         {name: "Workspaces"},
       ],
       servers: [
@@ -255,8 +247,6 @@ export function createTransport(opts: TransportOptions): Transport {
     next();
   });
 
-  io.on("connection", (socket) => onSocketConnection(socket, host));
-
   let services:
     | ReturnType<NonNullable<TransportOptions["apiServices"]>["buildServices"]>
     | undefined;
@@ -303,7 +293,6 @@ export function createTransport(opts: TransportOptions): Transport {
         }
       });
 
-      registerAgentRoutes(api, host);
       registerRoleRoutes(api);
 
       if (opts.apiServices && services) {
@@ -346,10 +335,6 @@ export function createTransport(opts: TransportOptions): Transport {
           repo: opts.apiServices.repo,
           settings: services.settings,
           auth: services.auth,
-        });
-        registerTaskRoutes(api, {
-          host,
-          repo: opts.apiServices.repo,
         });
         registerTaskSessionRoutes(api, {
           taskSessions: services.taskSessions,
@@ -450,62 +435,6 @@ function bindHostIsLoopback(bindHost: string): boolean {
   return (
     bindHost === "127.0.0.1" || bindHost === "localhost" || bindHost === "::1"
   );
-}
-
-function onSocketConnection(socket: Socket, host: RuntimeHost): void {
-  const parsed = EventSubscribeQuerySchema.safeParse(socket.handshake.query);
-  if (!parsed.success) {
-    socket.emit("error", {
-      code: "ERR_BAD_REQUEST",
-      message: parsed.error.message,
-    });
-    socket.disconnect(true);
-    return;
-  }
-  const filter = parsed.data;
-  const queue: WsFrame[] = [];
-  let flushing = false;
-
-  const send = (frame: WsFrame): void => {
-    if (queue.length >= WS_QUEUE_CAP) {
-      socket.emit("frame", {
-        kind: "overflow",
-        dropped: queue.length,
-        code: 1008,
-      });
-      socket.disconnect(true);
-      return;
-    }
-    queue.push(frame);
-    if (!flushing) flush();
-  };
-
-  const flush = (): void => {
-    flushing = true;
-    queueMicrotask(() => {
-      while (socket.connected) {
-        const next = queue.shift();
-        if (next === undefined) break;
-        socket.emit("frame", next);
-      }
-      flushing = false;
-    });
-  };
-
-  const subscription = host.subscribeEvents(
-    {
-      sessionId: filter.session_id,
-      taskId: filter.task_id,
-      agentId: filter.agent_id,
-      channel: filter.channel,
-      eventType: filter.event_type,
-      replaySinceMs: filter.since_ms,
-    },
-    (event: UjimaEvent) => send({kind: "event", event})
-  );
-
-  socket.on("disconnect", () => subscription.unsubscribe());
-  send({kind: "ready", since_ms: filter.since_ms});
 }
 
 export type {FastifyRequest};

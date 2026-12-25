@@ -8,7 +8,6 @@ import {
 } from '@ujima/shared';
 
 // HTTP shapes for the unified task shell (Phase 1).
-// `/api/tasks` namespace, distinct from the legacy `/tasks` host.
 
 export const CreateTaskSessionRequestSchema = z.object({
   organizationId: IdSchema,

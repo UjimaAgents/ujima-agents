@@ -37,11 +37,8 @@
         "@fastify/multipart": "8.x",
         "@fastify/swagger": "^8.14.0",
         "@fastify/swagger-ui": "^1.10.0",
-        "@ujima/agent-runtime": "workspace:*",
         "@ujima/api-schema": "workspace:*",
-        "@ujima/client-sdk": "workspace:*",
         "@ujima/context-store": "workspace:*",
-        "@ujima/event-bus": "workspace:*",
         "@ujima/framework": "workspace:*",
         "@ujima/llm": "workspace:*",
         "@ujima/mcp-client": "workspace:*",
@@ -60,6 +57,7 @@
         "@ai-sdk/provider": "^3.0.8",
         "@types/node": "^20.14.0",
         "ai": "^6.0.168",
+        "socket.io-client": "^4.7.5",
         "typescript": "^5.5.0",
         "vitest": "^1.6.0",
       },
@@ -171,14 +169,6 @@
         "vitest": "^1.6.0",
       },
     },
-    "packages/client-sdk": {
-      "name": "@ujima/client-sdk",
-      "version": "0.0.72",
-      "dependencies": {
-        "@ujima/api-schema": "workspace:*",
-        "socket.io-client": "^4.7.5",
-      },
-    },
     "packages/context-store": {
       "name": "@ujima/context-store",
       "version": "0.0.72",
@@ -281,17 +271,16 @@
       "name": "@ujima/runtime-core",
       "version": "0.0.72",
       "dependencies": {
-        "@ujima/agent-runtime": "workspace:*",
         "@ujima/context-store": "workspace:*",
-        "@ujima/event-bus": "workspace:*",
         "@ujima/framework": "workspace:*",
         "@ujima/llm": "workspace:*",
         "@ujima/mcp-client": "workspace:*",
-        "@ujima/orchestrator": "workspace:*",
         "@ujima/permissions": "workspace:*",
         "@ujima/shared": "workspace:*",
-        "ai": "^6.0.174",
         "fuse.js": "^7.4.2",
+      },
+      "devDependencies": {
+        "@ujima/orchestrator": "workspace:*",
       },
     },
     "packages/shared": {
@@ -773,8 +762,6 @@
     "@ujima/api": ["@ujima/api@workspace:apps/api"],
 
     "@ujima/api-schema": ["@ujima/api-schema@workspace:packages/api-schema"],
-
-    "@ujima/client-sdk": ["@ujima/client-sdk@workspace:packages/client-sdk"],
 
     "@ujima/context-store": ["@ujima/context-store@workspace:packages/context-store"],
 

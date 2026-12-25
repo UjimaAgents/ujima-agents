@@ -31,26 +31,12 @@ describe('migrateUnifiedWorkspaceOrg', () => {
     primaryDir = await mkdtemp(join(tmpdir(), 'ujima-ws-primary-'));
     secondaryDir = await mkdtemp(join(tmpdir(), 'ujima-ws-secondary-'));
 
-    host = await createRuntimeHost(
-      {
-        homeDir,
-        logger: createBufferLogger(),
-        loadAgent: async () => undefined,
-        loadTeam: async () => undefined,
-        resolveMCPDef: async (_w: string, id: string) => {
-          throw new Error(`no mcp ${id}`);
-        },
-        getModel: () => {
-          throw new Error('no model configured');
-        },
-      },
-      {},
-    );
+    host = await createRuntimeHost({ homeDir, logger: createBufferLogger() });
     repo = new Repository(host.db.raw);
   }, 20_000);
 
   afterAll(async () => {
-    if (host) await host.shutdown({ drainMs: 500 });
+    if (host) await host.shutdown();
     for (const dir of [homeDir, primaryDir, secondaryDir]) {
       if (!dir) continue;
       try {

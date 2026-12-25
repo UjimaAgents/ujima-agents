@@ -10,10 +10,8 @@ import {
   createTeamStore,
 } from '@ujima/orchestrator';
 import { createTransport, type Transport } from '../src/transport/server';
-import type { LanguageModel } from 'ai';
 
 const TOKEN = 'b'.repeat(64);
-const stubLanguageModel = {} as unknown as LanguageModel;
 
 describe('auth flow', () => {
   let homeDir: string;
@@ -23,19 +21,7 @@ describe('auth flow', () => {
 
   beforeAll(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'ujima-auth-'));
-    host = await createRuntimeHost(
-      {
-        homeDir,
-        logger: createBufferLogger(),
-        loadAgent: async () => undefined,
-        loadTeam: async () => undefined,
-        resolveMCPDef: async (_w, id) => {
-          throw new Error(`no mcp ${id}`);
-        },
-        getModel: () => stubLanguageModel,
-      },
-      {},
-    );
+    host = await createRuntimeHost({ homeDir, logger: createBufferLogger() });
 
     const repo = new Repository(host.db.raw);
     const teamStore = createTeamStore();
@@ -70,7 +56,7 @@ describe('auth flow', () => {
 
   afterAll(async () => {
     await transport.close();
-    await host.shutdown({ drainMs: 500 });
+    await host.shutdown();
     await rm(homeDir, { recursive: true, force: true });
   });
 

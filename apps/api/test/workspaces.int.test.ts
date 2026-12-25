@@ -14,13 +14,8 @@ import {
   TEAM_CONFIG_SETTING_KEY,
 } from '@ujima/orchestrator';
 import { createTransport, type Transport } from '../src/transport/server.js';
-import type { LLMProvider } from '@ujima/llm/legacy';
 
 const TOKEN = 'c'.repeat(64);
-
-function stubProvider(): LLMProvider {
-  throw new Error('no provider configured');
-}
 
 describe('workspace routes', () => {
   let homeDir: string;
@@ -39,19 +34,7 @@ describe('workspace routes', () => {
 
   beforeAll(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'ujima-workspaces-'));
-    host = await createRuntimeHost(
-      {
-        homeDir,
-        logger: createBufferLogger(),
-        loadAgent: async () => undefined,
-        loadTeam: async () => undefined,
-        resolveMCPDef: async (_w, id) => {
-          throw new Error(`no mcp ${id}`);
-        },
-        getProvider: stubProvider,
-      },
-      {},
-    );
+    host = await createRuntimeHost({ homeDir, logger: createBufferLogger() });
 
     repo = new Repository(host.db.raw);
     const teamStore = createTeamStore();
@@ -127,7 +110,7 @@ describe('workspace routes', () => {
 
   afterAll(async () => {
     if (transport) await transport.close();
-    if (host) await host.shutdown({ drainMs: 500 });
+    if (host) await host.shutdown();
     if (homeDir) {
       try {
         await rm(homeDir, { recursive: true, force: true });

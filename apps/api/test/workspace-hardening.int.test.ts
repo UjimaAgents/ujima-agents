@@ -17,15 +17,13 @@ import {
   type PermissionContextBuilder,
 } from '@ujima/orchestrator';
 import { Repository, createBufferLogger, createRuntimeHost, type RuntimeHost } from '@ujima/runtime-core';
-import { MemberSchema, OrganizationSchema, type AgentDef, type MCPDef, type TeamDef } from '@ujima/shared';
-import type { LanguageModel } from 'ai';
+import { MemberSchema, OrganizationSchema } from '@ujima/shared';
 import { createTransport, type Transport } from '../src/transport/server';
 
 /** POSIX-only assumptions (`sh`, `cat`) or symlink privileges differ on Windows. */
 const skipIfWin32 = process.platform === 'win32';
 
 const TOKEN = 'b'.repeat(64);
-const stubLanguageModel = {} as unknown as LanguageModel;
 
 function createNoopRealtime() {
   return {
@@ -82,19 +80,7 @@ describe('workspace-root REST gating', () => {
 
   beforeAll(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'ujima-workspace-gate-'));
-    host = await createRuntimeHost(
-      {
-        homeDir,
-        logger: createBufferLogger(),
-        loadAgent: async () => undefined as AgentDef | undefined,
-        loadTeam: async () => undefined as TeamDef | undefined,
-        resolveMCPDef: async (_workspaceId, id) => {
-          throw new Error(`no mcp ${id}`);
-        },
-        getModel: () => stubLanguageModel,
-      },
-      {},
-    );
+    host = await createRuntimeHost({ homeDir, logger: createBufferLogger() });
 
     repo = new Repository(host.db.raw);
     const teamStore = createTeamStore();
@@ -274,7 +260,7 @@ describe('workspace-root REST gating', () => {
 
   afterAll(async () => {
     await transport.close();
-    await host.shutdown({ drainMs: 500 });
+    await host.shutdown();
     await rm(homeDir, { recursive: true, force: true });
   });
 

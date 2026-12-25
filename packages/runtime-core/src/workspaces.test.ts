@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { resolve } from 'node:path';
 import { openDatabase } from '@ujima/context-store';
-import { createWorkspaceStore, NoWorkspaceRootError, syncWorkspacesFromOrganizations } from './workspaces';
+import { createWorkspaceStore, syncWorkspacesFromOrganizations } from './workspaces';
 
 describe('WorkspaceStore', () => {
   let store: ReturnType<typeof createWorkspaceStore>;
@@ -22,10 +22,6 @@ describe('WorkspaceStore', () => {
 
     expect(store.remove(ws.id)).toBe(true);
     expect(store.get(ws.id)).toBeUndefined();
-  });
-
-  it('requireReady throws NoWorkspaceRootError when workspace is missing', () => {
-    expect(() => store.requireReady('missing')).toThrow(NoWorkspaceRootError);
   });
 
   it('syncWorkspacesFromOrganizations creates a row for each org root', () => {

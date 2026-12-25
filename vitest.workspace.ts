@@ -4,6 +4,6 @@ export default defineWorkspace([
   'packages/*',
   'apps/web',
   'apps/api',
-  // api-schema + client-sdk ship alongside transport; their tests run under
-  // apps/api/test since both require the daemon surface to be meaningful.
+  // api-schema ships alongside transport; its tests run under apps/api/test
+  // since it requires the daemon surface to be meaningful.
 ]);

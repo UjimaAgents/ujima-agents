@@ -1,5 +1,4 @@
 import type { BootstrapResponse } from "@ujima/api-schema";
-import type { WsFrame } from "@ujima/api-schema";
 import type { ReasoningEffort, SocketEventName } from "@ujima/shared/browser";
 import { getDirectMessageThreadId } from "@ujima/shared/browser";
 import type { SelectedConversation } from "./types";
@@ -28,7 +27,6 @@ export interface ConversationMessageMetadata {
 export type ConversationStreamEnvelope =
   | { type: "ready" }
   | { type: "error"; message: string }
-  | { type: "frame"; frame: WsFrame }
   | { type: "socket"; event: SocketEventName; payload: unknown };
 
 export function buildConversationStreamParams(transport: ConversationTransport): URLSearchParams {

@@ -5,12 +5,11 @@ import { join } from 'node:path';
 import { createRuntimeHost, createBufferLogger, type RuntimeHost } from '@ujima/runtime-core';
 import { Repository } from '@ujima/runtime-core';
 import { createApiServices, createTeamStore } from '@ujima/orchestrator';
-import { createClient, UjimaApiError } from '@ujima/client-sdk';
+import { io, type Socket } from 'socket.io-client';
 import { createTransport, type Transport } from '../src/transport/server';
-import type { LanguageModel } from 'ai';
+import type { RealtimeService } from '../src/transport/realtime';
 
 const TOKEN = 'a'.repeat(64);
-const stubLanguageModel = {} as unknown as LanguageModel;
 
 describe('transport (in-process)', () => {
   let homeDir: string;
@@ -18,20 +17,12 @@ describe('transport (in-process)', () => {
   let transport: Transport;
   let baseUrl: string;
   let sessionToken: string;
+  let organizationId: string;
+  let realtime: RealtimeService;
 
   beforeAll(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'ujima-transport-'));
-    host = await createRuntimeHost(
-      {
-        homeDir,
-        logger: createBufferLogger(),
-        loadAgent: async () => undefined,
-        loadTeam: async () => undefined,
-        resolveMCPDef: async (_w, id) => { throw new Error(`no mcp ${id}`); },
-        getModel: () => stubLanguageModel,
-      },
-      {},
-    );
+    host = await createRuntimeHost({ homeDir, logger: createBufferLogger() });
     const apiRepo = new Repository(host.db.raw);
     const teamStore = createTeamStore();
 
@@ -43,15 +34,17 @@ describe('transport (in-process)', () => {
       port: 0,
       apiServices: {
         repo: apiRepo,
-        buildServices: (realtime) =>
-          createApiServices({
+        buildServices: (service) => {
+          realtime = service;
+          return createApiServices({
             repo: apiRepo,
             teamStore,
             workspaces: host.workspaces,
             realtime,
             permissions: host.permissions,
             buildPermissionContext: () => ({}),
-          }),
+          });
+        },
       },
     });
     await transport.listen();
@@ -89,13 +82,17 @@ describe('transport (in-process)', () => {
       }),
     });
     expect(onboardingResponse.status).toBe(200);
-    const onboardingBody = (await onboardingResponse.json()) as { sessionToken: string };
+    const onboardingBody = (await onboardingResponse.json()) as {
+      organization: { id: string };
+      sessionToken: string;
+    };
+    organizationId = onboardingBody.organization.id;
     sessionToken = onboardingBody.sessionToken;
   }, 20_000);
 
   afterAll(async () => {
     await transport.close();
-    await host.shutdown({ drainMs: 500 });
+    await host.shutdown();
     await rm(homeDir, { recursive: true, force: true });
   });
 
@@ -131,9 +128,10 @@ describe('transport (in-process)', () => {
     expect(html).toContain('codex login --device-auth');
   });
 
-  it('returns health with a correct bearer token', async () => {
-    const client = createClient({ baseUrl, token: TOKEN });
-    const h = await client.health();
+  it('returns health', async () => {
+    const res = await fetch(`${baseUrl}/health`);
+    expect(res.status).toBe(200);
+    const h = (await res.json()) as { status: string; pid: number };
     expect(h.status).toBe('ok');
     expect(h.pid).toBe(process.pid);
   });
@@ -180,85 +178,54 @@ describe('transport (in-process)', () => {
     expect(list.current_workspace_id).toBeTruthy();
   });
 
-  it('returns 409 ERR_NO_WORKSPACE_ROOT when starting a task on an unready workspace', async () => {
-    const client = createClient({ baseUrl, token: TOKEN });
-    try {
-      await client.tasks.start({
-        workspace_id: 'ghost',
-        session_id: 's1',
-        team_id: 't1',
-        prompt: 'hi',
-      });
-      throw new Error('should have thrown');
-    } catch (err) {
-      expect(err).toBeInstanceOf(UjimaApiError);
-      const e = err as UjimaApiError;
-      expect(e.status).toBe(409);
-      expect(e.code).toBe('ERR_NO_WORKSPACE_ROOT');
-    }
-  });
-
-  it('returns empty lists for tasks and agents when idle', async () => {
-    const client = createClient({ baseUrl, token: TOKEN });
-    expect((await client.tasks.list()).tasks).toEqual([]);
-    expect((await client.agents.list()).agents).toEqual([]);
-  });
-
-  it('supports task lookup and kill endpoints', async () => {
-    const client = createClient({ baseUrl, token: TOKEN });
-
-    await expect(client.tasks.get('missing')).rejects.toMatchObject({
-      status: 404,
-      code: 'ERR_NOT_FOUND',
+  function openSocket(token: string): Socket {
+    return io(baseUrl, {
+      path: '/events',
+      transports: ['websocket'],
+      auth: { token },
+      reconnection: false,
     });
-    expect(await client.tasks.kill('missing')).toEqual({ killed: false });
-    expect(await client.tasks.killAgent('missing', 'agent')).toEqual({ killed: false });
-  });
+  }
 
-  it('opens a WS subscription and receives a ready frame', async () => {
-    const client = createClient({ baseUrl, token: TOKEN });
-    const frames: string[] = [];
-    const sub = client.subscribeEvents({ since_ms: 0 }, (f) => {
-      frames.push(f.kind);
-    });
+  it('delivers organization events to a subscribed socket and reports a bad subscription', async () => {
+    const socket = openSocket(TOKEN);
     try {
-      await new Promise<void>((r, rej) => {
-        const t = setTimeout(() => rej(new Error(`no ready frame, got ${JSON.stringify(frames)}`)), 5000);
-        const iv = setInterval(() => {
-          if (frames.includes('ready')) {
-            clearInterval(iv);
-            clearTimeout(t);
-            r();
-          }
-        }, 50);
+      await new Promise<void>((resolve, reject) => {
+        socket.on('connect', resolve);
+        socket.on('connect_error', reject);
       });
-      expect(frames).toContain('ready');
+      const presence = {
+        organizationId,
+        channelId: 'general',
+        memberId: 'frontend-engineer',
+        state: 'online',
+      };
+      const received = new Promise((resolve) => socket.on('channel:presence', resolve));
+      const badRequest = new Promise((resolve) => socket.on('error', resolve));
+
+      // Messages arrive in order, so the error reply proves the first one was handled.
+      socket.emit('subscribe', { organizationId });
+      socket.emit('subscribe', {});
+      expect(await badRequest).toMatchObject({ code: 'ERR_BAD_REQUEST' });
+
+      realtime.emit('channel:presence', presence);
+      expect(await received).toEqual(presence);
     } finally {
-      sub.close();
+      socket.disconnect();
     }
   });
 
-  it('rejects WS connection with a wrong token', async () => {
-    const client = createClient({ baseUrl, token: 'wrong-token' });
-    const gotError = await new Promise<boolean>((resolvePromise) => {
-      const sub = client.subscribeEvents({}, () => {});
-      const t = setTimeout(() => {
-        sub.close();
-        resolvePromise(false);
-      }, 2000);
-      // socket.io-client raises 'connect_error' on auth failure via the socket
-      // itself — we don't expose that in our typed SDK. Use the absence of a
-      // ready frame as the auth failure signal.
-      const iv = setInterval(() => {
-        if (!sub.connected) {
-          clearInterval(iv);
-          clearTimeout(t);
-          sub.close();
-          resolvePromise(true);
-        }
-      }, 50);
-    });
-    expect(gotError).toBe(true);
+  it('rejects a socket with a wrong token', async () => {
+    const socket = openSocket('wrong-token');
+    try {
+      const error = await new Promise<Error>((resolve, reject) => {
+        socket.on('connect', () => reject(new Error('connected with a wrong token')));
+        socket.on('connect_error', resolve);
+      });
+      expect(error.message).toBe('ERR_UNAUTHORIZED');
+    } finally {
+      socket.disconnect();
+    }
   });
 
   it('stops the scheduler when transport closes', async () => {
