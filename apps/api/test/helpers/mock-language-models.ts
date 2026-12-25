@@ -37,12 +37,12 @@ export function toolCallParts(toolCallId: string, toolName: string, input: unkno
 
 type ModelCallOptions = Parameters<MockLanguageModelV3['doStream']>[0];
 type ModelPrompt = ModelCallOptions['prompt'];
-/** An `Error` in the list breaks the stream at that place. */
-type ScriptedParts = (LanguageModelV3StreamPart | Error)[];
+/** An `Error` or a rejected promise in the list breaks the stream at that place. */
+type ScriptedParts = (LanguageModelV3StreamPart | Error | Promise<never>)[];
 type ScriptedStep = ScriptedParts | ((options: ModelCallOptions) => ScriptedParts | Promise<ScriptedParts>);
 
 /** A model call that never answers and ends only when the run is aborted. */
-export function untilAborted({ abortSignal }: ModelCallOptions): Promise<LanguageModelV3StreamPart[]> {
+export function untilAborted({ abortSignal }: ModelCallOptions): Promise<never> {
   return new Promise((_, reject) => {
     abortSignal?.addEventListener('abort', () => reject(abortSignal.reason as Error), { once: true });
   });
@@ -59,8 +59,8 @@ export function makeScriptedModel(script: ScriptedStep[]): { model: LanguageMode
       const parts = [...(typeof step === 'function' ? await step(options) : step)];
       return {
         stream: new ReadableStream<LanguageModelV3StreamPart>({
-          pull(controller) {
-            const part = parts.shift();
+          async pull(controller) {
+            const part = await parts.shift();
             if (part instanceof Error) controller.error(part);
             else if (part) controller.enqueue(part);
             else controller.close();

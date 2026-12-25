@@ -7,6 +7,7 @@ import {
 } from '@ujima/shared';
 import { findToolApprovalRequiredError, findToolInputRequiredError } from './tool-loop-result.js';
 import { pendingApprovalRunSummary } from './approval-summary.js';
+import { stopForegroundCommands } from '../tools/shell.js';
 import type { CreateRunInput } from './spirit-types.js';
 import { SpiritServiceAgentRun } from './spirit-agent-run.js';
 
@@ -156,7 +157,7 @@ export class SpiritService extends SpiritServiceAgentRun {
     };
   }
 
-  /** The one way to stop a run. It aborts the model call and also stops the delegates the run started. */
+  /** The one way to stop a run. It also ends its model call, its running command and its delegates. */
   cancelRun(organizationId: string, runId: string, reason = 'Stopped by user'): RunState {
     const run = this.repo.getRun(organizationId, runId);
     if (!run) {
@@ -191,6 +192,7 @@ export class SpiritService extends SpiritServiceAgentRun {
     });
     this.runAbortControllers.get(key)?.abort();
     this.runAbortControllers.delete(key);
+    stopForegroundCommands(runId);
     this.cancelDelegatesOf(cancelled);
 
     this.realtime.emit(

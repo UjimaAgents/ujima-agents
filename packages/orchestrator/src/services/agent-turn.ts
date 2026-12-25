@@ -314,8 +314,7 @@ export class AgentTurn {
       }
 
       if (this.host.consumeDeferredApprovalResume(run.organizationId, run.id)) {
-        await this.host.replayApprovedToolsForRun(running);
-        return await this.executeTurn(running);
+        return await this.continueAfterReplay(running);
       }
 
       const statuses = collectToolStatuses(result);
@@ -341,12 +340,7 @@ export class AgentTurn {
         (await appendArtifactFileFromRunSteps(this.host.repo, run, team.workspace.root));
       const turnSnapshot = turn.snapshot();
       if (statuses.includes('waiting_for_approval')) {
-        turn.backfillTokens({
-          finalText: text,
-          lastText: turn.lastContentValue,
-          terminatingTool: null,
-          usage,
-        });
+        turn.backfillTokens(usage);
         return this.host.waitForApproval(running, pendingApprovalRunSummary(this.host.repo, running.organizationId, running.id));
       }
 
@@ -354,12 +348,7 @@ export class AgentTurn {
         .listPendingApprovals(run.organizationId)
         .some((approval) => approval.runId === run.id);
       if (pendingApprovalExists) {
-        turn.backfillTokens({
-          finalText: text,
-          lastText: turn.lastContentValue,
-          terminatingTool: null,
-          usage,
-        });
+        turn.backfillTokens(usage);
         return this.host.waitForApproval(running, pendingApprovalRunSummary(this.host.repo, running.organizationId, running.id));
       }
 
@@ -370,12 +359,7 @@ export class AgentTurn {
         run.id,
         detectedTerminatingTool,
       );
-      turn.backfillTokens({
-        finalText: text,
-        lastText: turn.lastContentValue,
-        terminatingTool,
-        usage,
-      });
+      turn.backfillTokens(usage);
       const usedPass = runUsedChannelPass(result) || terminatingTool === 'channel.pass';
       const finalThreadId = run.threadId;
       const channelId = finalThreadId
@@ -491,8 +475,7 @@ export class AgentTurn {
       const approvalError = findToolApprovalRequiredError(error);
       if (approvalError) {
         if (this.host.consumeDeferredApprovalResume(run.organizationId, run.id)) {
-          await this.host.replayApprovedToolsForRun(running);
-          return await this.executeTurn(running);
+          return await this.continueAfterReplay(running);
         }
         return this.waitForHuman(running, { kind: 'approval', id: approvalError.approvalId });
       }
@@ -523,6 +506,11 @@ export class AgentTurn {
     } finally {
       this.host.unregisterAbortController(abortKey);
     }
+  }
+
+  private async continueAfterReplay(run: RunState): Promise<RunState> {
+    if (await this.host.replayApprovedToolsForRun(run)) return this.executeTurn(run);
+    return this.host.repo.getRun(run.organizationId, run.id) ?? run;
   }
 
   private waitForHuman(run: RunState, pause: HumanPause): RunState {

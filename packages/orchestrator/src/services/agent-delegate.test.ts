@@ -137,9 +137,6 @@ function repoFixture(
     listMessages: vi.fn(() => ({ data: messages, hasMore: false })),
     findActiveRunForMemberThread: vi.fn(() => options.activeRun ?? null),
     listThreadRuns: vi.fn(() => ({ data: finishedRuns(), hasMore: false })),
-    hasPendingWakeIntent: vi.fn((_org: string, _memberId: string, _threadId: string, _msgId: string) =>
-      wakeIntents.some((w) => w.organizationId === _org && w.memberId === _memberId && w.threadId === _threadId && w.messageId === _msgId),
-    ),
     enqueueWakeIntent: vi.fn((input: { organizationId: string; memberId: string; threadId: string; messageId: string }) => {
       wakeIntents.push(input);
       return { ...input, id: `${input.organizationId}:${input.memberId}:${input.threadId}:${input.messageId}`, status: 'pending', createdAt: new Date().toISOString() };
@@ -452,12 +449,6 @@ describe('agent delegation', () => {
       const fixture = repoFixture({ runs: [] });
       expect((await start(fixture, neverEnds, 'blocking')).status).toBe('timed_out');
       expect(fixture.repo.saveMember).not.toHaveBeenCalled();
-    });
-
-    it('stops waiting after the timeout when the delegate is queued', async () => {
-      const fixture = repoFixture({ runs: [] });
-      fixture.repo.hasPendingWakeIntent.mockReturnValue(true);
-      expect((await start(fixture, neverEnds, 'blocking')).status).toBe('timed_out');
     });
 
     it.each([

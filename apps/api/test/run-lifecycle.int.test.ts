@@ -79,6 +79,56 @@ describe('run lifecycle on the production service graph', () => {
     expect(prompts).toHaveLength(2);
   });
 
+  /** An agent that asks for a slow command, which has just been approved and runs. */
+  async function startSlowCommand(more: ReturnType<typeof shellCall> = [], reply = 'Done.') {
+    const slow = shellCall('slow', 'echo started >> ran.log; sleep 1; echo ended >> ran.log');
+    const { model } = makeScriptedModel([more.length ? [...slow.slice(0, 1), ...more] : slow, textParts(reply)]);
+    const stack = await start({ [ALICE]: model });
+    const log = () => readFile(join(stack.root, 'ran.log'), 'utf8');
+    stack.dm(ALICE, 'Run it.');
+    const run = await waitForRun(stack, ALICE, 'waiting_for_approval');
+    const pending = stack.repo.listPendingApprovals(stack.organizationId);
+    await approve(stack, pending.find((approval) => approval.toolCallId === 'slow')!.id);
+    await vi.waitFor(async () => expect(await log()).toBe('started\n'), 5_000);
+    return { stack, run, log };
+  }
+  const afterSlowCommand = () => new Promise((resolve) => setTimeout(resolve, 1_500));
+
+  it('does not run a rejected tool when the answer comes while an approved one runs', async () => {
+    const { stack, run, log } = await startSlowCommand(shellCall('second', 'echo second >> ran.log'));
+
+    await stack.services.approvals.resolveApproval({
+      organizationId: stack.organizationId,
+      approvalId: stack.repo.listPendingApprovals(stack.organizationId)[0]!.id,
+      status: 'rejected',
+    });
+    await afterSlowCommand();
+
+    expect(await log()).toBe('started\nended\n');
+    expect(stack.repo.getRun(stack.organizationId, run.id)?.status).toBe('failed');
+  });
+
+  it('stopping a run ends the command it waits for', async () => {
+    const { stack, run, log } = await startSlowCommand();
+
+    stack.services.runs.cancelRun(stack.organizationId, run.id);
+    await afterSlowCommand();
+
+    expect(await log()).toBe('started\n');
+    expect(stack.repo.getRun(stack.organizationId, run.id)?.status).toBe('cancelled');
+  });
+
+  it('fails a run whose approved tool was running when the process ended', async () => {
+    const { stack: before, run } = await startSlowCommand();
+
+    const after = before.restart({ [ALICE]: makeScriptedModel([textParts('Hello.')]).model }, closeOrphanedActiveRuns);
+    expect(after.repo.getRun(after.organizationId, run.id)?.status).toBe('failed');
+    after.dm(ALICE, 'Are you there?');
+
+    await waitForRun(after, ALICE, 'completed');
+    await afterSlowCommand();
+  });
+
   it('can still stop a run that continued after an approval', async () => {
     let signal: AbortSignal | undefined;
     const { model } = makeScriptedModel([
@@ -233,6 +283,41 @@ describe('run lifecycle on the production service graph', () => {
     expect(runsOf(stack, 'bob').map((run) => run.status)).toEqual(['cancelled']);
   });
 
+  it('stopping a delegate that is still queued leaves the other task of that agent alone', async () => {
+    const bob = busyAgent();
+    const twoTasks = toolCallParts('delegate', 'agent_delegate', {
+      action: 'start_many',
+      execution: 'non_blocking',
+      tasks: [
+        { target: 'bob', task: 'Do the first half.' },
+        { target: 'bob', task: 'Do the second half.' },
+      ],
+    });
+    let queued = '';
+    const stack: ServiceStack = await start({
+      [ALICE]: makeScriptedModel([
+        twoTasks,
+        async () => {
+          await bob.started();
+          queued = await vi.waitFor(() => stack.repo.listPendingWakeIntents(stack.organizationId)[0]!.messageId);
+          return toolCallParts('stop', 'agent_delegate', { action: 'stop', task_id: queued });
+        },
+        () => toolCallParts('status', 'agent_delegate', { action: 'status', task_id: queued }),
+        textParts('Stopped the second half.'),
+      ]).model,
+      bob: bob.model,
+    });
+    stack.dm(ALICE, 'Get it done.');
+    const run = await waitForRun(stack, ALICE, 'completed');
+
+    expect(bob.aborted()).toBe(false);
+    expect(runsOf(stack, 'bob').map((item) => item.status)).toEqual(['running']);
+    expect(stack.repo.listPendingWakeIntents(stack.organizationId)).toEqual([]);
+    const steps = stack.repo.listRunSteps(stack.organizationId, run.id);
+    expect(JSON.stringify(steps.find((step) => step.toolCallId === 'status')?.output)).toContain('Stopped by delegator');
+    stack.services.runs.cancelRun(stack.organizationId, runsOf(stack, 'bob')[0]!.id);
+  });
+
   it('aborting a workflow aborts its running step and keeps the workflow aborted', async () => {
     const bob = busyAgent();
     const stack = await start({ bob: bob.model });
@@ -301,6 +386,30 @@ describe('run lifecycle on the production service graph', () => {
     expect(runsOf(stack, 'bob').map((run) => [run.wakeReason, run.sourceMessageId])).toEqual([
       ['mention', answers[0]!.id],
     ]);
+  });
+
+  it('does not wake the agent that the text of a stopped answer mentions', async () => {
+    let streaming = false;
+    const bob = makeScriptedModel([textParts('The build is green.')]);
+    const stack = await start({
+      [ALICE]: makeScriptedModel([
+        (options) => {
+          streaming = true;
+          return [...textParts('@bob please check the build.').slice(0, 3), untilAborted(options)];
+        },
+      ]).model,
+      bob: bob.model,
+    });
+    stack.say('@alice get the build checked');
+    await vi.waitFor(() => expect(streaming).toBe(true), 5_000);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    stack.services.runs.cancelRun(stack.organizationId, runsOf(stack, ALICE)[0]!.id);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    const general = stack.repo.getChannel(stack.organizationId, 'general')!.id;
+    const { data } = stack.repo.listMessages(stack.organizationId, general, undefined, 100);
+    expect(data.map((message) => message.content)).toContain('@bob please check the build.');
+    expect(runsOf(stack, 'bob')).toEqual([]);
   });
 
   it('shows a running agent the message that arrives during its run, once, and does not wake it again', async () => {

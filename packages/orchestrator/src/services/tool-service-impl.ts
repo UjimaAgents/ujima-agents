@@ -84,7 +84,7 @@ export class ToolServiceImpl implements ToolService {
 
   async invoke(invocation: ToolInvocationInput): Promise<ToolInvocationResult> {
     const run = this.repo.getRun(invocation.organizationId, invocation.runId);
-    if (run && (run.status === "cancelled" || (run.status === "failed" && !invocation.bypassPermission))) {
+    if (run?.status === "cancelled" || run?.status === "failed") {
       return {
         ok: false,
         error: "Run is no longer active",

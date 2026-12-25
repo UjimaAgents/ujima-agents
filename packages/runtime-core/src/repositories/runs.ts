@@ -128,7 +128,8 @@ export function findActiveRunForMemberThread(
 /**
  * Turns in a thread that other agents started since a person last wrote there.
  * Nobody writes in a DM between agents or in a delegate's thread, so there a
- * human message anywhere in the organization counts.
+ * human message anywhere in the organization counts. Turns older than a day do
+ * not count, so that agents with a schedule can work for weeks on their own.
  */
 export function agentTurnsSinceHumanMessage(
   db: DbHandle,
@@ -144,6 +145,7 @@ export function agentTurnsSinceHumanMessage(
        ) AS since`,
     )
     .get(organizationId, threadId, organizationId) as { since: string };
+  const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   // Workflow steps have no wake reason: their graph limits them.
   const { turns } = db
     .prepare(
@@ -153,7 +155,7 @@ export function agentTurnsSinceHumanMessage(
        WHERE runs.organization_id = ? AND runs.thread_id = ? AND runs.started_at > ?
          AND runs.wake_reason IS NOT NULL`,
     )
-    .get(organizationId, threadId, since) as { turns: number };
+    .get(organizationId, threadId, since > dayAgo ? since : dayAgo) as { turns: number };
   return { turns: Number(turns), since };
 }
 

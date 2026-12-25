@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  filterToolsForWakeReplyPolicy,
   isAgentOnlyDmThread,
   resolveWakeReplyPolicy,
 } from './wake-reply-policy.js';
@@ -78,25 +77,6 @@ describe('resolveWakeReplyPolicy — suppressPassTool matrix', () => {
 
   it('omitting dmPeerIsAgent preserves the legacy human-DM behaviour', () => {
     expect(resolveWakeReplyPolicy({ threadId: DM_THREAD }).suppressPassTool).toBe(true);
-  });
-});
-
-describe('filterToolsForWakeReplyPolicy', () => {
-  const palette = ['channel.reply', 'channel.dm', 'channel.close', 'view'];
-
-  it('strips channel.dm on a channel wake (keep conversations in the channel)', () => {
-    const policy = resolveWakeReplyPolicy({ threadId: CHANNEL_THREAD });
-    expect(filterToolsForWakeReplyPolicy(palette, policy)).not.toContain('channel.dm');
-  });
-
-  it('keeps channel.dm on a DM wake', () => {
-    const policy = resolveWakeReplyPolicy({ threadId: DM_THREAD, dmPeerIsAgent: true });
-    expect(filterToolsForWakeReplyPolicy(palette, policy)).toContain('channel.dm');
-  });
-
-  it('keeps channel.close in DMs', () => {
-    const policy = resolveWakeReplyPolicy({ threadId: DM_THREAD, dmPeerIsAgent: true });
-    expect(filterToolsForWakeReplyPolicy(palette, policy)).toContain('channel.close');
   });
 });
 

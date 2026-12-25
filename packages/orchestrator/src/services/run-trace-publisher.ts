@@ -76,16 +76,13 @@ export async function publishRunReplyTrace(input: {
   publishedAnyText?: boolean;
 
   suppressDmAlerts?: boolean;
-  failureTrace?: boolean;
 }): Promise<void> {
   const threadId = input.run.threadId;
   if (!threadId) return;
 
   const channelId = input.repo.getThread(input.run.organizationId, threadId)?.channelId;
   const publishOptions: PublishMessageOptions | undefined = input.suppressDmAlerts ? { suppressDmAlerts: true } : undefined;
-  const baseMetadata = input.failureTrace
-    ? { runId: input.run.id, failedTrace: true }
-    : { runId: input.run.id };
+  const baseMetadata = { runId: input.run.id };
   const usage = normalizeTokenUsage(input.result.usage);
   let publishedArtifactFile = input.publishedArtifactFile ?? false;
   const publishedContent = input.publishedContent ?? new Set<string>();
@@ -101,7 +98,6 @@ export async function publishRunReplyTrace(input: {
     const prepared = await prepareAgentStepPublication({
       step,
       teamRoot: input.teamRoot,
-      allowEmptyWithoutArtifact: input.failureTrace,
       terminatorState,
       reasoningFallback:
         index === input.result.steps.length - 1 ? input.reasoningContent : undefined,
@@ -224,6 +220,6 @@ export function publishStreamedTrace(input: {
     }),
     undefined,
     undefined,
-    { suppressDmAlerts: true },
+    { wakePolicy: 'never' },
   );
 }

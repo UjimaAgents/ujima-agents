@@ -24,12 +24,6 @@ export interface PendingThreadAlertRepository {
   listPendingWakeIntents(organizationId: string, threadId?: string): WakeIntentRecord[];
   markWakeIntentDispatched(organizationId: string, intentId: string): void;
   markWakeIntentDropped(organizationId: string, intentId: string): void;
-  hasPendingWakeIntent(
-    organizationId: string,
-    memberId: string,
-    threadId: string,
-    messageId: string,
-  ): boolean;
   listActiveRuns?(organizationId: string): RunState[];
   getChannel?(organizationId: string, channelId: string): { kind?: string } | null;
   getThread?(organizationId: string, threadId: string): { channelId?: string; memberIds?: string[] } | null;
@@ -164,14 +158,4 @@ function dispatchNextThreadAlerts(
       });
     });
   }
-}
-
-export function hasPendingThreadAlert(
-  repo: PendingThreadAlertRepository,
-  organizationId: string,
-  memberId: string,
-  threadId: string,
-  messageId: string,
-): boolean {
-  return repo.hasPendingWakeIntent(organizationId, memberId, threadId, messageId);
 }

@@ -120,18 +120,3 @@ export function markWakeIntentDropped(
      WHERE organization_id = ? AND id = ? AND status = 'pending'`,
   ).run(new Date().toISOString(), organizationId, intentId);
 }
-
-export function hasPendingWakeIntent(
-  db: DbHandle,
-  organizationId: string,
-  memberId: string,
-  threadId: string,
-  messageId: string,
-): boolean {
-  const row = db.prepare(
-    `SELECT id FROM wake_intents
-     WHERE organization_id = ? AND member_id = ? AND thread_id = ? AND message_id = ? AND status = 'pending'
-     LIMIT 1`,
-  ).get(organizationId, memberId, threadId, messageId) as Row | null;
-  return row != null;
-}

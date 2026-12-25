@@ -102,20 +102,3 @@ export function buildPassDenialReason(
   }
   return 'direct-message: silent stand-down is not allowed in a human 1:1 DM. Reply via channel.reply.';
 }
-
-export function filterToolsForWakeReplyPolicy(
-  toolIds: readonly string[],
-  policy: Pick<WakeReplyPolicy, 'suppressPassTool' | 'conversationKind'>,
-): string[] {
-  return toolIds.filter((toolId) => {
-    // Keep channel-originated conversations IN the channel. An agent
-    // woken by channel activity has no `channel.dm` in its palette, so
-    // it can only reply on the shared surface where the team can see
-    // it — it cannot peel a teammate (or a human) into a siloed 1:1.
-    // DMs remain reachable on DM wakes.
-    if (policy.conversationKind === 'channel' && toolId === 'channel.dm') {
-      return false;
-    }
-    return true;
-  });
-}

@@ -99,7 +99,8 @@ export class SpiritServiceBase {
    * Runs the approved tools of a run, each one once. A step stays marked as
    * awaiting until its tool returns, so an approval that lands meanwhile must
    * not start a second replay: the running one picks it up. Returns false in
-   * that case, and the caller must leave resuming the run to the first replay.
+   * that case, and when the run ended meanwhile: rejecting one tool or stopping
+   * the run also refuses the tools that still wait. The caller must not resume.
    */
   protected async replayApprovedToolsForRun({ organizationId, id: runId }: RunState): Promise<boolean> {
     const key = this.runKey(organizationId, runId);
@@ -108,6 +109,8 @@ export class SpiritServiceBase {
     try {
       const replayed = new Set<string>();
       for (;;) {
+        const status = this.repo.getRun(organizationId, runId)?.status;
+        if (status === 'failed' || status === 'cancelled') return false;
         const step = this.listStepsAwaitingApprovedReplay(organizationId, runId).find(
           (item) => !replayed.has(item.id),
         );

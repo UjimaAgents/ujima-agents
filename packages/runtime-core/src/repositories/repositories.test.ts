@@ -241,14 +241,16 @@ test('getLatestHumanMessageInThread returns newest human by timestamp', () => {
 test('agentTurnsSinceHumanMessage counts turns agents started since a person last wrote', () => {
   const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
   const orgId = randomUUID();
-  const at = (second: number) => `2026-05-04T19:07:${String(second).padStart(2, '0')}.000Z`;
+  const start = Date.now() - 60_000;
+  const at = (second: number) => new Date(start + second * 1000).toISOString();
+  const yesterday = -24 * 60 * 60;
   repo.saveOrganization(
     OrganizationSchema.parse({ id: orgId, name: 'Turns', workspace: { root: '/tmp/turns', roleScopes: {} } }),
   );
   for (const [id, kind] of [['ava', 'agent'], ['ben', 'agent'], ['pat', 'human']] as const) {
     repo.saveMember({ id, organizationId: orgId, name: id, kind, roleName: 'member', presence: 'online' } as Member);
   }
-  for (const id of ['general', 'dm:ava:ben']) {
+  for (const id of ['general', 'dm:ava:ben', 'planning']) {
     repo.ensureThread({ id, organizationId: orgId, title: id, memberIds: [], createdAt: at(0) });
   }
   const run = (threadId: string, second: number, byMemberId: string, wakeReason: string | null = 'mention') =>
@@ -284,6 +286,12 @@ test('agentTurnsSinceHumanMessage counts turns agents started since a person las
   run('dm:ava:ben', 1, 'ben');
   run('dm:ava:ben', 9, 'ben');
   expect(repo.agentTurnsSinceHumanMessage(orgId, 'dm:ava:ben')).toEqual({ turns: 1, since: at(2) });
+
+  // Turns of an earlier day do not add up.
+  write('planning', yesterday - 9, 'human');
+  run('planning', yesterday - 5, 'ben');
+  run('planning', 3, 'ben');
+  expect(repo.agentTurnsSinceHumanMessage(orgId, 'planning')).toEqual({ turns: 1, since: at(yesterday - 9) });
 });
 
 // L10 race-safety: migration 021 enforces uniqueness in the DB.

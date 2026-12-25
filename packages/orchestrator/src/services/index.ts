@@ -10,7 +10,6 @@ import {
   type RunState,
 } from '@ujima/shared';
 import { randomUUID } from 'node:crypto';
-import { AsyncMutex } from '../utils/async-mutex.js';
 import { AiService } from '../ai-service.js';
 import { ApprovalService } from './approval.js';
 import { createAuthDomain } from './auth-domain.js';
@@ -294,7 +293,7 @@ interface WakeMemberDeps {
 }
 
 /**
- * Turns agents may start in one thread before a person has to write again.
+ * Turns agents may start in one thread within a day before a person has to write again.
  *
  * A reply that hands a task on wakes the next agent and also the one it answers,
  * so a handoff takes 2 turns. 30 lets a task pass through a team of 8 (14 turns)
@@ -311,9 +310,9 @@ function agentTurnBudgetError(deps: WakeMemberDeps, input: WakeMemberInput): str
   if (!spent || spent.turns < AGENT_TURN_BUDGET) return undefined;
 
   const where = deps.repo.getLatestHumanMessageInThread?.(organizationId, threadId) ? 'here' : 'in any channel';
-  const notice = `Agents took ${AGENT_TURN_BUDGET} turns here without a message from a person, so they stopped. Write ${where} to let them go on.`;
-  // One notice for each time the budget runs out.
-  const id = `agent-turn-budget:${threadId}:${spent.since}`;
+  const notice = `Agents took ${AGENT_TURN_BUDGET} turns here within a day without a message from a person, so they stopped. Write ${where} to let them go on.`;
+  // One notice a day for each time the budget runs out.
+  const id = `agent-turn-budget:${threadId}:${spent.since}:${new Date().toISOString().slice(0, 10)}`;
   if (!deps.repo.getMessage?.(organizationId, id)) {
     deps.conversations?.publishMessage(
       { ...buildSystemMessage({ organizationId, threadId, channelId: input.channelId, content: notice }), id },
@@ -323,17 +322,6 @@ function agentTurnBudgetError(deps: WakeMemberDeps, input: WakeMemberInput): str
     );
   }
   return notice;
-}
-
-const createRunMutex = new AsyncMutex();
-
-function createRunMutexKey(
-  input: WakeMemberInput,
-  sequencing: WakeSequencingMode,
-): string {
-  return sequencing === 'parallel'
-    ? `${input.organizationId}:${input.threadId}:${input.memberId}`
-    : `${input.organizationId}:${input.threadId}`;
 }
 
 function errMessage(error: unknown): string {
@@ -371,24 +359,19 @@ function agentHasActiveRunInThread(
   );
 }
 
-type WakeSequencingMode = 'parallel' | 'serialized';
-
-function resolveWakeSequencing(
-  input: WakeMemberInput,
-  repo: WakeMemberDeps['repo'],
-): WakeSequencingMode {
+function runsInParallel(input: WakeMemberInput, repo: WakeMemberDeps['repo']): boolean {
   // The run that waits for a delegate can be in the same DM. In turn order the
   // delegate would start only after that run had given up on it.
-  if (delegateMetadata(repo.getMessage?.(input.organizationId, input.messageId))) return 'parallel';
-  if (isOneToOneThread(input.threadId)) return 'serialized';
+  if (delegateMetadata(repo.getMessage?.(input.organizationId, input.messageId))) return true;
+  if (isOneToOneThread(input.threadId)) return false;
   const thread = repo.getThread?.(input.organizationId, input.threadId);
   const channelId = input.channelId ?? thread?.channelId ?? input.threadId;
   const channel = repo.getChannel?.(input.organizationId, channelId);
-  if (channel?.kind === 'dm' || channel?.kind === 'self') return 'serialized';
+  if (channel?.kind === 'dm' || channel?.kind === 'self') return false;
   if (channel?.kind === 'general' || channel?.kind === 'group' || channel?.kind === 'task-run') {
-    return 'parallel';
+    return true;
   }
-  return (thread?.memberIds?.length ?? 0) > 2 ? 'parallel' : 'serialized';
+  return (thread?.memberIds?.length ?? 0) > 2;
 }
 
 function latestDelegateReply(
@@ -679,39 +662,17 @@ export async function wakeMemberWithFailureEvents(
     return undefined;
   };
 
-  const sequencing = resolveWakeSequencing(input, deps.repo);
-  if (sequencing === 'parallel') {
-    // Human messages wake all agents concurrently, but the *same* agent
-    // must not start two runs in one conversation — that's a duplicate wake.
-    if (agentHasActiveRunInThread(deps.repo, input.organizationId, input.threadId, input.memberId)) {
-      enqueuePendingThreadAlert(deps.repo, pendingMemberAlertWithCreatedAt(input, deps.repo));
-      return undefined;
-    }
-    // Parallel runs for different agents in the same thread still go through
-    // the mutex so the check/create window is closed across the whole thread.
-    return createRunMutex.run(createRunMutexKey(input, sequencing), async () => {
-      if (agentHasActiveRunInThread(deps.repo, input.organizationId, input.threadId, input.memberId)) {
-        enqueuePendingThreadAlert(deps.repo, pendingMemberAlertWithCreatedAt(input, deps.repo));
-        return undefined;
-      }
-      return createWakeRun();
-    });
-  }
-
-  // Agent-originated turns speak one at a time — any active run in the
-  // thread blocks the successor.
-  if (threadHasActiveRun(deps.repo, input.organizationId, input.threadId)) {
+  // In shared channels agents work side by side, but the same agent never runs
+  // twice in one conversation. Elsewhere one agent speaks at a time.
+  const busy = runsInParallel(input, deps.repo)
+    ? agentHasActiveRunInThread(deps.repo, input.organizationId, input.threadId, input.memberId)
+    : threadHasActiveRun(deps.repo, input.organizationId, input.threadId);
+  if (busy) {
     enqueuePendingThreadAlert(deps.repo, pendingMemberAlertWithCreatedAt(input, deps.repo));
     return undefined;
   }
-
-  return createRunMutex.run(createRunMutexKey(input, sequencing), async () => {
-    if (threadHasActiveRun(deps.repo, input.organizationId, input.threadId)) {
-      enqueuePendingThreadAlert(deps.repo, pendingMemberAlertWithCreatedAt(input, deps.repo));
-      return undefined;
-    }
-    return createWakeRun();
-  });
+  // createRun stores the run before it first waits, so a second wake cannot pass the check above.
+  return createWakeRun();
 }
 
 interface DelegateRef {
@@ -739,8 +700,12 @@ function readDelegateResult(repo: ApiRepository, ref: DelegateRef): AgentDelegat
   if (run && runIsWaitingOnHuman(run.status)) {
     return { ...base, status: run.status, run_status: run.status, error: run.summary };
   }
+  const delegate = delegateMetadata(repo.getMessage(organizationId, id));
+  if (!run && delegate?.status === 'delegate_failed') {
+    return { ...base, status: 'delegate_failed', error: delegate.error };
+  }
   // No run of its own: the agent was already at work in this thread and answers
-  // the message from there, or the delegate has not started, or it could not.
+  // the message from there, or the delegate has not started.
   const activeRun = run ?? repo.findActiveRunForMemberThread(organizationId, ref.agentId, ref.threadId);
   if (activeRun && !runIsTerminal(activeRun.status)) {
     return { ...base, status: 'dispatched', run_status: activeRun.status };
@@ -750,10 +715,7 @@ function readDelegateResult(repo: ApiRepository, ref: DelegateRef): AgentDelegat
     return { ...base, status: 'completed', reply_id: reply.id, reply_content: reply.content };
   }
   if (run) return { ...base, status: 'no_reply' };
-  const delegate = delegateMetadata(repo.getMessage(organizationId, id));
-  return delegate?.status === 'delegate_failed'
-    ? { ...base, status: 'delegate_failed', error: delegate.error }
-    : { ...base, status: 'dispatched' };
+  return { ...base, status: 'dispatched' };
 }
 
 /**
@@ -1077,13 +1039,17 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     const ctx = resolveDelegateMessage(context.repo, orgId, delegateId);
     // Older delegate threads may point at retired ephemeral members.
     retireTempAgent(context.repo, orgId, ctx.recipientId);
-    const activeRun = context.repo.findActiveRunForMemberThread?.(
-      orgId,
-      ctx.recipientId,
-      ctx.threadId,
-    );
-    if (!activeRun) return { stopped: false };
-    return { stopped: true, runId: cancelRunPort.call(orgId, activeRun.id, 'Stopped by delegator').id };
+    // The agent may work on another task in the same thread, so look for this one.
+    const reason = 'Stopped by delegator';
+    const run = context.repo.listActiveRuns(orgId).find((item) => item.sourceMessageId === delegateId);
+    if (run) return { stopped: true, runId: cancelRunPort.call(orgId, run.id, reason).id };
+    const queued = context.repo
+      .listPendingWakeIntents(orgId, ctx.threadId)
+      .find((intent) => intent.messageId === delegateId);
+    if (!queued) return { stopped: false };
+    context.repo.markWakeIntentDropped(orgId, queued.id);
+    updateDelegateMessageStatus(context.repo, orgId, delegateId, 'delegate_failed', reason);
+    return { stopped: true };
   };
 
   const readDelegateThreadImpl = async (

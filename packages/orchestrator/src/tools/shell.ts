@@ -59,11 +59,19 @@ const MAX_FINISHED_JOBS = 100;
 const TERMINATION_GRACE_MS = 10_000;
 const TIMEOUT_GRACE_MS = 2_000;
 
-/** Commands that a run is waiting for. Each has its own process group, so it would outlive us. */
+/** Commands that a run is waiting for. */
 const foreground = new Set<ShellJob>();
+// Each command has its own process group, so it would outlive us.
 process.once('exit', () => {
-  for (const job of foreground) signalJob(job, 'SIGKILL');
+  for (const job of [...foreground, ...backgroundJobs.values()]) {
+    if (job.status === 'running') signalJob(job, 'SIGKILL');
+  }
 });
+
+/** Stops the command a run waits for. Its background jobs go on: a person can stop each of them. */
+export function stopForegroundCommands(runId: string): void {
+  for (const job of foreground) if (job.owner.runId === runId) stopJob(job, TIMEOUT_GRACE_MS);
+}
 
 function startJob(
   owner: ShellJob['owner'],

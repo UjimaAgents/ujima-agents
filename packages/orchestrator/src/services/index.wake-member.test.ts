@@ -19,10 +19,8 @@ function repo(options: {
   channelKind?: string;
   threadId?: string;
 } = {}) {
-  const pending = new Set<string>();
   const threadId = options.threadId ?? baseInput.threadId;
   const channelKind = options.channelKind ?? 'general';
-  const pendingKey = (memberId: string, msgId: string) => `${memberId}:${threadId}:${msgId}`;
   return {
     listActiveRuns: vi.fn(() =>
       typeof options.activeRuns === 'function' ? options.activeRuns() : options.activeRuns ?? [],
@@ -31,12 +29,8 @@ function repo(options: {
     getThread: vi.fn(() => ({ channelId: channelKind === 'dm' ? threadId : 'general', memberIds: ['h', 'agent-1', 'agent-2'] })),
     getChannel: vi.fn(() => ({ kind: channelKind })),
     enqueueWakeIntent: vi.fn((input: PendingThreadAlert & { messageCreatedAt: string }) => {
-      pending.add(`${input.memberId}:${input.threadId}:${input.messageId}`);
       return { ...input, id: 'intent-1', status: 'pending' as const, createdAt: input.messageCreatedAt };
     }),
-    hasPendingWakeIntent: vi.fn((_org: string, memberId: string, _threadId: string, msgId: string) =>
-      pending.has(pendingKey(memberId, msgId)),
-    ),
     listPendingWakeIntents: vi.fn(() => []),
     markWakeIntentDispatched: vi.fn(),
     markWakeIntentDropped: vi.fn(),
@@ -107,11 +101,11 @@ describe('wakeMemberWithFailureEvents', () => {
     expect(createRun).toHaveBeenCalledTimes(1);
   });
 
-  it('serializes one-to-one DM wakes by thread', async () => {
+  it('queues the second wake of a DM at once, while the first run goes on', async () => {
     let activeRun: RunState | null = null;
     const threadId = 'dm:agent-0:agent-1';
     const createRun = vi.fn(async (input: { agentId: string }) => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      // Like the real one: the run is stored at once, and the promise settles when it has ended.
       activeRun = {
         id: `run-${input.agentId}`,
         organizationId: baseInput.organizationId,
@@ -122,17 +116,19 @@ describe('wakeMemberWithFailureEvents', () => {
         summary: 'running',
         startedAt: new Date().toISOString(),
       };
-      return { ...activeRun, status: 'queued' as const, step: 'queued', summary: 'queued' };
+      return new Promise(() => undefined);
     });
     const r = repo({ activeRuns: () => activeRun ? [activeRun] : [], channelKind: 'dm', threadId });
     const d = deps(r, createRun);
 
-    await Promise.all([
-      wakeMemberWithFailureEvents(d, { ...baseInput, threadId, channelId: threadId }),
-      wakeMemberWithFailureEvents(d, { ...baseInput, threadId, channelId: threadId, memberId: 'agent-2', messageId: 'msg-2' }),
-    ]);
+    void wakeMemberWithFailureEvents(d, { ...baseInput, threadId, channelId: threadId });
+    await wakeMemberWithFailureEvents(d, {
+      ...baseInput, threadId, channelId: threadId, memberId: 'agent-2', messageId: 'msg-2',
+    });
 
     expect(createRun).toHaveBeenCalledTimes(1);
-    expect(r.hasPendingWakeIntent(baseInput.organizationId, 'agent-2', threadId, 'msg-2')).toBe(true);
+    expect(r.enqueueWakeIntent).toHaveBeenCalledWith(
+      expect.objectContaining({ memberId: 'agent-2', threadId, messageId: 'msg-2' }),
+    );
   });
 });

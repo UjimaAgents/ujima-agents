@@ -16,7 +16,6 @@ export interface PrepareAgentStepPublicationInput {
   step: AgentLoopStep;
   teamRoot: string;
   reasoningFallback?: string;
-  allowEmptyWithoutArtifact?: boolean;
   terminatorState?: StepPublicationTerminatorState;
   resolveRunStepArtifact?: (lastToolCallId?: string) => Promise<MessageToolCall | undefined>;
   isStepTerminated?: (step: AgentLoopStep) => boolean;
@@ -129,7 +128,7 @@ export async function prepareAgentStepPublication(
     if (stepTerminatedRun) terminatorState.sawTerminatingTool = true;
   }
 
-  if (!stepText && !artifact && cards.length === 0 && !input.allowEmptyWithoutArtifact) {
+  if (!stepText && !artifact && cards.length === 0) {
     return null;
   }
 

@@ -101,7 +101,7 @@ import {
   listTierCurationSuggestions, saveTierCurationSuggestion, updateTierCurationSuggestionStatus,
 } from './tier-curation.js';
 import {
-  enqueueWakeIntent, hasPendingWakeIntent, listPendingWakeIntents,
+  enqueueWakeIntent, listPendingWakeIntents,
   markWakeIntentDispatched, markWakeIntentDropped,
 } from './wake-intents.js';
 import {
@@ -210,7 +210,7 @@ const databaseFunctions = {
   // tier-curation
   listTierCurationSuggestions, saveTierCurationSuggestion, updateTierCurationSuggestionStatus,
   // wake-intents
-  enqueueWakeIntent, hasPendingWakeIntent, listPendingWakeIntents,
+  enqueueWakeIntent, listPendingWakeIntents,
   markWakeIntentDispatched, markWakeIntentDropped,
   // workflow-store
   deleteWorkflowDefinition, getWorkflowDefinition, getWorkflowDefinitionByName,

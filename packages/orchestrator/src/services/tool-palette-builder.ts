@@ -1,19 +1,10 @@
 import { type ToolSet } from 'ai';
-import {
-  AGENT_KIND,
-  type WakeReason,
-} from '@ujima/shared';
 import type { AgentTeamHandle } from '@ujima/framework';
 import { buildToolDefinitions } from '../utils/to-model-messages.js';
 import {
   ALWAYS_AVAILABLE_AGENT_TOOLS,
   filterDeprecatedToolIds,
 } from '../tools/index.js';
-import {
-  filterToolsForWakeReplyPolicy,
-  isAgentOnlyDmThread,
-  resolveWakeReplyPolicy,
-} from '../utils/wake-reply-policy.js';
 import { isDelegateMessage } from './run-reply-guard.js';
 import {
   filterDelegateTurnToolSet,
@@ -33,10 +24,7 @@ export interface ToolPaletteBuilderDeps {
   attachmentCapture?: unknown;
 }
 
-/**
- * Builds tool palettes for agent runs — resolves built-in tools, MCP tools,
- * wake-reply policy filtering, and delegate turn filtering.
- */
+/** Builds the tools of an agent run: built-in tools and connector tools, with fewer in a delegate's turn. */
 export class ToolPaletteBuilder {
   constructor(private readonly deps: ToolPaletteBuilderDeps) {}
 
@@ -46,28 +34,16 @@ export class ToolPaletteBuilder {
     runId: string;
     threadId: string;
     sourceMessage: Parameters<typeof isDelegateMessage>[0] | null;
-    wakeReason: WakeReason | null;
     roleToolIds: readonly string[];
     team: AgentTeamHandle;
   }): Promise<{
     toolDefs: ToolSet;
     attachedMcpServers: McpServerSummary[];
     availableConnectors: string | undefined;
-    wakeReplyPolicy: ReturnType<typeof resolveWakeReplyPolicy>;
   }> {
     const isDelegate = isDelegateMessage(params.sourceMessage);
-    const wakeReplyPolicy = resolveWakeReplyPolicy({
-      threadId: params.threadId,
-      wakeReason: params.wakeReason,
-      dmPeerIsAgent: isAgentOnlyDmThread(
-        params.threadId,
-        (memberId) => this.deps.repo.getMember(params.organizationId, memberId)?.kind === AGENT_KIND,
-      ),
-    });
-    const baseAlwaysAvailable = filterToolsForWakeReplyPolicy(ALWAYS_AVAILABLE_AGENT_TOOLS, wakeReplyPolicy);
-    const filteredRoleTools = filterToolsForWakeReplyPolicy(params.roleToolIds, wakeReplyPolicy);
     const builtInToolDefs = buildToolDefinitions(
-      filterDeprecatedToolIds([...new Set([...filteredRoleTools, ...baseAlwaysAvailable])]),
+      filterDeprecatedToolIds([...new Set([...params.roleToolIds, ...ALWAYS_AVAILABLE_AGENT_TOOLS])]),
       params.team,
       this.deps.tools,
       {
@@ -91,7 +67,7 @@ export class ToolPaletteBuilder {
       ? filterDelegateTurnToolSet({ ...builtInToolDefs, ...mcpRes.toolSet }, getDelegateKind(params.sourceMessage))
       : { ...builtInToolDefs, ...mcpRes.toolSet };
 
-    return { toolDefs, attachedMcpServers: mcpRes.servers, availableConnectors: mcpRes.catalogText, wakeReplyPolicy };
+    return { toolDefs, attachedMcpServers: mcpRes.servers, availableConnectors: mcpRes.catalogText };
   }
 
   private async buildMcpToolDefinitions(ctx: ConnectorSpawnV2Ctx): Promise<{
