@@ -180,6 +180,7 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
   const messages = buildPromptMessages({
     historyMessages: promptHistoryMessages,
     currentMemberId: agentId,
+    currentRunId: runId,
     speakerNames: speakerNames(repo, organizationId),
     runSteps,
     contextMessages,

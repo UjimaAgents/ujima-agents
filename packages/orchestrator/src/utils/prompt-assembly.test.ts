@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { ModelMessage } from 'ai';
 import type { Message, RunStep } from '@ujima/shared';
 import { buildPromptMessages } from './prompt-assembly.js';
 
@@ -91,6 +92,74 @@ describe('buildPromptMessages', () => {
     expect(out.findIndex((message) => message.role === 'assistant' && Array.isArray(message.content) && message.content[0]?.type === 'tool-call' && message.content[0]?.toolCallId === 'call-a')).toBeLessThan(
       out.findIndex((message) => message.role === 'assistant' && Array.isArray(message.content) && message.content[0]?.type === 'tool-call' && message.content[0]?.toolCallId === 'call-b'),
     );
+  });
+
+  describe('a run that continues after an approval', () => {
+    const message = (id: string, second: number, over: Partial<Message> = {}): Message => ({
+      id,
+      organizationId: 'org-1',
+      threadId: 'thread-1',
+      senderId: 'olive',
+      senderKind: 'human',
+      kind: 'human',
+      content: id,
+      mentions: [],
+      toolCalls: [],
+      attachments: [],
+      createdAt: `2026-06-07T00:00:0${second}.000Z`,
+      ...over,
+    });
+    const step = (runId: string, second: number): RunStep => ({
+      id: `step-${runId}`,
+      organizationId: 'org-1',
+      runId,
+      threadId: 'thread-1',
+      agentId: 'agent-1',
+      toolCallId: `call-${runId}`,
+      toolId: 'write',
+      action: 'write',
+      resourceType: 'file',
+      resourcePath: 'hello.txt',
+      input: { content: 'hi' },
+      output: { success: true },
+      status: 'ok',
+      createdAt: `2026-06-07T00:00:0${second}.000Z`,
+    });
+    const text = (out: ModelMessage[]) =>
+      out.map(({ role, content }) =>
+        typeof content === 'string' ? `${role}: ${content}` : `${role}: ${(content[0] as { toolCallId?: string }).toolCallId}`,
+      );
+    const build = (historyMessages: Message[]) =>
+      buildPromptMessages({
+        historyMessages,
+        currentMemberId: 'agent-1',
+        currentRunId: 'now',
+        runSteps: [step('earlier', 1), step('now', 4)],
+        contextMessages: [{ role: 'user', content: 'context' }],
+        currentRequestMessage: message('write a file', 3),
+      });
+
+    it('shows its own work after the request, so that it does not start again', () => {
+      const out = build([message('hello', 0), message('and be quick', 5)]);
+
+      expect(text(out)).toEqual([
+        'user: From olive (human):\nhello',
+        'assistant: call-earlier',
+        'tool: call-earlier',
+        'user: context',
+        'user: From olive (human):\nwrite a file',
+        'assistant: call-now',
+        'tool: call-now',
+        'user: From olive (human):\nand be quick',
+      ]);
+      expect(out[5]).toMatchObject({ content: [{ input: { file_path: 'hello.txt', content: 'hi' } }] });
+    });
+
+    it('does not end with its own text, which some models refuse', () => {
+      const progress = message('I will write it.', 5, { senderId: 'agent-1', senderKind: 'agent', kind: 'agent', metadata: { runId: 'now' } });
+
+      expect(text(build([progress])).slice(-2)).toEqual(['assistant: I will write it.', 'user: Continue the task.']);
+    });
   });
 
   it('keeps the persisted transcript prefix stable across wake contexts', () => {

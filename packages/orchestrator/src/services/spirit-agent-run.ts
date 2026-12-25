@@ -199,7 +199,8 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     toolDefs: ToolSet;
     attachedMcpServers: McpServerSummary[];
     input: RunReplyInput;
-    promptMessageIds: ReadonlySet<string>;
+    /** Returns the messages that arrived since the prompt was built or since the last call. */
+    takeArrivedMessages: () => ModelMessage[];
     /** Builds the messages again from the stored conversation and run steps. */
     rebuildMessages: () => Promise<ModelMessage[]>;
     onFailedStep: (error: unknown) => Promise<LanguageModel | null>;
@@ -233,14 +234,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
         await debugLogger.handleStepFinish(step);
         await onStepFinish(step, currentSteps);
       },
-      loadInterruptMessages: () =>
-        takeInterruptMessages({
-          repo: this.repo,
-          organizationId,
-          threadId,
-          agentId,
-          promptMessageIds: params.promptMessageIds,
-        }),
+      loadInterruptMessages: params.takeArrivedMessages,
       logLabel: 'spirit-agent-run',
       memberLabel: agentId,
     }, {
@@ -360,15 +354,26 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       });
     };
     const runCtx = await buildContext();
+    const takeArrivedMessages = () =>
+      takeInterruptMessages({
+        repo: this.repo,
+        organizationId: input.organizationId,
+        threadId: input.threadId,
+        agentId: input.agentId,
+        promptMessageIds,
+      });
+    // A run that continues after a pause ends its prompt with the messages sent meanwhile.
+    // Left in the queue, they would start a second run that answers them again.
+    const continues = this.repo.listRunSteps(input.organizationId, input.runId).length > 0;
 
     return this.executeAgentLoop({
       model,
       systemPrompt: runCtx.system,
-      messages: runCtx.messages,
+      messages: continues ? [...runCtx.messages, ...takeArrivedMessages()] : runCtx.messages,
       toolDefs,
       attachedMcpServers,
       input,
-      promptMessageIds,
+      takeArrivedMessages,
       rebuildMessages: async () => (await buildContext()).messages,
       onFailedStep: (error) => this.takeFallbackModel(input, modelInput, error),
       debugLogger: runCtx.debugLogger,
@@ -397,7 +402,9 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     console.warn(`[agent-loop] provider "${own}" is down, using "${fallback.provider}" for the rest of the run`, error);
     input.onProviderFallback(fallback);
     if (input.threadId) {
-      const nameOf = (provider: string) => providerDisplayName(team.getProvider(provider)?.kind ?? provider);
+      const kindOf = (provider: string) => team.getProvider(provider)?.kind ?? provider;
+      const sameKind = kindOf(own) === kindOf(fallback.provider);
+      const nameOf = (provider: string) => (sameKind ? `"${provider}"` : providerDisplayName(kindOf(provider)));
       this.conversations?.publishMessage(
         buildSystemMessage({
           organizationId: input.organizationId,

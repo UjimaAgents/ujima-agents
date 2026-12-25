@@ -57,12 +57,18 @@ export function shortenToolOutput(output: unknown): unknown {
   return text.length > COMPACT_VALUE_MAX_CHARS ? text : output;
 }
 
+/** A step stores the path of a file tool beside its input. The model must see it again as an argument. */
+function stepArguments(step: RunStep): RunStep['input'] {
+  const name = { file: 'file_path', folder: 'path' }[step.resourceType as string];
+  return name && step.resourcePath ? { [name]: step.resourcePath, ...step.input } : step.input;
+}
+
 export function runStepsToModelMessages(steps: readonly RunStep[]): ModelMessage[] {
   return completedRunSteps(steps).flatMap((step) => {
     const call: ToolRoundCall = {
       toolCallId: step.toolCallId,
       toolName: toModelToolName(step.toolId),
-      args: step.input,
+      args: stepArguments(step),
       result: step.output,
       isError: step.status !== 'ok',
     };

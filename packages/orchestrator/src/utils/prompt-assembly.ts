@@ -14,6 +14,8 @@ export function buildPromptMessages(input: {
   currentRequestMessage?: Message | null;
   currentRequest?: ModelMessage;
   speakerNames?: ReadonlyMap<string, string>;
+  /** The run that answers the request. What it already did comes after the request, not before. */
+  currentRunId?: string;
 }): ModelMessage[] {
   const { currentMemberId, speakerNames } = input;
   const knownToolCallIds = extractToolCallIdsFromMessages(input.historyMessages);
@@ -22,6 +24,7 @@ export function buildPromptMessages(input: {
       // A summary covers what came before every message that is still here.
       createdAt: isCompactionSummarySystemMessage(message) ? '' : message.createdAt,
       id: message.id,
+      own: message.senderId === currentMemberId && message.metadata?.runId === input.currentRunId,
       messages: toModelMessages([message], currentMemberId, { speakerNames }),
     })),
     ...sortByCreatedAt(
@@ -30,6 +33,7 @@ export function buildPromptMessages(input: {
         .map((step) => ({
           createdAt: step.createdAt,
           id: step.id,
+          own: step.runId === input.currentRunId,
           messages: runStepsToModelMessages([step]),
         })),
     ),
@@ -38,6 +42,8 @@ export function buildPromptMessages(input: {
     return byTime !== 0 ? byTime : left.id.localeCompare(right.id);
   });
 
+  const firstOwn = input.currentRunId ? timeline.findIndex((entry) => entry.own) : -1;
+  const sinceRequest = firstOwn === -1 ? [] : timeline.splice(firstOwn).flatMap((entry) => entry.messages);
   const out = timeline.flatMap((entry) => entry.messages);
   // The next turn sends the history again, but not the runtime context that
   // follows it. So the context comes after the marker and before the request.
@@ -53,5 +59,8 @@ export function buildPromptMessages(input: {
   } else if (input.currentRequest) {
     out.push(input.currentRequest);
   }
+  out.push(...sinceRequest);
+  // Some models refuse a conversation that ends with their own text.
+  if (sinceRequest.at(-1)?.role === 'assistant') out.push({ role: 'user', content: 'Continue the task.' });
   return out;
 }

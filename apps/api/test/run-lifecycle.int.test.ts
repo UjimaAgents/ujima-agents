@@ -349,6 +349,30 @@ describe('run lifecycle on the production service graph', () => {
       expect(runsOf(stack, ALICE).map((run) => run.status)).toEqual(['completed', 'completed']), 5_000);
   });
 
+  it('continues after an approval from where it stopped, with the message sent meanwhile', async () => {
+    const { model, prompts } = makeScriptedModel([
+      shellCall('first', 'echo first >> ran.log'),
+      textParts('Done, and in French.'),
+    ]);
+    const stack = await start({ [ALICE]: model });
+    stack.dm(ALICE, 'Run the command.');
+    await waitForRun(stack, ALICE, 'waiting_for_approval');
+    await sendAndQueue(stack, 'Answer in French.');
+
+    await approve(stack, stack.repo.listPendingApprovals(stack.organizationId)[0]!.id);
+    await waitForRun(stack, ALICE, 'completed');
+
+    // The request comes first, so the finished command does not look like old work.
+    const continued = JSON.stringify(prompts[1]);
+    const order = ['Run the command.', 'tool-result', 'Answer in French.'].map((part) => continued.lastIndexOf(part));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order).not.toContain(-1);
+    // The message is answered already, so it starts no second run.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(runsOf(stack, ALICE)).toHaveLength(1);
+    expect(prompts).toHaveLength(2);
+  });
+
   it('keeps waiting runs answerable across a restart and fails only the run that was executing', async () => {
     const carol = busyAgent();
     const before = await start({
