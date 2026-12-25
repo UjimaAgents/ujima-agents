@@ -5,9 +5,8 @@ import { GripVertical, MessageSquare } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   getDirectMessageThreadId,
-  isDirectMessageThread,
-  resolveDmPeerMemberId,
   SocketEventNames,
+  type ApprovalRequest,
   type RunState,
   type SocketEventName,
 } from "@ujima/shared/browser";
@@ -38,8 +37,13 @@ import {
   readGoalModePreference,
   writeGoalModePreference,
 } from "../goal-mode";
-import { publishWorkspaceLiveEvent } from "../live-events";
-import { clientApiUrl, clientFetchJson, clientFetchVoid } from "@/lib/client-api";
+import {
+  subscribeWorkspaceLiveEvents,
+  subscribeWorkspaceReconnect,
+  useWorkspaceLiveStream,
+} from "../live-events";
+import { threadConversationId, unreadConversationId } from "../notification-events";
+import { clientFetchJson, clientFetchVoid } from "@/lib/client-api";
 
 import { useShallow } from "zustand/react/shallow";
 
@@ -99,7 +103,6 @@ export function WorkspaceShell(props: {
     setOrgShellApprovalMode(normalizeOrgShellApprovalMode(props.teamSettings?.policies ?? {}));
   }
   const [searchPaletteOpen, setSearchPaletteOpen] = useState(false);
-  const [notificationError, setNotificationError] = useState<string | null>(null);
   const sidebarWidth = useWorkspaceStore((state) => state.sidebarWidth);
   const showDetails = useWorkspaceStore((state) => state.showDetails);
   const selected = useWorkspaceStore((state) => state.selectedConversation);
@@ -555,125 +558,58 @@ export function WorkspaceShell(props: {
     applyBootstrap(bootstrap);
   }, [applyBootstrap, bootstrap]);
 
+  const currentMemberId = bootstrap.auth.member?.id;
+  const liveProblem = useWorkspaceLiveStream(currentMemberId ? organizationId : undefined);
+
+  useEffect(
+    () =>
+      subscribeWorkspaceReconnect(() => {
+        void clientFetchJson<unknown>("/api/bootstrap")
+          .then((body) => applyBootstrap(BootstrapResponseSchema.parse(body)))
+          .catch(() => undefined);
+      }),
+    [applyBootstrap],
+  );
+
   useEffect(() => {
-    const currentMemberId = bootstrap.auth.member?.id;
     if (!organizationId || !currentMemberId) return;
-
-    let source: EventSource | undefined;
-    let reconnectTimer: number | undefined;
-    let disposed = false;
-    let seenReady = false;
-
-    const connect = () => {
-      if (disposed) return;
-      source = new EventSource(
-        clientApiUrl(`/api/notifications/stream?organizationId=${encodeURIComponent(organizationId)}`),
-      );
-      source.onopen = () => {
-        console.info("[notifications] stream connected");
-        setNotificationError(null);
+    return subscribeWorkspaceLiveEvents(({ event, payload }) => {
+      const { run, approval, threadId } = payload as {
+        run?: RunState;
+        approval?: ApprovalRequest;
+        threadId?: string;
       };
-      source.onerror = () => {
-        if (source?.readyState !== EventSource.CLOSED) return;
-        const message = "Live notifications disconnected. Retrying…";
-        console.warn("[notifications]", message);
-        setNotificationError(message);
-        source?.close();
-        if (reconnectTimer === undefined) {
-          reconnectTimer = window.setTimeout(() => {
-            reconnectTimer = undefined;
-            connect();
-          }, 3_000);
-        }
-      };
-      source.onmessage = (event) => {
-        const envelope = parseNotificationEnvelope(event.data);
-        if (!envelope) return;
-        if (envelope.type === "ready") {
-          if (seenReady) {
-            void (async () => {
-              const body = await clientFetchJson<unknown>("/api/bootstrap").catch(() => null);
-              const parsed = BootstrapResponseSchema.safeParse(body);
-              if (parsed?.success) {
-                applyBootstrap(parsed.data);
-              }
-            })();
-          } else {
-            seenReady = true;
-          }
-          return;
-        }
-        if (envelope.type === "error") {
-          console.warn("[notifications] server stream error", envelope.message);
-          setNotificationError(envelope.message || "Live notifications are unavailable.");
-          return;
-        }
-        publishWorkspaceLiveEvent(envelope.event, envelope.payload);
-        if (
-          envelope.event !== SocketEventNames.approvalRequested &&
-          !isNotificationMessageEvent(envelope.event) &&
-          !isNotificationRunEvent(envelope.event)
-        ) {
-          return;
-        }
+      if (isRunEvent(event) && run) {
+        updateRunActivity(run, membersRef.current, setMemberActivity);
+        upsertGlobalActiveRun(run);
+        return;
+      }
 
-        if (isNotificationRunEvent(envelope.event)) {
-          updateRunActivity(envelope.payload, membersRef.current, setMemberActivity);
-          const run = (envelope.payload as { run?: RunState })?.run;
-          if (run) {
-            upsertGlobalActiveRun(run);
-          }
-        }
+      const openConversationId = activeConversationRef.current?.id;
+      if (event === SocketEventNames.approvalRequested && approval) {
+        const conversationId = threadConversationId(threadId, currentMemberId, channelsRef.current);
+        if (!conversationId || conversationId === openConversationId) return;
+        if (seenApprovalNotifications.current.has(approval.id)) return;
+        seenApprovalNotifications.current.add(approval.id);
+        playApprovalSound();
+        return;
+      }
 
-        const conversationId = resolveNotificationConversationId(
-          envelope.event,
-          envelope.payload,
-          currentMemberId,
-          channelsRef.current,
+      const conversationId = unreadConversationId(event, payload, currentMemberId, channelsRef.current);
+      if (!conversationId) return;
+      if (activeConversationRef.current && conversationId === openConversationId) {
+        clearConversationUnreadCount(conversationId);
+        void markConversationRead(
+          organizationId,
+          getConversationThreadId(activeConversationRef.current, currentMemberId),
         );
-        if (!conversationId) return;
-
-        const currentConversation = activeConversationRef.current;
-        if (
-          currentConversation &&
-          ((currentConversation.type === "channel" &&
-            envelope.event !== SocketEventNames.dmMessage &&
-            currentConversation.id === conversationId) ||
-            (currentConversation.type === "agent" && currentConversation.id === conversationId))
-        ) {
-          if (isNotificationMessageEvent(envelope.event)) {
-            clearConversationUnreadCount(currentConversation.id);
-            void markConversationRead(
-              organizationId,
-              getConversationThreadId(currentConversation, currentMemberId),
-            );
-          }
-          return;
-        }
-
+      } else {
         incrementConversationUnreadCount(conversationId);
-
-        if (envelope.event === SocketEventNames.approvalRequested) {
-          const approvalId = parseApprovalId(envelope.payload);
-          if (approvalId && !seenApprovalNotifications.current.has(approvalId)) {
-            seenApprovalNotifications.current.add(approvalId);
-            playApprovalSound();
-          }
-        }
-      };
-    };
-    connect();
-
-    return () => {
-      disposed = true;
-      if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
-      source?.close();
-    };
+      }
+    });
   }, [
-    bootstrap.auth.member?.id,
-    bootstrap.organization?.id,
-    applyBootstrap,
     clearConversationUnreadCount,
+    currentMemberId,
     incrementConversationUnreadCount,
     organizationId,
     setMemberActivity,
@@ -777,12 +713,12 @@ export function WorkspaceShell(props: {
           agentColorIndexById={agentColorIndexById}
         />
 
-        {notificationError ? (
+        {liveProblem ? (
           <div
             className="absolute left-1/2 top-14 z-30 -translate-x-1/2 rounded-md bg-amber-100 px-3 py-2 text-xs text-amber-900 shadow dark:bg-amber-950 dark:text-amber-100"
             role="status"
           >
-            {notificationError}
+            {liveProblem}
           </div>
         ) : null}
 
@@ -920,30 +856,7 @@ export function DragHandle({
   );
 }
 
-function parseNotificationEnvelope(value: string): ConversationStreamEnvelope | null {
-  try {
-    const parsed = JSON.parse(value) as ConversationStreamEnvelope;
-    if (!parsed || typeof parsed !== "object" || !("type" in parsed)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-type ConversationStreamEnvelope =
-  | { type: "ready" }
-  | { type: "error"; message: string }
-  | { type: "socket"; event: SocketEventName; payload: unknown };
-
-function isNotificationMessageEvent(event: SocketEventName): boolean {
-  return (
-    event === SocketEventNames.channelMessage ||
-    event === SocketEventNames.threadMessage ||
-    event === SocketEventNames.dmMessage
-  );
-}
-
-function isNotificationRunEvent(event: SocketEventName): boolean {
+function isRunEvent(event: SocketEventName): boolean {
   return (
     event === SocketEventNames.runStarted ||
     event === SocketEventNames.runUpdated ||
@@ -965,74 +878,15 @@ async function markConversationRead(organizationId: string, threadId: string): P
 }
 
 function updateRunActivity(
-  payload: unknown,
+  run: Pick<RunState, "agentId" | "status">,
   members: WorkspaceMember[],
   setMemberActivity: (memberId: string, activity: "working" | "error" | "idle" | "online" | "offline" | "loading") => void,
 ): void {
-  const run = (payload as { run?: Pick<RunState, "agentId" | "status"> })?.run;
-  if (!run?.agentId) return;
   const member = members.find((entry) => entry.id === run.agentId);
   const activity = runStatusToActivityState(run.status, member?.presence);
   if (activity) {
     setMemberActivity(run.agentId, activity);
   }
-}
-
-function resolveNotificationConversationId(
-  event: SocketEventName,
-  payload: unknown,
-  currentMemberId: string,
-  channels: BootstrapResponse["channels"],
-): string | undefined {
-  if (event === SocketEventNames.channelMessage) {
-    const body = payload as { channelId?: string };
-    return typeof body.channelId === "string" && channels.some((channel) => channel.id === body.channelId)
-      ? body.channelId
-      : undefined;
-  }
-
-  if (event === SocketEventNames.threadMessage) {
-    const body = payload as {
-      threadId?: string;
-      message?: { threadId?: string; channelId?: string };
-    };
-    const threadId = body.threadId ?? body.message?.threadId;
-    if (typeof threadId !== "string") return undefined;
-    if (isDirectMessageThread(threadId)) {
-      return resolveDmConversationId(threadId, currentMemberId);
-    }
-    const messageChannelId = body.message?.channelId;
-    if (
-      typeof messageChannelId === "string" &&
-      channels.some((channel) => channel.id === messageChannelId)
-    ) {
-      return messageChannelId;
-    }
-    return channels.some((channel) => channel.id === threadId) ? threadId : undefined;
-  }
-
-  if (event === SocketEventNames.dmMessage) {
-    const body = payload as { message?: { threadId?: string } };
-    const threadId = body.message?.threadId;
-    return typeof threadId === "string" ? resolveDmConversationId(threadId, currentMemberId) : undefined;
-  }
-
-  const body = payload as { threadId?: string; run?: { threadId?: string } };
-  const threadId = body.threadId ?? body.run?.threadId;
-  if (typeof threadId !== "string") return undefined;
-  if (isDirectMessageThread(threadId)) {
-    return resolveDmConversationId(threadId, currentMemberId);
-  }
-  return channels.some((channel) => channel.id === threadId) ? threadId : undefined;
-}
-
-function parseApprovalId(payload: unknown): string | undefined {
-  const body = payload as { approval?: { id?: string } };
-  return typeof body.approval?.id === "string" ? body.approval.id : undefined;
-}
-
-function resolveDmConversationId(threadId: string, currentMemberId: string): string | undefined {
-  return resolveDmPeerMemberId(threadId, currentMemberId);
 }
 
 function playApprovalSound(): void {

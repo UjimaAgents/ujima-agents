@@ -10,7 +10,7 @@ import {
 } from "@/features/workflows/use-workflows";
 import type { ApprovalCardData } from "./components/chat";
 import { useWorkspaceStore } from "./workspace-store";
-import { subscribeWorkspaceLiveEvents } from "./live-events";
+import { subscribeWorkspaceLiveEvents, subscribeWorkspaceReconnect } from "./live-events";
 
 /** Map a pending workflow gate into the shared approval-queue card shape. */
 export function workflowApprovalToCard(wf: WorkflowApproval): ApprovalCardData {
@@ -108,4 +108,6 @@ export function useWorkflowApprovalsLive(): void {
       }
     });
   }, [refresh]);
+
+  useEffect(() => subscribeWorkspaceReconnect(() => void refresh()), [refresh]);
 }

@@ -14,6 +14,7 @@ import { ArrowLeft, Clock, Loader2 } from "lucide-react";
 import { workflowNodeTypes, type FlowNode } from "./nodes";
 import { graphToFlow } from "./graph-flow";
 import { useWorkflowRun } from "./use-workflow-run";
+import { useWorkspaceLiveStream } from "@/features/workspace/live-events";
 import { WorkflowRunControls, WorkflowRunSidePanel } from "./workflow-run-side-panel";
 import { WorkflowRunApprovalBanner } from "./workflow-run-approval-banner";
 
@@ -45,8 +46,16 @@ function useTickingNow(active: boolean, intervalMs = 1000): number {
   return now;
 }
 
-export function WorkflowRunView({ runId }: { runId: string }) {
+export function WorkflowRunView({
+  runId,
+  organizationId,
+}: {
+  runId: string;
+  organizationId: string | undefined;
+}) {
   const router = useRouter();
+  // This page is outside the workspace shell, which opens the stream elsewhere.
+  useWorkspaceLiveStream(organizationId);
   const { detail, loading, error, busy, act, reload } = useWorkflowRun(runId);
 
   const statusByNode = useMemo(

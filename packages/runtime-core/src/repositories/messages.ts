@@ -291,7 +291,10 @@ export function countMessagesSince(
   } = {},
 ): number {
   const params: (string | number)[] = [organizationId, threadId];
-  let query = 'SELECT COUNT(*) AS count FROM messages WHERE organization_id = ? AND thread_id = ?';
+  // Same visibility as `filterVisibleMessages`: trace records and compacted sources are not shown.
+  let query = `SELECT COUNT(*) AS count FROM messages WHERE organization_id = ? AND thread_id = ?
+    AND COALESCE(json_extract(metadata, '$.traceOnly'), 0) = 0
+    AND json_extract(metadata, '$.compactedInto') IS NULL`;
 
   if (input.since) {
     query += ' AND created_at > ?';

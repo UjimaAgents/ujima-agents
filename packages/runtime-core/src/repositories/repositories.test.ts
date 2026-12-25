@@ -530,3 +530,31 @@ test('revokeAuthSessionsForMember revokes only that member\'s active sessions', 
   expect(revokedAtOf('s4')).toBeUndefined();
   expect(revokedAtOf('s5')).toBeUndefined();
 });
+
+test('countMessagesSince counts only messages a reader can see', () => {
+  const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+  repo.saveOrganization(
+    OrganizationSchema.parse({ id: 'org', name: 'Org', workspace: { root: '/tmp/org', roleScopes: {} } }),
+  );
+  const save = (id: string, metadata?: Record<string, unknown>) =>
+    repo.saveMessage(
+      MessageSchema.parse({
+        id,
+        organizationId: 'org',
+        threadId: 'channel-general',
+        channelId: 'channel-general',
+        senderId: 'agent',
+        senderKind: 'agent',
+        kind: 'agent',
+        content: id,
+        createdAt: '2026-05-03T10:00:00.000Z',
+        ...(metadata ? { metadata } : {}),
+      }),
+    );
+  save('plain');
+  save('from-run', { runId: 'run-1' });
+  save('trace', { runId: 'run-1', traceOnly: true });
+  save('compacted', { compactedInto: 'summary-1' });
+
+  expect(repo.countMessagesSince('org', 'channel-general', { excludeSenderId: 'owner' })).toBe(2);
+});

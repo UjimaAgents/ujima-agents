@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SocketEventNames, WorkflowRunUpdatedEventSchema, type WorkflowTransitionAction } from "@ujima/shared/browser";
 import { getWorkflowRun, transitionWorkflowRun, type WorkflowRunDetail } from "./use-workflows";
-import { subscribeWorkspaceLiveEvents } from "@/features/workspace/live-events";
+import { subscribeWorkspaceLiveEvents, subscribeWorkspaceReconnect } from "@/features/workspace/live-events";
 
 /**
  * Loads a workflow run's detail and refreshes it from the workspace's canonical
@@ -52,6 +52,8 @@ export function useWorkflowRun(runId: string) {
       if (parsed.success && parsed.data.run.id === runId) void load();
     });
   }, [load, runId]);
+
+  useEffect(() => subscribeWorkspaceReconnect(() => void load()), [load]);
 
   const act = useCallback(
     async (action: WorkflowTransitionAction, rejectionReason?: string) => {

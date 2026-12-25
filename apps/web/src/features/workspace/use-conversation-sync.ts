@@ -16,9 +16,9 @@ import type { SelectedConversation } from "./types";
 import {
   buildConversationMessagePayload,
   buildConversationStreamParams,
+  parseStreamEnvelope,
   resolveConversationTransport,
   type ConversationMessageMetadata,
-  type ConversationStreamEnvelope,
 } from "./conversation-transport";
 import {
   activityStateToStatus,
@@ -613,16 +613,6 @@ async function loadBootstrap(signal: AbortSignal): Promise<BootstrapResponse | n
   const body = await clientFetchJson<unknown>("/api/bootstrap", { signal }).catch(() => null);
   const parsed = BootstrapResponseSchema.safeParse(body);
   return parsed.success ? parsed.data : null;
-}
-
-function parseStreamEnvelope(value: string): ConversationStreamEnvelope | null {
-  try {
-    const parsed = JSON.parse(value) as ConversationStreamEnvelope;
-    if (!parsed || typeof parsed !== "object" || !("type" in parsed)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
 }
 
 function shouldHydrateApproval(
