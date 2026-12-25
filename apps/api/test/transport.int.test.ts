@@ -123,6 +123,28 @@ describe('transport (in-process)', () => {
     expect(res.status).toBe(401);
   });
 
+  it('answers a request it cannot accept with 400 and names the wrong field', async () => {
+    const send = async (path: string, body: string) => {
+      const res = await fetch(`${baseUrl}/api${path}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${TOKEN}`,
+          'x-ujima-session': sessionToken,
+          'content-type': 'application/json',
+        },
+        body,
+      });
+      return { status: res.status, body: (await res.json()) as { code: string; message: string } };
+    };
+
+    expect(await send('/schedules', '{"name":"Daily","prompt":"Report"}')).toEqual({
+      status: 400,
+      body: { code: 'ERR_BAD_REQUEST', message: 'cronExpression: Required' },
+    });
+    expect((await send('/notifications/channels', '{"provider":"pager"}')).status).toBe(400);
+    expect((await send('/schedules', '{"name":')).status).toBe(400);
+  });
+
   it('serves Codex login help for OpenAI Codex auth', async () => {
     const res = await fetch(`${baseUrl}/api/auth/openai/login`);
     expect(res.status).toBe(200);

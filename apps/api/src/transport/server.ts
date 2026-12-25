@@ -410,6 +410,11 @@ export function createTransport(opts: TransportOptions): Transport {
   );
 
   fastify.setErrorHandler((err, req, reply) => {
+    // Fastify gives a 4xx status to a request it cannot accept: a failed
+    // schema, malformed JSON, a body that is too large.
+    if (err.statusCode && err.statusCode >= 400 && err.statusCode < 500) {
+      return apiError(reply, err.statusCode, requestErrorMessage(err));
+    }
     logger.error("transport: unhandled error", {
       url: req.url,
       method: req.method,
@@ -444,6 +449,15 @@ export function createTransport(opts: TransportOptions): Transport {
       await fastify.close();
     },
   };
+}
+
+function requestErrorMessage(err: Error): string {
+  // Not instanceof: the schemas may come from another copy of zod.
+  const { issues } = err as Partial<z.ZodError>;
+  if (!issues) return err.message;
+  return issues
+    .map((issue) => [issue.path.join("."), issue.message].filter(Boolean).join(": "))
+    .join("; ");
 }
 
 function bindHostIsLoopback(bindHost: string): boolean {
