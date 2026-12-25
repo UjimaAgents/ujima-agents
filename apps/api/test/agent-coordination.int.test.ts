@@ -2,7 +2,7 @@ import { rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApiServices } from '@ujima/orchestrator';
+import { createApiServices, createScheduledJobRecord } from '@ujima/orchestrator';
 import { createPermissionMiddleware } from '@ujima/permissions';
 import { createOnboardedFixture } from './helpers/create-onboarded-fixture.js';
 import { noopRealtime } from './helpers/noop-realtime.js';
@@ -54,7 +54,16 @@ async function startModel(reply: ReplyFn) {
       }
       const request = JSON.parse(raw) as ModelRequest;
       requests.push(request);
-      const answer = await reply(request);
+      let answer: ModelReply;
+      try {
+        answer = await reply(request);
+      } catch (error) {
+        // 400: the AI SDK does not retry it.
+        res.statusCode = 400;
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ error: { message: String(error) } }));
+        return;
+      }
       const delta =
         typeof answer === 'string'
           ? { role: 'assistant', content: answer }
@@ -284,5 +293,87 @@ describe('agent.delegate', () => {
         ]),
       8_000,
     );
+  });
+});
+
+describe('scheduled jobs', () => {
+  const prompt = 'Look for failed nightly builds';
+
+  async function runJob(
+    team: Awaited<ReturnType<typeof createTeam>>,
+    job: { type: 'heartbeat' | 'schedule'; memberId: string },
+  ) {
+    const { id } = team.repo.saveScheduledJob({
+      ...createScheduledJobRecord({
+        organizationId: team.organizationId,
+        name: 'Nightly builds',
+        cronExpression: '0 9 * * *',
+        prompt,
+        channelId: 'general',
+        ...job,
+      }),
+      nextRunAt: '2020-01-01T09:00:00.000Z',
+    });
+    const saved = () => team.repo.getScheduledJob(team.organizationId, id)!;
+    team.services.scheduler.start();
+    try {
+      await vi.waitFor(() => expect(saved().nextRunAt).not.toBe('2020-01-01T09:00:00.000Z'));
+      await team.settled();
+    } finally {
+      team.services.scheduler.stop();
+    }
+    return saved();
+  }
+  const visible = (team: Awaited<ReturnType<typeof createTeam>>) =>
+    team.repo
+      .listMessages(team.organizationId, 'general', undefined, 100)
+      .data.filter((message) => !message.metadata?.traceOnly)
+      .map((message) => message.content);
+
+  it.each<[string, ModelReply]>([
+    ['writes nothing', ''],
+    ['closes the turn', { tool: 'channel_close', args: { reason: 'ack' } }],
+  ])('runs the chosen agent with the heartbeat prompt and stays silent when it %s', async (_name, reply) => {
+    const team = await createTeam(['ava', 'ben'], () => reply);
+    const before = visible(team);
+    const job = await runJob(team, { type: 'heartbeat', memberId: 'ava' });
+
+    expect(team.runs().map((run) => [run.agentId, run.wakeReason, run.status])).toEqual([['ava', 'heartbeat', 'completed']]);
+    expect(JSON.stringify(team.requests[0])).toContain(prompt);
+    expect(visible(team)).toEqual(before);
+    expect(job).toMatchObject({ status: 'active', runCount: 1 });
+    expect(job.lastError).toBeUndefined();
+  });
+
+  it('posts what the heartbeat found', async () => {
+    const team = await createTeam(['ava'], () => 'Build 41 failed.');
+    await runJob(team, { type: 'heartbeat', memberId: 'ava' });
+    expect(visible(team).at(-1)).toBe('Build 41 failed.');
+  });
+
+  it('pauses a heartbeat that belongs to a person and says what to do', async () => {
+    const team = await createTeam(['ava']);
+    const job = await runJob(team, { type: 'heartbeat', memberId: team.ownerId });
+    expect(job).toMatchObject({ status: 'paused', lastError: expect.stringContaining('Choose an agent') });
+    expect(team.runs()).toEqual([]);
+  });
+
+  it('shows why a heartbeat run failed', async () => {
+    const team = await createTeam(['ava'], () => {
+      throw new Error('model down');
+    });
+    const job = await runJob(team, { type: 'heartbeat', memberId: 'ava' });
+    expect(team.runs()[0]?.status).toBe('failed');
+    expect(job).toMatchObject({ status: 'active', lastError: team.runs()[0]?.summary });
+  });
+
+  it("wakes the agent that owns a schedule, and only that agent", async () => {
+    const team = await createTeam(['ava', 'ben'], () => 'No failed builds.');
+    await runJob(team, { type: 'schedule', memberId: 'ava' });
+
+    expect(team.runs().map((run) => [run.agentId, run.status])).toEqual([['ava', 'completed']]);
+    expect(JSON.stringify(team.requests[0])).toContain(prompt);
+    expect(JSON.stringify(team.requests[0])).toContain('<you-explicitly-addressed>true');
+    expect(visible(team).slice(-2)).toEqual([expect.stringContaining(prompt), 'No failed builds.']);
   });
 });

@@ -640,7 +640,7 @@ function emitMemberAlertFailed(
   );
 }
 
-/** Resolves when the woken run has ended. Returns the reason when no run could be started. */
+/** Resolves when the woken run has ended. Returns the error when it failed or could not start. */
 export async function wakeMemberWithFailureEvents(
   deps: WakeMemberDeps,
   input: WakeMemberInput,
@@ -714,6 +714,7 @@ export async function wakeMemberWithFailureEvents(
         run.summary || 'Run failed',
         run.id,
       );
+      return run.summary || 'Run failed';
     }
     return undefined;
   };
@@ -1455,7 +1456,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     teamStore: context.teamStore,
     realtime: context.realtime,
     conversations,
-    spirits,
+    wakeMember: (alert) => wakeMemberPort.call(alert),
     tools,
     ai,
     goals,

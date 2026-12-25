@@ -5,7 +5,7 @@ import {
   resolveScheduledJobNextRunAt,
   SchedulerService,
 } from './scheduler.js';
-import { channelRoom, orgRoom, SocketEventNames } from '@ujima/shared';
+import { channelRoom, orgRoom, SocketEventNames, type ScheduledJob } from '@ujima/shared';
 import type { ApiRepository } from './repository-reader.js';
 import type { ConversationService } from './conversation.js';
 import type { RealtimeService } from './context.js';
@@ -26,6 +26,23 @@ describe('parseCronExpression', () => {
   it('returns null for non-numeric values in field', () => {
     expect(parseCronExpression('abc * * * *')).toBeNull();
     expect(parseCronExpression('* * * * abc')).toBeNull();
+  });
+
+  it.each([
+    ['*/30 * * * *', [0, 30]],
+    ['10-40/15 * * * *', [10, 25, 40]],
+    ['0-10/5,45 * * * *', [0, 5, 10, 45]],
+    ['50-52 * * * *', [50, 51, 52]],
+  ])('matches the minutes of %s', (expression, minutes) => {
+    const next = parseCronExpression(expression)!;
+    const matched = Array.from({ length: 60 }, (_, minute) => new Date(2025, 0, 15, 10, minute))
+      .filter((date) => next(date)?.getTime() === date.getTime())
+      .map((date) => date.getMinutes());
+    expect(matched).toEqual(minutes);
+  });
+
+  it.each(['*/0', '*/x', '*/', '5/10', '1-5/2/3', '9-3', '1,', '1.5', '-5'])('rejects the field %s', (field) => {
+    expect(parseCronExpression(`${field} * * * *`)).toBeNull();
   });
 
 });
@@ -78,8 +95,8 @@ describe('SchedulerService', () => {
     members = new Map();
     mockRepo = {
       listDueJobsGlobally: vi.fn().mockReturnValue([]),
-      saveScheduledJob: vi.fn(),
-      getScheduledJob: vi.fn(),
+      saveScheduledJob: vi.fn((job: ScheduledJob) => job),
+      getScheduledJob: vi.fn(() => vi.mocked(mockRepo.saveScheduledJob).mock.calls.at(-1)?.[0] ?? null),
       getChannel: vi.fn(),
       setChannelMembers: vi.fn(),
       setChannelMemberMode: vi.fn(),
@@ -275,6 +292,83 @@ describe('SchedulerService', () => {
     expect(mockConversations.publishMessage).not.toHaveBeenCalled();
 
     scheduler.stop();
+  });
+
+  describe('while a job is still running', () => {
+    const slot = '2025-01-15T09:00:00.000Z';
+    const longJob = {
+      id: 'long',
+      organizationId: 'org-1',
+      name: 'Long job',
+      cronExpression: '*/5 * * * *',
+      prompt: 'Take your time',
+      channelId: 'channel-1',
+      memberId: 'member-1',
+      status: 'active' as const,
+      type: 'heartbeat' as const,
+      nextRunAt: slot,
+      runCount: 0,
+      createdAt: slot,
+      updatedAt: slot,
+    };
+    let jobs: Map<string, ScheduledJob>;
+    let onTick: ReturnType<typeof vi.fn>;
+    let fail: (error: Error) => void;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(slot));
+      jobs = new Map([
+        ['long', longJob],
+        ['other', { ...longJob, id: 'other' }],
+      ]);
+      Object.assign(mockRepo, {
+        listDueJobsGlobally: () =>
+          [...jobs.values()].filter((job) => job.status === 'active' && job.nextRunAt! <= new Date().toISOString()),
+        getScheduledJob: (_: string, id: string) => jobs.get(id) ?? null,
+        saveScheduledJob: (job: ScheduledJob) => jobs.set(job.id, job),
+      });
+      onTick = vi.fn();
+      onHeartbeat.mockImplementation((job: ScheduledJob) =>
+        job.id === 'long' ? new Promise((_, reject) => (fail = reject)) : undefined,
+      );
+      scheduler = new SchedulerService(mockRepo, mockConversations, mockRealtime, { pollIntervalMs: 30_000, onHeartbeat, onTick });
+      scheduler.start();
+    });
+    afterEach(() => vi.useRealTimers());
+
+    const startsOf = (id: string) => onHeartbeat.mock.calls.filter(([job]) => job.id === id).length;
+
+    it('goes on with the other jobs and sweeps, and does not start the same job twice', async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(startsOf('other')).toBe(1);
+      expect(onTick).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(startsOf('other')).toBe(3);
+      expect(startsOf('long')).toBe(1);
+    });
+
+    it('has saved the next slot, so a crash does not repeat the job', async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(jobs.get('long')).toMatchObject({ nextRunAt: '2025-01-15T09:05:00.000Z', lastRunAt: slot, runCount: 1 });
+    });
+
+    it('keeps a pause and an edit made meanwhile', async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      jobs.set('long', { ...jobs.get('long')!, status: 'paused', prompt: 'Edited' });
+      fail(new Error('model error'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(jobs.get('long')).toMatchObject({ status: 'paused', prompt: 'Edited', lastError: 'model error' });
+    });
+
+    it('does not bring back a job deleted meanwhile', async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      jobs.delete('long');
+      fail(new Error('model error'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(jobs.has('long')).toBe(false);
+    });
   });
 
   it('does not throw from errors in listDueJobsGlobally', async () => {

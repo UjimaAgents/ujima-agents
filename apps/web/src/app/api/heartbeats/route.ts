@@ -15,10 +15,11 @@ export async function POST(request: Request) {
       typeof payload.name !== "string" ||
       typeof payload.cronExpression !== "string" ||
       typeof payload.prompt !== "string" ||
-      typeof payload.channelId !== "string"
+      typeof payload.channelId !== "string" ||
+      typeof payload.memberId !== "string"
     ) {
       return NextResponse.json(
-        { code: "ERR_BAD_REQUEST", message: "name, cronExpression, prompt, and channelId are required." },
+        { code: "ERR_BAD_REQUEST", message: "name, cronExpression, prompt, channelId, and memberId are required." },
         { status: 400 },
       );
     }

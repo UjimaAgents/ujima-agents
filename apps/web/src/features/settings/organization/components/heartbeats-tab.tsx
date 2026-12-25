@@ -28,6 +28,7 @@ interface Heartbeat {
   cronExpression: string;
   prompt: string;
   channelId?: string;
+  memberId: string;
   status: "active" | "paused" | "completed" | "failed";
   lastRunAt?: string;
   nextRunAt?: string;
@@ -56,7 +57,7 @@ function statusVariant(status: Heartbeat["status"]) {
 
 export const HeartbeatsTab = memo(function HeartbeatsTab() {
   const router = useRouter();
-  const { channels } = useSettingsPage();
+  const { channels, members } = useSettingsPage();
   const [heartbeats, setHeartbeats] = useState<Heartbeat[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -67,6 +68,10 @@ export const HeartbeatsTab = memo(function HeartbeatsTab() {
   const availableChannels = useMemo(
     () => visibleWorkspaceChannels(channels).map((channel) => ({ id: channel.id, name: channel.name })),
     [channels],
+  );
+  const agents = useMemo(
+    () => members.filter((m) => m.kind === "agent" && !m.retiredAt).map((m) => ({ id: m.id, name: m.name })),
+    [members],
   );
   const channelNameById = useMemo(
     () => new Map(availableChannels.map((channel) => [channel.id, channel.name])),
@@ -183,6 +188,7 @@ export const HeartbeatsTab = memo(function HeartbeatsTab() {
                   <div className="space-y-0.5 text-sm text-muted-foreground">
                     <div className="truncate">{heartbeat.prompt}</div>
                     <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                      <span>Agent: {agents.find((agent) => agent.id === heartbeat.memberId)?.name ?? "none"}</span>
                       <span>Channel: {channelName}</span>
                       <span>Cron: {heartbeat.cronExpression}</span>
                       <span>Runs: {heartbeat.runCount}</span>
@@ -190,7 +196,7 @@ export const HeartbeatsTab = memo(function HeartbeatsTab() {
                       {heartbeat.lastRunAt && <span>Last: {formatDate(heartbeat.lastRunAt)}</span>}
                     </div>
                     {heartbeat.lastError ? (
-                      <div className="truncate text-xs text-destructive" title={heartbeat.lastError}>
+                      <div className="text-xs text-destructive">
                         Error: {heartbeat.lastError}
                       </div>
                     ) : null}
@@ -238,6 +244,7 @@ export const HeartbeatsTab = memo(function HeartbeatsTab() {
         isOpen={formState !== null}
         onClose={() => setFormState(null)}
         mode={formState?.mode ?? "create"}
+        agents={agents}
         channels={availableChannels}
         initialValues={
           formState?.mode === "edit"
@@ -246,8 +253,9 @@ export const HeartbeatsTab = memo(function HeartbeatsTab() {
                 cronExpression: formState.heartbeat.cronExpression,
                 prompt: formState.heartbeat.prompt,
                 channelId: formState.heartbeat.channelId ?? "",
+                memberId: formState.heartbeat.memberId,
               }
-            : { name: "", cronExpression: "", prompt: "", channelId: "" }
+            : { name: "", cronExpression: "", prompt: "", channelId: "", memberId: "" }
         }
         onSubmit={saveHeartbeat}
       />

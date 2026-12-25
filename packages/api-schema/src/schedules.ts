@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   CreateScheduledJobInputSchema,
+  IdSchema,
   ScheduledJobSchema,
   UpdateScheduledJobInputSchema,
 } from '@ujima/shared';
@@ -15,6 +16,10 @@ export type CreateScheduledJobResponse = z.infer<typeof CreateScheduledJobRespon
 
 export const UpdateScheduledJobRequestSchema = UpdateScheduledJobInputSchema;
 export type UpdateScheduledJobRequest = z.infer<typeof UpdateScheduledJobRequestSchema>;
+
+// Only heartbeats take a member: a schedule posts as its owner, so nobody may hand one to someone else.
+export const CreateHeartbeatRequestSchema = CreateScheduledJobInputSchema.extend({ memberId: IdSchema.optional() });
+export const UpdateHeartbeatRequestSchema = UpdateScheduledJobInputSchema.extend({ memberId: IdSchema.optional() });
 
 export const UpdateScheduledJobResponseSchema = z.object({
   job: ScheduledJobSchema,

@@ -7,6 +7,7 @@ import { Repository } from '@ujima/runtime-core';
 import { createApiServices, createTeamStore } from '@ujima/orchestrator';
 import { createClient, UjimaApiError } from '@ujima/client-sdk';
 import { createTransport, type Transport } from '../src/transport/server';
+import type { ScheduledJob } from '@ujima/shared';
 import type { LanguageModel } from 'ai';
 
 const TOKEN = 'a'.repeat(64);
@@ -178,6 +179,47 @@ describe('transport (in-process)', () => {
     expect(list.workspaces.length).toBeGreaterThanOrEqual(1);
     expect(list.workspaces.every((w) => w.is_current === true)).toBe(true);
     expect(list.current_workspace_id).toBeTruthy();
+  });
+
+  it('saves a heartbeat only for an agent, and lets a person fix one that is not', async () => {
+    const send = async (method: string, path: string, body: object) => {
+      const response = await fetch(`${baseUrl}/api${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${TOKEN}`,
+          'x-ujima-session': sessionToken,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, body: (await response.json()) as { message?: string; job: ScheduledJob } };
+    };
+    const repo = new Repository(host.db.raw);
+    const organizationId = repo.listOrganizations()[0]!.id;
+    const members = repo.listMembers(organizationId);
+    const agent = members.find((member) => member.kind === 'agent')!;
+    const owner = members.find((member) => member.kind === 'human')!;
+    const channelId = repo.listChannels(organizationId).data.find((channel) => channel.kind === 'general')!.id;
+    const heartbeat = { name: 'Check', cronExpression: '*/30 * * * *', prompt: 'Look around', channelId };
+
+    expect((await send('POST', '/heartbeats', heartbeat)).status).toBe(400);
+    const personOwned = await send('POST', '/heartbeats', { ...heartbeat, memberId: owner.id });
+    expect(personOwned).toMatchObject({ status: 400, body: { message: expect.stringContaining('Choose an agent') } });
+    const created = await send('POST', '/heartbeats', { ...heartbeat, memberId: agent.id });
+    expect(created).toMatchObject({ status: 201, body: { job: { memberId: agent.id, status: 'active' } } });
+
+    // Saved by an earlier version, for the person who was logged in.
+    const old = { ...created.body.job, id: 'old', memberId: owner.id, status: 'paused' as const, lastError: 'Choose an agent' };
+    repo.saveScheduledJob(old);
+    expect((await send('PATCH', '/heartbeats/old', { status: 'active' })).status).toBe(400);
+    const fixed = await send('PATCH', '/heartbeats/old', { status: 'active', memberId: agent.id });
+    expect(fixed.body.job).toMatchObject({ status: 'active', memberId: agent.id });
+    expect(fixed.body.job.lastError).toBeUndefined();
+
+    // A schedule posts as its owner, so nobody may hand one to someone else.
+    repo.saveScheduledJob({ ...old, id: 'schedule', type: 'schedule' });
+    await send('PATCH', '/schedules/schedule', { memberId: agent.id });
+    expect(repo.getScheduledJob(organizationId, 'schedule')?.memberId).toBe(owner.id);
   });
 
   it('returns 409 ERR_NO_WORKSPACE_ROOT when starting a task on an unready workspace', async () => {

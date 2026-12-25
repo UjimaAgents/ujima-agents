@@ -6,11 +6,11 @@ import {
   resolveScheduledJobNextRunAt,
   type AuthService,
 } from '@ujima/orchestrator';
-import { ScheduledJobSchema } from '@ujima/shared';
+import { AGENT_KIND, ScheduledJobSchema } from '@ujima/shared';
 import {
-  CreateScheduledJobRequestSchema,
+  CreateHeartbeatRequestSchema,
   CreateScheduledJobResponseSchema,
-  UpdateScheduledJobRequestSchema,
+  UpdateHeartbeatRequestSchema,
 } from '@ujima/api-schema';
 import { httpError } from './route-errors.js';
 import {
@@ -32,6 +32,14 @@ function requireChannelId(channelId?: string): string {
   return channelId;
 }
 
+function requireAgentId(repo: Repository, organizationId: string, memberId?: string): string {
+  const member = memberId ? repo.getMember(organizationId, memberId) : null;
+  if (member?.kind !== AGENT_KIND || member.retiredAt) {
+    throw httpError(400, 'Choose an agent to run this heartbeat.');
+  }
+  return member.id;
+}
+
 export function registerHeartbeatRoutes(api: FastifyInstance, deps: HeartbeatRouteDeps): void {
   const app = api.withTypeProvider<ZodTypeProvider>();
 
@@ -44,10 +52,11 @@ export function registerHeartbeatRoutes(api: FastifyInstance, deps: HeartbeatRou
     schema: {
       description: 'Create a new heartbeat job',
       tags: ['Heartbeats'],
-      body: CreateScheduledJobRequestSchema,
+      body: CreateHeartbeatRequestSchema,
       response: { 201: CreateScheduledJobResponseSchema },
     },
-    handler: async (req, { organizationId, memberId, reply }) => {
+    handler: async (req, { organizationId, reply }) => {
+      const memberId = requireAgentId(deps.repo, organizationId, req.body.memberId);
       let job;
       try {
         job = createScheduledJobRecord({
@@ -110,7 +119,7 @@ export function registerHeartbeatRoutes(api: FastifyInstance, deps: HeartbeatRou
     schema: {
       description: 'Update a heartbeat job',
       tags: ['Heartbeats'],
-      body: UpdateScheduledJobRequestSchema,
+      body: UpdateHeartbeatRequestSchema,
     },
     handler: async (req, { organizationId, reply }) => {
       const existing = deps.repo.getScheduledJob(organizationId, req.params.id);
@@ -121,6 +130,10 @@ export function registerHeartbeatRoutes(api: FastifyInstance, deps: HeartbeatRou
       const nextRunAt = resolveScheduledJobNextRunAt(existing, req.body, now);
       const cronChanged = req.body.cronExpression !== undefined;
       const activating = (req.body.status ?? existing.status) === 'active' && existing.status !== 'active';
+      const newAgent = req.body.memberId !== undefined;
+      if (newAgent || activating) {
+        requireAgentId(deps.repo, organizationId, req.body.memberId ?? existing.memberId);
+      }
       let channelId: string;
       try {
         channelId = requireChannelId(req.body.channelId ?? existing.channelId);
@@ -142,6 +155,8 @@ export function registerHeartbeatRoutes(api: FastifyInstance, deps: HeartbeatRou
         channelId,
         type: HEARTBEAT_TYPE,
         nextRunAt,
+        // The reason it was paused no longer holds.
+        lastError: newAgent || activating ? undefined : existing.lastError,
         updatedAt: now.toISOString(),
       });
       deps.repo.saveScheduledJob(updated);
