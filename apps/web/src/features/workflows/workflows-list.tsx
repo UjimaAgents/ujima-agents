@@ -1,12 +1,81 @@
 "use client";
 
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Loader2, Plus, Search, Trash2, Workflow } from "lucide-react";
-import type { WorkflowDefinition } from "@ujima/shared";
+import { useRouter } from "next/navigation";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { MoreHorizontal, Plus, Trash2 } from "lucide-react";
+import { normalizeWorkflowGraph, type WorkflowDefinition } from "@ujima/shared";
+import { AgentFace, PersonFace } from "@/components/ui/agent-face";
+import { Button, IconButton } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Card, PageHeader } from "@/components/ui/frame";
+import { Menu, MenuItem } from "@/components/ui/menu";
+import { Notice } from "@/components/ui/notice";
+import { Chip, Loading, SearchField, Segmented } from "@/components/ui/parts";
+import { HistoryButtons } from "@/features/workspace/components/history-buttons";
+import { useWorkspaceStore } from "@/features/workspace/workspace-store";
+import { stackNodes } from "./graph-flow";
+import { isStep, StepFace, useScopeLabel } from "./nodes";
 import { deleteWorkflow, listWorkflows } from "./use-workflows";
+
+/** The card both lists share: the title, the switch between them and the main action. */
+export function WorkflowsFrame({ view, children }: { view: "workflows" | "runs"; children: ReactNode }) {
+  const router = useRouter();
+  const views = (className: string) => (
+    <Segmented
+      label="View"
+      className={className}
+      value={view}
+      onChange={(next) => router.push(next === "runs" ? "/workflows/runs" : "/workflows")}
+      options={[
+        { value: "workflows", label: "Workflows" },
+        { value: "runs", label: "Runs" },
+      ]}
+    />
+  );
+  return (
+    <Card>
+      <PageHeader
+        leading={<HistoryButtons />}
+        title="Workflows"
+        description="Work that always follows the same steps"
+        actions={
+          <>
+            {views("max-md:hidden")}
+            <Button href="/workflows/new" className="max-md:hidden">
+              <Plus aria-hidden="true" />
+              New workflow
+            </Button>
+            <IconButton label="New workflow" href="/workflows/new" className="md:hidden">
+              <Plus />
+            </IconButton>
+          </>
+        }
+      />
+      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-3.5 md:px-6 md:pb-6">
+        {views("shrink-0 md:hidden")}
+        {children}
+      </div>
+    </Card>
+  );
+}
+
+/** The steps of a workflow as a row of small faces. */
+function StepChain({ workflow }: { workflow: WorkflowDefinition }) {
+  const graph = normalizeWorkflowGraph(workflow);
+  const steps = stackNodes(graph.nodes, graph.edges).filter(isStep);
+  return (
+    <span aria-hidden="true" className="flex max-w-full flex-wrap items-center gap-y-1">
+      {steps.map((node, index) => (
+        <Fragment key={node.id}>
+          {index > 0 ? <span className="h-0.5 w-3 bg-line" /> : null}
+          <StepFace node={node} size={30} />
+        </Fragment>
+      ))}
+    </span>
+  );
+}
 
 export function WorkflowsList() {
   const [workflows, setWorkflows] = useState<WorkflowDefinition[]>([]);
@@ -15,6 +84,9 @@ export function WorkflowsList() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [targetDeleteId, setTargetDeleteId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const scopeLabel = useScopeLabel();
+  const agents = useWorkspaceStore((state) => state.members).filter((member) => member.kind === "agent");
+  const you = useWorkspaceStore((state) => state.members).find((member) => member.kind !== "agent");
 
   useEffect(() => {
     let cancelled = false;
@@ -27,13 +99,9 @@ export function WorkflowsList() {
     };
   }, []);
 
-  const filteredWorkflows = useMemo(() => {
-    if (!searchQuery.trim()) return workflows;
-    const q = searchQuery.toLowerCase();
-    return workflows.filter(
-      (w) => w.name.toLowerCase().includes(q) || w.description?.toLowerCase().includes(q),
-    );
-  }, [workflows, searchQuery]);
+  const query = searchQuery.trim().toLowerCase();
+  const shown = workflows.filter((w) => w.name.toLowerCase().includes(query) || w.description?.toLowerCase().includes(query));
+  const target = workflows.find((w) => w.id === targetDeleteId);
 
   async function confirmDelete() {
     if (!targetDeleteId) return;
@@ -51,111 +119,87 @@ export function WorkflowsList() {
   }
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Workflows</h1>
-          <p className="mt-0.5 text-sm text-zinc-500 dark:text-zinc-400">
-            Automate multi-step agent pipelines with triggers, approvals, and handoffs.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Link
-            href="/workflows/runs"
-            className="rounded-lg border border-zinc-200 px-3 py-2 text-sm font-semibold text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-          >
-            Runs
-          </Link>
-          <Link
-            href="/workflows/new"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-violet-500"
-          >
-            <Plus className="h-4 w-4" />
-            New workflow
-          </Link>
-        </div>
-      </div>
-
-      {workflows.length > 0 && (
-        <div className="relative">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-zinc-400" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search workflows by name or description…"
-            className="w-full rounded-lg border border-zinc-200 bg-white pl-9 pr-4 py-2 text-sm text-zinc-900 outline-none transition focus:border-violet-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
-          />
-        </div>
-      )}
-
-      {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
-          {error}
-        </div>
-      )}
+    <WorkflowsFrame view="workflows">
+      {workflows.length > 0 ? (
+        <SearchField placeholder="Find a workflow" value={searchQuery} onChange={setSearchQuery} className="shrink-0" />
+      ) : null}
+      {error ? <Notice kind="bad" title={error} /> : null}
 
       {loading ? (
-        <div className="flex items-center justify-center py-16 text-zinc-400">
-          <Loader2 className="h-5 w-5 animate-spin" />
-        </div>
+        <Loading />
       ) : workflows.length === 0 ? (
-        <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800">
-          <EmptyState
-            icon={Workflow}
-            title="No workflows yet"
-            description="Create a workflow to automate multi-step tasks across your agents."
-          />
-        </div>
-      ) : filteredWorkflows.length === 0 ? (
-        <div className="py-12 text-center text-sm text-zinc-500 dark:text-zinc-400">
-          No workflows match &quot;{searchQuery}&quot;.
-        </div>
+        <EmptyState
+          picture={
+            <>
+              {agents[0] ? <AgentFace name={agents[0].name} index={0} size={62} /> : null}
+              {you ? <PersonFace name={you.name} size={72} /> : null}
+              {agents[1] ? <AgentFace name={agents[1].name} index={1} size={72} /> : null}
+            </>
+          }
+          title="No workflows yet"
+          description="A workflow is a list of steps. Agents do the work, and it stops when it needs your OK. Open Work in a channel to run one."
+          action={
+            <Button href="/workflows/new">
+              <Plus aria-hidden="true" />
+              New workflow
+            </Button>
+          }
+        />
+      ) : shown.length === 0 ? (
+        <p role="status" className="py-12 text-center text-mute">
+          No workflow matches “{searchQuery}”.
+        </p>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {filteredWorkflows.map((wf) => (
-            <div
+        shown.map((wf) => {
+          const count = wf.nodes.filter(isStep).length;
+          return (
+            <article
               key={wf.id}
-              className="group relative rounded-xl border border-zinc-200 bg-white p-4 transition hover:border-violet-300 hover:shadow-sm dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-violet-500/40"
+              className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-bubble border border-line px-4.5 py-4 md:px-5"
             >
-              <Link href={`/workflows/${wf.id}`} className="block">
-                <div className="flex items-center gap-2">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-100 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300">
-                    <Workflow className="h-4 w-4" />
-                  </span>
-                  <h2 className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">{wf.name}</h2>
-                </div>
-                {wf.description && (
-                  <p className="mt-2 line-clamp-2 text-xs text-zinc-500 dark:text-zinc-400">{wf.description}</p>
-                )}
-                <p className="mt-3 text-xs font-medium uppercase tracking-wide text-zinc-400">
-                  {wf.nodes.length} node{wf.nodes.length === 1 ? "" : "s"}
+              <div className="min-w-0 flex-[1_1_300px]">
+                <h2 className="text-section break-words">
+                  <Link href={`/workflows/${wf.id}`}>{wf.name}</Link>
+                </h2>
+                {wf.description ? <p className="break-words text-mute">{wf.description}</p> : null}
+                <p className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-small text-mute">
+                  {count > 0 ? <Chip>{count === 1 ? "1 step" : `${count} steps`}</Chip> : null}
+                  {scopeLabel(wf.channelId)}
                 </p>
-              </Link>
-              <button
-                type="button"
-                onClick={() => setTargetDeleteId(wf.id)}
-                disabled={deletingId === wf.id}
-                className="absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-lg text-zinc-300 opacity-0 transition hover:bg-red-50 hover:text-red-600 group-hover:opacity-100 dark:text-zinc-600 dark:hover:bg-red-500/10"
-                aria-label="Delete workflow"
-              >
-                {deletingId === wf.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-              </button>
-            </div>
-          ))}
-        </div>
+              </div>
+              <StepChain workflow={wf} />
+              <div className="ml-auto flex items-center gap-1.5">
+                <Button kind="soft" href={`/workflows/${wf.id}`}>
+                  Edit
+                </Button>
+                <Menu
+                  label={`More for ${wf.name}`}
+                  panelClassName="w-52"
+                  trigger={(props) => (
+                    <IconButton label={`More for ${wf.name}`} disabled={deletingId === wf.id} {...props}>
+                      <MoreHorizontal />
+                    </IconButton>
+                  )}
+                >
+                  <MenuItem icon={<Trash2 aria-hidden="true" />} danger onClick={() => setTargetDeleteId(wf.id)}>
+                    Delete
+                  </MenuItem>
+                </Menu>
+              </div>
+            </article>
+          );
+        })
       )}
 
       <ConfirmDialog
-        isOpen={Boolean(targetDeleteId)}
+        isOpen={Boolean(target)}
         onClose={() => setTargetDeleteId(null)}
         onConfirm={confirmDelete}
-        title="Delete Workflow"
-        message="Are you sure you want to delete this workflow? This action cannot be undone."
-        confirmLabel="Delete Workflow"
-        cancelLabel="Cancel"
+        title="Delete workflow"
+        message={`Delete “${target?.name}”? This cannot be undone.`}
+        confirmLabel="Delete workflow"
         danger
       />
-    </div>
+    </WorkflowsFrame>
   );
 }

@@ -1,10 +1,18 @@
 "use client";
 
-import { useState } from "react";
-import { FileText, Loader2 } from "lucide-react";
-import { NODE_STATUS_STYLES } from "./nodes";
+import { useState, type ReactNode } from "react";
+import { FileText, RotateCw, Square } from "lucide-react";
+import { latestNodeRuns, normalizeWorkflowGraph, type WorkflowNode, type WorkflowTransitionAction } from "@ujima/shared";
+import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/ui/notice";
+import { formatTimestamp } from "@/features/workspace/lib/format-timestamp";
+import { formatDuration, isStep, StepFace, stepTitle } from "./nodes";
+import { stackNodes } from "./graph-flow";
+import type { useWorkflowRun } from "./use-workflow-run";
 import {
   getWorkflowRunArtifact,
+  resolveBlockingApproval,
+  type WorkflowBlockingApproval,
   type WorkflowNodeRunView,
   type WorkflowRunArtifact,
   type WorkflowRunDetail,
@@ -12,261 +20,19 @@ import {
   type WorkflowToolStep,
 } from "./use-workflows";
 
-/** A single agent-activity entry — agent narration shown; long system prompts collapse. */
-function ActivityMessage({ m }: { m: WorkflowRunMessage }) {
-  const [expanded, setExpanded] = useState(false);
-  const isSystem = m.senderKind !== "agent";
-  const long = m.content.length > 220;
-  const shown = expanded || !long ? m.content : `${m.content.slice(0, 220)}…`;
-  return (
-    <div
-      className={`rounded-lg p-2 text-xs ${
-        isSystem ? "bg-zinc-50/60 dark:bg-zinc-900/40" : "bg-zinc-50 dark:bg-zinc-900/60"
-      }`}
-    >
-      <div className="flex items-baseline gap-1.5">
-        <span
-          className={`font-semibold ${
-            isSystem ? "text-zinc-400 dark:text-zinc-500" : "text-zinc-700 dark:text-zinc-300"
-          }`}
-        >
-          {isSystem ? "Instructions" : m.senderName}
-        </span>
-        {m.createdAt && <span className="font-mono text-[10px] text-zinc-400">{fmtTime(m.createdAt)}</span>}
-      </div>
-      <p
-        className={`mt-0.5 whitespace-pre-wrap break-words ${
-          isSystem ? "text-zinc-500 dark:text-zinc-400" : "text-zinc-600 dark:text-zinc-300"
-        }`}
-      >
-        {shown}
-      </p>
-      {long && (
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="mt-0.5 text-[10px] font-medium text-violet-600 hover:underline dark:text-violet-300"
-        >
-          {expanded ? "Show less" : "Show more"}
-        </button>
-      )}
-    </div>
-  );
+/** The steps of a run in the order they are drawn, without skills and tools. */
+function orderedSteps(detail: WorkflowRunDetail): WorkflowNode[] {
+  const graph = normalizeWorkflowGraph(JSON.parse(detail.run.graphSnapshot));
+  return stackNodes(graph.nodes, graph.edges).filter(isStep);
 }
 
-/** Friendly tool name — MCP steps carry "serverId:toolName" in resourcePath. */
-function toolLabel(step: WorkflowToolStep): string {
-  if (step.tool === "mcp" && step.resourcePath) return step.resourcePath.split(":").pop() ?? step.tool;
-  return step.tool;
+/** The number of the step a failed run stopped at. */
+export function failedStepNumber(detail: WorkflowRunDetail): number {
+  const latest = latestNodeRuns(detail.nodeRuns);
+  return orderedSteps(detail).findIndex((node) => latest.get(node.id)?.status === "failed") + 1;
 }
 
-interface ToolGroup {
-  label: string;
-  count: number;
-  error: boolean;
-  sample?: string;
-}
-
-/** Collapse a long tool-call list into compact per-tool groups with counts. */
-function groupToolSteps(steps: WorkflowToolStep[]): ToolGroup[] {
-  const map = new Map<string, ToolGroup>();
-  for (const s of steps) {
-    const label = toolLabel(s);
-    const g = map.get(label) ?? { label, count: 0, error: false };
-    g.count += 1;
-    if (s.status === "error") g.error = true;
-    if (!g.sample && s.resourcePath && /write|view|read|edit/.test(s.action)) {
-      g.sample = s.resourcePath.split("/").filter(Boolean).pop();
-    }
-    map.set(label, g);
-  }
-  return [...map.values()];
-}
-
-function latestByNode(nodeRuns: WorkflowNodeRunView[]): WorkflowNodeRunView[] {
-  const map = new Map<string, WorkflowNodeRunView>();
-  for (const nr of nodeRuns) {
-    const prev = map.get(nr.nodeId);
-    if (!prev || nr.attempt >= prev.attempt) map.set(nr.nodeId, nr);
-  }
-  return [...map.values()].sort((a, b) => (a.startedAt ?? "").localeCompare(b.startedAt ?? ""));
-}
-
-const KIND_LABEL: Record<string, string> = {
-  trigger: "Trigger",
-  agent: "Agent",
-  approval: "Approval",
-  goal_handoff: "Goal",
-  skill: "Skill",
-  tool: "Tool",
-};
-
-function fmtTime(iso?: string | null): string {
-  if (!iso) return "";
-  return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-}
-
-function fmtDuration(a?: string | null, b?: string | null): string {
-  if (!a || !b) return "";
-  const ms = new Date(b).getTime() - new Date(a).getTime();
-  if (!Number.isFinite(ms) || ms < 0) return "";
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
-  return `${Math.floor(s / 60)}m ${s % 60}s`;
-}
-
-/**
- * The non-canvas run detail: ordered Steps (each with a link to view its produced
- * artifact) and the run-thread Conversation. Shared by the full-page run view and
- * the in-channel run drawer.
- */
-export function WorkflowRunSidePanel({
-  runId,
-  detail,
-}: {
-  runId: string;
-  detail: WorkflowRunDetail;
-}) {
-  const steps = latestByNode(detail.nodeRuns);
-  const [openPath, setOpenPath] = useState<string | null>(null);
-  const [artifact, setArtifact] = useState<WorkflowRunArtifact | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function toggleArtifact(path: string) {
-    if (openPath === path) {
-      setOpenPath(null);
-      setArtifact(null);
-      setError(null);
-      return;
-    }
-    setOpenPath(path);
-    setArtifact(null);
-    setError(null);
-    setLoading(true);
-    try {
-      setArtifact(await getWorkflowRunArtifact(runId, path));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to load file.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  return (
-    <>
-      <div className="flex-1 min-h-0 space-y-2 overflow-y-auto p-3">
-        <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Timeline</p>
-        {steps.length === 0 ? (
-          <p className="px-1 text-xs text-zinc-400">No steps yet.</p>
-        ) : (
-          steps.map((nr) => {
-            const s = NODE_STATUS_STYLES[nr.status];
-            const isOpen = openPath === nr.outputPath;
-            const timing = [fmtTime(nr.startedAt), fmtDuration(nr.startedAt, nr.completedAt)]
-              .filter(Boolean)
-              .join(" · ");
-            return (
-              <div key={nr.id} className="rounded-lg border border-zinc-200 p-2.5 text-xs dark:border-zinc-800">
-                <div className="flex items-center gap-1.5">
-                  <span className={`h-2 w-2 shrink-0 rounded-full ${s.dot}`} />
-                  <span className="truncate font-semibold text-zinc-800 dark:text-zinc-200">
-                    {nr.agentName ?? nr.nodeId}
-                  </span>
-                  <span className="shrink-0 rounded bg-zinc-100 px-1 py-0.5 text-[9px] font-medium uppercase tracking-wide text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
-                    {KIND_LABEL[nr.kind] ?? nr.kind}
-                  </span>
-                  <span className="ml-auto shrink-0 text-[10px] uppercase text-zinc-400">{s.label}</span>
-                </div>
-                <div className="mt-0.5 flex items-center gap-2 font-mono text-[10px] text-zinc-400">
-                  {nr.agentName && nr.nodeId !== nr.agentName && <span className="truncate">{nr.nodeId}</span>}
-                  {timing && <span className="ml-auto shrink-0">{timing}</span>}
-                </div>
-                {nr.summary && <p className="mt-1 text-zinc-600 dark:text-zinc-400">{nr.summary}</p>}
-                {nr.toolSteps && nr.toolSteps.length > 0 && (
-                  <div className="mt-1.5 flex flex-wrap gap-1">
-                    {groupToolSteps(nr.toolSteps).map((g) => (
-                      <span
-                        key={g.label}
-                        title={g.sample}
-                        className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
-                          g.error
-                            ? "bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-300"
-                            : "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
-                        }`}
-                      >
-                        {g.label}
-                        {g.sample ? <span className="text-zinc-400">{g.sample}</span> : null}
-                        {g.count > 1 ? <span className="font-sans font-semibold text-zinc-400">×{g.count}</span> : null}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {nr.outputPath && (
-                  <button
-                    type="button"
-                    onClick={() => void toggleArtifact(nr.outputPath!)}
-                    className="mt-1.5 flex w-full items-center gap-1.5 rounded-md border border-zinc-200 px-2 py-1 text-left font-mono text-[10px] text-zinc-500 transition hover:border-violet-300 hover:text-violet-600 dark:border-zinc-800 dark:text-zinc-400 dark:hover:border-violet-500/40 dark:hover:text-violet-300"
-                  >
-                    <FileText className="h-3 w-3 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">{nr.outputPath}</span>
-                    <span className="shrink-0 font-sans font-medium">{isOpen ? "Hide" : "View"}</span>
-                  </button>
-                )}
-                {isOpen && (
-                  <div className="mt-1.5 rounded-md bg-zinc-50 p-2 dark:bg-zinc-900/60">
-                    {loading ? (
-                      <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
-                        <Loader2 className="h-3 w-3 animate-spin" /> Loading…
-                      </div>
-                    ) : error ? (
-                      <p className="text-[11px] text-red-500">{error}</p>
-                    ) : artifact ? (
-                      <>
-                        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-zinc-700 dark:text-zinc-300">
-                          {artifact.content}
-                        </pre>
-                        {artifact.truncated && (
-                          <p className="mt-1 text-[10px] italic text-zinc-400">
-                            Truncated — {(artifact.sizeBytes / 1024).toFixed(0)} KB total.
-                          </p>
-                        )}
-                      </>
-                    ) : null}
-                  </div>
-                )}
-                {(nr.failureDetail || nr.failureReason) && (
-                  <p className="mt-1.5 rounded-md bg-red-50 px-2 py-1 text-[11px] leading-snug text-red-600 dark:bg-red-500/10 dark:text-red-300">
-                    {nr.failureDetail ?? nr.failureReason}
-                  </p>
-                )}
-              </div>
-            );
-          })
-        )}
-      </div>
-
-      <div className="flex min-h-0 flex-1 flex-col border-t border-zinc-200 dark:border-zinc-800">
-        <p className="shrink-0 px-4 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
-          Agent activity
-        </p>
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 pb-3">
-          {detail.messages.length === 0 ? (
-            <p className="px-1 text-xs text-zinc-400">
-              {steps.some((nr) => nr.kind === "agent")
-                ? "No agent messages yet."
-                : "This workflow has no agent steps — nothing to show here."}
-            </p>
-          ) : (
-            detail.messages.map((m) => <ActivityMessage key={m.id} m={m} />)
-          )}
-        </div>
-      </div>
-    </>
-  );
-}
-
-/** Shared action buttons for a run (approve/reject/retry/skip/abort). */
+/** Buttons for the run as a whole. Approve and reject sit on the approval card. */
 export function WorkflowRunControls({
   status,
   busy,
@@ -274,34 +40,301 @@ export function WorkflowRunControls({
 }: {
   status: WorkflowRunDetail["run"]["status"];
   busy: boolean;
-  onAct: (action: "approve" | "reject" | "retry" | "skip" | "abort") => void;
+  onAct: (action: WorkflowTransitionAction) => void;
 }) {
-  const controls =
-    status === "awaiting_approval"
-      ? (["approve", "reject"] as const)
-      : status === "paused"
-        ? (["retry", "skip", "abort"] as const)
-        : [];
-  if (controls.length === 0) return null;
+  if (status === "completed" || status === "failed") return null;
   return (
-    <div className="flex items-center gap-1.5">
-      {controls.map((action) => (
-        <button
-          key={action}
-          type="button"
-          disabled={busy}
-          onClick={() => onAct(action)}
-          className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:opacity-60 ${
-            action === "approve"
-              ? "bg-emerald-600 text-white hover:bg-emerald-500"
-              : action === "reject" || action === "abort"
-                ? "border border-red-300 text-red-600 hover:bg-red-50 dark:border-red-500/40 dark:hover:bg-red-500/10"
-                : "border border-zinc-300 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-600 dark:text-zinc-300 dark:hover:bg-zinc-800"
-          }`}
-        >
-          {action}
-        </button>
-      ))}
+    <>
+      <Button kind={status === "paused" ? "ghost" : "soft"} className="max-md:px-3.5" disabled={busy} onClick={() => onAct("abort")}>
+        {status === "paused" ? null : <Square aria-hidden="true" />}
+        Stop run
+      </Button>
+      {status === "paused" ? (
+        <>
+          <Button kind="soft" className="max-md:px-3.5" disabled={busy} onClick={() => onAct("skip")}>
+            Skip step
+          </Button>
+          <Button className="max-md:px-3.5" disabled={busy} onClick={() => onAct("retry")}>
+            <RotateCw aria-hidden="true" />
+            Retry step
+          </Button>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function AskCard({ who, question, body, children }: { who: ReactNode; question: string; body?: ReactNode; children: ReactNode }) {
+  return (
+    <section aria-label="Approval" className="rounded-bubble bg-fill p-5 max-md:order-1">
+      <div className="flex items-center gap-3 text-sub">{who}</div>
+      <h3 className="mt-3 text-section break-words">{question}</h3>
+      {body ? <div className="mt-2 break-words">{body}</div> : null}
+      <div className="mt-4 flex flex-wrap gap-2 [&>button]:max-md:flex-1">{children}</div>
+    </section>
+  );
+}
+
+function toolQuestion(approval: WorkflowBlockingApproval): string {
+  const base = approval.resourcePath.split("/").filter(Boolean).pop() ?? approval.resourcePath;
+  if (approval.resourceType === "file") return `Can I ${approval.action} ${base}?`;
+  if (approval.resourceType === "mcp") return `Can I use ${approval.resourcePath.split(":").pop()}?`;
+  if (approval.resourceType === "shell") return "Can I run a command?";
+  return `Can I ${approval.action} ${base}?`;
+}
+
+/** File and tool requests of an agent that hold up its step. */
+function BlockingApprovals({ detail, onReload }: { detail: WorkflowRunDetail; onReload: () => void }) {
+  const [resolving, setResolving] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const graph = orderedSteps(detail);
+
+  async function resolve(id: string, resolution: "allow_once" | "reject") {
+    setResolving(`${id}:${resolution}`);
+    setError(null);
+    try {
+      await resolveBlockingApproval(id, detail.run.organizationId, resolution);
+      setTimeout(onReload, 200);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to resolve approval.");
+    } finally {
+      setResolving(null);
+    }
+  }
+
+  return detail.blockingApprovals.map((approval) => {
+    const node = graph.find((item) => item.id === approval.nodeId);
+    const busy = resolving?.startsWith(`${approval.id}:`) ?? false;
+    return (
+      <AskCard
+        key={approval.id}
+        who={
+          <>
+            {node ? <StepFace node={node} size={38} state="waiting" /> : null}
+            <strong>{approval.agentName ?? approval.nodeId}</strong>
+          </>
+        }
+        question={toolQuestion(approval)}
+        body={<p className="font-mono text-label text-mute">{approval.resourcePath}</p>}
+      >
+        {error ? <Notice kind="bad" title={error} className="w-full" /> : null}
+        <Button busy={resolving === `${approval.id}:allow_once`} disabled={busy} onClick={() => void resolve(approval.id, "allow_once")}>
+          Allow once
+        </Button>
+        <Button kind="card" busy={resolving === `${approval.id}:reject`} disabled={busy} onClick={() => void resolve(approval.id, "reject")}>
+          Reject
+        </Button>
+      </AskCard>
+    );
+  });
+}
+
+/** The approval step a run waits at. */
+function GateCard({ detail, busy, onAct }: { detail: WorkflowRunDetail; busy: boolean; onAct: (action: WorkflowTransitionAction) => void }) {
+  const gate = [...latestNodeRuns(detail.nodeRuns).values()].find((nr) => nr.status === "awaiting_approval");
+  const node = orderedSteps(detail).find((item) => item.id === gate?.nodeId);
+  const before = [...detail.nodeRuns].reverse().find((nr) => nr.kind === "agent" && nr.status === "completed");
+  const asked = node?.kind === "approval" ? node.config.prompt?.replaceAll("{{input}}", detail.run.input ?? "") : undefined;
+  return (
+    <AskCard
+      who={
+        <>
+          {node ? <StepFace node={node} size={38} state="waiting" /> : null}
+          <strong>{node ? stepTitle(node) : "Approval"}</strong>
+          {gate?.startedAt ? <span className="text-mute">{formatTimestamp(gate.startedAt)}</span> : null}
+        </>
+      }
+      question={asked || "Can the run go on?"}
+      body={before?.summary}
+    >
+      <Button disabled={busy} onClick={() => onAct("approve")}>
+        Approve
+      </Button>
+      <Button kind="card" disabled={busy} onClick={() => onAct("reject")}>
+        Reject
+      </Button>
+    </AskCard>
+  );
+}
+
+/** What an agent said during the run. Long instructions fold away. */
+function Message({ message }: { message: WorkflowRunMessage }) {
+  const [expanded, setExpanded] = useState(false);
+  const long = message.content.length > 220;
+  return (
+    <li className="rounded-field bg-fill px-3.5 py-2.5 text-small">
+      <strong>{message.senderKind === "agent" ? message.senderName : "Instructions"}</strong>{" "}
+      <span className="text-mute">{formatTimestamp(message.createdAt)}</span>
+      <p className="mt-1 break-words whitespace-pre-wrap">
+        {expanded || !long ? message.content : `${message.content.slice(0, 220)}…`}
+      </p>
+      {long ? (
+        <Button kind="ghost" size="xs" className="-ml-3" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+          {expanded ? "Show less" : "Show more"}
+        </Button>
+      ) : null}
+    </li>
+  );
+}
+
+/** The tools an agent used, one entry per tool with a count. */
+function toolUses(steps: WorkflowToolStep[]) {
+  const uses = new Map<string, { label: string; count: number; error: boolean; sample?: string }>();
+  for (const step of steps) {
+    // Connector tools carry "server:tool" in the path.
+    const label = step.tool === "mcp" ? (step.resourcePath?.split(":").pop() ?? step.tool) : step.tool;
+    const use = uses.get(label) ?? { label, count: 0, error: false };
+    use.count += 1;
+    use.error ||= step.status === "error";
+    if (/write|view|read|edit/.test(step.action)) use.sample ||= step.resourcePath?.split("/").filter(Boolean).pop();
+    uses.set(label, use);
+  }
+  return [...uses.values()];
+}
+
+function FileRow({ runId, path }: { runId: string; path: string }) {
+  const [open, setOpen] = useState(false);
+  const [artifact, setArtifact] = useState<WorkflowRunArtifact | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function toggle() {
+    setOpen(!open);
+    if (open) return;
+    setArtifact(null);
+    setError(null);
+    try {
+      setArtifact(await getWorkflowRunArtifact(runId, path));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load file.");
+    }
+  }
+
+  return (
+    <div className="mt-2 rounded-field border border-line">
+      <div className="flex items-center gap-2 py-1 pr-1.5 pl-3.5">
+        <FileText className="size-4 shrink-0 text-mute" aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate font-mono text-label" title={path}>
+          {path}
+        </span>
+        <Button kind="ghost" size="xs" aria-expanded={open} onClick={() => void toggle()}>
+          {open ? "Hide" : "Open"}
+        </Button>
+      </div>
+      {open ? (
+        <div className="border-t border-line p-3">
+          {error ? (
+            <Notice kind="bad" title={error} />
+          ) : artifact ? (
+            <>
+              <pre className="max-h-72 overflow-auto font-mono text-label break-words whitespace-pre-wrap">{artifact.content}</pre>
+              {artifact.truncated ? (
+                <p className="mt-1.5 text-label text-mute">Only the start is shown. The file has {(artifact.sizeBytes / 1024).toFixed(0)} KB.</p>
+              ) : null}
+            </>
+          ) : (
+            <p role="status" className="text-small text-mute">
+              Loading…
+            </p>
+          )}
+        </div>
+      ) : null}
     </div>
+  );
+}
+
+const STEP_WORDS: Record<WorkflowNodeRunView["status"], string> = {
+  pending: "Not started",
+  running: "Working now",
+  awaiting_approval: "Waits for you",
+  completed: "Finished",
+  failed: "Failed",
+  skipped: "Skipped",
+};
+
+/** Everything about a run besides its graph: what it asks, what went wrong, what happened. */
+export function WorkflowRunDetails({
+  detail,
+  busy,
+  act,
+  reload,
+}: Pick<ReturnType<typeof useWorkflowRun>, "busy" | "act" | "reload"> & { detail: WorkflowRunDetail }) {
+  const { run } = detail;
+  const steps = orderedSteps(detail);
+  const latest = latestNodeRuns(detail.nodeRuns);
+  const history = detail.nodeRuns
+    .filter((nr) => latest.get(nr.nodeId) === nr)
+    .sort((a, b) => (a.startedAt ?? "").localeCompare(b.startedAt ?? ""));
+  const failed = run.status === "paused" || run.status === "failed" ? history.find((nr) => nr.status === "failed") : undefined;
+  const failedNode = steps.find((node) => node.id === failed?.nodeId);
+  const rejected = failed?.failureReason?.startsWith("rejected");
+  const reason = failed?.failureDetail ?? failed?.failureReason?.replace(/^rejected: ?/, "").replaceAll("_", " ");
+
+  return (
+    <>
+      {run.status === "awaiting_approval" && history.some((nr) => nr.status === "awaiting_approval") ? (
+        <GateCard detail={detail} busy={busy} onAct={(action) => void act(action)} />
+      ) : null}
+      <BlockingApprovals detail={detail} onReload={() => void reload()} />
+      {failed ? (
+        <Notice
+          kind="bad"
+          className="max-md:order-1"
+          leading={failedNode ? <StepFace node={failedNode} /> : undefined}
+          title={
+            rejected
+              ? `Step ${failedStepNumber(detail)} was rejected`
+              : `${failed.agentName ?? (failedNode ? stepTitle(failedNode) : "A step")} could not finish step ${failedStepNumber(detail)}`
+          }
+          body={reason}
+        />
+      ) : null}
+      <section className="max-md:order-3">
+        <h2 className="mb-2.5 text-section">Timeline</h2>
+        {history.length === 0 ? <p className="text-mute">No steps yet.</p> : null}
+        <ol className="flex flex-col gap-4">
+          {history.map((nr) => {
+            const node = steps.find((item) => item.id === nr.nodeId);
+            return (
+              <li key={nr.id} className="flex gap-3">
+                {node ? <StepFace node={node} size={36} /> : null}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline gap-2">
+                    <strong className="min-w-0 flex-1 truncate">{node ? stepTitle(node) : nr.nodeId}</strong>
+                    <span className="shrink-0 text-small text-mute">
+                      {formatDuration(nr.startedAt, nr.completedAt) || (nr.startedAt ? formatTimestamp(nr.startedAt) : "")}
+                    </span>
+                  </div>
+                  <p className="text-sub break-words text-mute">{(nr.status !== "skipped" && nr.summary) || STEP_WORDS[nr.status]}</p>
+                  {nr.toolSteps.length > 0 ? (
+                    <ul className="mt-1.5 flex flex-wrap gap-1.5">
+                      {toolUses(nr.toolSteps).map((use) => (
+                        <li
+                          key={use.label}
+                          title={use.sample}
+                          className={`rounded-full px-2.5 py-0.5 font-mono text-label break-all ${use.error ? "bg-bad text-bad-ink" : "bg-fill text-mute"}`}
+                        >
+                          {[use.label, use.sample, use.count > 1 ? `×${use.count}` : ""].filter(Boolean).join(" ")}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {nr.outputPath ? <FileRow runId={run.id} path={nr.outputPath} /> : null}
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+        {detail.messages.length > 0 ? (
+          <details className="mt-4">
+            <summary className="cursor-pointer font-bold">Agent messages</summary>
+            <ul className="mt-2 flex flex-col gap-2">
+              {detail.messages.map((message) => (
+                <Message key={message.id} message={message} />
+              ))}
+            </ul>
+          </details>
+        ) : null}
+      </section>
+    </>
   );
 }

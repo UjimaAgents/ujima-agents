@@ -19,7 +19,7 @@ describe("graphToFlow", () => {
   it("infers capability ports for legacy edges", () => {
     const {flowEdges} = graphToFlow(
       [
-        {id: "agent-1", kind: "agent", position: {x: 0, y: 0}, config: {agentId: "agent-1"}},
+        {id: "agent-1", kind: "agent", position: {x: 0, y: 0}, config: {agentId: "agent-1", prompt: "", requiresApproval: false}},
         {id: "skill-1", kind: "skill", position: {x: 0, y: 100}, config: {skillName: "brief"}},
       ],
       [{id: "edge-1", source: "skill-1", target: "agent-1"} as unknown as WorkflowEdge],
