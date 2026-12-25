@@ -213,19 +213,22 @@ export async function listWorkflowApprovals(): Promise<{
   return { approvals: body.approvals ?? [], toolApprovals: body.toolApprovals ?? [] };
 }
 
+/**
+ * `actedOn` names what the person saw when they clicked (a gate id, or the run's
+ * `updatedAt`). A double click repeats the key, and the next gate or failure gets a new one.
+ */
 export async function transitionWorkflowRun(
   id: string,
   action: WorkflowTransitionAction,
+  actedOn: string,
   rejectionReason?: string,
-  idempotencyKey?: string,
 ): Promise<void> {
-  const key = idempotencyKey ?? `wf-trans-${id}-${action}`;
   await request(`/api/workflow-runs/${encodeURIComponent(id)}/transition`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       action,
-      idempotency_key: key,
+      idempotency_key: `${id}:${action}:${actedOn}`,
       rejection_reason: rejectionReason,
     }),
   }, "Unable to update workflow run.");
