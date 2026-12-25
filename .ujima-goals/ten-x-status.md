@@ -19,7 +19,8 @@ New repository functions go in the `databaseFunctions` list in `packages/runtime
 - Unused code: `recordUsage`, `shared/src/governance.ts`, `checkPermission`.
 
 ## Known problems still open
-- Direct messages and approvals go to every member's browser through the organization socket room. Thread and channel rooms have no organization in their name.
+- Direct messages and approvals go to every member's browser through the organization socket room. Thread and channel rooms have no organization in their name. Streamed text and token counts (`run:chunk`, `run:tokens`) go only to run and thread rooms, so those rooms must stay and need the organization in their name.
+- An agent made from a preset role had no workspace folder, so its file and shell tools failed. Not checked again after the merge.
 - S11: a role's `tools` list cannot withhold always-available tools.
 - MCP path arguments are not checked against the workspace.
 
