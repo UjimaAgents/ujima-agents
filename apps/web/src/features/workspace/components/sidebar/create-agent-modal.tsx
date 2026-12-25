@@ -1,20 +1,22 @@
 "use client";
 
 import { useState } from "react";
+import { Check, Pencil } from "lucide-react";
+import { AgentFace } from "@/components/ui/agent-face";
+import { Button } from "@/components/ui/button";
+import { FieldShell, TextArea, TextInput } from "@/components/ui/form-fields";
 import { Modal } from "@/components/ui/modal";
-import { TextInput, TextArea } from "@/components/ui/form-fields";
+import { Notice } from "@/components/ui/notice";
+import { SearchField } from "@/components/ui/parts";
 import { ProviderModelFields } from "@/components/ui/provider-model-fields";
-import { Search as SearchIcon, Bot, ArrowRight, Sparkles, Plus } from "lucide-react";
-import { getSuggestedAgentName } from "../../../onboarding/agent-name-suggestions";
-import { defaultModelForProvider, RolePresetTemplate } from "../../../onboarding/types";
 import { ChannelPicker, type ChannelPickerOption } from "@/features/team/channel-picker";
-import {
-  roleFromTemplate,
-  customRole,
-} from "../workspace-sidebar";
-import type { SelectedConversation } from "../../types";
 import type { CreateAgentHandler } from "@/features/team/agent-mutations";
 import { loadPresetInstructions } from "@/features/team/role-instructions";
+import { getSuggestedAgentName } from "../../../onboarding/agent-name-suggestions";
+import { defaultModelForProvider, RolePresetTemplate } from "../../../onboarding/types";
+import { useWorkspaceStore } from "../../workspace-store";
+import type { SelectedConversation } from "../../types";
+import { roleFromTemplate, customRole } from "../workspace-sidebar";
 
 function defaultChannelIds(channels: ChannelPickerOption[], preferredId?: string) {
   if (preferredId && channels.some((c) => c.id === preferredId)) return [preferredId];
@@ -31,11 +33,14 @@ interface CreateAgentModalProps {
   channels: ChannelPickerOption[];
   primaryChannelId?: string;
   orgId?: string;
+  /** Decides the face. Defaults to the members of the workspace. */
+  members?: readonly { id: string; kind: string }[];
   onCreateAgent: CreateAgentHandler;
   onSelect: (created: SelectedConversation) => void;
 }
 
 export function CreateAgentModal(props: CreateAgentModalProps) {
+  // Closing unmounts the form, so it starts empty each time.
   if (!props.isOpen) return null;
   return <CreateAgentModalActive {...props} />;
 }
@@ -47,6 +52,7 @@ function CreateAgentModalActive({
   channels,
   primaryChannelId,
   orgId,
+  members,
   onCreateAgent,
   onSelect,
 }: CreateAgentModalProps) {
@@ -55,7 +61,7 @@ function CreateAgentModalActive({
   const [isCustomRole, setIsCustomRole] = useState(false);
   const [customRoleTitle, setCustomRoleTitle] = useState("");
   const [customRoleInstructions, setCustomRoleInstructions] = useState("");
-  const [customAgentName, setCustomAgentName] = useState("");
+  const [customAgentName, setCustomAgentName] = useState(getSuggestedAgentName);
   const [selectedLlm, setSelectedLlm] = useState(initialProvider);
   const [selectedModel, setSelectedModel] = useState(defaultModelForProvider(initialProvider));
   const [selectedChannelIds, setSelectedChannelIds] = useState<string[]>(() =>
@@ -63,233 +69,172 @@ function CreateAgentModalActive({
   );
   const [isSavingAgent, setIsSavingAgent] = useState(false);
   const [agentError, setAgentError] = useState<string | null>(null);
+  const workspaceMembers = useWorkspaceStore((state) => state.members);
+  const agentCount = (members ?? workspaceMembers).filter((member) => member.kind === "agent").length;
 
-  const filteredRolePresets = rolePresets.filter((p) => {
-    const query = agentSearch.trim().toLowerCase();
-    if (!query) return true;
-    return (
-      p.title.toLowerCase().includes(query) ||
-      p.description.toLowerCase().includes(query) ||
-      p.name.toLowerCase().includes(query)
-    );
-  });
+  const query = agentSearch.trim().toLowerCase();
+  const filteredRolePresets = rolePresets.filter((p) =>
+    [p.title, p.description, p.name].some((text) => text.toLowerCase().includes(query)),
+  );
 
-  const reset = () => {
-    setAgentSearch("");
-    setSelectedTemplate(null);
-    setIsCustomRole(false);
-    setCustomRoleTitle("");
-    setCustomRoleInstructions("");
-    setCustomAgentName("");
-    setSelectedLlm(initialProvider);
-    setSelectedModel(defaultModelForProvider(initialProvider));
-    setSelectedChannelIds(defaultChannelIds(channels, primaryChannelId));
+  const create = async () => {
     setAgentError(null);
+    setIsSavingAgent(true);
+    try {
+      const role = selectedTemplate
+        ? roleFromTemplate(selectedTemplate, await loadPresetInstructions(selectedTemplate.name))
+        : customRole(customRoleTitle, customRoleInstructions);
+      const channelNames = selectedChannelIds
+        .map((id) => channels.find((c) => c.id === id)?.name)
+        .filter((name): name is string => Boolean(name));
+      const created = await onCreateAgent({
+        name: customAgentName,
+        roleName: role.name,
+        channelIds: selectedChannelIds,
+        llm: selectedLlm,
+        model: selectedModel,
+        role: {
+          ...role,
+          channels: channelNames.length > 0 ? channelNames : ["general"],
+        },
+      });
+      if (!created) throw new Error("Unable to create agent.");
+      onClose();
+      onSelect(created);
+    } catch (err) {
+      setAgentError(err instanceof Error ? err.message : "Unable to create agent.");
+    } finally {
+      setIsSavingAgent(false);
+    }
   };
 
-  const handleClose = () => {
-    reset();
-    onClose();
-  };
-
-  const channelNames = selectedChannelIds
-    .map((id) => channels.find((c) => c.id === id)?.name)
-    .filter((name): name is string => Boolean(name));
+  const incomplete =
+    !customAgentName.trim() ||
+    selectedChannelIds.length === 0 ||
+    (isCustomRole ? !customRoleTitle.trim() || !customRoleInstructions.trim() : !selectedTemplate);
 
   return (
     <Modal
       isOpen
-      onClose={handleClose}
-      title={
-        selectedTemplate || isCustomRole
-          ? `Configure ${selectedTemplate?.title ?? "Custom Role"}`
-          : "Add New Agent"
+      onClose={onClose}
+      title="New agent"
+      contentClassName="max-w-225"
+      footer={
+        <>
+          <Button kind="soft" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button busy={isSavingAgent} disabled={incomplete} onClick={() => void create()}>
+            Create agent
+          </Button>
+        </>
       }
     >
-      {!selectedTemplate && !isCustomRole ? (
-        <div className="space-y-4">
-          <div className="relative">
-            <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
-            <TextInput
-              type="text"
-              placeholder="Search roles (e.g. Developer, QA...)"
-              value={agentSearch}
-              onChange={(e) => setAgentSearch(e.target.value)}
-              className="pl-10 pr-4 py-2.5 bg-zinc-50 dark:bg-zinc-900/50"
-            />
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setIsCustomRole(true);
-              setCustomAgentName(getSuggestedAgentName());
-              setCustomRoleTitle("");
-              setCustomRoleInstructions("");
-            }}
-            className="w-full flex items-center gap-3 rounded-xl border border-dashed border-zinc-300 bg-zinc-50 p-3 text-left transition hover:border-violet-300 hover:bg-violet-50 dark:border-zinc-700 dark:bg-zinc-900/50 dark:hover:bg-violet-500/5"
-          >
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900">
-              <Plus className="h-5 w-5" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-bold text-zinc-900 dark:text-white">Custom role</p>
-              <p className="text-xs text-zinc-500 line-clamp-1">Create a role with its own instructions.</p>
-            </div>
-          </button>
-
-          <div className="max-h-[350px] overflow-y-auto pr-1 space-y-2 custom-scrollbar">
-            {filteredRolePresets.map((template) => (
-              <button
-                key={template.key}
-                onClick={() => {
-                  setSelectedTemplate(template);
-                  setCustomAgentName(getSuggestedAgentName());
-                }}
-                className="w-full group flex items-start gap-3 rounded-xl border border-zinc-100 bg-white p-3 text-left transition hover:border-violet-300 hover:bg-violet-50 dark:border-zinc-800 dark:bg-zinc-950 dark:hover:bg-violet-500/5"
-              >
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-violet-600 text-white shadow-lg shadow-violet-500/20">
-                  <Bot className="h-5 w-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-bold text-zinc-900 dark:text-white">{template.title}</p>
-                  <p className="text-xs text-zinc-500 line-clamp-1">{template.description}</p>
-                </div>
-                <ArrowRight className="h-4 w-4 text-zinc-300 transition group-hover:text-violet-500 mt-1" />
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-5 animate-in slide-in-from-right-4 duration-300">
-          <div className="flex items-center gap-4 p-4 rounded-2xl bg-violet-50 dark:bg-violet-500/5 border border-violet-100 dark:border-violet-500/10">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-violet-600 text-white shadow-xl shadow-violet-500/20">
-              <Sparkles className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-sm font-bold text-violet-900 dark:text-violet-200">
-                {selectedTemplate?.title ?? "Custom role"}
+      <div className="flex flex-wrap gap-6">
+        <div className="flex min-w-0 flex-[1_1_280px] flex-col gap-4">
+          <div className="flex items-center gap-4 rounded-bubble bg-fill p-5">
+            <AgentFace name={customAgentName || "New agent"} index={agentCount} state="working" size={60} />
+            <div className="min-w-0">
+              <p className="truncate text-section">{customAgentName || "New agent"}</p>
+              <p className="truncate text-sub text-mute">
+                {(isCustomRole ? customRoleTitle : selectedTemplate?.title) || "No role yet"}
               </p>
             </div>
           </div>
 
-          <div className="space-y-4">
-            {isCustomRole ? (
-              <>
-                <div>
-                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-1.5 block">
-                    Role Title
-                  </label>
-                  <TextInput
-                    type="text"
-                    value={customRoleTitle}
-                    onChange={(e) => setCustomRoleTitle(e.target.value)}
-                    placeholder="e.g. Research Analyst"
-                    className="bg-zinc-50 dark:bg-zinc-900/50"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-1.5 block">
-                    Role Instructions
-                  </label>
-                  <TextArea
-                    value={customRoleInstructions}
-                    onChange={(e) => setCustomRoleInstructions(e.target.value)}
-                    placeholder="Describe what this agent should do."
-                    className="min-h-28 bg-zinc-50 dark:bg-zinc-900/50"
-                  />
-                </div>
-              </>
-            ) : null}
-            <div>
-              <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-1.5 block">
-                Agent Name
-              </label>
-              <TextInput
-                type="text"
-                value={customAgentName}
-                onChange={(e) => setCustomAgentName(e.target.value)}
-                className="bg-zinc-50 dark:bg-zinc-900/50"
+          <FieldShell label="Name" htmlFor="newAgentName">
+            <TextInput id="newAgentName" value={customAgentName} onChange={(event) => setCustomAgentName(event.target.value)} />
+          </FieldShell>
+
+          <div>
+            <p className="mb-1.5 ml-1 font-bold">Role</p>
+            <div className="rounded-group border border-line p-1.5">
+              <SearchField
+                value={agentSearch}
+                onChange={setAgentSearch}
+                placeholder={`Search ${rolePresets.length} roles`}
+                className="!border-transparent !px-2.5"
               />
+              <div role="group" aria-label="Roles" className="max-h-60 overflow-y-auto">
+                {filteredRolePresets.map((template) => {
+                  const selected = !isCustomRole && selectedTemplate?.key === template.key;
+                  return (
+                    <button
+                      key={template.key}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => {
+                        setSelectedTemplate(template);
+                        setIsCustomRole(false);
+                      }}
+                      className={`flex w-full items-center gap-2 rounded-field px-3 py-2 text-left ${selected ? "bg-tint-strong" : "hover:bg-fill"}`}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <strong className={`block ${selected ? "text-accent-ink" : ""}`}>{template.title}</strong>
+                        <span className="line-clamp-2 text-small text-mute">{template.description}</span>
+                      </span>
+                      {selected ? <Check className="size-4.5 shrink-0 text-accent-ink" aria-hidden="true" /> : null}
+                    </button>
+                  );
+                })}
+                {filteredRolePresets.length === 0 ? <p className="px-3 py-2 text-small text-mute">No role matches.</p> : null}
+              </div>
             </div>
-
-            <ProviderModelFields
-              provider={selectedLlm}
-              model={selectedModel}
-              onProviderChange={(provider) => {
-                setSelectedLlm(provider);
-                setSelectedModel(defaultModelForProvider(provider));
-              }}
-              onModelChange={setSelectedModel}
-              orgId={orgId}
-              providerId="agentProvider"
-              modelId="agentModel"
-            />
-
-            <ChannelPicker
-              channels={channels}
-              selectedIds={selectedChannelIds}
-              onChange={setSelectedChannelIds}
-            />
           </div>
 
-          <div className="pt-2 flex gap-3">
-            <button
-              onClick={() => {
-                setSelectedTemplate(null);
-                setIsCustomRole(false);
-                setCustomRoleTitle("");
-                setCustomRoleInstructions("");
-              }}
-              className="flex-1 rounded-xl px-4 py-2.5 text-sm font-semibold text-zinc-600 hover:bg-zinc-100 transition-colors dark:text-zinc-400 dark:hover:bg-zinc-900"
-            >
-              Back
-            </button>
-            <button
-              onClick={async () => {
-                setAgentError(null);
-                setIsSavingAgent(true);
-                try {
-                  const role = selectedTemplate
-                    ? roleFromTemplate(
-                        selectedTemplate,
-                        await loadPresetInstructions(selectedTemplate.name),
-                      )
-                    : customRole(customRoleTitle, customRoleInstructions);
-                  const created = await onCreateAgent({
-                    name: customAgentName,
-                    roleName: role.name,
-                    channelIds: selectedChannelIds,
-                    llm: selectedLlm,
-                    model: selectedModel,
-                    role: {
-                      ...role,
-                      channels: channelNames.length > 0 ? channelNames : ["general"],
-                    },
-                  });
-                  if (!created) throw new Error("Unable to create agent.");
-                  handleClose();
-                  onSelect(created);
-                } catch (err) {
-                  setAgentError(err instanceof Error ? err.message : "Unable to create agent.");
-                } finally {
-                  setIsSavingAgent(false);
-                }
-              }}
-              disabled={
-                isSavingAgent ||
-                !customAgentName.trim() ||
-                selectedChannelIds.length === 0 ||
-                (isCustomRole && (!customRoleTitle.trim() || !customRoleInstructions.trim()))
-              }
-              className="flex-[2] rounded-xl bg-violet-600 px-6 py-2.5 text-sm font-bold text-white shadow-lg shadow-violet-500/20 hover:bg-violet-700 transition-all disabled:opacity-50 disabled:shadow-none"
-            >
-              Create Agent
-            </button>
-          </div>
-          {agentError ? <p className="text-xs text-red-600 dark:text-red-400">{agentError}</p> : null}
+          <Button
+            kind="soft"
+            aria-pressed={isCustomRole}
+            className="aria-pressed:!bg-tint-strong aria-pressed:!text-accent-ink"
+            onClick={() => {
+              setIsCustomRole((current) => !current);
+              setSelectedTemplate(null);
+            }}
+          >
+            <Pencil aria-hidden="true" />
+            Custom role
+          </Button>
+
+          {isCustomRole ? (
+            <>
+              <FieldShell label="Role title" htmlFor="newAgentRoleTitle">
+                <TextInput
+                  id="newAgentRoleTitle"
+                  value={customRoleTitle}
+                  onChange={(event) => setCustomRoleTitle(event.target.value)}
+                  placeholder="Research Analyst"
+                />
+              </FieldShell>
+              <FieldShell label="Instructions" htmlFor="newAgentInstructions">
+                <TextArea
+                  id="newAgentInstructions"
+                  value={customRoleInstructions}
+                  onChange={(event) => setCustomRoleInstructions(event.target.value)}
+                  placeholder="Describe what this agent should do."
+                  className="min-h-28"
+                />
+              </FieldShell>
+            </>
+          ) : null}
         </div>
-      )}
+
+        <div className="flex min-w-0 flex-[1_1_420px] flex-col gap-4">
+          <ProviderModelFields
+            provider={selectedLlm}
+            model={selectedModel}
+            onProviderChange={(provider) => {
+              setSelectedLlm(provider);
+              setSelectedModel(defaultModelForProvider(provider));
+            }}
+            onModelChange={setSelectedModel}
+            orgId={orgId}
+            providerId="agentProvider"
+            modelId="agentModel"
+          />
+          <ChannelPicker channels={channels} selectedIds={selectedChannelIds} onChange={setSelectedChannelIds} />
+        </div>
+      </div>
+      {agentError ? <Notice kind="bad" title={agentError} className="mt-4" /> : null}
     </Modal>
   );
 }

@@ -193,20 +193,8 @@ export function useComposerVoiceInput({
     void startListening();
   }, [enabled, startListening, stopRecognition, support.reason]);
 
-  useEffect(() => () => {
-    listeningRef.current = false;
-    recognitionRef.current?.abort();
-    recognitionRef.current = null;
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
-    mediaStreamRef.current = null;
-    analyserRef.current = null;
-    void audioContextRef.current?.close().catch(() => undefined);
-    audioContextRef.current = null;
-  }, []);
+  // Release the microphone when the composer goes away.
+  useEffect(() => stopRecognition, [stopRecognition]);
 
   return {
     support,

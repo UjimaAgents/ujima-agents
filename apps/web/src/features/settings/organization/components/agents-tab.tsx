@@ -214,6 +214,7 @@ export function AgentsTab({
 
       <CreateAgentModal
         isOpen={showCreate}
+        members={members}
         onClose={() => setShowCreate(false)}
         rolePresets={rolePresets}
         initialProvider={initialProvider}
@@ -226,6 +227,7 @@ export function AgentsTab({
       {editingAgent ? (
         <AgentEditorModal
           agent={editingAgent}
+          members={members}
           teamSettings={teamSettings}
           rolePresets={rolePresets}
           visibleChannels={channels}

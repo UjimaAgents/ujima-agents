@@ -1,26 +1,28 @@
 "use client";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
   ArrowRight,
+  ArrowUp,
   BookOpen,
   Clock,
+  Copy,
   File as FileIcon,
   FileArchive,
   FileAudio,
   FileImage,
   FileText,
   FileVideo,
+  Flag,
   Folder,
   ListTodo,
-  Workflow,
   Loader2,
   Mic,
   Paperclip,
-  Plus,
-  Send,
   Square,
+  Trash2,
+  Workflow,
   Zap,
   X,
 } from "lucide-react";
@@ -32,14 +34,12 @@ import {
   getReasoningEffortsForProvider,
   type ReasoningEffort,
 } from "@ujima/shared/browser";
+import { MemberFace } from "@/components/ui/agent-face";
+import { Button, IconButton } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
-import { RunningFigureIndicator } from "./primitives";
-import {
-  listItemIdle,
-  listItemSelected,
-  listItemSubtitleIdle,
-  listItemSubtitleSelected,
-} from "@/lib/list-item-styles";
+import { roleTitle } from "@/features/team/role-title";
+import { useFaceState } from "../../hooks/use-face-state";
+import { useWorkspaceStore } from "../../workspace-store";
 import type { ChatMessageData } from "./chat-message";
 import { MarkdownInline } from "../markdown";
 import { useComposerVoiceInput } from "./use-composer-voice-input";
@@ -47,8 +47,6 @@ import { VoiceInputWaves } from "./voice-input-waves";
 import type { ConversationMessageMetadata } from "../../conversation-transport";
 import { clientFetchJson } from "@/lib/client-api";
 import { useIsHydrated } from "@/lib/use-is-hydrated";
-
-
 
 const assetKinds = ["file", "folder", "mcp", "skill", "task", "culture", "workflow"] as const;
 type AssetMentionKind = (typeof assetKinds)[number];
@@ -62,7 +60,7 @@ export interface MentionSuggestion {
   path?: string;
 }
 
-type SlashMenuOption = { kind: "builtin" } & (typeof BUILTIN_SLASH_COMMANDS)[number];
+type SlashMenuOption = (typeof SLASH_COMMANDS)[number];
 
 interface UploadedAttachment {
   id: string;
@@ -103,40 +101,22 @@ interface MentionTrigger {
 export type ComposerCommand = "summarize" | "clear" | "goal" | "schedule";
 type ThreadCommand = Exclude<ComposerCommand, "goal" | "schedule">;
 
-const BUILTIN_SLASH_COMMANDS: {
-  command: ComposerCommand;
-  description: string;
-}[] = [
-  {
-    command: "clear",
-    description: "Archive the thread and empty the visible chat.",
-  },
-  {
-    command: "goal",
-    description: "Toggle goal mode for this conversation.",
-  },
-  {
-    command: "schedule",
-    description: "Enter schedule mode for the next message.",
-  },
-  {
-    command: "summarize",
-    description: "Compact the thread and keep the recent raw window.",
-  },
-];
+const SLASH_COMMANDS = [
+  { command: "goal", description: "Turn messages into goals with tasks, until you turn it off", Icon: Flag },
+  { command: "schedule", description: "Send the next message on a schedule", Icon: Clock },
+  { command: "summarize", description: "Shorten the conversation and keep the last messages", Icon: Copy },
+  { command: "clear", description: "Hide the older messages and keep one summary", Icon: Trash2 },
+] as const;
 
-const SLASH_MENU_PREVIEW_COUNT = 5;
 function reasoningLabel(value: ReasoningEffort): string {
-  return value === "extra_high" ? "Extra High" : value.charAt(0).toUpperCase() + value.slice(1);
+  return value === "extra_high" ? "Extra high" : value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-function getExactSlashCommandDefinition(value: string, commands: SlashMenuOption[]) {
+function getExactSlashCommandDefinition(value: string) {
   const trimmed = value.trim();
   if (!trimmed.startsWith("/")) return null;
-  const token = trimmed.split(/\s/, 1)[0] ?? "";
-  if (token.length <= 1) return null;
-  const command = token.slice(1).toLowerCase();
-  return commands.find((option) => option.command === command) ?? null;
+  const command = (trimmed.split(/\s/, 1)[0] ?? "").slice(1).toLowerCase();
+  return SLASH_COMMANDS.find((option) => option.command === command) ?? null;
 }
 
 function slashCommandRemainder(value: string, command: ComposerCommand): string {
@@ -200,24 +180,18 @@ const CACHED_LIST_TTL_MS = 60_000;
 let cachedRootFolders: { at: number; items: MentionSuggestion[] } | null = null;
 const namedAssetKinds: NamedAssetKind[] = ["workflow", "mcp", "skill", "task", "culture"];
 const assetDisplay = {
-  file: [FileIcon, "text-blue-500", "Files"],
-  folder: [Folder, "text-amber-500", "Folders"],
-  mcp: [ArrowRight, "text-emerald-500", "MCPs"],
-  skill: [Zap, "text-purple-500", "Skills"],
-  task: [ListTodo, "text-rose-500", "Tasks"],
-  culture: [BookOpen, "text-sky-500", "Culture"],
-  workflow: [Workflow, "text-violet-500", "Workflows"],
-} satisfies Record<AssetMentionKind, readonly [typeof FileIcon, string, string]>;
+  file: [FileIcon, "Files"],
+  folder: [Folder, "Folders"],
+  mcp: [ArrowRight, "Connectors"],
+  skill: [Zap, "Skills"],
+  task: [ListTodo, "Tasks"],
+  culture: [BookOpen, "Culture"],
+  workflow: [Workflow, "Workflows"],
+} satisfies Record<AssetMentionKind, readonly [typeof FileIcon, string]>;
 let cachedNamedAssets: { at: number; items: MentionSuggestion[] } | null = null;
 
 function isNamedAssetKind(kind: AssetMentionKind | null): kind is NamedAssetKind {
   return kind !== null && kind !== "file" && kind !== "folder";
-}
-
-function AssetSuggestionIcon({ kind }: { kind?: MentionSuggestion["kind"] }) {
-  if (!kind || kind === "member") return null;
-  const [Icon, color] = assetDisplay[kind];
-  return <Icon className={`h-3.5 w-3.5 shrink-0 ${color}`} />;
 }
 
 interface AtomicTokenRange {
@@ -253,30 +227,29 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-const ASSET_ICON_SVG: Record<AssetMentionKind, string> = {
-  file: '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0 text-blue-500" style="display:inline-block;vertical-align:middle;"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>',
-  folder: '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0 text-amber-500" style="display:inline-block;vertical-align:middle;"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
-  mcp: '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0 text-emerald-500" style="display:inline-block;vertical-align:middle;"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>',
-  skill: '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0 text-purple-500" style="display:inline-block;vertical-align:middle;"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>',
-  task: '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0 text-rose-500" style="display:inline-block;vertical-align:middle;"><line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/></svg>',
-  culture: '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0 text-sky-500" style="display:inline-block;vertical-align:middle;"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>',
-  workflow: '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0 text-violet-500" style="display:inline-block;vertical-align:middle;"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></svg>',
+const ASSET_ICON_PATHS: Record<AssetMentionKind, string> = {
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+  folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  mcp: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  skill: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+  task: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  culture: '<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>',
+  workflow: '<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/>',
 };
 
+function assetIconSvg(kind: AssetMentionKind): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0 text-mute">${ASSET_ICON_PATHS[kind]}</svg>`;
+}
+
 function renderPartsToHtml(parts: ComposerPart[]): string {
-  let html = "";
-  for (const part of parts) {
-    if (part.type === "text") {
-      html += escapeHtml(part.text);
-    } else if (part.type === "asset") {
+  return parts
+    .map((part) => {
+      if (part.type === "text") return escapeHtml(part.text);
       const margin = part.trailingSpace ? " margin-right:0.25rem;" : "";
-      html += `<span contenteditable="false" data-composer-token data-raw="${escapeHtml(part.raw)}" data-start="${part.start}" data-end="${part.end}" class="inline-flex h-[1.6em] align-middle items-center gap-1 rounded-md bg-zinc-100 px-1.5 py-0 text-xs font-medium leading-none text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300" style="user-select:all;${margin}">${ASSET_ICON_SVG[part.kind]}<span>${escapeHtml(part.label)}</span></span>\u200B`;
-    } else {
-      const margin = part.trailingSpace ? " margin-right:0.25rem;" : "";
-      html += `<span contenteditable="false" data-composer-token data-raw="${escapeHtml(part.raw)}" data-start="${part.start}" data-end="${part.end}" class="inline-flex h-[1.6em] align-middle items-center rounded-md bg-zinc-100 px-1.5 py-0 text-xs font-medium leading-none text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300" style="user-select:all;${margin}">@${escapeHtml(part.name)}</span>\u200B`;
-    }
-  }
-  return html;
+      const inner = part.type === "asset" ? `${assetIconSvg(part.kind)}<span>${escapeHtml(part.label)}</span>` : `@${escapeHtml(part.name)}`;
+      return `<span contenteditable="false" data-composer-token data-raw="${escapeHtml(part.raw)}" data-start="${part.start}" data-end="${part.end}" class="inline-flex h-6 items-center gap-1 rounded-full bg-fill px-2 align-middle text-small font-bold leading-none" style="user-select:all;${margin}">${inner}</span>\u200B`;
+    })
+    .join("");
 }
 
 function escapeRegex(value: string): string {
@@ -378,8 +351,6 @@ function atomicDeleteRange(
   }
   return null;
 }
-
-
 
 function rawLength(node: Node): number {
   if (node.nodeType === Node.TEXT_NODE) return (node.textContent ?? "").replace(/\u200B/g, "").length;
@@ -500,7 +471,7 @@ async function loadNamedAssetSuggestions(): Promise<MentionSuggestion[]> {
 }
 
 function ChatInputComponent({
-  placeholder = "Message here or type / for commands",
+  placeholder = "Message, or type / for commands",
   onSend,
   onCommand,
   prefill,
@@ -516,7 +487,6 @@ function ChatInputComponent({
   onScheduleModeChange,
   stoppableRunIds,
   onStopRuns,
-  actions,
   readOnly = false,
   reasoningProvider,
   reasoningModelValue,
@@ -544,13 +514,15 @@ function ChatInputComponent({
   onScheduleModeChange?: (active: boolean) => void;
   stoppableRunIds?: string[];
   onStopRuns?: () => Promise<void> | void;
-  actions?: ReactNode;
   readOnly?: boolean;
   reasoningProvider?: string;
   reasoningModelValue?: string;
   reasoningEffort?: ReasoningEffort;
   onReasoningEffortChange?: (value: ReasoningEffort) => void;
 }) {
+  const members = useWorkspaceStore((state) => state.members);
+  const activeRuns = useWorkspaceStore((state) => state.globalActiveRuns);
+  const faceState = useFaceState();
   const goalMode = goalModeProp ?? false;
   const scheduleMode = scheduleModeProp ?? false;
   const [content, setContent] = useState("");
@@ -560,7 +532,6 @@ function ChatInputComponent({
   const [error, setError] = useState<string | null>(null);
   const [activeMentionIndex, setActiveMentionIndex] = useState(0);
   const [activeSlashIndex, setActiveSlashIndex] = useState(0);
-  const [slashMenuExpanded, setSlashMenuExpanded] = useState(false);
   const [slashMenuDismissed, setSlashMenuDismissed] = useState(false);
   const [clearConfirmation, setClearConfirmation] = useState(false);
   const [selection, setSelection] = useState({ start: 0, end: 0 });
@@ -585,9 +556,9 @@ function ChatInputComponent({
   const activePlaceholder = scheduleMode
     ? "Describe what to schedule…"
     : goalMode
-      ? "Goal mode active…"
+      ? "Describe the goal…"
       : placeholder;
-  const composerPlaceholder = readOnly ? "Observer Mode" : activePlaceholder;
+  const composerPlaceholder = readOnly ? "You can only read this conversation" : activePlaceholder;
   const reasoningOptions = useMemo(
     () =>
       getReasoningEffortsForProvider(reasoningProvider ?? "", reasoningModelValue).map((value) => ({
@@ -604,8 +575,6 @@ function ChatInputComponent({
     reasoningEffortPreference ?? defaultReasoningEffort,
     reasoningModelValue,
   );
-  const showReasoningSelect = reasoningOptions.length > 1;
-  const reasoningDisabled = readOnly;
 
   const [appliedPrefillNonce, setAppliedPrefillNonce] = useState(prefill?.nonce);
   if (prefill && prefill.nonce !== appliedPrefillNonce) {
@@ -731,54 +700,37 @@ function ChatInputComponent({
   const hasAttachments = attachments.length > 0;
   const visibleAttachments = readOnly ? [] : attachments;
   const hasDraft = !readOnly && (content.trim().length > 0 || visibleAttachments.length > 0);
-  const allSlashCommands = useMemo(
-    () => [
-      ...BUILTIN_SLASH_COMMANDS.map((option) => ({ ...option, kind: "builtin" as const })),
-    ],
-    [],
-  );
-  const exactSlashCommand = readOnly || hasAttachments ? null : getExactSlashCommandDefinition(content, allSlashCommands);
+  const exactSlashCommand = readOnly || hasAttachments ? null : getExactSlashCommandDefinition(content);
   const slashQuery = readOnly || hasAttachments ? null : getSlashQuery(content);
-  const slashMenuOptions = useMemo(() => {
-    if (slashQuery === null) return allSlashCommands;
-    return allSlashCommands.filter((option) => option.command.startsWith(slashQuery));
-  }, [allSlashCommands, slashQuery]);
-  const slashMenuOpen =
-    slashQuery !== null && !slashMenuDismissed && slashMenuOptions.length > 0;
-  const isSlashBrowseMode = slashQuery === "";
-  const displayedSlashOptions = useMemo(() => {
-    if (!isSlashBrowseMode || slashMenuExpanded) return slashMenuOptions;
-    return slashMenuOptions.slice(0, SLASH_MENU_PREVIEW_COUNT);
-  }, [isSlashBrowseMode, slashMenuExpanded, slashMenuOptions]);
-  const hasMoreSlashCommands =
-    isSlashBrowseMode &&
-    !slashMenuExpanded &&
-    slashMenuOptions.length > SLASH_MENU_PREVIEW_COUNT;
-  const hiddenSlashCount = slashMenuOptions.length - SLASH_MENU_PREVIEW_COUNT;
+  const slashMenuOptions = useMemo(
+    () => SLASH_COMMANDS.filter((option) => option.command.startsWith(slashQuery ?? "")),
+    [slashQuery],
+  );
+  const slashMenuOpen = slashQuery !== null && !slashMenuDismissed && slashMenuOptions.length > 0;
 
   const [prevSlashQuery, setPrevSlashQuery] = useState<string | null>(slashQuery);
   if (slashQuery !== prevSlashQuery) {
     setPrevSlashQuery(slashQuery);
-    setSlashMenuExpanded(false);
     setSlashMenuDismissed(false);
     setActiveSlashIndex(0);
   }
 
   const working = isSending || isCommanding || uploading;
   const canStopRun = Boolean(stoppableRunIds?.length && onStopRuns);
-  const stopRunLabel = stoppableRunIds?.length && stoppableRunIds.length > 1 ? "Stop runs" : "Stop run";
-  const showStopInsteadOfSend =
-    canStopRun &&
-    !hasDraft &&
-    !uploading &&
-    !isSending &&
-    !isCommanding &&
-    !voice.isListening;
+  const stoppableAgents = new Set(
+    stoppableRunIds?.map((runId) => {
+      const agentId = activeRuns.find((run) => run.id === runId)?.agentId;
+      return members.find((member) => member.id === agentId)?.name;
+    }),
+  );
+  const onlyAgent = stoppableAgents.size === 1 ? [...stoppableAgents][0] : undefined;
+  const stopRunLabel = onlyAgent ? `Stop ${onlyAgent}` : (stoppableRunIds?.length ?? 0) > 1 ? "Stop all" : "Stop";
   const canSend =
     !readOnly &&
     (content.trim().length > 0 || visibleAttachments.length > 0 || Boolean(exactSlashCommand));
-  const showVoiceInsteadOfSend =
-    !readOnly && voice.support.supported && !canSend && !voice.isListening;
+  // With nothing to send, Stop takes the place of Send, and Enter stops the run.
+  const showStopInsteadOfSend = canStopRun && !hasDraft && !working && !voice.isListening;
+  const blockedReason = exactSlashCommand ? undefined : sendBlockedReason;
   const mentionTrigger = findMentionTrigger(content, selection.start);
   const mentionQuery = mentionTrigger?.query ?? "";
   const mentionSearchQuery = assetSearchQuery(mentionQuery);
@@ -848,11 +800,11 @@ function ChatInputComponent({
           : [],
       },
       ...namedAssetKinds.map((kind) => ({
-        label: assetDisplay[kind][2],
+        label: assetDisplay[kind][1],
         items: visible(kind) ? namedAssetSuggestions[kind].filter(matches) : [],
       })),
       ...(["folder", "file"] as const).map((kind) => ({
-        label: assetDisplay[kind][2],
+        label: assetDisplay[kind][1],
         items: visible(kind) ? assetSuggestions.filter((item) => item.kind === kind) : [],
       })),
     ].filter((section) => section.items.length);
@@ -877,10 +829,7 @@ function ChatInputComponent({
   }, [mentionMenuSections]);
   const mentionMenuOpen = mentionOpen && flatSuggestions.length > 0;
   const activeReplyTo = readOnly ? null : replyTo;
-  const activeSlashSelection = Math.min(
-    activeSlashIndex,
-    Math.max(displayedSlashOptions.length - 1, 0),
-  );
+  const activeSlashSelection = Math.min(activeSlashIndex, Math.max(slashMenuOptions.length - 1, 0));
 
   const thumbnailUrl = (attachmentId: string) =>
     `/api/attachments/${encodeURIComponent(attachmentId)}/thumbnail?organizationId=${encodeURIComponent(organizationId ?? "")}`;
@@ -1109,9 +1058,10 @@ function ChatInputComponent({
 
   const runSlashCommand = async (command: SlashMenuOption) => {
     if (isSending || isCommanding || uploading) return;
-    if (command.kind === "builtin" && command.command === "goal") {
-      const remainder = slashCommandRemainder(content, "goal");
-      onGoalModeChange?.(!goalMode);
+    if (command.command === "goal" || command.command === "schedule") {
+      const remainder = slashCommandRemainder(content, command.command);
+      if (command.command === "goal") onGoalModeChange?.(!goalMode);
+      else onScheduleModeChange?.(true);
       setError(null);
       pendingCaretRef.current = remainder.length;
       setContent(remainder);
@@ -1120,18 +1070,7 @@ function ChatInputComponent({
       requestAnimationFrame(() => focusEditorAt(remainder.length));
       return;
     }
-    if (command.kind === "builtin" && command.command === "schedule") {
-      const remainder = slashCommandRemainder(content, "schedule");
-      onScheduleModeChange?.(true);
-      setError(null);
-      pendingCaretRef.current = remainder.length;
-      setContent(remainder);
-      setSelection({ start: remainder.length, end: remainder.length });
-      setClearConfirmation(false);
-      requestAnimationFrame(() => focusEditorAt(remainder.length));
-      return;
-    }
-    if (command.kind === "builtin" && command.command === "clear") {
+    if (command.command === "clear") {
       setClearConfirmation(true);
       setError(null);
       return;
@@ -1142,7 +1081,7 @@ function ChatInputComponent({
     voice.stopListening();
     try {
       const currentContent = content;
-      await onCommand(command.command as ThreadCommand, currentContent, {
+      await onCommand(command.command, currentContent, {
         ...(goalMode ? { goalMode: true } : {}),
         ...(scheduleMode ? { scheduleMode: true } : {}),
         reasoningEffort: selectedReasoningEffort,
@@ -1196,10 +1135,23 @@ function ChatInputComponent({
     }
   };
 
+  const menuClass = "absolute bottom-full left-0 z-20 mb-2.5 max-h-80 w-full overflow-y-auto rounded-group border border-line bg-card p-2 text-ink shadow-xl";
+  const rowClass = (active: boolean) =>
+    `flex w-full items-center gap-3 rounded-field px-3 py-2 text-left ${active ? "bg-tint-strong" : "hover:bg-fill"}`;
+  const modeChip = (label: string, Icon: typeof Flag, offLabel: string, onOff?: () => void) => (
+    <span className="inline-flex h-8.5 items-center gap-2 rounded-full bg-tint-strong pr-1 pl-3 text-sub font-bold text-accent-ink">
+      <Icon className="size-4" aria-hidden="true" />
+      {label}
+      <IconButton label={offLabel} size="sm" className="!size-7 !text-accent-ink" disabled={readOnly} onClick={onOff}>
+        <X />
+      </IconButton>
+    </span>
+  );
+
   return (
-    <div className="shrink-0 px-3 pt-1.5 pb-0">
+    <div className="shrink-0 px-3 pt-1.5">
       <div
-        className={`relative group ${isDragging ? "ring-2 ring-zinc-300/80 ring-offset-2 ring-offset-transparent dark:ring-zinc-600" : ""}`}
+        className="relative"
         onDragEnter={(event) => {
           event.preventDefault();
           handleDrag(true);
@@ -1225,251 +1177,222 @@ function ChatInputComponent({
           message="Older messages are summarized into one archive note and hidden from the thread. This can't be undone."
           errorMessage={clearConfirmation ? error ?? undefined : undefined}
           confirmLabel="Clear"
-          cancelLabel="Cancel"
           busy={isCommanding}
           onConfirm={confirmClear}
         />
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          className="hidden"
-          onChange={handleAttachmentInput}
-        />
-        <div className={`relative z-30 flex flex-col rounded-lg border border-zinc-200 bg-zinc-50 transition-all focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-1 focus-within:ring-zinc-200/80 dark:border-zinc-800 dark:bg-zinc-900/50 dark:focus-within:border-zinc-600 dark:focus-within:bg-[#09090b] dark:focus-within:ring-zinc-800/80 ${goalMode || scheduleMode ? "bg-zinc-100/80 dark:bg-zinc-900/80" : ""}`}>
+        <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleAttachmentInput} />
+
+        {slashMenuOpen ? (
+          <div role="group" aria-label="Commands" className={`${menuClass} max-w-115`}>
+            <p className="px-3 pt-1.5 pb-1 text-small text-faint">Commands</p>
+            {slashMenuOptions.map((option, index) => (
+              <button
+                key={option.command}
+                type="button"
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  void runSlashCommand(option);
+                }}
+                onMouseEnter={() => setActiveSlashIndex(index)}
+                className={rowClass(index === activeSlashSelection)}
+              >
+                <option.Icon className="size-4.5 shrink-0 text-mute" aria-hidden="true" />
+                <span className="min-w-0 flex-1">
+                  <strong className="block">/{option.command}</strong>
+                  <span className="block text-small text-mute">{option.description}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+        {!readOnly && mentionMenuOpen ? (
+          <div role="group" aria-label="Mentions" className={`${menuClass} max-w-95`}>
+            {mentionMenuSections.map((section, sectionIndex) => (
+              <div key={section.label}>
+                {mentionMenuSections.length > 1 ? <p className="px-3 pt-1.5 pb-1 text-small text-faint">{section.label}</p> : null}
+                {section.items.map((suggestion, itemIndex) => {
+                  const index = (mentionSectionOffsets[sectionIndex] ?? 0) + itemIndex;
+                  const member = members.find((item) => item.id === suggestion.id);
+                  const Icon = suggestion.kind && suggestion.kind !== "member" ? assetDisplay[suggestion.kind][0] : null;
+                  const detail =
+                    suggestion.kind === "file" || suggestion.kind === "folder"
+                      ? suggestion.path
+                      : Icon
+                        ? suggestion.detail
+                        : suggestion.detail && roleTitle(suggestion.detail, []);
+                  return (
+                    <button
+                      key={suggestion.id}
+                      type="button"
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        insertMention(suggestion);
+                      }}
+                      onMouseEnter={() => setActiveMentionIndex(index)}
+                      className={rowClass(index === activeMentionIndex)}
+                    >
+                      {Icon ? (
+                        <Icon className="size-4.5 shrink-0 text-mute" aria-hidden="true" />
+                      ) : member ? (
+                        <MemberFace member={member} members={members} state={faceState(member.id)} size={36} />
+                      ) : null}
+                      <span className="min-w-0 flex-1">
+                        <strong className="block truncate">{suggestion.name}</strong>
+                        {detail ? <span className="block truncate text-small text-mute">{detail}</span> : null}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        <div
+          className={`rounded-bubble border bg-card p-1.5 shadow-card focus-within:border-accent ${isDragging ? "border-accent ring-2 ring-accent" : "border-line"}`}
+        >
           {activeReplyTo && (
-            <div className="flex items-center gap-2 rounded-t-lg border-b border-zinc-200 bg-violet-50/50 px-2 py-1 dark:border-zinc-800 dark:bg-violet-500/5">
-              <div className="flex-1 min-w-0">
-                <p className="truncate text-[10px] font-semibold text-violet-700 dark:text-violet-300">
-                  Replying to {activeReplyTo.name}
-                </p>
-                <MarkdownInline
-                  content={activeReplyTo.content}
-                  className="block truncate text-[10px] text-zinc-500 dark:text-zinc-400"
-                />
+            <div className="flex items-center gap-2 px-3 pt-1.5">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-small font-bold text-accent-ink">Replying to {activeReplyTo.name}</p>
+                <MarkdownInline content={activeReplyTo.content} className="block truncate text-small text-mute" />
               </div>
               {onCancelReply && (
-                <button
-                  type="button"
-                  onClick={onCancelReply}
-                  className="shrink-0 rounded-md p-1 text-zinc-400 hover:bg-zinc-200/50 hover:text-zinc-600 dark:hover:bg-zinc-800 dark:hover:text-zinc-300"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                <IconButton label="Cancel reply" size="sm" onClick={onCancelReply}>
+                  <X />
+                </IconButton>
               )}
             </div>
           )}
-          {!readOnly && slashMenuOpen ? (
-            <div className="absolute bottom-full left-0 right-0 z-20 mb-1 max-h-80 overflow-y-auto rounded-lg border border-zinc-200 bg-white p-1 shadow-lg dark:border-zinc-700 dark:bg-zinc-950">
-              <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-                Commands
-              </div>
-              {displayedSlashOptions.map((option, index) => (
-                <button
-                  key={option.command}
-                  type="button"
-                  onMouseDown={(event) => {
-                    event.preventDefault();
-                    void runSlashCommand(option);
-                  }}
-                  onMouseEnter={() => setActiveSlashIndex(index)}
-                  className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs transition ${
-                    index === activeSlashSelection ? listItemSelected : listItemIdle
-                  }`}
-                >
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <span className="font-mono font-semibold">/{option.command}</span>
-                  </span>
-                  <span
-                    className={`ml-2 truncate text-[10px] ${
-                      index === activeSlashSelection
-                        ? listItemSubtitleSelected
-                        : listItemSubtitleIdle
-                    }`}
-                  >
-                    {option.description}
-                  </span>
-                </button>
-              ))}
-              {hasMoreSlashCommands ? (
-                <button
-                  type="button"
-                  onMouseDown={(event) => {
-                    event.preventDefault();
-                    setSlashMenuExpanded(true);
-                  }}
-                  className="flex w-full items-center justify-center rounded-md px-2 py-1.5 text-[10px] font-semibold text-violet-700 transition hover:bg-zinc-100 dark:text-violet-300 dark:hover:bg-zinc-900"
-                >
-                  Show {hiddenSlashCount} more
-                </button>
-              ) : null}
+          {goalMode || scheduleMode ? (
+            <div className="flex flex-wrap gap-2 px-2.5 pt-2">
+              {goalMode ? modeChip("Goal", Flag, "Disable goal mode", () => onGoalModeChange?.(false)) : null}
+              {scheduleMode ? modeChip("Schedule", Clock, "Disable schedule mode", () => onScheduleModeChange?.(false)) : null}
             </div>
           ) : null}
-          {!readOnly && visibleAttachments.length > 0 ? (
-            <div className="border-t border-zinc-200 px-2 py-1.5 dark:border-zinc-800">
+          {visibleAttachments.length > 0 ? (
+            <div className="px-2 pt-2">
               <div className="flex gap-2 overflow-x-auto pb-1">
                 {visibleAttachments.map((attachment) => {
                   const Icon = getAttachmentIcon(attachment.category);
                   return (
                     <div
                       key={attachment.id}
-                      className={`relative shrink-0 overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-950/50 ${
-                        attachment.category === "image" ? "h-24 w-24" : "w-56"
+                      className={`relative shrink-0 overflow-hidden rounded-field border border-line ${
+                        attachment.category === "image" ? "size-24" : "w-56"
                       } ${attachment.uploading ? "opacity-80" : ""}`}
                     >
                       {attachment.category === "image" ? (
-                        <>
-                          {/* eslint-disable-next-line @next/next/no-img-element -- blob or cookie-backed API URL */}
-                          <img
-                            src={attachment.previewUrl ?? thumbnailUrl(attachment.id)}
-                            alt={attachment.filename}
-                            className="h-full w-full object-cover"
-                          />
-                        </>
+                        // eslint-disable-next-line @next/next/no-img-element -- blob or cookie-backed API URL
+                        <img
+                          src={attachment.previewUrl ?? thumbnailUrl(attachment.id)}
+                          alt={attachment.filename}
+                          className="h-full w-full object-cover"
+                        />
                       ) : (
-                        <div className="flex h-full items-center gap-3 px-3 py-2">
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-violet-500/10 text-violet-600 dark:text-violet-300">
-                            <Icon className="h-5 w-5" />
-                          </div>
+                        <div className="flex h-full items-center gap-3 py-2 pr-9 pl-3">
+                          <Icon className="size-6 shrink-0 text-mute" aria-hidden="true" />
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-semibold text-zinc-800 dark:text-zinc-100">
-                              {attachment.filename}
-                            </p>
-                            <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
-                              {formatAttachmentSize(attachment.sizeBytes)}
-                            </p>
+                            <p className="truncate text-small font-bold">{attachment.filename}</p>
+                            <p className="text-label text-mute">{formatAttachmentSize(attachment.sizeBytes)}</p>
                           </div>
                         </div>
                       )}
                       {attachment.uploading ? (
-                        <div className="absolute inset-0 flex items-center justify-center bg-black/20 text-white">
-                          <Loader2 className="h-4 w-4 animate-spin" />
+                        <div className="absolute inset-0 flex items-center justify-center">
+                          <Loader2 className="size-5 motion-safe:animate-spin" aria-hidden="true" />
                         </div>
                       ) : null}
-                      <button
-                        type="button"
+                      <IconButton
+                        label={`Remove ${attachment.filename}`}
+                        size="sm"
+                        kind="soft"
                         onClick={() => removeAttachment(attachment.id)}
-                        className="absolute right-1 top-1 rounded-full bg-black/60 p-1 text-white backdrop-blur transition hover:bg-black/80"
-                        aria-label={`Remove ${attachment.filename}`}
+                        className="!absolute top-1 right-1 !size-7"
                       >
-                        <X className="h-3 w-3" />
-                      </button>
+                        <X />
+                      </IconButton>
                     </div>
                   );
                 })}
               </div>
               {uploading ? (
-                <div className="mt-2">
-                  <div className="mb-1 flex items-center gap-2 text-[10px] text-zinc-500 dark:text-zinc-400">
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    Uploading attachments...
-                  </div>
-                  <div className="h-1 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
-                    <div
-                      className="h-full rounded-full bg-violet-600 transition-all"
-                      style={{ width: `${uploadProgress}%` }}
-                    />
+                <div role="status" className="mt-1.5">
+                  <p className="mb-1 text-small text-mute">Uploading attachments…</p>
+                  <div className="h-1 overflow-hidden rounded-full bg-fill">
+                    <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${uploadProgress}%` }} />
                   </div>
                 </div>
               ) : null}
             </div>
           ) : null}
-          <div className="relative flex min-h-12 items-center gap-1.5 px-2 py-2">
-            <div className="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                aria-label="Open commands"
-                title="Open commands"
-                disabled={readOnly}
-                onClick={() => {
-                  if (readOnly) return;
-                  setContent((value) => (value.trim().length === 0 ? "/" : value));
-                  setClearConfirmation(false);
-                  requestAnimationFrame(() => focusEditorAt(1));
-                }}
-                className="text-zinc-400 transition hover:text-zinc-600 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:text-zinc-300"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                aria-label="Attach file"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={readOnly || uploading || voice.isListening}
-                className="text-zinc-400 hover:text-zinc-600 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:text-zinc-300"
-              >
-                <Paperclip className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="relative min-h-6 min-w-0 flex-1 overflow-hidden">
-              {!content ? (
-                <span className="pointer-events-none absolute inset-0 block truncate whitespace-nowrap text-sm leading-6 text-zinc-400">
-                  {composerPlaceholder}
-                </span>
-              ) : null}
-              <div
-                ref={editorRef}
-                role="textbox"
-                aria-multiline="true"
-                contentEditable={!readOnly}
-                suppressContentEditableWarning
-                className="relative z-10 max-h-[4.5rem] min-h-6 w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent py-0 text-sm leading-6 text-zinc-900 caret-foreground outline-none [overflow-wrap:anywhere] dark:text-zinc-100"
+          <div className="relative min-w-0 px-3 py-2">
+            {!content ? (
+              <span className="pointer-events-none absolute inset-x-3 top-2 truncate text-faint">{composerPlaceholder}</span>
+            ) : null}
+            <div
+              ref={editorRef}
+              role="textbox"
+              aria-label="Message"
+              aria-multiline="true"
+              contentEditable={!readOnly}
+              suppressContentEditableWarning
+              className="relative z-10 max-h-18 min-h-6 w-full overflow-y-auto whitespace-pre-wrap break-words leading-6 !outline-none [overflow-wrap:anywhere]"
+              onInput={(event) => {
+                const editor = event.currentTarget;
+                const next = readEditorRaw(editor);
+                const nextSelection = editorSelection(editor) ?? { start: next.length, end: next.length };
 
-                onInput={(event) => {
-                  const editor = event.currentTarget;
-                  const next = readEditorRaw(editor);
-                  const nextSelection = editorSelection(editor) ?? { start: next.length, end: next.length };
+                // Compute what the rendered HTML *would* be for this new text.
+                // If it matches what we last wrote, the browser handled the
+                // edit natively and we only need to sync React state — no
+                // innerHTML rebuild needed (the DOM-sync useEffect will
+                // see matching HTML and skip the write).
+                const parts = composerParts(next, mentionSuggestions);
+                const html = renderPartsToHtml(parts);
+                lastRenderedHtmlRef.current = html;
 
-                  // Compute what the rendered HTML *would* be for this new text.
-                  // If it matches what we last wrote, the browser handled the
-                  // edit natively and we only need to sync React state — no
-                  // innerHTML rebuild needed (the DOM-sync useEffect will
-                  // see matching HTML and skip the write).
-                  const parts = composerParts(next, mentionSuggestions);
-                  const html = renderPartsToHtml(parts);
-                  lastRenderedHtmlRef.current = html;
-
-                  setContent(next);
-                  setSelection(nextSelection);
-                  setActiveMentionIndex(0);
-                }}
-                onPaste={(event) => {
+                setContent(next);
+                setSelection(nextSelection);
+                setActiveMentionIndex(0);
+              }}
+              onPaste={(event) => {
+                event.preventDefault();
+                const liveSelection = editorSelection(event.currentTarget) ?? selection;
+                const pasteText = event.clipboardData.getData("text/plain");
+                const current = contentRef.current;
+                const next = current.slice(0, liveSelection.start) + pasteText + current.slice(liveSelection.end);
+                const nextCaret = liveSelection.start + pasteText.length;
+                pendingCaretRef.current = nextCaret;
+                setContent(next);
+                setSelection({ start: nextCaret, end: nextCaret });
+                setActiveMentionIndex(0);
+              }}
+              onSelect={updateSelectionFromEditor}
+              onClick={() => {
+                updateSelectionFromEditor();
+                setActiveMentionIndex(0);
+              }}
+              onKeyUp={updateSelectionFromEditor}
+              onKeyDown={(event) => {
+                const liveSelection = editorSelection(event.currentTarget) ?? selection;
+                const tokenDelete = atomicDeleteRange(
+                  content,
+                  liveSelection.start,
+                  liveSelection.end,
+                  event.key,
+                  mentionSuggestions,
+                );
+                if (tokenDelete) {
                   event.preventDefault();
-                  const liveSelection = editorSelection(event.currentTarget) ?? selection;
-                  const pasteText = event.clipboardData.getData("text/plain");
-                  const current = contentRef.current;
-                  const next = current.slice(0, liveSelection.start) + pasteText + current.slice(liveSelection.end);
-                  const nextCaret = liveSelection.start + pasteText.length;
-                  pendingCaretRef.current = nextCaret;
+                  const next = content.slice(0, tokenDelete.start) + content.slice(tokenDelete.end);
+                  pendingCaretRef.current = tokenDelete.start;
                   setContent(next);
-                  setSelection({ start: nextCaret, end: nextCaret });
+                  setSelection({ start: tokenDelete.start, end: tokenDelete.start });
                   setActiveMentionIndex(0);
-                }}
-                onSelect={updateSelectionFromEditor}
-                onClick={() => {
-                  updateSelectionFromEditor();
-                  setActiveMentionIndex(0);
-                }}
-                onKeyUp={updateSelectionFromEditor}
-                onKeyDown={(event) => {
-                  const liveSelection = editorSelection(event.currentTarget) ?? selection;
-                  const tokenDelete = atomicDeleteRange(
-                    content,
-                    liveSelection.start,
-                    liveSelection.end,
-                    event.key,
-                    mentionSuggestions,
-                  );
-                  if (tokenDelete) {
-                    event.preventDefault();
-                    const next = content.slice(0, tokenDelete.start) + content.slice(tokenDelete.end);
-                    pendingCaretRef.current = tokenDelete.start;
-                    setContent(next);
-                    setSelection({ start: tokenDelete.start, end: tokenDelete.start });
-                    setActiveMentionIndex(0);
-                    return;
-                  }
-                  if (exactSlashCommand && event.key === "Enter" && !event.shiftKey) {
+                  return;
+                }
+                if (exactSlashCommand && event.key === "Enter" && !event.shiftKey) {
                   event.preventDefault();
                   void runSlashCommand(exactSlashCommand);
                   return;
@@ -1478,20 +1401,20 @@ function ChatInputComponent({
                   if (event.key === "ArrowDown") {
                     event.preventDefault();
                     setActiveSlashIndex((index) =>
-                      (index + 1) % displayedSlashOptions.length,
+                      (index + 1) % slashMenuOptions.length,
                     );
                     return;
                   }
                   if (event.key === "ArrowUp") {
                     event.preventDefault();
                     setActiveSlashIndex((index) =>
-                      (index - 1 + displayedSlashOptions.length) % displayedSlashOptions.length,
+                      (index - 1 + slashMenuOptions.length) % slashMenuOptions.length,
                     );
                     return;
                   }
                   if (event.key === "Enter" && !event.shiftKey) {
                     event.preventDefault();
-                    const selected = displayedSlashOptions[activeSlashSelection] ?? displayedSlashOptions[0];
+                    const selected = slashMenuOptions[activeSlashSelection];
                     if (selected) {
                       void runSlashCommand(selected);
                     }
@@ -1523,7 +1446,7 @@ function ChatInputComponent({
                     event.preventDefault();
                     insertMention(
                       flatSuggestions[activeMentionIndex] ??
-                        flatSuggestions[0],
+                      flatSuggestions[0],
                     );
                     return;
                   }
@@ -1537,196 +1460,76 @@ function ChatInputComponent({
                   event.preventDefault();
                   void submitComposer();
                 }
-                }}
-              />
-            </div>
-            {actions}
-            {!readOnly && mentionMenuOpen ? (
-              <div className="absolute bottom-full left-0 right-0 z-20 mb-1 max-h-80 overflow-y-auto rounded-lg border border-zinc-200 bg-white p-1 shadow-lg dark:border-zinc-700 dark:bg-zinc-950">
-                {mentionMenuSections.map((section, sectionIndex) => (
-                  <div key={section.label}>
-                    <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-                      {section.label}
-                    </div>
-                    {section.items.map((suggestion, itemIndex) => {
-                      const index = (mentionSectionOffsets[sectionIndex] ?? 0) + itemIndex;
-                      const isAsset = suggestion.kind && suggestion.kind !== "member";
-                      return (
-                        <button
-                          key={suggestion.id}
-                          type="button"
-                          onMouseDown={(event) => {
-                            event.preventDefault();
-                            insertMention(suggestion);
-                          }}
-                          onMouseEnter={() => setActiveMentionIndex(index)}
-                          className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs transition ${
-                            index === activeMentionIndex ? listItemSelected : listItemIdle
-                          }`}
-                        >
-                          <span className="flex items-center gap-1.5">
-                            <AssetSuggestionIcon kind={suggestion.kind} />
-                            <span className="font-semibold">
-                              {isAsset ? suggestion.name : `@${suggestion.name}`}
-                            </span>
-                          </span>
-                          <span
-                            className={`ml-2 truncate text-[10px] ${
-                              index === activeMentionIndex
-                                ? listItemSubtitleSelected
-                                : listItemSubtitleIdle
-                            }`}
-                          >
-                            {suggestion.kind === "file" || suggestion.kind === "folder"
-                              ? suggestion.path
-                              : suggestion.detail}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
+              }}
+            />
+          </div>
+          <div className="flex items-center gap-0.5">
+            <IconButton label="Attach a file" onClick={() => fileInputRef.current?.click()} disabled={readOnly || uploading || voice.isListening}>
+              <Paperclip />
+            </IconButton>
+            {onGoalModeChange ? (
+              <Button kind="ghost" size="sm" aria-pressed={goalMode} disabled={readOnly} onClick={() => onGoalModeChange(!goalMode)} className="!px-2.5 !text-small !font-normal">
+                <Flag aria-hidden="true" />
+                Goal
+              </Button>
             ) : null}
-            <div className="flex shrink-0 items-center gap-1.5">
-              {scheduleMode ? (
-                <button
-                  type="button"
-                  aria-label="Disable schedule mode"
-                  aria-pressed="true"
-                  title="Schedule mode active — click to disable"
-                  disabled={readOnly}
-                  onClick={() => onScheduleModeChange?.(false)}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-md bg-amber-50 px-2 text-[11px] font-medium text-amber-700 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-amber-500/10 dark:text-amber-300 dark:hover:bg-amber-500/15"
-                >
-                  <Clock className="h-3.5 w-3.5" />
-                  Schedule
-                </button>
-              ) : null}
-              {goalMode ? (
-                <button
-                  type="button"
-                  aria-label="Disable goal mode"
-                  aria-pressed="true"
-                  title="Goal mode active — click to disable"
-                  disabled={readOnly}
-                  onClick={() => onGoalModeChange?.(false)}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-md bg-violet-50 px-2 text-[11px] font-medium text-violet-700 transition hover:bg-violet-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-violet-500/10 dark:text-violet-300 dark:hover:bg-violet-500/15"
-                >
-                  <RunningFigureIndicator />
-                  Goal
-                </button>
-              ) : null}
-              {showReasoningSelect ? (
-                <Select
-                  size="sm"
-                  value={selectedReasoningEffort}
-                  onChange={(event) => onReasoningEffortChange?.(event.target.value as ReasoningEffort)}
-                  options={reasoningOptions}
-                  placeholder="Reasoning"
-                  ariaLabel="Reasoning effort"
-                  menuPlacement="up"
-                  className="w-[8.5rem] sm:w-[10.5rem]"
-                  menuClassName="min-w-full w-max max-w-[calc(100vw-1.5rem)]"
-                  disabled={reasoningDisabled}
-                />
-              ) : null}
-              {canStopRun && !showStopInsteadOfSend && (
-                <button
-                  type="button"
-                  aria-label={stopRunLabel}
-                  title={stopRunLabel}
-                  onClick={() => void stopRun()}
-                  disabled={isStopping}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-red-600 text-white shadow-lg shadow-red-500/20 transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {isStopping ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Square className="h-3 w-3 fill-current" />
-                  )}
-                </button>
-              )}
-              {voice.isListening ? (
-                <VoiceInputWaves levels={voice.audioLevels} className="mr-0.5" />
-              ) : null}
-              {showStopInsteadOfSend ? (
-                <button
-                  type="button"
-                  aria-label={stopRunLabel}
-                  title={stopRunLabel}
-                  onClick={() => void stopRun()}
-                  disabled={isStopping}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-red-600 text-white shadow-lg shadow-red-500/20 transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {isStopping ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Square className="h-3 w-3 fill-current" />
-                  )}
-                </button>
-              ) : voice.isListening && canSend ? (
-                <button
-                  type="button"
-                  disabled={working || Boolean(sendBlockedReason)}
-                  onClick={() => void submitComposer()}
-                  aria-label="Send message"
-                  title="Send message"
-                  className="flex h-7 w-7 items-center justify-center rounded-md bg-violet-600 text-white shadow-lg shadow-violet-500/20 transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {working ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                </button>
-              ) : null}
-              {showStopInsteadOfSend ? null : voice.isListening ? (
-                <button
-                  type="button"
-                  aria-label="Stop listening"
-                  aria-pressed
-                  title="Stop listening"
-                  disabled={working}
-                  onClick={voice.stopListening}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-red-600 text-white shadow-lg shadow-red-500/20 transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <Square className="h-3 w-3 fill-current" />
-                </button>
-              ) : showVoiceInsteadOfSend ? (
-                <button
-                  type="button"
-                  aria-label="Voice message"
-                  title="Voice message"
-                  disabled={working}
-                  onClick={voice.toggleListening}
-                  className="flex h-7 w-7 items-center justify-center rounded-md bg-violet-600 text-white shadow-lg shadow-violet-500/20 transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <Mic className="h-3.5 w-3.5" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={working || !canSend || (Boolean(sendBlockedReason) && !exactSlashCommand)}
-                  onClick={() => void submitComposer()}
-                  title={sendBlockedReason && !exactSlashCommand ? sendBlockedReason : undefined}
-                  aria-label={
-                    sendBlockedReason && !exactSlashCommand
-                      ? sendBlockedReason
-                      : exactSlashCommand?.command === "clear"
-                      ? "Clear conversation"
-                      : exactSlashCommand?.command === "summarize"
-                        ? "Run summarize"
-                        : exactSlashCommand?.command === "schedule"
-                          ? "Enable schedule mode"
-                        : "Send message"
-                  }
-                  className="flex h-7 w-7 items-center justify-center rounded-md bg-violet-600 text-white shadow-lg shadow-violet-500/20 transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {working ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                </button>
-              )}
-            </div>
+            {!readOnly && voice.support.supported ? (
+              <IconButton
+                label={voice.isListening ? "Stop listening" : "Dictate"}
+                kind={voice.isListening ? "soft" : "ghost"}
+                aria-pressed={voice.isListening}
+                disabled={working}
+                onClick={voice.toggleListening}
+              >
+                {voice.isListening ? <Square className="fill-current" /> : <Mic />}
+              </IconButton>
+            ) : null}
+            {voice.isListening ? <VoiceInputWaves levels={voice.audioLevels} /> : null}
+            <span className="flex-1" />
+            {reasoningOptions.length > 1 ? (
+              <Select
+                size="sm"
+                value={selectedReasoningEffort}
+                onChange={(event) => onReasoningEffortChange?.(event.target.value as ReasoningEffort)}
+                options={reasoningOptions}
+                placeholder="Reasoning"
+                ariaLabel="Reasoning effort"
+                menuPlacement="up"
+                className="mr-1 min-w-0 max-w-36 max-sm:hidden [&>button]:border-transparent [&>button]:text-mute"
+                menuClassName="w-max"
+                disabled={readOnly}
+              />
+            ) : null}
+            {canStopRun ? (
+              <Button kind="soft" size="sm" busy={isStopping} onClick={() => void stopRun()} className="!text-small">
+                {isStopping ? null : <Square className="!size-2.5 fill-current" aria-hidden="true" />}
+                <span className="max-w-32 truncate">{stopRunLabel}</span>
+              </Button>
+            ) : null}
+            {showStopInsteadOfSend ? null : (
+              <IconButton
+                label={
+                  blockedReason ??
+                  (exactSlashCommand?.command === "clear"
+                    ? "Clear conversation"
+                    : exactSlashCommand?.command === "summarize"
+                      ? "Run summarize"
+                      : exactSlashCommand?.command === "schedule"
+                        ? "Enable schedule mode"
+                        : "Send message")
+                }
+                kind={canSend ? "main" : "soft"}
+                disabled={working || !canSend || Boolean(blockedReason)}
+                onClick={() => void submitComposer()}
+                className="ml-1"
+              >
+                {working ? <Loader2 className="motion-safe:animate-spin" /> : <ArrowUp />}
+              </IconButton>
+            )}
           </div>
         </div>
         {error && !clearConfirmation ? (
-          <p className="mt-2 text-xs text-red-600 dark:text-red-400">{error}</p>
+          <p role="alert" className="mx-3 mt-2 text-small font-semibold text-bad-ink">{error}</p>
         ) : null}
       </div>
     </div>
