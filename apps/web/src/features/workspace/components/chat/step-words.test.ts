@@ -21,6 +21,9 @@ describe("summarizeSteps", () => {
     const step = (toolInput: Record<string, unknown>, extra = {}) => op("computer", { toolInput: { app: "Parcel Desk", ...toolInput }, ...extra });
     const typed = { action: "type", text: "1.2", target: { name: "Weight, kg" } };
     expect(summarizeSteps([step({ action: "open" }), step(typed)]).text).toBe("Used Parcel Desk, 2 steps");
+    const refused = step({ action: "open", app: "Terminal" }, { status: "failed" });
+    expect(summarizeSteps([step(typed), refused])).toEqual({ text: "Used Parcel Desk, 2 steps", failed: 1 });
+    expect(summarizeSteps([refused])).toEqual({ text: "Tried to use an app", failed: 1 });
     expect(computerTitle(step(typed, { status: "running" }))).toBe("Types 1.2 in “Weight, kg”");
     expect(computerTitle(step({ action: "press", target: { name: "Buy label" } }))).toBe("Pressed “Buy label”");
     expect(computerTitle(step(typed, { toolResult: { status: "waiting_for_input", questionId: "q" } }))).toBe("Paused in Parcel Desk");

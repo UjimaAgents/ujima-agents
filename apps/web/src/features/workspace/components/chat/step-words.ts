@@ -82,9 +82,9 @@ export function computerTitle(op: AggregatedOperation): string {
   }
 }
 
-/** The app that an agent used last. */
+/** The app that an agent used last. A refused one was never used. */
 export function usedApp(operations: AggregatedOperation[]): string | undefined {
-  const app = operations.findLast((op) => op.type === "computer" && op.toolInput?.app)?.toolInput?.app;
+  const app = operations.findLast((op) => op.type === "computer" && op.status !== "failed" && op.toolInput?.app)?.toolInput?.app;
   return typeof app === "string" ? app : undefined;
 }
 
@@ -95,6 +95,7 @@ export function summarizeSteps(operations: AggregatedOperation[]): { text: strin
     const ofType = operations.filter((op) => op.type === type);
     if (ofType.length === 0) return [];
     if (type === "shell" && ofType.every((op) => isTestCommand(op.command))) return ["ran the tests"];
+    if (type === "computer" && ofType.every((op) => op.status === "failed")) return ["tried to use an app"];
     const app = type === "computer" ? usedApp(ofType) : undefined;
     if (app) return [`used ${app}${ofType.length > 1 ? `, ${ofType.length} steps` : ""}`];
     const words = SUMMARY[type][ofType.length === 1 ? 0 : 1].replace("#", String(ofType.length));
