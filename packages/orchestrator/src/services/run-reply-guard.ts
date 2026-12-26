@@ -52,6 +52,11 @@ const TERMINATOR_PRECEDENCE: readonly string[] = [
   'channel.pass',
 ];
 
+// Persisted steps may use either the canonical id or its model-facing spelling.
+export const TERMINATING_TOOL_IDS = [...new Set(
+  TERMINATOR_PRECEDENCE.flatMap((name) => [name, name.replaceAll('.', '_')]),
+)];
+
 /** These end a turn without a message from the agent. */
 export const SILENT_TERMINATING_TOOLS: ReadonlySet<string> = new Set([
   'message.react',

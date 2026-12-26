@@ -97,7 +97,29 @@ export function getRun(
   return row ? rowToRun(row) : null;
 }
 
-const ACTIVE_RUN_STATUSES = ['queued', 'running', 'waiting_for_approval', 'waiting_for_input'] as const;
+/** The loop checks between steps. Read only the first pending id, with approvals taking priority. */
+export function getPendingRunPause(
+  db: DbHandle,
+  organizationId: string,
+  runId: string,
+): { kind: 'approval' | 'input'; id: string } | null {
+  const row = db.prepare(
+    `SELECT
+       (SELECT id FROM approvals
+        WHERE organization_id = ? AND run_id = ? AND status = 'pending'
+        ORDER BY created_at LIMIT 1) AS approval_id,
+       (SELECT id FROM interactive_questions
+        WHERE organization_id = ? AND run_id = ? AND status = 'pending'
+        ORDER BY created_at LIMIT 1) AS question_id`,
+  ).get(organizationId, runId, organizationId, runId) as Row;
+  const approvalId = optionalRowString(row, 'approval_id');
+  if (approvalId) return { kind: 'approval', id: approvalId };
+  const questionId = optionalRowString(row, 'question_id');
+  return questionId ? { kind: 'input', id: questionId } : null;
+}
+
+// SQLite needs the literal predicate from the idx_runs_active partial index.
+const ACTIVE_RUN_FILTER = "status IN ('queued', 'running', 'waiting_for_approval', 'waiting_for_input')";
 
 /**
  * Returns a non-terminal run for the same agent + conversation thread, if any.
@@ -109,18 +131,17 @@ export function findActiveRunForMemberThread(
   agentId: string,
   threadId: string,
 ): RunState | null {
-  const placeholders = ACTIVE_RUN_STATUSES.map(() => '?').join(', ');
   const row = db
     .prepare(
       `SELECT * FROM runs
        WHERE organization_id = ?
          AND agent_id = ?
          AND thread_id = ?
-         AND status IN (${placeholders})
+         AND ${ACTIVE_RUN_FILTER}
        ORDER BY started_at DESC
        LIMIT 1`,
     )
-    .get(organizationId, agentId, threadId, ...ACTIVE_RUN_STATUSES) as Row | null;
+    .get(organizationId, agentId, threadId) as Row | null;
 
   return row ? rowToRun(row) : null;
 }
@@ -160,15 +181,14 @@ export function agentTurnsSinceHumanMessage(
 }
 
 export function listActiveRuns(db: DbHandle, organizationId: string): RunState[] {
-  const placeholders = ACTIVE_RUN_STATUSES.map(() => '?').join(', ');
   const rows = db
     .prepare(
       `SELECT * FROM runs
        WHERE organization_id = ?
-         AND status IN (${placeholders})
+         AND ${ACTIVE_RUN_FILTER}
        ORDER BY started_at DESC, id DESC`,
     )
-    .all(organizationId, ...ACTIVE_RUN_STATUSES) as Row[];
+    .all(organizationId) as Row[];
 
   return rows.map(rowToRun);
 }

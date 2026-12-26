@@ -76,17 +76,19 @@ export function formatTimestampedContent(
   return `[${toReadableEnglishTimestamp(createdAt)}]\n${content}`;
 }
 
+const timestampFormatter = new Intl.DateTimeFormat("en-US", {
+  weekday: "long",
+  year: "numeric",
+  month: "long",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
 export function toReadableEnglishTimestamp(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat("en-US", {
-    weekday: "long",
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(date);
+  return timestampFormatter.format(date);
 }
 
 export function isSelfSummaryNote(message: Message): boolean {

@@ -96,8 +96,7 @@ describe('BootstrapService', () => {
         };
       },
       listOrganizationSkillInstalls: () => [],
-      getConversationRead: () => null,
-      countMessagesSince: () => 0,
+      countUnreadByThread: () => new Map(),
     };
     const auth = {
       getAuthState: (sessionToken?: string | null) => sessionToken === 'token-1'

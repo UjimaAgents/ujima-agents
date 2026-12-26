@@ -24,13 +24,14 @@ import {
   type StreamedRunTrace,
 } from './run-trace-publisher.js';
 import { normalizeTokenUsage } from './token-usage.js';
-import { pendingApprovalRunSummary } from './approval-summary.js';
+import { pendingApprovalRunSummary, pendingApprovalSummary } from './approval-summary.js';
 import { describeRunFailure, runFailureContextForMember } from '../utils/error-message.js';
 import { findToolApprovalRequiredError, findToolInputRequiredError } from './tool-loop-result.js';
 import {
   findTerminatingTool,
   findTerminatingToolFromRunSteps,
   SILENT_TERMINATING_TOOLS,
+  TERMINATING_TOOL_IDS,
   runUsedThreadPublishingTool,
 } from './run-reply-guard.js';
 import { stepHasFinalText, type AgentLoopChunk, type AgentLoopStep, type HumanPause } from './agent-loop.js';
@@ -234,15 +235,15 @@ export class AgentTurn {
               teamRoot: team.workspace.root,
               terminatorState,
               resolveRunStepArtifact: (toolCallId) =>
-                appendArtifactFileFromRunSteps(this.host.repo, running, team.workspace.root, toolCallId),
-              isStepTerminated: (step) => {
-                const persistedTerminator = findTerminatingToolFromRunSteps(
-                  this.host.repo.listRunSteps(running.organizationId, running.id),
-                );
-                return (
-                  runUsedThreadPublishingTool({ steps: [step] }) || persistedTerminator !== null
-                );
-              },
+                appendArtifactFileFromRunSteps(
+                  this.host.repo.listRunSteps(running.organizationId, running.id, toolCallId ? { toolCallId } : undefined),
+                  team.workspace.root,
+                ),
+              isStepTerminated: (step) =>
+                runUsedThreadPublishingTool({ steps: [step] }) ||
+                findTerminatingToolFromRunSteps(
+                  this.host.repo.listRunSteps(running.organizationId, running.id, { toolIds: TERMINATING_TOOL_IDS }),
+                ) !== null,
             });
             sawTerminatingTool = terminatorState.sawTerminatingTool;
             if (!prepared) continue;
@@ -337,19 +338,12 @@ export class AgentTurn {
       const goalToolResults = collectRunStepToolResults(result);
       const artifactFileToolCall =
         (await appendArtifactFileToolCall(goalToolCalls, team.workspace.root, goalToolResults)) ??
-        (await appendArtifactFileFromRunSteps(this.host.repo, run, team.workspace.root));
+        (await appendArtifactFileFromRunSteps(runSteps, team.workspace.root));
       const turnSnapshot = turn.snapshot();
-      if (statuses.includes('waiting_for_approval')) {
+      const [pendingApproval] = this.host.repo.listPendingApprovals(run.organizationId, run.id);
+      if (pendingApproval || statuses.includes('waiting_for_approval')) {
         turn.backfillTokens(usage);
-        return this.host.waitForApproval(running, pendingApprovalRunSummary(this.host.repo, running.organizationId, running.id));
-      }
-
-      const pendingApprovalExists = this.host.repo
-        .listPendingApprovals(run.organizationId)
-        .some((approval) => approval.runId === run.id);
-      if (pendingApprovalExists) {
-        turn.backfillTokens(usage);
-        return this.host.waitForApproval(running, pendingApprovalRunSummary(this.host.repo, running.organizationId, running.id));
+        return this.host.waitForApproval(running, pendingApprovalSummary(pendingApproval));
       }
 
       const detectedTerminatingTool =
@@ -423,6 +417,7 @@ export class AgentTurn {
       const latestBeforePublish = this.host.repo.getRun(run.organizationId, run.id);
       if (latestBeforePublish?.status === 'cancelled') return latestBeforePublish;
       await publishRunReplyTrace({
+        runSteps,
         repo: this.host.repo,
         conversations: this.host.conversations,
         run: running,

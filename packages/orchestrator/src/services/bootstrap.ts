@@ -93,31 +93,21 @@ export class BootstrapService {
   private buildConversationUnreadCounts(snapshot: BootstrapSnapshot, memberId: string): Record<string, number> {
     if (!snapshot.organization) return {};
     const organizationId = snapshot.organization.id;
-    const counts: Record<string, number> = {};
-
+    const keys = new Map<string, string>();
     for (const channel of snapshot.channels) {
-      if (channel.kind === 'self' || channel.kind === 'dm') continue;
-      const read = this.repo.getConversationRead(organizationId, memberId, channel.id);
-      const unread = this.repo.countMessagesSince(organizationId, channel.id, {
-        since: read?.lastReadAt,
-        excludeSenderId: memberId,
-      });
-      if (unread > 0) {
-        counts[channel.id] = unread;
+      if (channel.kind !== 'self' && channel.kind !== 'dm') keys.set(channel.id, channel.id);
+    }
+    // The sidebar keys direct messages by peer, while read cursors use thread ids.
+    for (const peer of snapshot.members) {
+      if (peer.kind === 'agent' && peer.id !== memberId) {
+        keys.set(getDirectMessageThreadId(memberId, peer.id), peer.id);
       }
     }
-
-    for (const peer of snapshot.members) {
-      if (peer.kind !== 'agent' || peer.id === memberId) continue;
-      const threadId = getDirectMessageThreadId(memberId, peer.id);
-      const read = this.repo.getConversationRead(organizationId, memberId, threadId);
-      const unread = this.repo.countMessagesSince(organizationId, threadId, {
-        since: read?.lastReadAt,
-        excludeSenderId: memberId,
-      });
-      if (unread > 0) {
-        counts[peer.id] = unread;
-      }
+    const unread = this.repo.countUnreadByThread(organizationId, memberId, [...keys.keys()]);
+    const counts: Record<string, number> = {};
+    for (const [threadId, key] of keys) {
+      const count = unread.get(threadId) ?? 0;
+      if (count > 0) counts[key] = count;
     }
     return counts;
   }

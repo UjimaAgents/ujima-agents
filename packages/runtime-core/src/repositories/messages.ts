@@ -293,6 +293,33 @@ export function listMessages(
   return messagePage(db, rows, limit);
 }
 
+// Trace records and compacted sources are hidden from unread counts.
+const VISIBLE_MESSAGE = `COALESCE(json_extract(metadata, '$.traceOnly'), 0) = 0
+    AND json_extract(metadata, '$.compactedInto') IS NULL`;
+
+/** Use each thread's read cursor as the lower bound of its history index scan. */
+export function countUnreadByThread(
+  db: DbHandle,
+  organizationId: string,
+  memberId: string,
+  threadIds: readonly string[],
+): Map<string, number> {
+  if (!threadIds.length) return new Map();
+  const rows = db.prepare(
+    `SELECT requested.value AS thread_id,
+       (SELECT COUNT(*) FROM messages
+        WHERE organization_id = ? AND thread_id = requested.value
+          AND created_at > COALESCE(r.last_read_at, '')
+          AND sender_id <> ? AND ${VISIBLE_MESSAGE}) AS unread
+     FROM json_each(?) AS requested
+     LEFT JOIN conversation_reads AS r
+       ON r.organization_id = ? AND r.member_id = ? AND r.thread_id = requested.value`,
+  ).all(organizationId, memberId, JSON.stringify(threadIds), organizationId, memberId) as {
+    thread_id: string; unread: number;
+  }[];
+  return new Map(rows.map(({ thread_id, unread }) => [thread_id, unread]));
+}
+
 export function countMessagesSince(
   db: DbHandle,
   organizationId: string,
@@ -303,10 +330,8 @@ export function countMessagesSince(
   } = {},
 ): number {
   const params: (string | number)[] = [organizationId, threadId];
-  // Same visibility as `filterVisibleMessages`: trace records and compacted sources are not shown.
   let query = `SELECT COUNT(*) AS count FROM messages WHERE organization_id = ? AND thread_id = ?
-    AND COALESCE(json_extract(metadata, '$.traceOnly'), 0) = 0
-    AND json_extract(metadata, '$.compactedInto') IS NULL`;
+    AND ${VISIBLE_MESSAGE}`;
 
   if (input.since) {
     query += ' AND created_at > ?';

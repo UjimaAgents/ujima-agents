@@ -30,7 +30,7 @@ import {
   shouldHideCompactedMessage,
   type CompactionContext,
 } from './conversation-compact.js';
-import { filterVisibleMessages } from '../utils/message-visibility.js';
+import { isTraceOnlyMessage } from '../utils/message-visibility.js';
 
 export { stripMentionSuffix, buildMemberMentionEntries } from './mention-resolver.js';
 
@@ -42,7 +42,7 @@ const MESSAGE_SEARCH_LIMIT = 20;
 type ConversationMessageMetadata = NonNullable<Message['metadata']>;
 
 import type { PublishMessageOptions, MemberAlertInput } from './conversation-types.js';
-import { threadReaders } from './thread-readers.js';
+import { agentMemberIds, resolveThreadReaders, threadReaders } from './thread-readers.js';
 export type { WakePolicy, PublishMessageOptions, MemberAlertInput } from './conversation-types.js';
 
 export interface ConversationServiceOptions {
@@ -101,7 +101,7 @@ export class ConversationService {
       realtime: this.realtime,
       requireActiveChannel: (orgId, chId) => this.requireActiveChannel(orgId, chId),
       resolveMessageMentions: (orgId, msg, ch) => this.mentionResolver.resolveMessageMentions(orgId, msg, ch),
-      resolveMentionNames: (orgId, content, ch) => this.mentionResolver.resolveMentionNames(orgId, content, ch),
+      resolveMentionNames: (orgId, content, ch) => this.mentionResolver.createNameResolver(orgId)(content, ch),
       requireAttachments: (orgId, ids) => this.requireAttachments(orgId, ids),
       nextMessageCreatedAt: (orgId, threadId, requestedAt) =>
         this.nextMessageCreatedAt(orgId, threadId, requestedAt),
@@ -154,7 +154,7 @@ export class ConversationService {
       return channels.filter((channel) => channel.memberIds.includes(member.id));
     }
 
-    return channels.filter((channel) => this.canMemberAccessChannel(channel, member.id));
+    return channels.filter((channel) => memberCanAccessChannel(channel, member));
   }
 
   listMessages(
@@ -177,14 +177,7 @@ export class ConversationService {
 
     const channel = thread.channelId ? this.repo.getChannel(organizationId, thread.channelId) : null;
     const page = this.repo.listMessages(organizationId, threadId, cursor, limit);
-    return this.decorateMessages(
-      {
-        ...page,
-        data: filterVisibleMessages(page.data),
-      },
-      organizationId,
-      channel,
-    );
+    return this.decorateMessages(page, organizationId, channel);
   }
 
   requireThreadAccess(
@@ -289,30 +282,43 @@ export class ConversationService {
     const terms = input.query.toLowerCase().split(/\s+/).filter(Boolean);
     if (terms.length === 0) return [];
     const { organizationId, memberId } = input;
-    // The main thread of a channel or direct message has the id of its channel.
-    const threadIds = this.repo
-      .listAllChannels(organizationId)
-      .filter(
-        (channel) =>
-          !channel.archivedAt &&
-          (this.canMemberAccessChannel(channel, memberId) ||
-            (channel.kind === 'dm' && this.canObserverReadThread(organizationId, channel.id, memberId))),
-      )
-      .map((channel) => channel.id);
+    const member = this.repo.getMember(organizationId, memberId);
+    if (!member) return [];
+    const channels = this.repo.listAllChannels(organizationId);
+    const byId = new Map(channels.map((channel) => [channel.id, channel]));
+    // Search only main threads. People may also observe DMs between agents,
+    // but both thread and channel membership matter for that check.
+    const threadIds: string[] = [];
+    const observed: string[] = [];
+    for (const channel of channels) {
+      if (channel.archivedAt) continue;
+      if (memberCanAccessChannel(channel, member)) threadIds.push(channel.id);
+      else if (member.kind === 'human' && channel.kind === 'dm') observed.push(channel.id);
+    }
+    if (observed.length) {
+      const threads = this.repo.listThreadsByIds(organizationId, observed);
+      const agents = agentMemberIds(this.repo, organizationId);
+      for (const thread of threads) {
+        const channel = byId.get(thread.channelId ?? thread.id) ?? null;
+        if (resolveThreadReaders(thread, channel, () => agents) === null) threadIds.push(thread.id);
+      }
+    }
+    if (!threadIds.length) return [];
     // Hidden messages are removed after the query, so ask for more than is shown.
     const found = this.repo.searchChannelMessages(organizationId, { threadIds }, terms.join(' '), {
       prefix: true,
       limit: MESSAGE_SEARCH_LIMIT * 3,
     });
-    return this.decorateMessages(found, organizationId, null)
-      .data.slice(-MESSAGE_SEARCH_LIMIT)
+    return found.data
+      .filter((message) => isVisibleMessage(message, null))
+      .slice(-MESSAGE_SEARCH_LIMIT)
       .reverse()
-      .map(({ id, threadId, senderId, createdAt, content }) => ({
-        id,
-        threadId,
-        senderId,
-        createdAt,
-        snippet: searchSnippet(content, terms),
+      .map((message) => ({
+        id: message.id,
+        threadId: message.threadId,
+        senderId: message.senderId,
+        createdAt: message.createdAt,
+        snippet: searchSnippet(displayContent(message, message.channelId ? byId.get(message.channelId) : null), terms),
       }));
   }
 
@@ -892,34 +898,19 @@ export class ConversationService {
     organizationId: string,
     channel: Channel | null,
   ): PaginatedMessages {
-    const visible = filterVisibleMessages(paginated.data).filter(
-      (message) => !shouldHideCompactedMessage(message, channel),
-    );
-    const members = this.repo.listMembers(organizationId);
+    const resolveNames = this.mentionResolver.createNameResolver(organizationId);
+    const visible = paginated.data.filter((message) => isVisibleMessage(message, channel));
     return {
       ...paginated,
-      data: visible.map((message) => this.decorateMessage(message, organizationId, channel, members)),
+      data: visible.map((message) => {
+        const resolved = channel ?? (message.channelId ? this.repo.getChannel(organizationId, message.channelId) : null);
+        return buildMessage({
+          ...message,
+          content: displayContent(message, resolved),
+          mentionNames: message.mentionNames ?? resolveNames(message.content, resolved),
+        });
+      }),
     };
-  }
-
-  private decorateMessage(
-    message: Message,
-    organizationId: string,
-    channel: Channel | null,
-    members: Member[],
-  ): Message {
-    const resolvedChannel = channel ?? (message.channelId ? this.repo.getChannel(organizationId, message.channelId) : null);
-    const content =
-      resolvedChannel?.kind === 'self'
-        ? formatTimestampedContent(message.content, message.createdAt)
-        : message.content;
-    return buildMessage({
-      ...message,
-      content,
-      mentionNames:
-        message.mentionNames ??
-        this.mentionResolver.resolveMentionNames(organizationId, message.content, resolvedChannel, members),
-    });
   }
 
   private requireAttachments(organizationId: string, attachmentIds: string[]): void {
@@ -985,15 +976,7 @@ export class ConversationService {
     const member = channel.organizationId
       ? this.repo.getMember(channel.organizationId, memberId)
       : null;
-    if (!member || member.retiredAt) {
-      return false;
-    }
-    // Self channels and DMs are the only private channel kinds in the current
-    // substrate. Everything else stays org-visible by default.
-    if (channel.kind === 'self' || channel.kind === 'dm') {
-      return channel.memberIds.includes(memberId);
-    }
-    return true;
+    return memberCanAccessChannel(channel, member);
   }
 
   private canObserverReadThread(
@@ -1007,6 +990,19 @@ export class ConversationService {
       threadReaders(this.repo, organizationId, threadId) === null
     );
   }
+}
+
+function memberCanAccessChannel(channel: Channel, member: Member | null): boolean {
+  if (!member || member.retiredAt || !channel.organizationId || member.organizationId !== channel.organizationId) return false;
+  return (channel.kind !== 'self' && channel.kind !== 'dm') || channel.memberIds.includes(member.id);
+}
+
+function isVisibleMessage(message: Message, channel: Channel | null): boolean {
+  return !isTraceOnlyMessage(message) && !shouldHideCompactedMessage(message, channel);
+}
+
+function displayContent(message: Message, channel: Channel | null | undefined): string {
+  return channel?.kind === 'self' ? formatTimestampedContent(message.content, message.createdAt) : message.content;
 }
 
 /** The text around the first match, short enough for a result list. */

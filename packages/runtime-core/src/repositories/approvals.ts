@@ -119,6 +119,7 @@ export function deleteApproval(
 export function listPendingApprovals(
   db: DbHandle,
   organizationId: string,
+  runId?: string,
 ): ApprovalRequest[] {
   const rows = db
     .prepare(
@@ -138,10 +139,10 @@ export function listPendingApprovals(
          a.resolved_at
        FROM approvals a
        LEFT JOIN runs r ON r.organization_id = a.organization_id AND r.id = a.run_id
-       WHERE a.organization_id = ? AND a.status = 'pending'
+       WHERE a.organization_id = ? AND a.status = 'pending'${runId === undefined ? '' : ' AND a.run_id = ?'}
        ORDER BY a.created_at ASC`,
     )
-    .all(organizationId) as Row[];
+    .all(...(runId === undefined ? [organizationId] : [organizationId, runId])) as Row[];
 
   return rows.map(rowToApproval);
 }

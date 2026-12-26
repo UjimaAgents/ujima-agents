@@ -24,6 +24,10 @@ function createSpiritRunService(
   replyOverride?: { generateRunReply?: unknown },
   tools: ConstructorParameters<typeof SpiritService>[3],
 ) {
+  repo.getPendingRunPause = (organizationId, runId) => {
+    const approval = repo.listPendingApprovals(organizationId).find((item) => item.runId === runId);
+    return approval ? { kind: 'approval', id: approval.id } : null;
+  };
   const service = new SpiritService(teamStore, repo, realtime, tools, { conversations });
   if (replyOverride?.generateRunReply) {
     service.generateRunReply = replyOverride.generateRunReply as typeof service.generateRunReply;

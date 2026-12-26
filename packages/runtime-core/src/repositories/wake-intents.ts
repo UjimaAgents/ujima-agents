@@ -88,12 +88,22 @@ export function listPendingWakeIntents(
   db: DbHandle,
   organizationId: string,
   threadId?: string,
+  memberId?: string,
 ): WakeIntent[] {
+  const params = [organizationId];
+  let where = "organization_id = ? AND status = 'pending'";
+  if (threadId !== undefined) {
+    where += ' AND thread_id = ?';
+    params.push(threadId);
+  }
+  if (memberId !== undefined) {
+    where += ' AND member_id = ?';
+    params.push(memberId);
+  }
   const rows = db.prepare(
-    `SELECT * FROM wake_intents
-     WHERE organization_id = ? AND thread_id = COALESCE(?, thread_id) AND status = 'pending'
+    `SELECT * FROM wake_intents WHERE ${where}
      ORDER BY message_created_at ASC, message_id ASC, created_at ASC, id ASC`,
-  ).all(organizationId, threadId ?? null) as Row[];
+  ).all(...params) as Row[];
   return rows.map(rowToWakeIntent);
 }
 

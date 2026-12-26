@@ -362,7 +362,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       });
     // A run that continues after a pause ends its prompt with the messages sent meanwhile.
     // Left in the queue, they would start a second run that answers them again.
-    const continues = this.repo.listRunSteps(input.organizationId, input.runId).length > 0;
+    const continues = runCtx.hasPriorSteps;
 
     return this.executeAgentLoop({
       model,

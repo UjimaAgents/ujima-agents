@@ -23,12 +23,14 @@ export function takeInterruptMessages(input: {
   heldMessageIds?: ReadonlySet<string>;
 }): ModelMessage[] {
   const { repo, organizationId, agentId } = input;
-  return repo.listPendingWakeIntents(organizationId, input.threadId).flatMap((intent) => {
+  let names: ReadonlyMap<string, string> | undefined;
+  return repo.listPendingWakeIntents(organizationId, input.threadId, agentId).flatMap((intent) => {
     if (intent.memberId !== agentId) return [];
     const message = repo.getMessage(organizationId, intent.messageId);
     if (!message || needsOwnRun(message)) return [];
     if (input.heldMessageIds?.has(message.id) && !input.promptMessageIds.has(message.id)) return [];
-    const modelMessages = toModelMessages([message], agentId, { speakerNames: speakerNames(repo, organizationId) });
+    names ??= speakerNames(repo, organizationId);
+    const modelMessages = toModelMessages([message], agentId, { speakerNames: names });
     if (!modelMessages.length) return [];
     repo.markWakeIntentDropped(organizationId, intent.id);
     return input.promptMessageIds.has(message.id) ? [] : modelMessages;

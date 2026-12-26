@@ -63,7 +63,7 @@ import {
 } from './memory-entries.js';
 import { listMessageMentions, replaceMessageMentions } from './message-mentions.js';
 import {
-  countMessagesSince, countUncompactedMessageChars, findMessageByClientId,
+  countMessagesSince, countUncompactedMessageChars, countUnreadByThread, findMessageByClientId,
   getLatestHumanMessageInThread, getMessage, listChannelMessages, listMessages,
   listTokenUsage, listUncompactedMessages, saveMessage, searchChannelMessages, updateMessage,
 } from './messages.js';
@@ -84,9 +84,9 @@ import {
   appendProcedureRevision, listRunProceduresApplied,
   recordRunProceduresApplied,
 } from './procedure-revisions.js';
-import { listRunSteps, listRunStepsByRunIds, saveRunStep } from './run-steps.js';
+import { listHistoryRunSteps, listRunSteps, listRunStepsByRunIds, saveRunStep } from './run-steps.js';
 import {
-  agentTurnsSinceHumanMessage, findActiveRunForMemberThread, getRun, listActiveRuns, listRuns,
+  agentTurnsSinceHumanMessage, findActiveRunForMemberThread, getPendingRunPause, getRun, listActiveRuns, listRuns,
   listRunsByIds, listThreadRuns, saveRun,
 } from './runs.js';
 import {
@@ -96,7 +96,7 @@ import {
   listSelfImprovementReviews,
   saveSelfImprovementReview,
 } from './self-improvement-reviews.js';
-import { ensureThread, getThread } from './threads.js';
+import { ensureThread, getThread, listThreadsByIds } from './threads.js';
 import {
   listTierCurationSuggestions, saveTierCurationSuggestion, updateTierCurationSuggestionStatus,
 } from './tier-curation.js';
@@ -181,7 +181,7 @@ const databaseFunctions = {
   // message-mentions
   listMessageMentions, replaceMessageMentions,
   // messages
-  countMessagesSince, countUncompactedMessageChars, findMessageByClientId,
+  countMessagesSince, countUncompactedMessageChars, countUnreadByThread, findMessageByClientId,
   getLatestHumanMessageInThread, getMessage, listChannelMessages, listMessages,
   listTokenUsage, listUncompactedMessages, saveMessage, searchChannelMessages, updateMessage,
   // notification-channels
@@ -196,9 +196,9 @@ const databaseFunctions = {
   appendProcedureRevision, listRunProceduresApplied,
   recordProceduresApplied: recordRunProceduresApplied,
   // run-steps
-  listRunSteps, listRunStepsByRunIds, saveRunStep,
+  listHistoryRunSteps, listRunSteps, listRunStepsByRunIds, saveRunStep,
   // runs
-  agentTurnsSinceHumanMessage, findActiveRunForMemberThread, getRun, listActiveRuns, listRuns,
+  agentTurnsSinceHumanMessage, findActiveRunForMemberThread, getPendingRunPause, getRun, listActiveRuns, listRuns,
   listRunsByIds, listThreadRuns, saveRun,
   // scheduled-jobs
   deleteScheduledJob, getScheduledJob, listDueJobsGlobally, listScheduledJobs, saveScheduledJob,
@@ -206,7 +206,7 @@ const databaseFunctions = {
   listSelfImprovementReviews,
   saveSelfImprovementReview,
   // threads
-  ensureThread, getThread,
+  ensureThread, getThread, listThreadsByIds,
   // tier-curation
   listTierCurationSuggestions, saveTierCurationSuggestion, updateTierCurationSuggestionStatus,
   // wake-intents
