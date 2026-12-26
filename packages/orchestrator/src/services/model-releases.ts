@@ -124,9 +124,9 @@ export async function publicModels(kind: string): Promise<DiscoveredModel[]> {
     .map(([id, entry]) => ({ id, name: entry.name, releasedAt: releaseDay(entry.release_date) }));
 }
 
-/** The entries of a provider as far as they are known now, because a person waits for the answer. */
-async function entriesNow(kind: string): Promise<Record<string, CatalogEntry>> {
-  await Promise.race([releases(), wait(1_000, undefined, { ref: false })]);
+/** The entries of a provider as far as they are known after `patience` ms, because a person waits for the answer. */
+async function entriesNow(kind: string, patience = 1_000): Promise<Record<string, CatalogEntry>> {
+  await Promise.race([releases(), wait(patience, undefined, { ref: false })]);
   return catalog[sources[kind] ?? kind]?.models ?? {};
 }
 
@@ -150,5 +150,9 @@ export async function cheapestModel(kind: string): Promise<string | undefined> {
 const thinksLittle = (entry?: CatalogEntry) =>
   Boolean(entry?.reasoning_options?.some(({ type, values }) => type === "effort" && values?.includes("low")));
 
-/** Whether a model can be told to think little. Some models refuse a request that sets how much they think. */
-export const canThinkLittle = async (kind: string, modelId: string) => thinksLittle((await entriesNow(kind))[modelId]);
+/**
+ * Whether a model can be told to think little. Some models refuse a request that sets how much they think.
+ * This comes before every decision, so it waits only for the list saved on this computer, not for a new one.
+ */
+export const canThinkLittle = async (kind: string, modelId: string) =>
+  thinksLittle((await entriesNow(kind, 100))[modelId]);
