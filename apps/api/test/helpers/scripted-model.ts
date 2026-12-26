@@ -3,11 +3,13 @@ import { text } from 'node:stream/consumers';
 
 export type ToolCall = { toolName: string; input: Record<string, unknown> };
 
-/** An OpenAI-compatible model on this machine. Each call of `nextStep` is one model step. */
+/** An OpenAI-compatible model on this machine. Each call of `nextStep` is one step of an agent. */
 export function startScriptedModel(nextStep: (request: string) => ToolCall[] | undefined): Promise<Server> {
   let callCount = 0;
   const server = createServer(async (request, response) => {
-    const calls = nextStep(await text(request));
+    const body = await text(request);
+    // Only an agent has tools. The question whether an agent should answer must not take a step of the script.
+    const calls = JSON.parse(body).tools?.length ? nextStep(body) : undefined;
     const delta = calls
       ? {
           tool_calls: calls.map((call, index) => ({
