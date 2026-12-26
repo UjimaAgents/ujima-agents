@@ -5,7 +5,7 @@ import { isDelegateMessage } from '../services/run-reply-guard.js';
 import { speakerNames, toModelMessages } from './to-model-messages.js';
 
 /** The prompt of these depends on the message that started the run. */
-function needsOwnRun(message: Message): boolean {
+export function needsOwnRun(message: Message): boolean {
   return isDelegateMessage(message) || !!message.metadata?.goalMode || !!message.metadata?.scheduleMode;
 }
 
@@ -19,12 +19,15 @@ export function takeInterruptMessages(input: {
   threadId: string;
   agentId: string;
   promptMessageIds: ReadonlySet<string>;
+  /** Messages that wait until this run has ended. */
+  heldMessageIds?: ReadonlySet<string>;
 }): ModelMessage[] {
   const { repo, organizationId, agentId } = input;
   return repo.listPendingWakeIntents(organizationId, input.threadId).flatMap((intent) => {
     if (intent.memberId !== agentId) return [];
     const message = repo.getMessage(organizationId, intent.messageId);
     if (!message || needsOwnRun(message)) return [];
+    if (input.heldMessageIds?.has(message.id) && !input.promptMessageIds.has(message.id)) return [];
     const modelMessages = toModelMessages([message], agentId, { speakerNames: speakerNames(repo, organizationId) });
     if (!modelMessages.length) return [];
     repo.markWakeIntentDropped(organizationId, intent.id);

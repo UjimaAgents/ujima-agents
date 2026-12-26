@@ -34,9 +34,24 @@ Write without naming anyone, and a small model picks the agents that should answ
 
 Ujima picks this model for you: one made for decisions if a provider you connected has one, or else the cheapest one there that can think a little. With only a ChatGPT or Claude subscription, the cheapest model of the subscription decides and thinks as little as it can. Those decisions take longer. To choose another model, open **Settings → Providers** and select **Change** in the row that says who decides.
 
-Each decision sends the new message, up to six earlier messages, and the names and roles of the agents to the provider of that model. Direct messages and mentions never need a decision, and neither does a channel with one agent.
+Each decision sends the new message, up to six earlier messages, and the names and roles of the agents to the provider of that model. Direct messages and mentions never need this decision, and neither does a channel with one agent.
 
 If no decision comes back within a few seconds, everyone answers, and the line says why. An agent's message can also wake a colleague without a mention, at most four times in a row until a person writes.
+
+### Other small decisions
+
+The same model helps in four more places. There is nothing to set up. When it cannot decide, everything goes on as if it had not been asked.
+
+| Decision | What happens | What the model gets |
+|----------|--------------|---------------------|
+| Does your phone need this message? | Telegram and WhatsApp get a message of an agent only when it needs a person. Approvals, questions, and messages that name a person always arrive. A webhook gets every message. Progress notes, chats between agents, and what you write yourself in a team of one stay in the chat. | The message and up to six earlier ones, also from direct messages |
+| Can this wait until the agent is done? | An agent at work reads your message before its next step. A separate request waits and gets a turn of its own afterwards. | The message, up to six earlier ones, and the message that started the work |
+| Is there something to remember? | After every fifth answer in a conversation, the agent looks for things to remember, unless there is clearly nothing. | The last ten messages and the latest summary |
+| Is there anything to do? | A heartbeat does not wake its agent when nobody wrote, no task is open, and its task clearly finds nothing new. Schedules always run. | The task of the heartbeat and up to six messages |
+
+All of this goes to the provider of the model that decides, which can be another one than the provider of your agent.
+
+Write only "Stop" to end the work in a chat at once, the same as with the **Stop** button. No model reads that first. Mention an agent to stop only that one.
 
 ## Limits on agent work
 

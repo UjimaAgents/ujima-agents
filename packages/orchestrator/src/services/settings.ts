@@ -26,7 +26,7 @@ import { AgentTeam, createAgent, defineRole, loadAgentTeam, normalizeProviderKey
 import type { ProviderKind } from '@ujima/llm';
 import type { DiscoveredModel, ProviderAuthMode } from '@ujima/shared';
 import { automaticDecider, currentDecider, decisionModels } from './decision-models.js';
-import { decideAnswers } from './decisions.js';
+import { askDecisions, decideAnswers } from './decisions.js';
 import type { ApiRepository } from './repository-reader.js';
 import type { TeamStore } from './team-store.js';
 import { listProviderStatuses, type ProviderStatus } from './team.js';
@@ -436,7 +436,14 @@ export class SettingsService {
       id: 'decision-model-try', organizationId, threadId, senderId: 'owner', senderKind: 'human' as const, kind: 'human' as const,
       content: 'Hello team. What should we do first?', mentions: [], toolCalls: [], attachments: [], createdAt: new Date().toISOString(),
     };
-    return { memberIds: await decideAnswers(this.repo, team, decider, message, agentIds), text: message.content };
+    const memberIds = await decideAnswers(
+      this.repo,
+      team,
+      (...question) => askDecisions(this.repo, team, organizationId, decider, ...question),
+      message,
+      agentIds,
+    );
+    return { memberIds: memberIds ?? [], text: message.content };
   }
 
   async modelPicker(organizationId: string, providerName: string) {

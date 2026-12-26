@@ -1,5 +1,6 @@
 import { MemoryReviewService } from './memory-review.js';
 import { AGENT_KIND, isOneToOneThread, type ScheduledJob, type WakeReason } from '@ujima/shared';
+import { latestMessages, quote, type Decisions } from './decisions.js';
 import { buildSystemMessage } from './message-factory.js';
 import type { PendingThreadAlert } from './pending-member-alerts.js';
 import { ScheduledJobSetupError, SchedulerService, scheduledJobContent } from './scheduler.js';
@@ -21,6 +22,7 @@ export interface SchedulerDomainInput {
   wakeMember: (alert: PendingThreadAlert) => Promise<string | undefined>;
   tools: ToolService;
   ai: AiService;
+  decisions: Decisions;
   goals: GoalSystemService;
   workflowEngine: WorkflowEngineService;
   attachmentStoreRoot: string;
@@ -33,12 +35,38 @@ export interface SchedulerDomainOutput {
   trajectory: TrajectoryService;
 }
 
+const COULD_FIND_SOMETHING =
+  'An agent wakes on a timer to do `task`. Since it last looked, nobody wrote in its chat and it has no open tasks. ' +
+  'Can there still be something for it to do or to report now? Yes when the task looks at anything outside `messages`, ' +
+  'such as files, code, websites, mail or other chats, when it must happen every time, such as a reminder or a report, ' +
+  'or when the time that passed can matter. No only when the task just watches this chat.';
+
+/** True when a heartbeat has clearly nothing to do. Anything new since the last one wakes the agent without a model. */
+async function nothingIsOpen({ repo, decisions }: SchedulerDomainInput, job: ScheduledJob, channelId: string) {
+  const { organizationId, memberId, lastRunAt, lastError } = job;
+  if (!lastRunAt || lastError) return false;
+  const messages = latestMessages(repo, organizationId, channelId);
+  if (messages.some(({ createdAt }) => createdAt > lastRunAt)) return false;
+  const open = repo
+    .listGoalTasksByOrganization(organizationId)
+    .some(({ assigneeId, status }) => assigneeId === memberId && status !== 'completed' && status !== 'cancelled');
+  if (open) return false;
+  const state = {
+    task: `${job.name}: ${job.prompt}`,
+    now: new Date().toISOString(),
+    last_look: lastRunAt,
+    messages: quote(repo, messages.filter(({ metadata }) => !metadata?.runProgress).slice(-6)),
+  };
+  return decisions.isClearlyNo(organizationId, `heartbeat:${job.id}`, state, COULD_FIND_SOMETHING);
+}
+
 export function createSchedulerDomain(input: SchedulerDomainInput): SchedulerDomainOutput {
   const memoryReview = new MemoryReviewService(
     input.teamStore,
     input.repo,
     input.tools,
     input.ai,
+    { decisions: input.decisions },
   );
 
   /** Post `content` in the job's channel and wake its agent with it as the source message. */
@@ -86,6 +114,7 @@ export function createSchedulerDomain(input: SchedulerDomainInput): SchedulerDom
       }
       // Already at work here: skip this beat instead of queueing beats behind the run.
       if (input.repo.findActiveRunForMemberThread(job.organizationId, job.memberId, channelId)) return;
+      if (await nothingIsOpen(input, job, channelId)) return;
       // Hidden: a heartbeat is visible only when the agent has something to report.
       await wakeAgent({ ...job, channelId }, 'heartbeat', `Heartbeat: ${job.name}`, {
         traceOnly: true,
