@@ -241,6 +241,7 @@ export const MemberAlertFailedEventSchema = z.object({
   stage: MemberAlertFailureStageSchema,
   runId: IdSchema.optional(),
   error: z.string().min(1),
+  errorCode: z.string().optional(),
   occurredAt: z.string().datetime({ offset: true }),
 });
 export type MemberAlertFailedEvent = z.infer<typeof MemberAlertFailedEventSchema>;

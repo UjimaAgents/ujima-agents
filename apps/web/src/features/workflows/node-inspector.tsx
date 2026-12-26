@@ -192,7 +192,7 @@ export function NodeInspector({ node, number, catalog, nodes, readOnly, onChange
             {text("skillName", "Skill", node.config.skillName, { placeholder: "brief" })}
             <p className="text-sub text-mute">
               No skill is installed yet.{" "}
-              <Link href="/settings/organization?tab=mcps" className="font-bold text-accent-ink underline">
+              <Link href="/settings/organization?tab=plugins" className="font-bold text-accent-ink underline">
                 Install skills in Settings
               </Link>
             </p>

@@ -1,25 +1,12 @@
 import type {
   ActivityEvent,
   ApprovalRequest,
+  MemberAlertFailedEvent,
   Message,
   RunChunkEvent,
   RunState,
   SocketEventName,
 } from "@ujima/shared/browser";
-
-export interface MemberAlertFailedPayload {
-  organizationId: string;
-  memberId: string;
-  channelId?: string;
-  threadId?: string;
-  messageId: string;
-  byMemberId: string;
-  reason: string;
-  stage: "run_create" | "run_failed";
-  runId?: string;
-  error: string;
-  occurredAt: string;
-}
 
 export interface MemberAlertedPayload {
   organizationId: string;
@@ -153,7 +140,7 @@ export function memberAlertedToActivity(payload: MemberAlertedPayload): Activity
   };
 }
 
-export function memberAlertFailedToActivity(payload: MemberAlertFailedPayload): ActivityEvent {
+export function memberAlertFailedToActivity(payload: MemberAlertFailedEvent): ActivityEvent {
   return {
     event_id: `member-alert-failed:${payload.memberId}:${payload.messageId}:${payload.stage}:${payload.occurredAt}`,
     type: "member_alert_failed",

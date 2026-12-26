@@ -1,5 +1,6 @@
 import { AlertTriangle, Info, X, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { withSettingsLinks } from "@/features/settings/shared/settings-links";
 import { IconButton } from "./button";
 
 /** What happened, what to do next (`actions`), and how to close it. Use `kind="bad"` only for a failure. */
@@ -31,8 +32,8 @@ export function Notice({
     >
       {leading ?? <Icon className={`size-5.5 shrink-0 ${bad ? "text-bad-ink" : "text-mute"}`} aria-hidden="true" />}
       <div className="min-w-0 flex-[1_1_220px] leading-[22px] break-words">
-        <p className={`font-extrabold ${bad ? "text-bad-ink" : ""}`}>{title}</p>
-        {body ? <div className={`text-sub ${bad ? "" : "text-mute"}`}>{body}</div> : null}
+        <p className={`font-extrabold ${bad ? "text-bad-ink" : ""}`}>{withSettingsLinks(title)}</p>
+        {body ? <div className={`text-sub ${bad ? "" : "text-mute"}`}>{withSettingsLinks(body)}</div> : null}
       </div>
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       {onDismiss ? (

@@ -613,7 +613,7 @@ function emitMemberAlertFailed(
   input: WakeMemberInput,
   stage: MemberAlertFailureStage,
   error: string,
-  runId?: string,
+  run?: Pick<RunState, 'id' | 'errorCode'>,
 ): void {
   realtime.emit(
     SocketEventNames.memberAlertFailed,
@@ -626,8 +626,9 @@ function emitMemberAlertFailed(
       byMemberId: input.byMemberId,
       reason: input.reason,
       stage,
-      runId,
+      runId: run?.id,
       error,
+      errorCode: run?.errorCode,
       occurredAt: new Date().toISOString(),
     },
   );
@@ -666,7 +667,7 @@ export async function wakeMemberWithFailureEvents(
         input,
         'run_failed',
         run.summary || 'Run failed',
-        run.id,
+        run,
       );
       return run.summary || 'Run failed';
     }

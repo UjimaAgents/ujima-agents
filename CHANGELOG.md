@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An error that names a settings page now links to it. When an agent has no provider, the chat shows **Open provider settings** and **Try again**. Both disappeared before.
+- **Install skills in Settings** in the workflow editor opens the plugins. It opened the connectors before.
 - A question that an agent waits on now reaches Telegram, WhatsApp, and webhooks. Only approvals did before.
 - The reasoning setting of an agent now works with GPT-6 models. It was left out of the request before.
 
