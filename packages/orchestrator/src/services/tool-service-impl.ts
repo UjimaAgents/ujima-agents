@@ -17,6 +17,7 @@ import type { RealtimeService } from "./context.js";
 import type { ConversationService } from "./conversation.js";
 import type { GoalSystemService } from "./goal-system.js";
 import { requireTeam } from "../utils/require-team.js";
+import { computerPolicy, inComputerTurn, prepareComputerCall } from "./computer.js";
 import { checkToolPolicy, policyResult } from "./policy.js";
 import { isToolApprovalSatisfied } from "./tool-approval-gate.js";
 import type { ApiRepository } from "./repository-reader.js";
@@ -81,7 +82,11 @@ export class ToolServiceImpl implements ToolService {
     this.approvedRunScopes.allowRun(organizationId, runId, approvalScope);
   }
 
-  async invoke(invocation: ToolInvocationInput): Promise<ToolInvocationResult> {
+  invoke(invocation: ToolInvocationInput): Promise<ToolInvocationResult> {
+    return invocation.toolId === "computer" ? inComputerTurn(() => this.invokeNow(invocation)) : this.invokeNow(invocation);
+  }
+
+  private async invokeNow(invocation: ToolInvocationInput): Promise<ToolInvocationResult> {
     const run = this.repo.getRun(invocation.organizationId, invocation.runId);
     if (hasEnded(run)) return RUN_ENDED_RESULT;
 
@@ -147,6 +152,9 @@ export class ToolServiceImpl implements ToolService {
       ? policyResult(false, false, {
           reason: `Role "${member.roleName}" does not have the tool "${preparedInvocation.toolId}".`,
         })
+      // Before the replay: a yes for a press does not count when the window changed since.
+      : preparedInvocation.toolId === "computer"
+      ? computerPolicy(preparedInvocation)
       : isSubOperation || preparedInvocation.bypassPermission
       ? policyResult(true, false, { reason: isSubOperation ? "sub-operation" : "approved-replay" })
       : preparedInvocation.toolId === "mcp"
@@ -617,6 +625,7 @@ export class ToolServiceImpl implements ToolService {
     roleName: string,
     team: AgentTeamHandle,
   ): Promise<ToolInvocationInput> {
+    if (invocation.toolId === "computer") return prepareComputerCall(invocation, this.repo);
     if (!usesPathResolution(invocation.toolId)) {
       return invocation;
     }

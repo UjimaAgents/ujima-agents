@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import {
+  buildComputerScope,
   buildConnectorScope,
   enrichApprovalScopeForDisplay,
   enrichEditScopeFields,
   readEditRecord,
   redactSecrets,
+  type ComputerScope,
   type ResourceType,
   type ToolAction,
 } from '@ujima/shared';
@@ -146,6 +148,10 @@ function buildGenericToolApprovalScope(input: ToolInvocationInput): string {
   }
   if (input.toolId === 'download') {
     return `download:${JSON.stringify({ resourcePath: input.resourcePath, url: input.input.url, timeout: input.input.timeout })}`;
+  }
+  if (input.toolId === 'computer') {
+    const { ask } = input.input as { ask?: ComputerScope };
+    return ask ? buildComputerScope(ask) : 'computer:';
   }
   if (input.toolId === 'agent.manage') {
     return `agent.manage:${input.input.action}:${input.input.agent_id ?? input.input.source ?? ''}`;

@@ -83,6 +83,7 @@ export const TOOL_REGISTRY: Record<string, ToolEntry> = {
   multiedit: { id: 'multiedit', status: 'active', alwaysAvailable: true },
   shell:     { id: 'shell',     status: 'active', alwaysAvailable: true },
   download:  { id: 'download',  status: 'active', alwaysAvailable: true },
+  computer:  { id: 'computer',  status: 'active', alwaysAvailable: true },
 
   // ── Web / fetch ───────────────────────────────────────────
   fetch:      { id: 'fetch',      status: 'active', alwaysAvailable: true, explorerDelegate: true },

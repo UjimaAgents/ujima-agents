@@ -12,6 +12,7 @@ import { grepTool } from './grep.js';
 import { goalModeTool, goalStartTool, goalTaskUpdateTool, questionAskTool } from './goal.js';
 import { lsTool } from './ls.js';
 import { downloadTool, fetchTool } from './web-tools.js';
+import { computerTool } from './computer.js';
 import { shellTool } from './shell.js';
 import { agentDelegateTool } from './agent-delegate.js';
 import { agentManageTool } from './agent-manage.js';
@@ -55,6 +56,7 @@ export const ORCHESTRATOR_TOOLS = {
   glob: globTool,
   grep: grepTool,
   shell: shellTool,
+  computer: computerTool,
   fetch: fetchTool,
   download: downloadTool,
   web_search: webSearchTool,

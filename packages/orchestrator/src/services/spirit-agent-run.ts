@@ -17,6 +17,7 @@ import { applyDashboardTeamOverrides } from './dashboard-team-overrides.js';
 import {
   listEffectiveAgentToolIds,
 } from '../tools/index.js';
+import { isComputerAvailable } from './computer.js';
 import type { ApiRepository } from './repository-reader.js';
 import { takeInterruptMessages } from '../utils/interrupt-loader.js';
 import { buildAgentMessage, buildSystemMessage } from './message-factory.js';
@@ -300,7 +301,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       runId: input.runId,
       threadId: input.threadId,
       sourceMessage,
-      toolIds: listEffectiveAgentToolIds(role, input.additionalToolIds),
+      toolIds: listEffectiveAgentToolIds(role, input.additionalToolIds).filter((id) => id !== 'computer' || isComputerAvailable()),
       team,
     });
 

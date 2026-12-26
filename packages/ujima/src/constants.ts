@@ -81,6 +81,14 @@ export const DEFAULT_TOOL_CATALOG: Record<string, ToolCapability> = {
     pathScopes: ['.'],
     requiresApproval: true,
   },
+  computer: {
+    id: 'computer',
+    name: 'Mac apps',
+    description: 'Use an app on this Mac in the background, while the person goes on with their own work. Start with action "open" and the name of the app: it returns the elements of the window, each with a number. Then press, type, choose, menu or scroll with that number. Each action returns what changed. Use it only when no other tool can do the work, and never for web pages. Just call it: the person is asked by itself when that is needed. When something is important, such as sending, paying or deleting, set important to true.',
+    actions: ['execute'],
+    pathScopes: [],
+    requiresApproval: true,
+  },
   web_search: {
     id: 'web_search',
     name: 'Web Search',

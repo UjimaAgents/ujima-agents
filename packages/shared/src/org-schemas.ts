@@ -113,6 +113,7 @@ export const ResourceTypeSchema = z.enum([
   "goal_task",
   "question",
   "skill",
+  "app",
 ]);
 export type ResourceType = z.infer<typeof ResourceTypeSchema>;
 

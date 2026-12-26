@@ -9,6 +9,7 @@ import {
   isKeylessProviderKind,
   canonicalizeApprovalFamilyScope,
   parseApprovalReasonValue,
+  parseComputerScope,
   parseConnectorScope,
   parseFilesystemScope,
   parseShellScope,
@@ -1019,6 +1020,8 @@ function describeGrant(
   grant: ReturnType<ApiRepository['listApprovalGrants']>[number],
 ): Pick<PolicyAllowRuleRecord, 'mcpId' | 'toolName'> {
   const { scope } = grant;
+  const computer = parseComputerScope(scope);
+  if (computer) return { mcpId: `computer:${computer.memberId}:${computer.bundleId}`, toolName: computer.name };
   const isFamily =
     grant.reason.startsWith(APPROVAL_GRANT_FAMILY_PREFIX) ||
     canonicalizeApprovalFamilyScope(scope) === scope;
