@@ -14,7 +14,8 @@ export interface AggregatedOperation {
     | "procedure"
     | "schedule"
     | "message"
-    | "delegate";
+    | "delegate"
+    | "computer";
   file?: string;
   additions: number;
   deletions: number;

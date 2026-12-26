@@ -41,6 +41,8 @@ const DAEMON_ROUTES: readonly [methods: string, path: string, options?: DaemonRo
   ["GET DELETE", "channels/{channelId}/culture/{name}"],
   ["POST", "approvals/{approvalId}/resolve"],
   ["POST", "runs/{runId}/cancel"],
+  ["POST", "runs/{runId}/pause"],
+  ["GET POST", "computer/access"],
   ["GET", "runs/{runId}/jobs"],
   ["GET", "runs/{runId}/jobs/{jobId}"],
   ["POST", "runs/{runId}/jobs/{jobId}/terminate"],

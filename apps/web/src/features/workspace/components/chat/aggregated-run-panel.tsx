@@ -7,7 +7,7 @@ import { SkillReadPane } from "./skill-read-pane";
 import { UnifiedDiffView } from "./unified-diff-view";
 import { ExpandableOutput } from "./expandable-output";
 import { Chevron, ExpandableRow, ToolPane } from "./primitives";
-import { isTestCommand, messageTitle, summarizeSteps } from "./step-words";
+import { computerTitle, isTestCommand, messageTitle, summarizeSteps } from "./step-words";
 import { TRACE_ITEM_GAP, TraceConnector, TraceMarker, TraceRow } from "./trace-layout";
 
 function DiffStat({ additions, deletions }: { additions: number; deletions: number }) {
@@ -469,6 +469,19 @@ export function describeStep(op: AggregatedOperation): Step {
       };
     case "skill":
       return { title: `${running ? "Reads" : "Read"} skill ${op.skillRead?.skillName ?? ""}` };
+    case "computer": {
+      const { content, error } = (op.toolResult ?? {}) as { content?: string; error?: string };
+      const text = error ?? content;
+      return {
+        title: computerTitle(op),
+        trailing: failed,
+        body: text ? (
+          <ToolPane title={String(op.toolInput?.app ?? "Result")} storageKey={`op:${op.id}:computer`}>
+            {text}
+          </ToolPane>
+        ) : null,
+      };
+    }
     case "memory":
     case "message":
       return messageStep(op);

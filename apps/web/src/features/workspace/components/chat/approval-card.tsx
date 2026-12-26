@@ -1,12 +1,13 @@
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { memo, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ChevronDown } from "lucide-react";
+import { AppWindow, ChevronDown, MousePointer2, Server } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Menu, MenuItem, MenuLine } from "@/components/ui/menu";
 import { Chip } from "@/components/ui/parts";
 import { MarkdownInline } from "../markdown";
-import { shellInvocationDisplayLine, type ParsedFilesystemScope } from "@ujima/shared/browser";
+import { shellInvocationDisplayLine, type ComputerScope, type ParsedFilesystemScope } from "@ujima/shared/browser";
+import { ComputerAccessDialog, hasComputerAccess } from "./computer-access-dialog";
 import { ExpandableOutput } from "./expandable-output";
 import { looksLikeUnifiedDiff, UnifiedDiffView } from "./unified-diff-view";
 import {
@@ -61,6 +62,8 @@ export interface ApprovalCardData {
    * Mutually exclusive with connectorScope / shellScope /
    * filesystemScope.
    */
+  /** An app on this Mac, or an important press in it. */
+  computerScope?: ComputerScope & { organizationId: string; model?: string };
   attachmentRequestScope?: {
     serverId: string;
     /** Vendor display name (registry match) or opaque "Custom MCP (id)" label. */
@@ -128,8 +131,39 @@ function CodeBox({ children, storageKey }: { children: ReactNode; storageKey: st
 
 /** What the agent wants to do, in the shape of its scope. */
 function ApprovalContent({ data }: { data: ApprovalCardData }) {
-  const { workflowScope, shellScope, filesystemScope, connectorScope, attachmentRequestScope } = data;
+  const { workflowScope, shellScope, filesystemScope, connectorScope, attachmentRequestScope, computerScope } = data;
   const note = "text-small break-all text-mute";
+
+  if (computerScope?.kind === "app") {
+    return (
+      <ul className="flex flex-col gap-1.5">
+        {[
+          { icon: AppWindow, text: "I see and use only this app." },
+          { icon: MousePointer2, text: "You can go on working. Only a menu that I open takes your keyboard, for half a second." },
+          { icon: Server, text: `What the window shows goes to ${computerScope.model ?? "the model that I use"}.` },
+        ].map(({ icon: Icon, text }) => (
+          <li key={text} className="flex gap-3">
+            <Icon className="mt-1 size-4.5 shrink-0 text-mute" aria-hidden="true" />
+            {text}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  if (computerScope) {
+    return (
+      <>
+        {computerScope.shows?.length ? (
+          <ul className="rounded-field border border-line bg-card px-4 py-3 break-words">
+            {computerScope.shows.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        ) : null}
+        <p className={note}>I ask you each time before something that I cannot take back.</p>
+      </>
+    );
+  }
 
   if (workflowScope) {
     return (
@@ -198,6 +232,15 @@ export const ApprovalCard = memo(function ApprovalCard({
   onResolve?: (approvalId: string, resolution: "allow_once" | "allow_always" | "allow_family" | "reject") => void;
 }) {
   const [confirmingGrant, setConfirmingGrant] = useState<"allow_always" | "allow_family" | null>(null);
+  const [needsAccess, setNeedsAccess] = useState<ApprovalResolution | null>(null);
+  const computer = data.computerScope;
+  const resolve = async (resolution: ApprovalResolution) => {
+    if (computer?.kind === "app" && resolution !== "reject" && !(await hasComputerAccess(computer.organizationId))) {
+      setNeedsAccess(resolution);
+      return;
+    }
+    onResolve?.(data.id, resolution);
+  };
   function resolveApproval(resolution: ApprovalResolution) {
     // Persistent grants get one confirmation step; session-scoped and
     // once-only resolutions go straight through.
@@ -205,7 +248,7 @@ export const ApprovalCard = memo(function ApprovalCard({
       setConfirmingGrant(resolution);
       return;
     }
-    onResolve?.(data.id, resolution);
+    void resolve(resolution);
   }
   const optionLabels = approvalOptionLabels(data);
   const showDescription = data.description && !data.shellScope && !data.filesystemScope && !data.commandPreview;
@@ -244,7 +287,11 @@ export const ApprovalCard = memo(function ApprovalCard({
             {optionLabels.reject.before}
           </Button>
           {/* A workflow gate is a yes or no, not a permission. */}
-          {data.workflowScope ? null : (
+          {data.workflowScope || computer?.kind === "press" ? null : computer ? (
+            <Button kind="ghost" className="w-full sm:w-auto" disabled={resolving} onClick={() => resolveApproval("allow_always")}>
+              {optionLabels.allow_always.before}
+            </Button>
+          ) : (
             <Menu
               label={moreLabel}
               side="top"
@@ -285,17 +332,28 @@ export const ApprovalCard = memo(function ApprovalCard({
           <>
             {data.requestedBy} won&apos;t ask again for this:{" "}
             <strong className="text-ink">{confirmingGrant ? <ScopedLabelText label={optionLabels[confirmingGrant]} /> : null}</strong>.
-            You can take this back in Settings → Policies.
+            You can take this back in Settings → {computer ? "Tools" : "Policies"}.
           </>
         }
         cancelLabel="Go back"
         confirmLabel="Always allow"
         busy={resolving}
         onConfirm={() => {
-          if (confirmingGrant) onResolve?.(data.id, confirmingGrant);
+          if (confirmingGrant) void resolve(confirmingGrant);
           setConfirmingGrant(null);
         }}
       />
+      {computer && needsAccess ? (
+        <ComputerAccessDialog
+          organizationId={computer.organizationId}
+          agent={{ id: data.requestedByMemberId, name: data.requestedBy }}
+          onClose={() => setNeedsAccess(null)}
+          onGranted={() => {
+            setNeedsAccess(null);
+            onResolve?.(data.id, needsAccess);
+          }}
+        />
+      ) : null}
     </div>
   );
 });

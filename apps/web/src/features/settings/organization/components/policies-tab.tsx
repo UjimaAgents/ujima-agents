@@ -14,6 +14,7 @@ import { normalizeOrgShellApprovalMode } from "@ujima/shared/browser";
 import type { PolicyAllowRule } from "@ujima/api-schema";
 import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
+import { isAppRule } from "./mcps/allowed-apps";
 import { useSettingsPage } from "@/features/settings/shared/settings-workspace-context";
 
 const SHELL_MODES: { value: ShellApprovalMode; label: string; description: string }[] = [
@@ -108,7 +109,8 @@ export const PoliciesTab = memo(function PoliciesTab({
       )
         .then(
           (data) => {
-            setRules(data.rules ?? []);
+            // Allowed apps have their own list, in Settings, Tools.
+            setRules((data.rules ?? []).filter((rule) => !isAppRule(rule)));
             setRulesError(null);
           },
           (err) => {

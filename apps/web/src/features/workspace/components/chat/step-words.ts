@@ -43,7 +43,47 @@ const SUMMARY: Record<OpType, [string, string]> = {
   message: ["sent a message", "sent # messages"],
   delegate: ["delegated work", "delegated # times"],
   tool: ["used a tool", "used # tools"],
+  computer: ["used an app", "used an app, # steps"],
 };
+
+/** One step in an app on this Mac. */
+export function computerTitle(op: AggregatedOperation): string {
+  const { action, app = "an app", target, text, path, direction = "down" } = (op.toolInput ?? {}) as {
+    action?: string;
+    app?: string;
+    target?: { name?: string };
+    text?: string;
+    path?: string[];
+    direction?: string;
+  };
+  const now = op.status === "running";
+  const name = target?.name ? `“${target.name}”` : "an element";
+  const typed = text && text.length > 60 ? `${text.slice(0, 59)}…` : text;
+  switch (action) {
+    case "apps":
+      return now ? "Looks for an app" : "Looked for an app";
+    case "open":
+      return `${now ? "Opens" : "Opened"} ${app}`;
+    case "press":
+      return `${now ? "Presses" : "Pressed"} ${name}`;
+    case "type":
+      return `${now ? "Types" : "Typed"} ${typed || "nothing"} in ${name}`;
+    case "choose":
+      return `${now ? "Chooses" : "Chose"} ${typed} in ${name}`;
+    case "menu":
+      return `${now ? "Chooses" : "Chose"} ${path?.join(", ") ?? "a menu item"} in the menu`;
+    case "scroll":
+      return `${now ? "Scrolls" : "Scrolled"} ${direction} in ${app}`;
+    default:
+      return `${now ? "Reads" : "Read"} ${app}`;
+  }
+}
+
+/** The app that an agent used last. */
+export function usedApp(operations: AggregatedOperation[]): string | undefined {
+  const app = operations.findLast((op) => op.type === "computer" && op.toolInput?.app)?.toolInput?.app;
+  return typeof app === "string" ? app : undefined;
+}
 
 /** Finished work in plain words, "Read 2 files, ran the tests", and how much of it failed. */
 export function summarizeSteps(operations: AggregatedOperation[]): { text: string; failed: number } {
@@ -52,6 +92,8 @@ export function summarizeSteps(operations: AggregatedOperation[]): { text: strin
     const ofType = operations.filter((op) => op.type === type);
     if (ofType.length === 0) return [];
     if (type === "shell" && ofType.every((op) => isTestCommand(op.command))) return ["ran the tests"];
+    const app = type === "computer" ? usedApp(ofType) : undefined;
+    if (app) return [`used ${app}${ofType.length > 1 ? `, ${ofType.length} steps` : ""}`];
     const words = SUMMARY[type][ofType.length === 1 ? 0 : 1].replace("#", String(ofType.length));
     // An edit that waits for an approval has not changed the file yet.
     const editing = type === "edit" && ofType.some((op) => op.status === "running");

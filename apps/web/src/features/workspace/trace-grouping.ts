@@ -77,6 +77,11 @@ function toolStepToOperation(step: TraceStepData): AggregatedOperation {
   if (toolName.startsWith("self.procedure.")) {
     return { ...base, type: "procedure", toolName, detail: step.detail || "" };
   }
+  if (toolName === "computer") {
+    // An action that did not work is a normal answer for the agent, but not a step that was done.
+    const failed = typeof (step.toolResult as { error?: unknown } | undefined)?.error === "string";
+    return { ...base, type: "computer", toolName, detail: step.detail || "", ...(failed ? { status: "failed" as const } : {}) };
+  }
   if (toolName === "schedule") {
     return { ...base, type: "schedule", toolName, detail: step.detail || "" };
   }

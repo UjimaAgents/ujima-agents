@@ -13,6 +13,7 @@ const TOOL_NAME_LABELS: Record<string, string> = {
   multiedit: "Editing files",
   shell: "Running command",
   download: "Downloading",
+  computer: "Using an app",
   fetch: "Fetching URL",
   web_search: "Searching web",
   "memory.write": "Saved memory",
@@ -50,7 +51,10 @@ function operationLabel(event: ActivityEvent): string | undefined {
     case "run_chunk":
       return payload?.kind === "reasoning" ? "Thinking" : "Writing";
     case "tool_called": {
-      const toolName = objOrUndefined(payload?.toolCall)?.toolName ?? objOrUndefined(payload?.toolResult)?.toolName;
+      const toolCall = objOrUndefined(payload?.toolCall);
+      const toolName = toolCall?.toolName ?? objOrUndefined(payload?.toolResult)?.toolName;
+      const app = objOrUndefined(toolCall?.args)?.app;
+      if (toolName === "computer" && typeof app === "string") return `Uses ${app}`;
       return typeof toolName === "string" ? toolNameToLabel(toolName) : "Using tool";
     }
     case "tool_result": {

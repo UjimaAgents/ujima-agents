@@ -27,7 +27,7 @@ function baseName(path: string): string {
   return parts[parts.length - 1] || trimmed || path;
 }
 
-type ScopeSource = Pick<ApprovalCardData, "shellScope" | "filesystemScope" | "connectorScope">;
+type ScopeSource = Pick<ApprovalCardData, "shellScope" | "filesystemScope" | "connectorScope" | "computerScope">;
 
 /**
  * Button labels that name exactly what each grant covers. Mirrors the
@@ -42,6 +42,16 @@ type ScopeSource = Pick<ApprovalCardData, "shellScope" | "filesystemScope" | "co
 export function approvalOptionLabels(data: ScopeSource): Record<ApprovalResolution, ScopedLabel> {
   const once: ScopedLabel = { before: "Allow once" };
   const reject: ScopedLabel = { before: "Reject" };
+
+  if (data.computerScope) {
+    const { kind, name } = data.computerScope;
+    return {
+      allow_once: { before: kind === "press" ? "Yes, press it" : "Allow for this task" },
+      allow_always: { before: `Always allow ${name}` },
+      allow_family: { before: "Allow for this task" },
+      reject: kind === "press" ? { before: "No" } : reject,
+    };
+  }
 
   if (data.shellScope) {
     const dir = baseName(data.shellScope.cwd);
@@ -94,5 +104,5 @@ export function approvalOptionLabels(data: ScopeSource): Record<ApprovalResoluti
 /** Whether the resolution leaves a standing grant (shown in Settings → Policies). */
 export function isPersistentGrant(resolution: ApprovalResolution, data: ScopeSource): boolean {
   if (resolution === "allow_always") return true;
-  return resolution === "allow_family" && !data.connectorScope;
+  return resolution === "allow_family" && !data.connectorScope && !data.computerScope;
 }

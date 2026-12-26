@@ -14,6 +14,7 @@ import type { McpServerPublic, Member } from "@ujima/shared";
 import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
 import { useSettingsPage } from "@/features/settings/shared/settings-workspace-context";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
+import { AllowedApps } from "./mcps/allowed-apps";
 import { AccessSubtab } from "./mcps/access-subtab";
 import { GovernanceDefaultsPanel } from "./mcps/governance-defaults-panel";
 import { McpImportModal } from "./mcps/mcp-import-modal";
@@ -394,6 +395,7 @@ export const McpsTab = memo(function McpsTab({
               ))}
             </Section>
           ) : null}
+          <AllowedApps orgId={orgId} members={members} />
         </>
       ) : null}
 

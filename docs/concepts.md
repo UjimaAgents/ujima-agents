@@ -72,6 +72,10 @@ A workflow definition is a repeatable procedure made of agent, approval, and out
 - **Skills** are instructions in a `SKILL.md` file. Install them from a GitHub repository under **Settings → Tools → Plugins**.
 - **Connectors** are MCP servers that give agents extra tools. Add them under **Settings → Tools**. Their tools need approval by default. A remote connector that needs an account shows **Sign in**. Only the owner can sign in, from a browser on the computer that runs Ujima.
 
+## Apps on this Mac
+
+When a tool or connector cannot do the work, an agent can use an app on your Mac while you go on working. There is nothing to set up: the agent asks in the chat when it needs an app. The chat shows each step, and **Pause** stops the agent until you say that it can go on. [Security](security.md#apps-on-this-mac) lists the limits.
+
 ## Find messages and follow the cost
 
 - **Search** in the sidebar finds channels, agents, and messages in the conversations you can read.
