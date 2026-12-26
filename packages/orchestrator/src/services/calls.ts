@@ -31,6 +31,7 @@ import { requireTeam } from '../utils/require-team.js';
 import type { RealtimeService } from './context.js';
 import type { ConversationService } from './conversation.js';
 import { NoDecisionError } from './decisions.js';
+import { isStopRequest } from './interjections.js';
 import { buildMessage, buildSystemMessage } from './message-factory.js';
 import type { ApiRepository } from './repository-reader.js';
 import type { TeamStore } from './team-store.js';
@@ -56,6 +57,7 @@ interface CallDeps {
   realtime: RealtimeService;
   conversations: ConversationService;
   decide: (message: Message, agentIds: string[]) => Promise<string[] | null>;
+  stopWork: (message: Message) => boolean;
 }
 
 interface LiveCall {
@@ -370,6 +372,12 @@ export class CallService {
       undefined,
       { wakePolicy: 'never' },
     );
+    // "Kofi, stop" stops Kofi, and "Stop" stops everybody. Nobody answers that.
+    const order = { ...message, content: named ? text.replace(named.name, '') : text, mentions: known ? [known] : [] };
+    if (isStopRequest(this.deps.repo, order)) {
+      this.deps.stopWork(order);
+      return;
+    }
     call.asked = message;
     let ids: string[] = [];
     let unanswered: Call['unanswered'];

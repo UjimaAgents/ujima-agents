@@ -246,8 +246,8 @@ describe('calls', () => {
   });
 
   describe('with a channel', () => {
-    const channel = async (chances: Record<string, number> | number) => {
-      const answers = { Ines: makeScriptedModel([textParts('I check it.')]), Kofi: makeScriptedModel([textParts('I write to both today.')]) };
+    const channel = async (chances: Record<string, number> | number, kofi = makeScriptedModel([textParts('I write to both today.')])) => {
+      const answers = { Ines: makeScriptedModel([textParts('I check it.')]), Kofi: kofi };
       const calls = await team({ models: { Ines: answers.Ines.model, Kofi: answers.Kofi.model } });
       const { provider, api, organizationId } = calls;
       provider.chances = chances;
@@ -308,6 +308,20 @@ describe('calls', () => {
       expect(shown().askNext).toBe(id('Ines'));
       say('And what do you think?');
       await vi.waitFor(() => expect(spoken()).toEqual([['Ines', 'I check it.']]), 5_000);
+      expect(decided()).toBe(0);
+    });
+
+    it('stops an agent at once when the person says so', async () => {
+      const kofi = makeScriptedModel([toolCallParts('call_1', 'shell', { command: 'echo live', cwd: '.' }), textParts('Done.')]);
+      const { say, spoken, shown, decided, repo, organizationId, policies } = await channel({ Kofi: 1 }, kofi);
+      await policies({ shellApprovalMode: 'always_review' });
+      say('Kofi, put it live.');
+      await vi.waitFor(() => expect(repo.listPendingApprovals(organizationId)).toHaveLength(1), 5_000);
+      const before = spoken();
+      say('Kofi, stop.');
+      await vi.waitFor(() => expect(repo.listActiveRuns(organizationId)).toEqual([]), 5_000);
+      await vi.waitFor(() => expect(shown().working).toEqual([]), 5_000);
+      expect(spoken()).toEqual(before);
       expect(decided()).toBe(0);
     });
   });
