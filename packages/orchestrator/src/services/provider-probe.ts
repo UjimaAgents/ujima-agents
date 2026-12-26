@@ -8,7 +8,7 @@ import {
   providerErrorCodeFromStatus,
   type ProviderKind,
 } from '@ujima/llm';
-import { isKeylessProviderKind, type DiscoveredModel } from '@ujima/shared';
+import { isKeylessProviderKind, isRouterKind, ROUTERS, type DiscoveredModel, type RouterKind } from '@ujima/shared';
 import { friendlyProviderErrorMessage } from '../utils/error-message.js';
 import { hasCodexAccessToken } from '../utils/codex-auth.js';
 import { hasClaudeCodeLogin } from '../utils/claude-code-auth.js';
@@ -33,6 +33,9 @@ export interface ProviderProbeInput {
   timeoutMs?: number;
 }
 
+/** The lists of routers have up to 4 MB, which takes some time on a slow line. */
+const ROUTER_LIST_TIMEOUT_MS = 30_000;
+
 function isProviderKind(value: string): value is ProviderKind {
   return (PROVIDER_KINDS as readonly string[]).includes(value);
 }
@@ -40,6 +43,19 @@ function isProviderKind(value: string): value is ProviderKind {
 function failure(code: ProviderProbeCode, message: string): ProviderProbeResult {
   return { ok: false, code, message };
 }
+
+/** Some services list their models for any key, so these requests ask about the key itself. They cost nothing. */
+const KEY_CHECKS: Partial<Record<ProviderKind, (send: SendRequest, baseUrl: string) => Promise<Response>>> = {
+  openrouter: (send, baseUrl) => send(`${baseUrl}/key`),
+  // Kilo looks at the key first and then at the question. So a good key hears that the question is empty.
+  kilo: async (send, baseUrl) => {
+    const answer = await send(`${baseUrl}/systemone`, '{}');
+    return answer.status === 400 || answer.status === 422 ? new Response() : answer;
+  },
+};
+
+/** Sends a GET, or a POST when there is a body. */
+type SendRequest = (url: string, body?: string) => Promise<Response>;
 
 /**
  * Live connectivity check for a provider: lists models with the given key.
@@ -90,12 +106,16 @@ export async function probeProviderConnection(input: ProviderProbeInput): Promis
 
   const context = { providerKind: kind, baseUrl: configuredBaseUrl, model: input.model };
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), input.timeoutMs ?? 15_000);
+  const timeout = setTimeout(() => controller.abort(), input.timeoutMs ?? (isRouterKind(kind) ? ROUTER_LIST_TIMEOUT_MS : 15_000));
   try {
-    const get = (target: string) => (input.fetchImpl ?? fetch)(target, { headers, signal: controller.signal });
-    // OpenRouter lists its models for any key, so ask about the key first.
-    const keyCheck = kind === 'openrouter' && !configuredBaseUrl ? await get(`${baseUrl}/key`) : null;
-    const response = keyCheck && !keyCheck.ok ? keyCheck : await get(url);
+    const send: SendRequest = (target, body) =>
+      (input.fetchImpl ?? fetch)(target, {
+        ...(body ? { method: 'POST', body } : {}),
+        headers: body ? { ...headers, 'Content-Type': 'application/json' } : headers,
+        signal: controller.signal,
+      });
+    const keyCheck = baseUrl && !configuredBaseUrl ? await KEY_CHECKS[kind]?.(send, baseUrl) : undefined;
+    const response = keyCheck && !keyCheck.ok ? keyCheck : await send(url);
     if (!response.ok) {
       const body = await response.text().catch(() => '');
       // A 404 on the model *listing* endpoint means a wrong base URL, not a
@@ -125,75 +145,131 @@ export async function probeProviderConnection(input: ProviderProbeInput): Promis
   }
 }
 
+/** What a model is for. `decisions`: it answers questions with a probability and cannot chat. */
+export type ModelJob = 'chat' | 'decisions';
+
 /** Models from an OpenAI-style `{data:[{id}]}` or Gemini-style `{models:[{name}]}` listing. */
-function parseModels(body: unknown, kind: string, endpoint = '/chat/completions'): DiscoveredModel[] {
+function parseModels(body: unknown, kind: string, job: ModelJob = 'chat'): DiscoveredModel[] {
   const { data, models } = (body ?? {}) as { data?: unknown; models?: unknown };
   return [data, models].flatMap((list) => (Array.isArray(list) ? list : [])).flatMap((entry: ListedModel | null) => {
     const id = entry?.id ?? entry?.name ?? entry?.model;
-    if (!entry || typeof id !== 'string') return [];
-    // OpenRouter also lists models that only batch jobs can call.
-    if (entry.endpoints && !entry.endpoints.some((path) => path.endsWith(endpoint))) return [];
-    const contextLength =
-      entry.context_length ?? entry.max_input_tokens ?? entry.max_context_length ?? entry.inputTokenLimit;
+    if (!entry || typeof id !== 'string' || !canDo(job, kind, entry)) return [];
+    const { pricing, context_window: window } = entry;
+    // Behind the kind `ollama` is any server of the person: its prices can be per million, its `created` the day of the download.
+    const isOwnServer = kind === 'ollama';
+    const created = isOwnServer || CREATED_IS_NO_RELEASE.includes(kind) ? undefined : (entry.created_at ?? entry.created);
     return [{
       id: id.replace(/^models\//, ''),
-      // Local servers often report the pull or build timestamp as created.
-      releasedAt: releaseDay(entry.release_date) ?? (kind === 'ollama' ? undefined : releaseDay(entry.created_at ?? entry.created)),
-      name: entry.display_name ?? entry.displayName ?? (entry.id ? entry.name : undefined),
-      contextLength: contextLength || undefined,
-      inputPrice: pricePerMillion(entry.pricing?.prompt),
-      outputPrice: pricePerMillion(entry.pricing?.completion),
-      tools: entry.supported_parameters?.includes('tools'),
+      releasedAt: releaseDay(entry.release_date ?? entry.released ?? created),
+      name: entry.display_name ?? entry.displayName ?? entry.metadata?.display_name ?? (entry.id ? entry.name : undefined),
+      contextLength:
+        (entry.context_length ?? entry.max_input_tokens ?? entry.max_context_length ?? entry.inputTokenLimit ??
+          (typeof window === 'number' ? window : undefined)) || undefined,
+      inputPrice: pricePerMillion(
+        pricing?.prompt ?? (isOwnServer ? undefined : (entry.input_price ?? pricing?.input ?? pricing?.input_cost_per_token)),
+      ),
+      outputPrice: pricePerMillion(
+        pricing?.completion ?? (isOwnServer ? undefined : (entry.output_price ?? pricing?.output ?? pricing?.output_cost_per_token)),
+      ),
+      tools:
+        (entry.supported_parameters ?? entry.supported_features)?.includes('tools') ??
+        entry.supports_tool_calling ??
+        entry.capabilities?.supports_function_calling,
     }];
   });
 }
 
-/** The fields read from OpenRouter, Anthropic (`max_input_tokens`), Mistral (`max_context_length`) and Google. */
+/** Vercel gives all models the same `created`. At Eden AI it is the day when the last host was added. */
+const CREATED_IS_NO_RELEASE = ['vercel', 'edenai'];
+
+/** Leaves out the models of a list that cannot do the job. */
+function canDo(job: ModelJob, kind: string, entry: ListedModel): boolean {
+  const { id, type, mode = 'chat', endpoints } = entry;
+  const path = job === 'chat' ? '/chat/completions' : '/decisions';
+  // OpenRouter also lists models that only batch jobs can call. The endpoints of Eden AI are objects or an empty list.
+  if (endpoints?.length && endpoints.every((endpoint) => typeof endpoint === 'string' && !endpoint.endsWith(path))) return false;
+  // The ids with "-batch" answer only batch jobs.
+  if (kind === 'vercel') return type === (job === 'chat' ? 'language' : 'evaluation') && !id?.endsWith('-batch');
+  if (job === 'decisions') return true;
+  // Poe says of image and video bots too that they write text. All its chat models can use tools.
+  if (kind === 'poe') return entry.supported_features?.includes('tools') ?? false;
+  // Requesty calls some models for decisions chat models too. Those answer questions and cannot use tools.
+  return mode === 'chat' && (!entry.supports_output_questions || entry.supports_tool_calling === true);
+}
+
+/**
+ * The fields read from Anthropic (`max_input_tokens`), Mistral (`max_context_length`), Google (`inputTokenLimit`)
+ * and the services in `ROUTERS`. All prices are USD per token.
+ */
 interface ListedModel {
   created?: number;
   created_at?: string;
+  released?: number;
   release_date?: string;
   id?: string;
   name?: string;
   model?: string;
   display_name?: string;
   displayName?: string;
-  context_length?: number;
+  metadata?: { display_name?: string };
+  type?: string;
+  mode?: string;
+  context_length?: number | null;
   max_input_tokens?: number | null;
   max_context_length?: number;
   inputTokenLimit?: number;
-  endpoints?: string[];
-  supported_parameters?: string[];
-  /** USD per token, as text. Negative when the price depends on the request. */
-  pricing?: { prompt?: string; completion?: string };
+  context_window?: unknown;
+  endpoints?: unknown[];
+  supported_parameters?: string[] | null;
+  supported_features?: string[];
+  supports_tool_calling?: boolean;
+  supports_output_questions?: boolean;
+  capabilities?: { supports_function_calling?: boolean } | null;
+  input_price?: Price;
+  output_price?: Price;
+  pricing?: Partial<
+    Record<'prompt' | 'completion' | 'input' | 'output' | 'input_cost_per_token' | 'output_cost_per_token', Price>
+  > | null;
 }
 
-function pricePerMillion(perToken: string | undefined): number | undefined {
+/** Negative when the price depends on the request. */
+type Price = string | number | null;
+
+function pricePerMillion(perToken: Price | undefined): number | undefined {
   const price = Number(perToken ?? NaN) * 1_000_000;
   return price >= 0 ? Number(price.toPrecision(6)) : undefined;
 }
 
-const routerIndex = new Map<RouterModelKind, { models: Promise<DiscoveredModel[]>; validUntil: number }>();
+/** Where a service lists its models for decisions. Kilo has no list and takes the ones of OpenRouter. */
+const DECISION_LISTS: Partial<Record<RouterKind, string>> = {
+  openrouter: `${ROUTERS.openrouter.baseUrl}/models?output_modalities=decisions`,
+  vercel: `${ROUTERS.vercel.baseUrl}/models`,
+  requesty: `${ROUTERS.requesty.baseUrl}/models/decision`,
+  edenai: `${ROUTERS.edenai.baseUrl}/alpha/decisions/models`,
+};
 
-/** `decisions`: models that answer questions with a probability. They cannot chat. */
-export type RouterModelKind = 'chat' | 'decisions';
+const routerIndex = new Map<string, { models: Promise<DiscoveredModel[]>; validUntil: number }>();
 
-/** What OpenRouter lists today, so that Ujima never ships an old list. */
-export function publicRouterModels(kind: RouterModelKind = 'chat'): Promise<DiscoveredModel[]> {
-  const known = routerIndex.get(kind);
+/** What a service lists today for everyone, so that Ujima never ships an old list. Empty when it has no such list. */
+export function publicRouterModels(router: RouterKind | 'decisions' = 'openrouter', job: ModelJob = 'chat'): Promise<DiscoveredModel[]> {
+  // The way `settings.ts` asked before other services were here.
+  if (router === 'decisions') return publicRouterModels('openrouter', 'decisions');
+  if (router === 'kilo' && job === 'decisions') return publicRouterModels('openrouter', job);
+  const url = job === 'chat' ? `${ROUTERS[router].baseUrl}/models` : DECISION_LISTS[router];
+  if (!url) return Promise.resolve([]);
+  const key = `${router} ${job}`;
+  const known = routerIndex.get(key);
   if (known && Date.now() < known.validUntil) return known.models;
-  const decisions = kind === 'decisions';
-  const models = fetch(`https://openrouter.ai/api/v1/models${decisions ? '?output_modalities=decisions' : ''}`, {
-    headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000),
+  const models = fetch(url, {
+    headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(job === 'chat' ? ROUTER_LIST_TIMEOUT_MS : 8_000),
   }).then(async response => {
     if (!response.ok) throw new Error('Public models unavailable');
-    const listed = parseModels(await response.json(), 'openrouter', decisions ? '/decisions' : undefined);
-    return withReleases('openrouter', listed);
+    return withReleases(router, parseModels(await response.json(), router, job));
   }).catch(() => {
     entry.validUntil = Date.now() + 60_000;
     return [];
   });
   const entry = { models, validUntil: Date.now() + 15 * 60_000 };
-  routerIndex.set(kind, entry);
+  routerIndex.set(key, entry);
   return models;
 }

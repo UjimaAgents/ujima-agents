@@ -1,4 +1,5 @@
 import type { OnboardingRequest } from "@ujima/api-schema";
+import { PROVIDER_KINDS } from "@ujima/shared/browser";
 import {
   normalizeProviderKey,
   normalizeProviderToken,
@@ -8,28 +9,10 @@ import {
   type OnboardingDraft,
 } from "./types";
 
-const PROVIDER_NAME_MAP: Record<string, string> = {
-  anthropic: "anthropic",
-  openai: "openai",
-  google: "google",
-  openrouter: "openrouter",
-  ollama: "ollama",
-  deepseek: "deepseek",
-  xai: "xai",
-  mistral: "mistral",
-  kimi: "kimi",
-  "zhipu": "zhipu",
-  "zhipu-ai": "zhipu",
-  "z.ai": "zhipu",
-  "z-ai": "zhipu",
-  "openai-codex": "openai-codex",
-  "anthropic-claude-code": "anthropic-claude-code",
-};
-
 export function normalizeProviderName(value: string): string | null {
   // provider.name already stores the internal token (openai / openai-codex / …)
   const normalized = normalizeProviderKey(value);
-  return PROVIDER_NAME_MAP[normalized] ?? null;
+  return PROVIDER_KINDS.find((kind) => kind === normalized) ?? null;
 }
 
 function toRoleTitle(name: string) {

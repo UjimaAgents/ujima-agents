@@ -7,7 +7,9 @@ function normalizeProviderToken(value: string) {
   return value.trim().toLowerCase().replace(/[\s_]+/g, "-");
 }
 
-const CLAUDE_MODELS: readonly ProviderModelOption[] = [
+const sameLabel = (...ids: string[]): readonly ProviderModelOption[] => ids.map((id) => ({ value: id, label: id }));
+
+const CLAUDE_MODELS = sameLabel(
   "claude-fable-5-2",
   "claude-opus-5-6",
   "claude-sonnet-5-6",
@@ -17,7 +19,22 @@ const CLAUDE_MODELS: readonly ProviderModelOption[] = [
   "claude-opus-4-7",
   "claude-sonnet-4-6",
   "claude-haiku-4-5",
-].map((id) => ({ value: id, label: id }));
+);
+
+/** OpenRouter, Vercel and Kilo use the same ids. */
+const ROUTED_MODELS: readonly ProviderModelOption[] = [
+  { value: "openai/gpt-5.6-sol", label: "openai/gpt-5.6-sol" },
+  { value: "openai/gpt-5.6-terra", label: "openai/gpt-5.6-terra" },
+  { value: "openai/gpt-5.6-luna", label: "openai/gpt-5.6-luna" },
+  { value: "openai/gpt-5.5", label: "openai/gpt-5.5" },
+  { value: "openai/gpt-5.4", label: "openai/gpt-5.4" },
+  { value: "anthropic/claude-fable-5.2", label: "anthropic/claude-fable-5.2" },
+  { value: "anthropic/claude-opus-5.6", label: "anthropic/claude-opus-5.6" },
+  { value: "anthropic/claude-sonnet-5.6", label: "anthropic/claude-sonnet-5.6" },
+  { value: "google/gemini-3.5-flash", label: "google/gemini-3.5-flash" },
+  { value: "deepseek/deepseek-v4-pro", label: "deepseek/deepseek-v4-pro (text-only)" },
+  { value: "deepseek/deepseek-v4-flash", label: "deepseek/deepseek-v4-flash (text-only)" },
+];
 
 /** Matches direct ids such as `claude-opus-5-6` and routed ones such as `anthropic/claude-opus-5-6`. */
 export function isClaude5OrLater(modelId: string): boolean {
@@ -100,19 +117,41 @@ export const MODEL_OPTIONS_BY_PROVIDER: Record<string, readonly ProviderModelOpt
     { value: "gpt-5.4-nano", label: "gpt-5.4-nano" },
   ],
   "anthropic-claude-code": CLAUDE_MODELS,
-  openrouter: [
-    { value: "openai/gpt-5.6-sol", label: "openai/gpt-5.6-sol" },
-    { value: "openai/gpt-5.6-terra", label: "openai/gpt-5.6-terra" },
-    { value: "openai/gpt-5.6-luna", label: "openai/gpt-5.6-luna" },
-    { value: "openai/gpt-5.5", label: "openai/gpt-5.5" },
-    { value: "openai/gpt-5.4", label: "openai/gpt-5.4" },
-    { value: "anthropic/claude-fable-5.2", label: "anthropic/claude-fable-5.2" },
-    { value: "anthropic/claude-opus-5.6", label: "anthropic/claude-opus-5.6" },
-    { value: "anthropic/claude-sonnet-5.6", label: "anthropic/claude-sonnet-5.6" },
-    { value: "google/gemini-3.5-flash", label: "google/gemini-3.5-flash" },
-    { value: "deepseek/deepseek-v4-pro", label: "deepseek/deepseek-v4-pro (text-only)" },
-    { value: "deepseek/deepseek-v4-flash", label: "deepseek/deepseek-v4-flash (text-only)" },
-  ],
+  openrouter: ROUTED_MODELS,
+  vercel: ROUTED_MODELS,
+  kilo: ROUTED_MODELS,
+  requesty: sameLabel(
+    "openai/gpt-5.6-sol",
+    "openai/gpt-5.6-terra",
+    "openai/gpt-5.6-luna",
+    "openai/gpt-5.5",
+    "openai/gpt-5.4",
+    "anthropic/claude-fable-5.2",
+    "anthropic/claude-opus-5-6",
+    "anthropic/claude-sonnet-5-6",
+    "anthropic/claude-haiku-5-5",
+    "google/gemini-3.5-flash",
+  ),
+  poe: sameLabel(
+    "gpt-5.4",
+    "gpt-5.4-mini",
+    "claude-opus-5.6",
+    "claude-sonnet-5.6",
+    "claude-haiku-5.5",
+    "gemini-3.5-flash",
+  ),
+  edenai: sameLabel(
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-5.6-luna",
+    "gpt-5.5",
+    "gpt-5.4",
+    "claude-fable-5-2",
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
+    "claude-haiku-5.5",
+    "gemini-3.5-flash",
+  ),
   ollama: [
     { value: "mistral-small3.1", label: "mistral-small3.1" },
     { value: "qwen2.5", label: "qwen2.5" },
@@ -137,6 +176,11 @@ const DEFAULT_MODEL_BY_PROVIDER: Record<string, string> = {
   "openai-codex": "gpt-5.4",
   "anthropic-claude-code": "claude-sonnet-4-6",
   openrouter: "openai/gpt-5.4",
+  vercel: "openai/gpt-5.4",
+  kilo: "openai/gpt-5.4",
+  requesty: "openai/gpt-5.4",
+  poe: "gpt-5.4",
+  edenai: "gpt-5.4",
   ollama: "llama3.1",
 };
 
@@ -152,6 +196,7 @@ const BACKGROUND_MODEL_BY_PROVIDER: Record<string, string> = {
   google: "gemini-3.1-flash-lite",
   mistral: "mistral-small-4",
   deepseek: "deepseek-v4-flash",
+  poe: "claude-haiku-5.5",
 };
 
 /** The model for background work: a cheap one from the same provider, or `mainModel` when there is none. */

@@ -3,6 +3,11 @@ export const PROVIDER_KINDS = [
   "openai",
   "google",
   "openrouter",
+  "vercel",
+  "requesty",
+  "kilo",
+  "poe",
+  "edenai",
   "ollama",
   "deepseek",
   "xai",
@@ -14,6 +19,28 @@ export const PROVIDER_KINDS = [
 ] as const;
 
 export type ProviderKind = (typeof PROVIDER_KINDS)[number];
+
+/**
+ * Services with the models of many makers behind one account and one key. All of them take the chat format of OpenAI.
+ */
+export const ROUTERS = {
+  openrouter: { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", keyPage: "https://openrouter.ai/settings/keys" },
+  vercel: {
+    label: "Vercel AI Gateway",
+    baseUrl: "https://ai-gateway.vercel.sh/v1",
+    keyPage: "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+  },
+  requesty: { label: "Requesty", baseUrl: "https://router.requesty.ai/v1", keyPage: "https://app.requesty.ai/api-keys" },
+  kilo: { label: "Kilo", baseUrl: "https://ai-gateway.kilo.ai/api/v1", keyPage: "https://app.kilo.ai/profile" },
+  poe: { label: "Poe", baseUrl: "https://api.poe.com/v1", keyPage: "https://poe.com/api/keys" },
+  edenai: { label: "Eden AI", baseUrl: "https://api.edenai.run/v3", keyPage: "https://app.edenai.run/" },
+} as const satisfies Partial<Record<ProviderKind, { label: string; baseUrl: string; keyPage: string }>>;
+
+export type RouterKind = keyof typeof ROUTERS;
+
+export function isRouterKind(kind: string): kind is RouterKind {
+  return Object.hasOwn(ROUTERS, kind);
+}
 
 /** Providers that run on the user's machine and need no credential. */
 export function isKeylessProviderKind(kind: string): boolean {
@@ -27,7 +54,7 @@ export const DEFAULT_SPIRIT_TEMPERATURE = 0.2;
 
 export const AGENT_KIND = 'agent' as const;
 
-/** A model from a provider's own model list. Providers other than OpenRouter give little more than the id. */
+/** A model from a provider's own model list. Many providers give little more than the id. */
 export interface DiscoveredModel {
   releasedAt?: string;
   id: string;

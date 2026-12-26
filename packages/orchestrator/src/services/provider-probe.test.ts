@@ -1,5 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
-import { probeProviderConnection } from './provider-probe.js';
+import { ROUTERS, type RouterKind } from '@ujima/shared';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { probeProviderConnection, publicRouterModels } from './provider-probe.js';
+
+afterEach(() => vi.unstubAllGlobals());
 
 function provider(routes: Record<string, unknown>) {
   return vi.fn(async (url: string | URL | Request) => {
@@ -70,5 +73,167 @@ describe('probeProviderConnection', () => {
     expect(await probeProviderConnection({ provider: 'google', apiKey: 'k', fetchImpl: google })).toMatchObject({
       models: [{ id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', contextLength: 1_048_576 }],
     });
+  });
+});
+
+const sonnet = { contextLength: 1_000_000, inputPrice: 2, outputPrice: 10, tools: true };
+
+/** Entries cut from the real lists. The last ones of a list cannot chat. */
+const chatLists: [RouterKind, listed: object[], expected: object[]][] = [
+  [
+    'vercel',
+    [
+      {
+        id: 'anthropic/claude-sonnet-5.6', name: 'Claude Sonnet 5.6', type: 'language', created: 1755815280, released: 1797811200,
+        context_window: 1_000_000, supported_parameters: ['max_tokens', 'tools'], pricing: { input: '0.000002', output: '0.00001' },
+      },
+      { id: 'openai/gpt-6-sol-batch', type: 'language', context_window: 1_050_000, supported_parameters: ['tools'] },
+      { id: 'google/gemini-embedding-2', type: 'embedding', context_window: 0, pricing: { input: '0.0000002' } },
+      { id: 'typesafe-ai/jev', type: 'evaluation', context_window: 32_000, pricing: { input: '0.000000042', output: '0' } },
+    ],
+    [{ id: 'anthropic/claude-sonnet-5.6', name: 'Claude Sonnet 5.6', releasedAt: '2026-12-21', ...sonnet }],
+  ],
+  [
+    'requesty',
+    [
+      {
+        id: 'anthropic/claude-sonnet-5-6', created: 1797811200, context_window: 1_000_000, supports_tool_calling: true,
+        supports_output_questions: false, input_price: 0.000002, output_price: 0.00001,
+        pricing: [{ prompt_tokens_threshold: 0, input_price: 0.000002, output_price: 0.00001 }],
+      },
+      { id: 'azure/decision-1', supports_output_questions: true, supports_output_text: true, supports_tool_calling: false },
+    ],
+    [{ id: 'anthropic/claude-sonnet-5-6', releasedAt: '2026-12-21', ...sonnet }],
+  ],
+  [
+    'kilo',
+    [
+      {
+        id: 'z-ai/glm-5.4', name: 'Z.ai: GLM 5.4', created: 1796186836, context_length: 1_048_576,
+        pricing: { prompt: '0.0000014', completion: '0.0000044' }, supported_parameters: ['tools', 'reasoning_effort'],
+      },
+      { id: 'kilo-auto/efficient', name: 'Auto Efficient', created: 0, pricing: { prompt: '-1', completion: '-1' }, supported_parameters: ['tools'] },
+    ],
+    [
+      {
+        id: 'z-ai/glm-5.4', name: 'Z.ai: GLM 5.4', releasedAt: '2026-12-02', contextLength: 1_048_576,
+        inputPrice: 1.4, outputPrice: 4.4, tools: true,
+      },
+      { id: 'kilo-auto/efficient', name: 'Auto Efficient', tools: true },
+    ],
+  ],
+  [
+    'poe',
+    [
+      {
+        id: 'claude-sonnet-5.6', created: 1797883975282, context_length: 1_000_000,
+        context_window: { context_length: 1_000_000, max_output_tokens: null },
+        pricing: { prompt: '0.0000020202', completion: '0.000010101', image: null },
+        supported_features: ['web_search', 'tools'], metadata: { display_name: 'Claude-Sonnet-5.6' },
+      },
+      {
+        id: 'kling-2.5-turbo-std', created: 1761145308745, context_length: null, context_window: null, pricing: null,
+        supported_features: [], architecture: { output_modalities: ['text'] },
+      },
+    ],
+    [{ id: 'claude-sonnet-5.6', name: 'Claude-Sonnet-5.6', releasedAt: '2026-12-21', ...sonnet, inputPrice: 2.0202, outputPrice: 10.101 }],
+  ],
+  [
+    'edenai',
+    [
+      {
+        id: 'claude-sonnet-5-6', mode: 'chat', created: 1797885795, context_length: 1_000_000,
+        capabilities: { supports_function_calling: true }, endpoints: [{ id: 'vertex/claude-sonnet-5-6@eu' }],
+        pricing: { input_cost_per_token: 0.000002, output_cost_per_token: 0.00001 },
+      },
+      { id: 'policy/cheap', mode: 'chat', capabilities: null, endpoints: [] },
+    ],
+    [{ id: 'claude-sonnet-5-6', ...sonnet }, { id: 'policy/cheap' }],
+  ],
+];
+
+describe('services with the models of many makers', () => {
+  it.each(chatLists)('reads the list of %s', async (kind, data, expected) => {
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) =>
+      init?.method === 'POST' ? Response.json({}, { status: 400 }) : Response.json({ data }));
+    const result = await probeProviderConnection({ provider: kind, apiKey: 'good', fetchImpl });
+    expect(result).toEqual({ ok: true, message: 'Provider connection verified', models: expected });
+    expect(fetchImpl).toHaveBeenLastCalledWith(`${ROUTERS[kind].baseUrl}/models`, expect.anything());
+  });
+
+  it.each([
+    [401, { ok: false, code: 'auth' }],
+    [429, { ok: false, code: 'rate_limited' }],
+    [503, { ok: false, code: 'unknown' }],
+    [400, { ok: true }],
+  ])('asks Kilo about the key, because its list answers any key: %i', async (status, expected) => {
+    const fetchImpl = vi.fn(async (url: string | URL | Request, _init?: RequestInit) =>
+      String(url).endsWith('/systemone') ? Response.json({}, { status }) : Response.json({ data: [{ id: 'z-ai/glm-5.4' }] }));
+    expect(await probeProviderConnection({ provider: 'kilo', apiKey: 'k', fetchImpl })).toMatchObject(expected);
+    expect(fetchImpl.mock.calls[0]).toMatchObject(['https://ai-gateway.kilo.ai/api/v1/systemone', { method: 'POST', body: '{}' }]);
+  });
+
+  it('takes no price from the server of the person, where it can be per million tokens', async () => {
+    const fetchImpl = provider({ 'http://127.0.0.1:8000/v1/models': { data: [{ id: 'm', created: 1797811200, pricing: { input: 0.6 } }] } });
+    expect(await probeProviderConnection({ provider: 'ollama', baseUrl: 'http://127.0.0.1:8000/v1', fetchImpl })).toMatchObject({
+      models: [{ id: 'm', inputPrice: undefined, releasedAt: undefined }],
+    });
+  });
+
+  it.each<[RouterKind, url: string, listed: object[], expected: object]>([
+    [
+      'openrouter',
+      'https://openrouter.ai/api/v1/models?output_modalities=decisions',
+      [
+        { id: '~typesafe/jev-latest', endpoints: ['/api/v1/decisions'], pricing: { prompt: '0.000000021', completion: '0' } },
+        { id: 'lab/extracts', endpoints: ['/api/alpha/extractions'] },
+      ],
+      { id: '~typesafe/jev-latest', inputPrice: 0.021 },
+    ],
+    [
+      'vercel',
+      'https://ai-gateway.vercel.sh/v1/models',
+      [
+        { id: 'typesafe-ai/jev', type: 'evaluation', released: 1789430400, context_window: 32_000, pricing: { input: '0.000000042', output: '0' } },
+        { id: 'anthropic/claude-sonnet-5.6', type: 'language' },
+      ],
+      { id: 'typesafe-ai/jev', releasedAt: '2026-09-15', contextLength: 32_000, inputPrice: 0.042 },
+    ],
+    [
+      'requesty',
+      'https://router.requesty.ai/v1/models/decision',
+      [{ id: 'typesafe/jev-1.16.0', created: 1797379200, pricing: { input: 4.2e-8, output: 0 } }],
+      { id: 'typesafe/jev-1.16.0', releasedAt: '2026-12-16', inputPrice: 0.042 },
+    ],
+    [
+      'edenai',
+      'https://api.edenai.run/v3/alpha/decisions/models',
+      [
+        {
+          id: 'jev-latest', mode: 'evaluation', context_length: null, max_input_tokens: 262_144,
+          endpoints: [{ id: 'typesafe/jev-latest' }], pricing: { input_cost_per_token: 4.2e-8, output_cost_per_token: 0 },
+        },
+      ],
+      { id: 'jev-latest', contextLength: 262_144, inputPrice: 0.042 },
+    ],
+  ])('reads which models of %s decide', async (kind, url, data, expected) => {
+    vi.stubGlobal('fetch', provider({ [url]: { data } }));
+    expect(await publicRouterModels(kind, 'decisions')).toMatchObject([expected]);
+  });
+
+  it('accepts a good key although the list of models is too slow', async () => {
+    const fetchImpl = async (_url: unknown, init?: RequestInit) =>
+      new Response(new ReadableStream({ start: (body) => init?.signal?.addEventListener('abort', () => body.error(new Error('aborted'))) }));
+    expect(await probeProviderConnection({ provider: 'requesty', apiKey: 'k', timeoutMs: 20, fetchImpl })).toMatchObject({ ok: true });
+  });
+
+  it('takes the models that decide at Kilo from OpenRouter, and knows that Poe has none', async () => {
+    const url = 'https://openrouter.ai/api/v1/models?output_modalities=decisions';
+    vi.stubGlobal('fetch', provider({ [url]: { data: [{ id: 'typesafe/jev-1.16', endpoints: ['/api/v1/decisions'] }] } }));
+    // The lists are kept for some minutes, so this needs a module that has none yet.
+    vi.resetModules();
+    const fresh = await import('./provider-probe.js');
+    expect(await fresh.publicRouterModels('kilo', 'decisions')).toMatchObject([{ id: 'typesafe/jev-1.16' }]);
+    expect(await fresh.publicRouterModels('poe', 'decisions')).toEqual([]);
   });
 });

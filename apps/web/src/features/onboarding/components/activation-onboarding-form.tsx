@@ -6,6 +6,7 @@ import { Button, IconButton } from "@/components/ui/button";
 import { FieldShell, TextInput } from "@/components/ui/form-fields";
 import { Modal } from "@/components/ui/modal";
 import { Notice } from "@/components/ui/notice";
+import { isRouterKind } from "@ujima/shared/browser";
 import { Group, Row, SearchField } from "@/components/ui/parts";
 import { ModelField } from "@/components/ui/provider-model-fields";
 import { Select } from "@/components/ui/select";
@@ -13,6 +14,8 @@ import { modelTitle } from "@/features/decisions/decision-model";
 import { useDecisionModels } from "@/features/decisions/use-decision-models";
 import { ProviderCredentialField } from "@/features/providers/provider-credential-field";
 import {
+  COMMON_PROVIDERS,
+  MORE_PROVIDERS,
   PROVIDER_OPTIONS,
   providerConnectionLabel,
   providerLabelFromToken,
@@ -84,6 +87,7 @@ export function ActivationOnboardingForm(props: Props) {
   const [roleSearch, setRoleSearch] = useState("");
   const [roleIndustry, setRoleIndustry] = useState("all");
   const [browsingRoles, setBrowsingRoles] = useState(false);
+  const [wantsMoreProviders, setWantsMoreProviders] = useState(false);
 
   const error = useMemo(() => {
     if (step.id === "owner") return ownerStepError(draft);
@@ -152,7 +156,16 @@ export function ActivationOnboardingForm(props: Props) {
   const providerTested = providerTest.status === "success";
   const liveModels = (providerTest.status === "success" && providerTest.models) || [];
   const deciders = useDecisionModels(undefined, step.id === "review" ? providerName : undefined)?.models ?? [];
-  const providerLabel = providerLabelFromToken(resolveUiProviderToken(providerName));
+  // The choice stays "openai" when the saved token is "openai-codex".
+  const chosenProvider = resolveUiProviderToken(providerName);
+  const providerLabel = providerLabelFromToken(chosenProvider);
+  const showsMoreProviders = wantsMoreProviders || !COMMON_PROVIDERS.some(({ token }) => token === chosenProvider);
+  const providerChips = (options: typeof PROVIDER_OPTIONS) =>
+    options.map(({ token, label }) => (
+      <button key={token} type="button" aria-pressed={token === chosenProvider} onClick={() => chooseProvider(token)} className={CHIP}>
+        {label}
+      </button>
+    ));
   // On the provider step, "Test connection" is the next action until it passes.
   const continueBlocked = step.id === "provider" && !providerTested;
   const handleCodexStatus = useCallback(
@@ -246,27 +259,31 @@ export function ActivationOnboardingForm(props: Props) {
       {step.id === "provider" && provider ? (
         <>
           <FieldShell label="Provider" htmlFor="provider">
-            {/* The choice stays "openai" when the saved token is "openai-codex". */}
             <Select
               id="provider"
               ariaLabel="Provider"
               className="md:hidden"
-              value={resolveUiProviderToken(provider.name)}
+              value={chosenProvider}
               options={PROVIDER_OPTIONS.map((item) => ({ value: item.token, label: item.label }))}
               onChange={(e) => chooseProvider(e.target.value)}
             />
-            <div role="group" aria-label="Provider" className="flex flex-wrap gap-2 max-md:hidden">
-              {PROVIDER_OPTIONS.map((item) => (
-                <button
-                  key={item.token}
-                  type="button"
-                  aria-pressed={item.token === resolveUiProviderToken(provider.name)}
-                  onClick={() => chooseProvider(item.token)}
-                  className={CHIP}
-                >
-                  {item.label}
-                </button>
-              ))}
+            <div role="group" aria-label="Provider" className="flex flex-col gap-3 max-md:hidden">
+              <div className="flex flex-wrap gap-2">
+                {providerChips(COMMON_PROVIDERS)}
+                {showsMoreProviders ? null : (
+                  <Button kind="ghost" size="lg" onClick={() => setWantsMoreProviders(true)}>
+                    <span className="font-bold text-accent-ink">More</span>
+                  </Button>
+                )}
+              </div>
+              {showsMoreProviders
+                ? MORE_PROVIDERS.map(({ title, options }) => (
+                    <div key={title}>
+                      <p className="mb-1.5 ml-1 text-small text-mute">{title}</p>
+                      <div className="flex flex-wrap gap-2">{providerChips(options)}</div>
+                    </div>
+                  ))
+                : null}
             </div>
           </FieldShell>
           {providerUsesServerUrl(provider.name) ? (
@@ -282,7 +299,15 @@ export function ActivationOnboardingForm(props: Props) {
             <FieldShell
               label={isSubscription ? "Connection" : provider.name === "openrouter" ? "Account" : "API key"}
               htmlFor="providerApiKey"
-              hint={isSubscription ? undefined : provider.name === "openrouter" ? "One account for the models of many makers. You can set a spending limit there." : "The key goes to Ujima on this computer. The browser does not keep it."}
+              hint={
+                isSubscription
+                  ? undefined
+                  : provider.name === "openrouter"
+                    ? "One account for the models of many makers. You can set a spending limit there."
+                    : isRouterKind(provider.name)
+                      ? "One account for the models of many makers. The key goes to Ujima on this computer."
+                      : "The key goes to Ujima on this computer. The browser does not keep it."
+              }
               error={testError}
             >
               {showApiKeyNote ? <p className="mx-1 mb-1.5 text-sub text-mute">Enter your API key again after a reload.</p> : null}

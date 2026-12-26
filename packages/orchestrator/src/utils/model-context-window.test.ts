@@ -9,6 +9,7 @@ describe('conversationContextWindowTokens', () => {
     ['openrouter', 'some/new-model', undefined, 128_000],
     ['openrouter', 'rekaai/reka-edge', 16_384, 32_000],
     ['openrouter', 'subquadratic/huge', 4_194_304, 1_050_000],
+    ['poe', 'glm-5.1', 204_800, 204_800],
     ['anthropic', 'claude-opus-5-6', 5, 1_000_000],
   ])('uses the size that %s lists for %s: %s', (llm, model, listed, expected) => {
     const member = { id: 'a', organizationId: 'org-1', name: 'A', kind: 'agent', roleName: 'r', presence: 'online', llm, model } satisfies Member;

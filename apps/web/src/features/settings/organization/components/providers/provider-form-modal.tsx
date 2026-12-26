@@ -2,7 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 import { useState } from "react";
-import { defaultModelForProvider, isKeylessProviderKind } from "@ujima/shared/browser";
+import { defaultModelForProvider, isKeylessProviderKind, isRouterKind } from "@ujima/shared/browser";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { FieldShell, TextInput } from "@/components/ui/form-fields";
@@ -127,7 +127,11 @@ function ProviderFormModalActive({
     >
       <div className="space-y-4">
         {isUpdate ? null : (
-          <FieldShell label="Provider" htmlFor="provider">
+          <FieldShell
+            label="Provider"
+            htmlFor="provider"
+            hint={isRouterKind(uiProvider) ? "One account for the models of many makers." : undefined}
+          >
             <Select
               id="provider"
               value={uiProvider}

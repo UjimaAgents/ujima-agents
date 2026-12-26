@@ -68,8 +68,9 @@ async function releases(): Promise<Catalog> {
 }
 
 export function releaseDay(value: unknown): string | undefined {
-  if (typeof value === "number" && value > 0 && value < 1e11) {
-    return new Date(value * 1000).toISOString().slice(0, 10);
+  if (typeof value === "number" && value > 0 && value < 1e14) {
+    // Poe counts milliseconds, all others seconds.
+    return new Date(value < 1e11 ? value * 1000 : value).toISOString().slice(0, 10);
   }
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}(?:T|$)/.test(value)) return;
   const day = value.slice(0, 10);
@@ -93,6 +94,9 @@ const sources: Record<string, string> = {
   ollama: "ollama-cloud",
   kimi: "moonshotai",
   zhipu: "zhipuai",
+  // models.dev has other ids for these two than the ones they accept.
+  poe: "",
+  requesty: "",
 };
 
 export async function withReleases(kind: string, models: DiscoveredModel[]): Promise<DiscoveredModel[]> {

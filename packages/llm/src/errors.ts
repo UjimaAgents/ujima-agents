@@ -8,6 +8,8 @@
 // folds all of them into one small set of machine codes so callers can pick
 // user-facing copy without re-parsing provider responses.
 
+import { ROUTERS } from '@ujima/shared';
+
 export const PROVIDER_ERROR_CODES = [
   'auth',
   'unreachable',
@@ -147,10 +149,10 @@ export function classifyProviderError(error: unknown): ClassifiedProviderError {
 }
 
 const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
+  ...Object.fromEntries(Object.entries(ROUTERS).map(([kind, { label }]) => [kind, label])),
   anthropic: 'Anthropic',
   openai: 'OpenAI',
   google: 'Google Gemini',
-  openrouter: 'OpenRouter',
   ollama: 'Ollama',
   deepseek: 'DeepSeek',
   xai: 'xAI',

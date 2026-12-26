@@ -5,13 +5,12 @@ import { createOpenAI } from '@ai-sdk/openai';
 import type { LanguageModelV3, SharedV3ProviderOptions } from '@ai-sdk/provider';
 import { defaultSettingsMiddleware, wrapLanguageModel, type LanguageModel, type LanguageModelMiddleware } from 'ai';
 import type { ReasoningEffort } from '@ujima/shared';
-import { clampReasoningEffortForProvider, isClaude5OrLater, isKeylessProviderKind } from '@ujima/shared';
+import { clampReasoningEffortForProvider, isClaude5OrLater, isKeylessProviderKind, isRouterKind, ROUTERS } from '@ujima/shared';
 import { createCodexResponsesModel } from './codex-responses.js';
 import { createClaudeCodeModel } from './claude-code-sdk.js';
 import { LLMError, PROVIDER_KINDS, type ProviderKind } from './types.js';
 
 const DEFAULT_OLLAMA_BASE_URL = 'http://127.0.0.1:11434/v1';
-const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 const DEEPSEEK_BASE_URL = 'https://api.deepseek.com/v1';
 
 /**
@@ -20,9 +19,9 @@ const DEEPSEEK_BASE_URL = 'https://api.deepseek.com/v1';
  * via the OpenAI shape (anthropic, google native SDKs, codex).
  */
 export function getDefaultOpenAiCompatBaseUrl(kind: ProviderKind): string | undefined {
+  if (isRouterKind(kind)) return ROUTERS[kind].baseUrl;
   switch (kind) {
     case 'openai': return 'https://api.openai.com/v1';
-    case 'openrouter': return OPENROUTER_BASE_URL;
     case 'ollama': return DEFAULT_OLLAMA_BASE_URL;
     case 'deepseek': return DEEPSEEK_BASE_URL;
     case 'xai': return 'https://api.x.ai/v1';
@@ -161,6 +160,40 @@ const cacheAgentPrompt: LanguageModelMiddleware = {
   },
 };
 
+/**
+ * For services that pass a request on to many makers. Some of their models
+ * refuse a temperature. And the OpenAI adapter takes a bare id such as
+ * `gpt-5.4` for a model of OpenAI itself, and would send it a `developer`
+ * message in place of the system prompt.
+ */
+const plainChat: LanguageModelMiddleware = {
+  specificationVersion: 'v3',
+  transformParams: async ({ params }) => ({
+    ...params,
+    temperature: undefined,
+    providerOptions: {
+      ...params.providerOptions,
+      openai: { ...params.providerOptions?.openai, forceReasoning: false, systemMessageMode: 'system' },
+    },
+  }),
+};
+
+/** What to add to a request, so that the service caches the prompt of a Claude model. The others need nothing for it. */
+const CACHE_CLAUDE: Partial<Record<ProviderKind, object>> = {
+  vercel: { caching: 'auto' },
+  requesty: { requesty: { auto_cache: true } },
+};
+
+/** As in {@link cacheAgentPrompt}, a call without tools runs once and is not worth a cache write. */
+function fetchWithClaudeCache(kind: ProviderKind, modelId: string): typeof fetch | undefined {
+  const extra = CACHE_CLAUDE[kind];
+  if (!extra || !modelId.includes('claude')) return undefined;
+  return ((url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body)) as { tools?: unknown[] };
+    return fetch(url, body.tools?.length ? { ...init, body: JSON.stringify({ ...body, ...extra }) } : init);
+  }) as typeof fetch;
+}
+
 export interface SelectLanguageModelInput {
   /** Provider kind. See {@link ProviderKind}. */
   kind: ProviderKind;
@@ -170,7 +203,7 @@ export interface SelectLanguageModelInput {
   cwd?: string;
   /** API key. Required unless {@link isKeylessProviderKind}. */
   apiKey?: string;
-  /** Custom base URL. For `openrouter` defaults to the public router; for `ollama` defaults to `http://127.0.0.1:11434/v1`. */
+  /** Custom base URL. Hosted kinds default to their public address; `ollama` defaults to `http://127.0.0.1:11434/v1`. */
   baseUrl?: string;
   reasoningEffort?: ReasoningEffort;
 }
@@ -253,6 +286,15 @@ export function selectLanguageModel(input: SelectLanguageModelInput): LanguageMo
     case 'kimi':
     case 'zhipu':
       return createOpenAI({ apiKey, baseURL }).chat(input.modelId);
+    case 'vercel':
+    case 'requesty':
+    case 'kilo':
+    case 'poe':
+    case 'edenai':
+      return wrapLanguageModel({
+        model: createOpenAI({ apiKey, baseURL, fetch: fetchWithClaudeCache(input.kind, input.modelId) }).chat(input.modelId),
+        middleware: isClaude5OrLater(input.modelId) ? [plainChat, claude5Limits] : plainChat,
+      });
   }
 
   const exhaustive: never = input.kind;

@@ -64,7 +64,7 @@ Choose the provider your roles use when `ujima init` asks. The menu takes one of
 |-------|----------|-------|
 | `name` | No | Organization name. On restart it replaces the name given to `ujima init`. |
 | `workspace.root` | No | Project folder. Default `"."`, the folder you start from. |
-| `providers.<name>.kind` | Yes | `anthropic`, `openai`, `google`, `openrouter`, `ollama`, `deepseek`, `xai`, `mistral`, `kimi`, `zhipu`, `openai-codex`, or `anthropic-claude-code`. |
+| `providers.<name>.kind` | Yes | `anthropic`, `openai`, `google`, `openrouter`, `vercel`, `requesty`, `kilo`, `poe`, `edenai`, `ollama`, `deepseek`, `xai`, `mistral`, `kimi`, `zhipu`, `openai-codex`, or `anthropic-claude-code`. |
 | `providers.<name>.baseUrl` | No | Address of your own server. |
 | `fallbackProvider` | No | `{ provider, model }` to use while an agent's own provider is down. See [Fallback model](providers.md#fallback-model). |
 | `roles[].name`, `title`, `instructions` | Yes | At least one role is required. |

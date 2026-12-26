@@ -1,20 +1,39 @@
+import { ROUTERS } from "@ujima/shared/browser";
+
 export interface ProviderCatalogOption {
   label: string;
   token: string;
 }
 
-export const PROVIDER_OPTIONS: readonly ProviderCatalogOption[] = [
+const [OPENROUTER, ...OTHER_ROUTERS] = Object.entries(ROUTERS).map(([token, { label }]) => ({ token, label }));
+
+/** What people have most often. The groups below stay behind a "More" button. */
+export const COMMON_PROVIDERS: readonly ProviderCatalogOption[] = [
   { label: "Anthropic", token: "anthropic" },
   { label: "OpenAI", token: "openai" },
   { label: "Google", token: "google" },
-  { label: "OpenRouter", token: "openrouter" },
-  { label: "Mistral", token: "mistral" },
-  { label: "DeepSeek", token: "deepseek" },
-  { label: "xAI", token: "xai" },
-  { label: "Kimi", token: "kimi" },
-  { label: "z.ai", token: "zhipu" },
-  { label: "Ollama", token: "ollama" },
-] as const;
+  OPENROUTER,
+];
+
+export const MORE_PROVIDERS: readonly { title: string; options: readonly ProviderCatalogOption[] }[] = [
+  { title: "One account for the models of many makers", options: OTHER_ROUTERS },
+  {
+    title: "Other makers",
+    options: [
+      { label: "Mistral", token: "mistral" },
+      { label: "DeepSeek", token: "deepseek" },
+      { label: "xAI", token: "xai" },
+      { label: "Kimi", token: "kimi" },
+      { label: "z.ai", token: "zhipu" },
+    ],
+  },
+  { title: "On your own computer", options: [{ label: "Ollama", token: "ollama" }] },
+];
+
+export const PROVIDER_OPTIONS: readonly ProviderCatalogOption[] = [
+  ...COMMON_PROVIDERS,
+  ...MORE_PROVIDERS.flatMap(({ options }) => options),
+];
 
 /**
  * Subscription auth modes surfaced in the UI.

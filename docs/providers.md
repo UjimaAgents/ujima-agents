@@ -14,11 +14,24 @@ You can also type a model ID that is not in the list. If the provider cannot be 
 
 ## Hosted providers
 
-Anthropic, OpenAI, Google, OpenRouter, Mistral, DeepSeek, xAI, Kimi, and z.ai connect with an API key.
-
-OpenRouter is one account for the models of many makers. Choose **Sign in with OpenRouter** and approve the access there, and Ujima gets its key without copying. The button needs the web UI at `localhost` or over HTTPS.
+Anthropic, OpenAI, Google, Mistral, DeepSeek, xAI, Kimi, and z.ai connect with an API key.
 
 Keys go to the local API and are saved on your computer. Ujima does not read `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` from the environment. See [Where secrets are stored](security.md#where-secrets-are-stored).
+
+## One account for many makers
+
+These services have models of Anthropic, OpenAI, Google, and many others behind one account and one key.
+
+| Service | Good to know |
+|---------|--------------|
+| OpenRouter | Choose **Sign in with OpenRouter** and approve the access there. Ujima gets its key without copying. The button needs the web UI at `localhost` or over HTTPS. |
+| [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) | The free monthly credit pays only for some models. |
+| [Requesty](https://docs.requesty.ai) | If your organization approves models there, the list shows only those. |
+| [Kilo](https://kilo.ai/docs/gateway) | A key ends after 90 days unless you choose another time, up to a year. |
+| [Poe](https://creator.poe.com/docs/external-applications/openai-compatible-api) | The points of a Poe subscription also pay for agents. |
+| [Eden AI](https://www.edenai.co/docs) | The model list is the largest one and takes the longest to load. |
+
+**Get a key** next to the key field opens the right page. These services use the reasoning effort that each model has by default. On a slow connection, the lists of Requesty and Eden AI may not load in time. The model field then suggests a few models, and you can type the name of any other.
 
 ## Subscriptions
 

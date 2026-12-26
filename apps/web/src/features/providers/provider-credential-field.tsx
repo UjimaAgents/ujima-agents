@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { isRouterKind, ROUTERS } from "@ujima/shared/browser";
 import { TextInput } from "@/components/ui/form-fields";
 import { CheckCircle2, ExternalLink, Copy, Check, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -223,7 +224,17 @@ export function ProviderCredentialField({
   }
 
   if (!isOpenAI && !isAnthropic) {
-    return keyInput(provider ? `${providerLabelFromToken(provider)} API key` : "Provider API key", "min-w-0 flex-1");
+    return (
+      <div className="flex gap-2">
+        {keyInput(provider ? `${providerLabelFromToken(provider)} API key` : "Provider API key", "min-w-0 flex-1")}
+        {isRouterKind(provider) ? (
+          <Button kind="ghost" size="lg" href={ROUTERS[provider].keyPage}>
+            Get a key
+            <ExternalLink aria-hidden="true" />
+          </Button>
+        ) : null}
+      </div>
+    );
   }
 
   const subscriptionMode = isOpenAI ? "codex" : "claude-code";

@@ -1,5 +1,5 @@
 import type { AgentTeamHandle } from '@ujima/framework';
-import { AGENT_KIND, isClaude5OrLater, type Member } from '@ujima/shared';
+import { AGENT_KIND, isClaude5OrLater, isRouterKind, type Member } from '@ujima/shared';
 
 const DEFAULT_CONTEXT_WINDOW = 128_000;
 /** An agent's instructions and tools alone fill a smaller window, and a larger one makes every request expensive. */
@@ -48,8 +48,8 @@ export function conversationContextWindowTokens(input: {
     if (!providerName || !modelId) return [];
     const kind = provider?.kind ?? providerName;
     const byName = modelContextWindowTokens(kind, modelId);
-    // OpenRouter serves hundreds of models, and other sizes under well-known names.
-    const listed = kind === 'openrouter' || !byName ? input.discovered?.(providerName, modelId) : undefined;
+    // These services have hundreds of models, and other sizes under well-known names.
+    const listed = isRouterKind(kind) || !byName ? input.discovered?.(providerName, modelId) : undefined;
     return [listed ? Math.min(Math.max(listed, SMALLEST_WINDOW), LARGEST_WINDOW) : byName ?? DEFAULT_CONTEXT_WINDOW];
   });
   return windows.length > 0 ? Math.min(...windows) : DEFAULT_CONTEXT_WINDOW;

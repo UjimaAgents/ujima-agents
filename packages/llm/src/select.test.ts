@@ -1,4 +1,5 @@
-import { generateText } from 'ai';
+import { ROUTERS, type RouterKind } from '@ujima/shared';
+import { generateText, jsonSchema, tool } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { selectLanguageModel } from './select.js';
 import { PROVIDER_KINDS, type ProviderKind } from './types.js';
@@ -16,7 +17,7 @@ afterEach(() => {
 /** Sends one request through the model and returns where it went. */
 async function requestSentBy(
   input: Parameters<typeof selectLanguageModel>[0],
-  settings: { temperature?: number; maxOutputTokens?: number } = {},
+  settings: Partial<Omit<Parameters<typeof generateText>[0], 'model' | 'prompt' | 'messages'>> = {},
 ) {
   const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response('{}', { status: 400 }));
   vi.stubGlobal('fetch', fetchMock);
@@ -42,6 +43,11 @@ describe('selectLanguageModel', () => {
     ['anthropic', 'https://api.anthropic.com/v1/messages'],
     ['openai', 'https://api.openai.com/v1/responses'],
     ['openrouter', 'https://openrouter.ai/api/v1/chat/completions'],
+    ['vercel', 'https://ai-gateway.vercel.sh/v1/chat/completions'],
+    ['requesty', 'https://router.requesty.ai/v1/chat/completions'],
+    ['kilo', 'https://ai-gateway.kilo.ai/api/v1/chat/completions'],
+    ['poe', 'https://api.poe.com/v1/chat/completions'],
+    ['edenai', 'https://api.edenai.run/v3/chat/completions'],
     ['deepseek', 'https://api.deepseek.com/v1/chat/completions'],
     ['xai', 'https://api.x.ai/v1/chat/completions'],
     ['mistral', 'https://api.mistral.ai/v1/chat/completions'],
@@ -49,6 +55,35 @@ describe('selectLanguageModel', () => {
     ['zhipu', 'https://open.bigmodel.cn/api/paas/v4/chat/completions'],
   ])('sends %s requests to its own endpoint', async (kind, expected) => {
     expect((await requestSentBy({ kind, modelId: 'm', apiKey: 'k' })).url).toBe(expected);
+  });
+
+  describe('services with the models of many makers', () => {
+    const kinds = (Object.keys(ROUTERS) as RouterKind[]).filter((kind) => kind !== 'openrouter');
+    const agentCall = { system: 'You are Ines.', temperature: 0.2, maxOutputTokens: 512, tools: { look: tool({ inputSchema: jsonSchema({ type: 'object' }) }) } };
+
+    it.each(kinds)('sends %s the same plain request for every model', async (kind) => {
+      for (const modelId of ['gpt-5.4', 'openai/gpt-5.4']) {
+        const { body } = await requestSentBy({ kind, modelId, apiKey: 'k', reasoningEffort: 'high' }, agentCall);
+        expect(Object.keys(body).sort()).toEqual(['max_tokens', 'messages', 'model', 'tool_choice', 'tools']);
+        expect(body).toMatchObject({ model: modelId, max_tokens: 512, messages: [{ role: 'system', content: 'You are Ines.' }, { role: 'user' }] });
+      }
+    });
+
+    it.each<[RouterKind, object]>([
+      ['vercel', { caching: 'auto' }],
+      ['requesty', { requesty: { auto_cache: true } }],
+      ['kilo', {}],
+      ['poe', {}],
+      ['edenai', {}],
+    ])('asks %s to cache the prompt of a Claude agent, where it has to be asked', async (kind, extra) => {
+      const input = { kind, modelId: 'anthropic/claude-sonnet-5-6', apiKey: 'k' };
+      const plain = await requestSentBy(input, { maxOutputTokens: 512 });
+      const { body } = await requestSentBy(input, agentCall);
+      expect(Object.keys(plain.body).sort()).toEqual(['max_tokens', 'messages', 'model']);
+      expect(Object.keys(body).sort()).toEqual([...Object.keys(plain.body), 'tools', 'tool_choice', ...Object.keys(extra)].sort());
+      // Room to think before a short answer, as for a direct Claude model.
+      expect(body).toMatchObject({ ...extra, max_tokens: 16_512 });
+    });
   });
 
   describe('Claude request limits', () => {
