@@ -50,6 +50,9 @@ describe('the model that decides', () => {
     );
     vi.stubGlobal('fetch', async (url: string | URL, init?: RequestInit) => {
       if (String(url).startsWith('https://models.dev/')) return Response.json(CATALOGUE);
+      if (String(url).endsWith('requesty.ai/v1/models/decision')) {
+        return Response.json({ data: [{ id: 'new/judge' }, { id: 'typesafe/jev-1.16.0' }] });
+      }
       asked.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
       if (reply) return reply;
       const events = [
@@ -143,7 +146,7 @@ describe('the model that decides', () => {
 
   it('is first in the list, then small new ones, without models that cannot chat', async () => {
     const ids = async (kind: string, ...chat: { id: string; releasedAt?: string }[]) =>
-      (await decisionModels(kind, chat)).map(({ id }) => id);
+      (await decisionModels(kind, async () => chat)).map(({ id }) => id);
     expect(
       await ids(
         'mistral',
@@ -154,5 +157,16 @@ describe('the model that decides', () => {
         { id: 'mistral-small-latest' },
       ),
     ).toEqual(['mistral-small-latest', 'chat-mini-3', 'chat-mini-2', 'big-3']);
+  });
+
+  it('comes from the list for decisions where a service has one', async () => {
+    const listChat = vi.fn(async () => [{ id: 'chat-mini' }]);
+    const ids = async (kind: string, baseUrl?: string) => (await decisionModels(kind, listChat, baseUrl)).map(({ id }) => id);
+    expect(await ids('requesty')).toEqual(['typesafe/jev-1.16.0', 'new/judge']);
+    // The list of Vercel cannot be reached here.
+    expect(await ids('vercel')).toEqual(['typesafe-ai/jev']);
+    expect(listChat).not.toHaveBeenCalled();
+    expect(await ids('requesty', 'https://proxy.test/v1')).toEqual(['chat-mini']);
+    expect(await ids('poe')).toEqual(['chat-mini']);
   });
 });

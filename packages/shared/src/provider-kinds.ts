@@ -24,17 +24,43 @@ export type ProviderKind = (typeof PROVIDER_KINDS)[number];
  * Services with the models of many makers behind one account and one key. All of them take the chat format of OpenAI.
  */
 export const ROUTERS = {
-  openrouter: { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", keyPage: "https://openrouter.ai/settings/keys" },
+  openrouter: {
+    label: "OpenRouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    keyPage: "https://openrouter.ai/settings/keys",
+    creditPage: "https://openrouter.ai/settings/credits",
+  },
   vercel: {
     label: "Vercel AI Gateway",
     baseUrl: "https://ai-gateway.vercel.sh/v1",
     keyPage: "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+    creditPage: "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway",
   },
-  requesty: { label: "Requesty", baseUrl: "https://router.requesty.ai/v1", keyPage: "https://app.requesty.ai/api-keys" },
-  kilo: { label: "Kilo", baseUrl: "https://ai-gateway.kilo.ai/api/v1", keyPage: "https://app.kilo.ai/profile" },
-  poe: { label: "Poe", baseUrl: "https://api.poe.com/v1", keyPage: "https://poe.com/api/keys" },
-  edenai: { label: "Eden AI", baseUrl: "https://api.edenai.run/v3", keyPage: "https://app.edenai.run/" },
-} as const satisfies Partial<Record<ProviderKind, { label: string; baseUrl: string; keyPage: string }>>;
+  requesty: {
+    label: "Requesty",
+    baseUrl: "https://router.requesty.ai/v1",
+    keyPage: "https://app.requesty.ai/api-keys",
+    creditPage: "https://app.requesty.ai/billing",
+  },
+  kilo: {
+    label: "Kilo",
+    baseUrl: "https://ai-gateway.kilo.ai/api/v1",
+    keyPage: "https://app.kilo.ai/profile",
+    creditPage: "https://app.kilo.ai/profile",
+  },
+  poe: {
+    label: "Poe",
+    baseUrl: "https://api.poe.com/v1",
+    keyPage: "https://poe.com/api/keys",
+    creditPage: "https://poe.com/purchase_points",
+  },
+  edenai: {
+    label: "Eden AI",
+    baseUrl: "https://api.edenai.run/v3",
+    keyPage: "https://app.edenai.run/",
+    creditPage: "https://app.edenai.run/",
+  },
+} as const satisfies Partial<Record<ProviderKind, Record<"label" | "baseUrl" | "keyPage" | "creditPage", string>>>;
 
 export type RouterKind = keyof typeof ROUTERS;
 

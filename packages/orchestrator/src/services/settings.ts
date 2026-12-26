@@ -21,6 +21,7 @@ import {
   type ShellApprovalMode,
   type ToolPolicyState,
   resolveChannelMemberIds,
+  isRouterKind,
 } from '@ujima/shared';
 import { AgentTeam, createAgent, defineRole, loadAgentTeam, normalizeProviderKey, type Decider, type RoleConfig } from '@ujima/framework';
 import type { ProviderKind } from '@ujima/llm';
@@ -413,11 +414,14 @@ export class SettingsService {
   /** Who decides now, and the models that can decide at one provider (its own by default), the best choice first. */
   async decisionModels(organizationId: string, chosenProvider?: string) {
     requireOrganization(this.repo, organizationId);
-    const decider = await currentDecider(this.repo, this.loadTeamForOrganization(organizationId), organizationId);
+    const team = this.loadTeamForOrganization(organizationId);
+    const decider = await currentDecider(this.repo, team, organizationId);
     const providerName = chosenProvider ?? decider?.provider;
     if (!providerName) return { models: [] };
-    const chat = await this.discoverModels(organizationId, providerName).catch(() => []);
-    return { decider, models: await decisionModels(normalizeProviderKey(providerName), chat) };
+    const name = normalizeProviderKey(providerName);
+    const { kind = name, baseUrl } = team.providers[name] ?? {};
+    const listChat = () => this.discoverModels(organizationId, name).catch(() => []);
+    return { decider, models: await decisionModels(kind, listChat, baseUrl) };
   }
 
   /** Asks the model who would answer the last message of a person. Fails when the model cannot decide. */
@@ -452,7 +456,7 @@ export class SettingsService {
     const provider = this.loadTeamForOrganization(organizationId).providers[name];
     if (provider) return { models: await this.discoverModels(organizationId, name) };
     if (!(PROVIDER_KINDS as readonly string[]).includes(name)) throw new Error('Unknown provider');
-    const listed = name === 'openrouter' ? await publicRouterModels() : [];
+    const listed = isRouterKind(name) ? await publicRouterModels(name) : [];
     return { models: listed.length ? listed : await publicModels(name), needsConnection: true };
   }
 

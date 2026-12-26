@@ -1,5 +1,5 @@
 import type { AgentTeamHandle, Decider } from '@ujima/framework';
-import { backgroundModelFor, getModelOptionsForProvider, type DiscoveredModel } from '@ujima/shared';
+import { backgroundModelFor, getModelOptionsForProvider, isRouterKind, type DiscoveredModel } from '@ujima/shared';
 import { makeProviderModelsInUseLookup, providerConfigOf } from '../utils/to-model-messages.js';
 import { cheapestModel, publicModels } from './model-releases.js';
 import { publicRouterModels } from './provider-probe.js';
@@ -25,11 +25,24 @@ const SMALL = /\b(mini|nano|haiku|flash|lite|small|ministral|air|fast|luna)\b/i;
 /** The model for decisions at a provider: made for them, or else its cheapest one. */
 const bestModel = async (kind: string) => DECISION_SERVICES[kind]?.model ?? (await cheapestModel(kind));
 
-/** The models of a provider that can decide, the best choice first. `chat` is its list of chat models. */
-export async function decisionModels(kind: string, chat: readonly DiscoveredModel[]): Promise<DiscoveredModel[]> {
+/** Its chat models, or the ones that Ujima knows when it lists none. */
+async function chatModels(kind: string, list: () => Promise<DiscoveredModel[]>): Promise<DiscoveredModel[]> {
+  const chat = await list();
+  return chat.length ? chat : getModelOptionsForProvider(kind).map(({ value, label }) => ({ id: value, name: label }));
+}
+
+/** The models of a provider that can decide, the best choice first. `listChat` gets its chat models, which can take long. */
+export async function decisionModels(
+  kind: string,
+  listChat: () => Promise<DiscoveredModel[]>,
+  baseUrl?: string,
+): Promise<DiscoveredModel[]> {
   const best = await bestModel(kind);
-  const known: DiscoveredModel[] = getModelOptionsForProvider(kind).map(({ value, label }) => ({ id: value, name: label }));
-  const listed = kind === 'openrouter' ? await publicRouterModels('decisions') : chat.length ? chat : known;
+  // Where a service has models made for decisions, its chat models cannot decide.
+  const listed =
+    best && !baseUrl && isRouterKind(kind) && DECISION_SERVICES[kind]
+      ? await publicRouterModels(kind, 'decisions').then((models) => (models.length ? models : [{ id: best }]))
+      : await chatModels(kind, listChat);
   const rank = ({ id }: DiscoveredModel) => (id === best ? 0 : SMALL.test(id) ? 1 : 2);
   return listed
     .filter(({ id }) => !CANNOT_CHAT.test(id))
@@ -38,7 +51,7 @@ export async function decisionModels(kind: string, chat: readonly DiscoveredMode
 
 /** The same for a provider that is not saved yet. Nobody but a local server itself knows its models. */
 export const publicDecisionModels = async (kind: string) =>
-  kind === 'ollama' ? [] : decisionModels(kind, await publicModels(kind));
+  kind === 'ollama' ? [] : decisionModels(kind, () => publicModels(kind));
 
 const SLOW_START: string[] = ['openai-codex', 'anthropic-claude-code', 'ollama'];
 

@@ -251,9 +251,7 @@ const DECISION_LISTS: Partial<Record<RouterKind, string>> = {
 const routerIndex = new Map<string, { models: Promise<DiscoveredModel[]>; validUntil: number }>();
 
 /** What a service lists today for everyone, so that Ujima never ships an old list. Empty when it has no such list. */
-export function publicRouterModels(router: RouterKind | 'decisions' = 'openrouter', job: ModelJob = 'chat'): Promise<DiscoveredModel[]> {
-  // The way `settings.ts` asked before other services were here.
-  if (router === 'decisions') return publicRouterModels('openrouter', 'decisions');
+export function publicRouterModels(router: RouterKind, job: ModelJob = 'chat'): Promise<DiscoveredModel[]> {
   if (router === 'kilo' && job === 'decisions') return publicRouterModels('openrouter', job);
   const url = job === 'chat' ? `${ROUTERS[router].baseUrl}/models` : DECISION_LISTS[router];
   if (!url) return Promise.resolve([]);

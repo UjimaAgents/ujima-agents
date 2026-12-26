@@ -1,11 +1,11 @@
-import type { DiscoveredModel } from "@ujima/shared/browser";
+import { ROUTERS, type DiscoveredModel } from "@ujima/shared/browser";
 
 /** `face` is from `agentIndex`. */
 export type DecidedAgent = { id: string; name: string; face: number };
 
 /** Where to add credit, when a problem says that there is none. */
 export const creditUrl = (problem: string) =>
-  problem.startsWith("OpenRouter has no credit") ? "https://openrouter.ai/settings/credits" : undefined;
+  Object.values(ROUTERS).find(({ label }) => problem.startsWith(`${label} has no credit`))?.creditPage;
 
 /** "TypeSafe: Jev Latest" is the model Jev of TypeSafe. */
 export function modelTitle({ id, name = id }: Pick<DiscoveredModel, "id" | "name">) {
