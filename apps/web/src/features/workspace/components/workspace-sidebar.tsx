@@ -12,6 +12,9 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { NavGroup, NavItem } from "@/components/ui/frame";
 import { Menu, MenuItem, MenuLine } from "@/components/ui/menu";
 import { Count, Toggle } from "@/components/ui/parts";
+import type { CallTarget } from "@/features/calls/api";
+import { MiniCall, useCallLine } from "@/features/calls/call-controls";
+import { useCall } from "@/features/calls/call-store";
 import { useRunningWorkflowCount } from "@/features/workflows/use-running-workflows";
 import { APP_VERSION } from "@/lib/app-version";
 import { clientFetchJson, clientFetchVoid } from "@/lib/client-api";
@@ -195,6 +198,9 @@ export function joinCsvValues(values: string[]) {
   return values.join(", ");
 }
 
+const callConversation = ({ agentId, channelId, name }: CallTarget): SelectedConversation =>
+  agentId ? { type: "agent", id: agentId, name } : { type: "channel", id: channelId ?? "", name: name.replace("#", "") };
+
 export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   bootstrap,
   rolePresets,
@@ -223,6 +229,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const openCreateModal = useWorkspaceStore((state) => state.openCreateModal);
   const closeCreateModal = useWorkspaceStore((state) => state.closeCreateModal);
   const faceState = useFaceState();
+  const callLine = useCallLine();
+  const callTarget = useCall((state) => state.target);
+  const callIsOpen = selected?.id === (callTarget?.agentId ?? callTarget?.channelId);
   const runningWorkflows = useRunningWorkflowCount();
   const [isCreateWorkspaceOpen, setIsCreateWorkspaceOpen] = useState(false);
   const [switchingOrgId, setSwitchingOrgId] = useState<string | null>(null);
@@ -392,6 +401,10 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         {signOutItem}
       </Menu>
 
+      {callTarget && !callTarget.tryModel && !callIsOpen ? (
+        <MiniCall onOpen={() => onSelect(callConversation(callTarget))} />
+      ) : null}
+
       {questions.length > 0 ? (
         <button
           type="button"
@@ -441,9 +454,10 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                 ? "Has a question"
                 : state === "working"
                   ? (liveActivityTextForRuns(globalActiveRuns.filter((run) => run.agentId === agent.id), activity) ?? "Working")
-                  : resolveMemberActivity(agent, memberActivity) === "error"
+                  : callLine(agent.id) ?? (resolveMemberActivity(agent, memberActivity) === "error"
                     ? "Had an error"
-                    : "Idle";
+                    : "Idle");
+            const calm = state === "idle" && !callLine(agent.id);
             const active = selected?.type === "agent" && selected.id === agent.id;
             return (
               <button
@@ -454,10 +468,10 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                 onClick={() => onSelect({ type: "agent", id: agent.id, name: agent.name })}
                 className={`flex w-full items-center gap-3 rounded-[18px] px-2.5 py-1.75 text-left ${active ? "bg-tint-strong" : "hover:bg-fill-strong"}`}
               >
-                <AgentFace name={agent.name} index={agentIndex(members, agent.id)} state={state} size={38} />
+                <AgentFace name={agent.name} index={agentIndex(members, agent.id)} state={calm || state !== "idle" ? state : "working"} size={38} />
                 <span className="min-w-0 flex-1 leading-[19px]">
                   <span className="block truncate font-bold">{agent.name}</span>
-                  <span className={`block truncate text-small ${state === "idle" ? "text-mute" : "font-bold text-accent-ink"}`}>{doing}</span>
+                  <span className={`block truncate text-small ${calm ? "text-mute" : "font-bold text-accent-ink"}`}>{doing}</span>
                 </span>
                 {unread[agent.id] > 0 ? <Count>{unread[agent.id]}</Count> : null}
               </button>

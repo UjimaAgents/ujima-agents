@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import Link from "next/link";
 import { ChevronLeft, Clock, Plug, Server, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
 import { PersonFace } from "@/components/ui/agent-face";
+import { MiniCall } from "@/features/calls/call-controls";
 import { AppFrame, Card, NavItem, PageHeader } from "@/components/ui/frame";
 
 const SETTINGS_PATH = "/settings/organization";
@@ -34,6 +35,7 @@ const PAGES = [
     icon: Server,
     views: [
       { id: "providers", label: "Models", description: "Where the models of your agents run" },
+      { id: "voice", label: "Voice", description: "How your agents sound on a call" },
       { id: "token-usage", label: "Token use" },
     ],
   },
@@ -118,6 +120,7 @@ export function SettingsLayout({
             <div className="max-md:hidden">
               <NavItem icon={ChevronLeft} label={<strong>{workspaceName}</strong>} href="/workspace" />
             </div>
+            <MiniCall />
             <div className={`md:mt-4 ${phoneGroup}`}>
               {PAGES.map((item) => (
                 <NavItem

@@ -38,12 +38,59 @@ export function AgentFace({
     );
   return (
     <svg role="img" aria-label={`${name}, ${STATE_WORDS[state]}`} width={size} height={size} viewBox="0 0 40 40" className="shrink-0">
-      <g fill={COLORS[index % COLORS.length]}>{HEADS[index % HEADS.length]}</g>
+      <Head index={index} />
       {eye(13)}
       {eye(27)}
       {state === "waiting" ? (
         <path d="M16.5 28.5q3.5 3 7 0" stroke="#fff" strokeWidth="2.4" fill="none" strokeLinecap="round" />
       ) : null}
+    </svg>
+  );
+}
+
+const Head = ({ index }: { index: number }) => <g fill={COLORS[index % COLORS.length]}>{HEADS[index % HEADS.length]}</g>;
+
+/** On a call: it looks at you, thinks, speaks, or cannot hear you. */
+export type CallFaceState = "listens" | "thinks" | "speaks" | "sleeps";
+const PUPILS: Record<CallFaceState, [number, number]> = { listens: [0, 18], speaks: [0, 18], thinks: [1.6, 15.2], sleeps: [0, 18] };
+
+/** The same agent on a call. `className` sets its size. */
+export function CallFace({ name, index, state, className }: { name: string; index: number; state: CallFaceState; className: string }) {
+  const [px, py] = PUPILS[state];
+  return (
+    <svg
+      role="img"
+      aria-label={`${name} ${state === "sleeps" ? "cannot hear you" : state}`}
+      viewBox="0 0 40 40"
+      className={`relative block shrink-0 motion-safe:transition-transform ${state === "listens" ? "-rotate-4" : ""} ${className}`}
+    >
+      <Head index={index} />
+      {state === "sleeps" ? (
+        <path d="M9 19q4 4 8 0M23 19q4 4 8 0" stroke="#fff" strokeWidth="2.6" fill="none" strokeLinecap="round" />
+      ) : (
+        <g className="call-eyes">
+          {[13, 27].map((x) => (
+            <g key={x}>
+              <ellipse cx={x} cy="18" rx="4.6" ry="5.6" fill="#fff" />
+              <circle cx={x + px} cy={py} r="2.7" fill="#18181b" />
+            </g>
+          ))}
+        </g>
+      )}
+      {state === "speaks" ? (
+        <ellipse className="call-mouth" cx="20" cy="30" rx="4.2" ry="3.4" fill="#fff" />
+      ) : state === "sleeps" ? null : (
+        <path d={state === "thinks" ? "M18 30h4" : "M16.5 29q3.5 2.6 7 0"} stroke="#fff" strokeWidth="2.2" fill="none" strokeLinecap="round" />
+      )}
+    </svg>
+  );
+}
+
+/** The bare shape of an agent, to grow behind its face while you speak. */
+export function FaceShape({ index, className }: { index: number; className: string }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 40 40" className={className}>
+      <Head index={index} />
     </svg>
   );
 }

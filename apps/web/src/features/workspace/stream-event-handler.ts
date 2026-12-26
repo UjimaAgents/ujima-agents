@@ -303,6 +303,7 @@ export function messageToChatMessage(message: Message, members: Member[]): ChatM
     ...(message.metadata?.taskNudge ? { taskNudge: message.metadata.taskNudge } : {}),
     ...(message.metadata?.traceOnly ? { traceOnly: true } : {}),
     ...(message.metadata?.reactions ? { reactions: message.metadata.reactions } : {}),
+    ...(message.metadata?.call ? { call: message.metadata.call } : {}),
     ...(message.metadata?.takenBy ? { takenBy: message.metadata.takenBy } : {}),
     ...(message.metadata?.runId ? { streamRunId: message.metadata.runId } : {}),
     ...(messageModeTag(message.metadata) ? { tag: messageModeTag(message.metadata) } : {}),

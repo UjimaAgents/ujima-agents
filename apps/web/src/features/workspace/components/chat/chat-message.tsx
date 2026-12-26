@@ -20,10 +20,12 @@ import {
   SELF_NOTE_SUMMARY_MARKER,
   hasAnyMessageMarker,
   type AttachmentCategory,
+  type CallRecord,
   type MessageReaction,
   type MessageTakenBy as TakenBy,
 } from "@ujima/shared/browser";
 import type { BootstrapResponse } from "@ujima/api-schema";
+import { CallCard } from "@/features/calls/call-card";
 import { MessageActions } from "../message-actions";
 import { Markdown, MarkdownInline, normalizeCompactionSummaryMarkdown } from "../markdown";
 import { AttachmentGrid } from "./attachment-grid";
@@ -120,6 +122,8 @@ export interface ChatMessageData {
   traceOnly?: boolean;
   reactions?: MessageReaction[];
   takenBy?: TakenBy;
+  /** A call that is over. */
+  call?: CallRecord;
   taskNudge?: TaskNudgeData;
 }
 
@@ -156,6 +160,7 @@ export const ChatMessage = memo(function ChatMessage({
   organizationId,
   members = [],
   channelAgents = [],
+  selfId,
   onOpenTasksTab,
   onNavigateChannel,
   onOpenWorkflowRun,
@@ -171,6 +176,7 @@ export const ChatMessage = memo(function ChatMessage({
   members?: BootstrapResponse["members"];
   /** The agents that read this conversation. */
   channelAgents?: BootstrapResponse["members"];
+  selfId?: string;
   onOpenTasksTab?: () => void;
   onNavigateChannel?: (channelId: string, fallbackName?: string) => void;
   onOpenWorkflowRun?: (runId: string) => void;
@@ -388,7 +394,9 @@ export const ChatMessage = memo(function ChatMessage({
     ) : null;
 
   let content: ReactNode;
-  if (message.kind === "system") {
+  if (message.call) {
+    content = <CallCard call={message.call} called={message.content.replace("Call with ", "")} selfId={selfId} />;
+  } else if (message.kind === "system") {
     const body = approvalShellTerminal ? (
       <TerminalPane
         cwd={approvalShellTerminal.cwd}

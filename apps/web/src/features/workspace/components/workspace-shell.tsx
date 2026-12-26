@@ -14,6 +14,7 @@ import { normalizeOrgShellApprovalMode, type ShellApprovalMode } from "@ujima/sh
 import { ChannelView } from "./channel-view";
 import { WorkspaceTasksView } from "./tasks/workspace-tasks-view";
 import { WorkspaceHistory, HistoryButtons } from "./history-buttons";
+import { CallSignIn } from "@/features/calls/voice-offers";
 import { QuestionsView, useQuestionAlerts, useQuestions } from "./questions-view";
 import { WorkflowRunDrawer } from "@/features/workflows/workflow-run-drawer";
 import { useWorkflowApprovalsLive } from "../use-workflow-approvals";
@@ -668,6 +669,7 @@ export function WorkspaceShell(props: {
       {paletteOpen ? (
         <CommandPalette results={searchResults} searchMessages={searchMessages} onClose={() => setPaletteOpen(false)} />
       ) : null}
+      <CallSignIn />
       <WorkflowRunDrawer
         runId={workflowRunDrawerId}
         onClose={closeWorkflowRunDrawer}

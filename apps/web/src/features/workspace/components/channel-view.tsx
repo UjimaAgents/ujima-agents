@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useChatScrollToBottom } from "../hooks/use-chat-scroll-to-bottom";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { FileText, Loader2, SquareKanban, Terminal, Users, WifiOff } from "lucide-react";
@@ -34,6 +34,9 @@ import {
   type RunState,
 } from "@ujima/shared/browser";
 import { isAgentOnlyThread, useWorkspaceStore } from "../workspace-store";
+import { CallButton, MiniCall } from "@/features/calls/call-controls";
+import { CallRoom } from "@/features/calls/call-room";
+import { useCall } from "@/features/calls/call-store";
 import { EmptyChat } from "./empty-chat";
 import {
   PROVIDER_SETTINGS_HREF,
@@ -261,7 +264,9 @@ export function ChannelView({
       })),
     [members],
   );
-  const openPanel: Panel | "run" | null = showDetails ? "run" : panel;
+  const onCall = useCall(({ target }) => !!target && !target.tryModel && target.threadId === currentThreadId);
+  const [chatOnCall, setChatOnCall] = useState(false);
+  const openPanel: Panel | "run" | null = onCall ? null : showDetails ? "run" : panel;
   const reasoningTraceVisible = showDetails;
   const liveThreadRuns = useMemo(() => {
     if (!currentThreadId) return EMPTY_RUNS;
@@ -728,14 +733,48 @@ export function ChannelView({
         .join(", ")
     : undefined;
   const headerButton = "aria-pressed:bg-tint-strong! aria-pressed:text-accent-ink!";
-  const approvalQueue = (approvals: typeof visibleApprovals) => (
-    <ApprovalQueue approvals={approvals} resolving={resolvingApprovals} errors={approvalErrors} onResolve={resolveApproval} />
+  const approvalQueue = (approvals: typeof visibleApprovals, face?: ReactNode) => (
+    <ApprovalQueue approvals={approvals} resolving={resolvingApprovals} errors={approvalErrors} onResolve={resolveApproval} face={face} />
   );
+  const questionCard = activeQuestion ? (
+    <QuestionCard
+      key={activeQuestion.id}
+      question={activeQuestion}
+      resolving={!!resolvingQuestions[activeQuestion.id]}
+      error={questionErrors[activeQuestion.id]}
+      activeQuestionIndex={activeQuestionIndex}
+      totalQuestions={pendingQuestions.length}
+      onIndexChange={setActiveQuestionIndex}
+      onAnswer={answerQuestion}
+    />
+  ) : null;
 
   return (
     <>
+      {onCall ? (
+        <CallRoom
+          agents={listeners}
+          members={members}
+          steps={workingSteps.length > 0 ? <MessageSteps steps={workingSteps} live onOpenDetails={() => setChatOnCall(true)} /> : undefined}
+          question={
+            hasPrompts ? (face) => (pendingThreadApprovals.length > 0 ? approvalQueue(pendingThreadApprovals, face) : questionCard) : undefined
+          }
+          chatOpen={chatOnCall}
+          onToggleChat={() => setChatOnCall(!chatOnCall)}
+        />
+      ) : null}
       {/* Keeps the name readable next to a wide panel, and places the drag handle of Run details. */}
-      <Card className="[&>header>div:has(>h1)]:min-w-40 [&~aside>[data-side]]:absolute [&~aside>[data-side]]:inset-y-8 [&~aside>[data-side]]:left-0">
+      <Card
+        className={`[&>header>div:has(>h1)]:min-w-40 [&~aside>[data-side]]:absolute [&~aside>[data-side]]:inset-y-8 [&~aside>[data-side]]:left-0 ${
+          onCall ? (chatOnCall ? "md:max-w-105 md:shrink-0 md:basis-105 [&>header]:hidden max-md:pt-2" : "hidden") : ""
+        }`}
+      >
+        {onCall ? (
+          <>
+            <MiniCall onOpen={() => setChatOnCall(false)} className="mx-2 md:hidden" />
+            <h2 className="flex h-15 shrink-0 items-center px-6 text-xl font-black max-md:hidden">Chat</h2>
+          </>
+        ) : null}
         <PageHeader
           leading={<HistoryButtons />}
           title={
@@ -754,6 +793,17 @@ export function ChannelView({
           description={openPanel ? undefined : isAgent ? roleLine : currentChannel?.topic}
           actions={
             <>
+              {organizationId && currentThreadId && !isReadOnly && listeners.length > 0 ? (
+                <CallButton
+                  target={{
+                    organizationId,
+                    threadId: currentThreadId,
+                    ...(isAgent
+                      ? { name: conversation.name, agentId: listeners[0]?.id }
+                      : { name: `#${conversation.name}`, channelId: conversation.id }),
+                  }}
+                />
+              ) : null}
               {currentChannel ? (
                 <button
                   type="button"
@@ -874,6 +924,7 @@ export function ChannelView({
                           onReply={setReplyTo}
                           onAskToo={isReadOnly ? undefined : askToo}
                           channelAgents={listeners}
+                          selfId={bootstrap.auth.member?.id}
                           steps={
                             message.streamRunId && lastMessageByRun.get(message.streamRunId) === message.id
                               ? lineByRun.get(message.streamRunId)
@@ -911,18 +962,7 @@ export function ChannelView({
               {hasPrompts ? (
                 <div className="space-y-2 py-2">
                   {approvalQueue(pendingThreadApprovals)}
-                  {activeQuestion ? (
-                    <QuestionCard
-                      key={activeQuestion.id}
-                      question={activeQuestion}
-                      resolving={!!resolvingQuestions[activeQuestion.id]}
-                      error={questionErrors[activeQuestion.id]}
-                      activeQuestionIndex={activeQuestionIndex}
-                      totalQuestions={pendingQuestions.length}
-                      onIndexChange={setActiveQuestionIndex}
-                      onAnswer={answerQuestion}
-                    />
-                  ) : null}
+                  {questionCard}
                 </div>
               ) : null}
               <div ref={bottomRef} className="h-px shrink-0" />

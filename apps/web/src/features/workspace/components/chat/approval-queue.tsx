@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { Workflow } from "lucide-react";
 import { AgentFace, agentIndex } from "@/components/ui/agent-face";
 import { Tile } from "@/components/ui/parts";
@@ -22,11 +22,14 @@ export const ApprovalQueue = memo(function ApprovalQueue({
   resolving = {},
   errors = {},
   onResolve,
+  face,
 }: {
   approvals: ApprovalCardData[];
   resolving?: Record<string, boolean>;
   errors?: Record<string, string>;
   onResolve?: (approvalId: string, resolution: Resolution) => void;
+  /** Instead of the usual face, on a call. */
+  face?: ReactNode;
 }) {
   const members = useWorkspaceStore((state) => state.members);
   const current = approvals[0];
@@ -36,7 +39,9 @@ export const ApprovalQueue = memo(function ApprovalQueue({
   return (
     <BubbleRow
       face={
-        isAgent ? (
+        face ? (
+          face
+        ) : isAgent ? (
           <AgentFace name={current.requestedBy} index={agentIndex(members, current.requestedByMemberId)} state="waiting" />
         ) : (
           <Tile icon={Workflow} />

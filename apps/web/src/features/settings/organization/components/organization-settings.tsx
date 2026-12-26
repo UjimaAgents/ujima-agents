@@ -28,6 +28,7 @@ import { McpsTab } from "./mcps-tab";
 import { WorkspacesTab } from "./workspaces-tab";
 import { CultureTab } from "@/features/settings/shared/culture-tab";
 import { NotificationsTab } from "./notifications-tab";
+import { VoiceTab } from "./voice-tab";
 import { TokenUsageTab } from "./token-usage-tab";
 
 export function OrganizationSettingsPage({
@@ -189,6 +190,7 @@ function OrganizationSettingsContent({
         {activeTab === "schedules" && <SchedulesTab />}
         {activeTab === "heartbeats" && <HeartbeatsTab />}
         {activeTab === "self-improvement" && <SelfImprovementTab />}
+        {activeTab === "voice" && <VoiceTab orgId={orgId} members={members} />}
         {activeTab === "token-usage" && <TokenUsageTab orgId={orgId} />}
         {activeTab === "notifications" && <NotificationsTab />}
         {activeTab === "mcps" && (
