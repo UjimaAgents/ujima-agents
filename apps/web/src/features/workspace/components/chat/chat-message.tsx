@@ -21,12 +21,14 @@ import {
   hasAnyMessageMarker,
   type AttachmentCategory,
   type MessageReaction,
+  type MessageTakenBy as TakenBy,
 } from "@ujima/shared/browser";
 import type { BootstrapResponse } from "@ujima/api-schema";
 import { MessageActions } from "../message-actions";
 import { Markdown, MarkdownInline, normalizeCompactionSummaryMarkdown } from "../markdown";
 import { AttachmentGrid } from "./attachment-grid";
 import { MessageReactions } from "./message-reactions";
+import { MessageTakenBy } from "./message-taken-by";
 import { TerminalPane } from "./terminal-pane";
 import { FilesystemToolPane } from "./filesystem-tool-pane";
 import { TokenCount } from "./chat-token-count";
@@ -117,6 +119,7 @@ export interface ChatMessageData {
    */
   traceOnly?: boolean;
   reactions?: MessageReaction[];
+  takenBy?: TakenBy;
   taskNudge?: TaskNudgeData;
 }
 
@@ -149,8 +152,10 @@ export const ChatMessage = memo(function ChatMessage({
   colorIndex = 0,
   steps,
   onReply,
+  onAskToo,
   organizationId,
   members = [],
+  channelAgents = [],
   onOpenTasksTab,
   onNavigateChannel,
   onOpenWorkflowRun,
@@ -160,8 +165,12 @@ export const ChatMessage = memo(function ChatMessage({
   /** The folded line of what the agent did, next to its name. */
   steps?: ReactNode;
   onReply?: (message: ChatMessageData) => void;
+  /** Names an agent in the composer, as an answer to this message. */
+  onAskToo?: (message: ChatMessageData, name: string) => void;
   organizationId?: string;
   members?: BootstrapResponse["members"];
+  /** The agents that read this conversation. */
+  channelAgents?: BootstrapResponse["members"];
   onOpenTasksTab?: () => void;
   onNavigateChannel?: (channelId: string, fallbackName?: string) => void;
   onOpenWorkflowRun?: (runId: string) => void;
@@ -360,6 +369,16 @@ export const ChatMessage = memo(function ChatMessage({
     <AttachmentGrid attachments={message.attachments} organizationId={organizationId ?? ""} />
   ) : null;
   const reactions = message.reactions?.length ? <MessageReactions reactions={message.reactions} members={members} /> : null;
+  const takenBy = message.takenBy ? (
+    <div className="mt-1 flex">
+      <MessageTakenBy
+        takenBy={message.takenBy}
+        members={members}
+        others={channelAgents.filter(({ id }) => id !== message.senderId && !message.takenBy?.memberIds.includes(id))}
+        onAskToo={onAskToo && ((name) => onAskToo(message, name))}
+      />
+    </div>
+  ) : null;
   const tokens =
     message.kind === "agent" && (message.inputTokens ?? 0) + (message.outputTokens ?? 0) > 0 ? (
       <p className="mt-1 flex items-center gap-1 text-label text-faint sm:pl-4.5">
@@ -429,6 +448,7 @@ export const ChatMessage = memo(function ChatMessage({
         {cards}
         {attachments}
         {reactions}
+        {takenBy}
         {message.pending ? (
           <p className="flex items-center gap-1.5 text-label text-faint">
             <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
@@ -469,6 +489,7 @@ export const ChatMessage = memo(function ChatMessage({
           </div>
         ) : null}
         {reactions}
+        {takenBy}
         {tokens}
         {message.detail ? <p className="mt-0.5 text-small text-mute sm:pl-4.5">{message.detail}</p> : null}
       </BubbleRow>

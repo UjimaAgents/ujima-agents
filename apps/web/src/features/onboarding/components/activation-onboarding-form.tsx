@@ -6,7 +6,8 @@ import { Button, IconButton } from "@/components/ui/button";
 import { FieldShell, TextInput } from "@/components/ui/form-fields";
 import { Modal } from "@/components/ui/modal";
 import { Notice } from "@/components/ui/notice";
-import { Group, Row, SearchField } from "@/components/ui/parts";
+import { DEFAULT_DECISION_MODEL } from "@ujima/shared/browser";
+import { Group, Row, SearchField, Toggle } from "@/components/ui/parts";
 import { ModelField } from "@/components/ui/provider-model-fields";
 import { Select } from "@/components/ui/select";
 import { ProviderCredentialField } from "@/features/providers/provider-credential-field";
@@ -23,6 +24,7 @@ import {
   type OnboardingStep,
   type OnboardingStepId,
   type RolePresetTemplate,
+  type TeamProviderDraft,
 } from "../types";
 import {
   DEFAULT_OLLAMA_BASE_URL,
@@ -54,7 +56,8 @@ interface Props {
   /** Every step before review is complete. */
   canCreate: boolean;
   providerTest: ProviderTestState;
-  onTestProvider: () => void;
+  /** Tests the provider of the draft, or one that the draft does not hold yet. */
+  onTestProvider: (provider?: TeamProviderDraft) => void;
   onSubscriptionStatus: (signature: string, connected: boolean) => void;
 }
 
@@ -273,9 +276,9 @@ export function ActivationOnboardingForm(props: Props) {
             </FieldShell>
           ) : (
             <FieldShell
-              label={isSubscription ? "Connection" : "API key"}
+              label={isSubscription ? "Connection" : provider.name === "openrouter" ? "Account" : "API key"}
               htmlFor="providerApiKey"
-              hint={isSubscription ? undefined : "The key goes to Ujima on this computer. The browser does not keep it."}
+              hint={isSubscription ? undefined : provider.name === "openrouter" ? "One account for the models of many makers. You can set a spending limit there." : "The key goes to Ujima on this computer. The browser does not keep it."}
               error={testError}
             >
               {showApiKeyNote ? <p className="mx-1 mb-1.5 text-sub text-mute">Enter your API key again after a reload.</p> : null}
@@ -284,6 +287,10 @@ export function ActivationOnboardingForm(props: Props) {
                   provider={resolveUiProviderToken(provider.name)}
                   apiKey={provider.apiKey}
                   onApiKeyChange={(apiKey) => onChange({ ...draft, providers: [{ ...provider, apiKey }] })}
+                  onSignedIn={(apiKey) => {
+                    onChange({ ...draft, providers: [{ ...provider, apiKey }] });
+                    props.onTestProvider({ ...provider, apiKey });
+                  }}
                   authMode={resolveAuthMode(provider.name) ?? "apikey"}
                   onAuthModeChange={(mode) => {
                     // Encode auth mode directly in provider name
@@ -297,14 +304,14 @@ export function ActivationOnboardingForm(props: Props) {
             </FieldShell>
           )}
 
-          {!isSubscription ? (
+          {!isSubscription && (provider.name !== "openrouter" || provider.apiKey) ? (
             <div className="flex flex-wrap items-center gap-3.5">
               <Button
                 kind={providerTested ? "card" : "main"}
                 size="lg"
                 busy={providerTest.status === "testing"}
                 disabled={providerNeedsApiKey(provider.name) && !provider.apiKey.trim()}
-                onClick={props.onTestProvider}
+                onClick={() => props.onTestProvider()}
               >
                 {providerTest.status === "testing" ? "Testing…" : providerTested ? "Test again" : "Test the connection"}
               </Button>
@@ -433,6 +440,20 @@ export function ActivationOnboardingForm(props: Props) {
             </p>
           </div>
         </>
+      ) : null}
+
+      {step.id === "review" && providerName === "openrouter" ? (
+        <div className="flex items-center gap-4 rounded-3xl bg-tint-strong px-5 py-4">
+          <div className="min-w-0 flex-1">
+            <h2 className="font-bold">Agents decide when to answer</h2>
+            <p className="text-sub text-mute">Write without naming anyone. You can switch this off at any time.</p>
+          </div>
+          <Toggle
+            label="Agents decide when to answer"
+            checked={Boolean(draft.policies.decisionModel)}
+            onChange={(on) => update("policies", { ...draft.policies, decisionModel: on ? DEFAULT_DECISION_MODEL : undefined })}
+          />
+        </div>
       ) : null}
 
       {attempted && error ? <Notice kind="bad" title={error} /> : null}

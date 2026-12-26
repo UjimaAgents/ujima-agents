@@ -5,6 +5,7 @@ import {
   type Member,
   type Message,
   type MessageMention,
+  type MessageTakenBy,
   type RunStep,
   getDirectMessageThreadId,
   resolveDmPeerMemberId,
@@ -17,7 +18,7 @@ import type { PaginatedMessages } from '@ujima/runtime-core';
 import type { ConversationStore } from './repository-reader.js';
 import { MessageWriter } from './message-writer.js';
 import { MentionResolver } from './mention-resolver.js';
-import { WakeDispatcher } from './wake-dispatcher.js';
+import { WakeDispatcher, type WakeDispatcherDeps } from './wake-dispatcher.js';
 import { requireOrganization } from '../utils/require-organization.js';
 import { evictStaleTimestamps } from '../utils/ttl-map.js';
 import { isVacuousAck, shouldSuppressForMirror } from './mirror-guard.js';
@@ -54,6 +55,7 @@ export interface ConversationServiceOptions {
     signal?: AbortSignal,
   ) => Promise<string>;
   contextWindowTokens?: (organizationId: string, threadId: string) => number;
+  decide?: WakeDispatcherDeps['decide'];
   autoCompactConversations?: boolean;
 }
 
@@ -86,6 +88,8 @@ export class ConversationService {
       repo: this.repo,
       realtime: this.realtime,
       onMemberAlerted: this.onMemberAlerted,
+      decide: options.decide,
+      onTaken: (message, takenBy) => this.saveTakenBy(message, takenBy),
     });
 
     this.writer = new MessageWriter({
@@ -452,6 +456,15 @@ export class ConversationService {
       messageId,
       reactions: next,
     });
+  }
+
+  /** Shows under a message which agents answer it. */
+  private saveTakenBy({ organizationId, id: messageId }: Message, takenBy: MessageTakenBy): void {
+    const message = this.repo.getMessage(organizationId, messageId);
+    if (!message) return;
+    this.repo.updateMessage({ ...message, metadata: { ...message.metadata, takenBy } });
+    const { threadId, channelId } = message;
+    this.realtime.emit(SocketEventNames.messageTaken, { organizationId, threadId, channelId, messageId, takenBy });
   }
 
   emitMirrorSuppressed(input: {

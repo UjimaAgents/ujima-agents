@@ -77,6 +77,8 @@ interface ChannelViewProps {
   /** False while the live event stream is down. */
   live: boolean;
   orgShellApprovalMode: ShellApprovalMode;
+  /** Decisions are on: an agent answers when a message fits it. */
+  agentsDecide: boolean;
   onOpenAgentEditor?: () => void;
   goalMode: boolean;
   onGoalModeChange: (active: boolean) => void;
@@ -104,6 +106,7 @@ export function ChannelView({
   roles,
   live,
   orgShellApprovalMode,
+  agentsDecide,
   onOpenAgentEditor,
   goalMode,
   onGoalModeChange,
@@ -600,10 +603,17 @@ export function ChannelView({
     [isAgent, openDetailsForAgentMessage, panel],
   );
 
-  const [composerPrefill, setComposerPrefill] = useState<{ content: string; nonce: number } | undefined>(undefined);
-  const prefillComposer = useCallback((content: string) => {
-    setComposerPrefill((current) => ({ content, nonce: (current?.nonce ?? 0) + 1 }));
+  const [composerPrefill, setComposerPrefill] = useState<{ content: string; nonce: number; keepsDraft?: boolean }>();
+  const prefillComposer = useCallback((content: string, keepsDraft = false) => {
+    setComposerPrefill((current) => ({ content, keepsDraft, nonce: (current?.nonce ?? 0) + 1 }));
   }, []);
+  const askToo = useCallback(
+    (message: ChatMessageData, name: string) => {
+      setReplyTo(message);
+      prefillComposer(`@${name} `, true);
+    },
+    [prefillComposer],
+  );
 
   const failedRun = useMemo(() => {
     const runId = feed.errorDetail?.runId;
@@ -700,7 +710,11 @@ export function ChannelView({
     () => channelMemberIds.map((id) => memberById.get(id)).filter((member) => member !== undefined),
     [channelMemberIds, memberById],
   );
-  const listeners = isAgent ? (agentMember ? [agentMember] : []) : channelPeople.filter((member) => member.kind === "agent");
+  // The same list on every draw, or every message draws again.
+  const listeners = useMemo(
+    () => (isAgent ? (agentMember ? [agentMember] : []) : channelPeople.filter((member) => member.kind === "agent")),
+    [agentMember, channelPeople, isAgent],
+  );
   const showNewMessages = newMessageCount > 0;
   const changedFiles = openPanel === "run" ? summarizeFileChanges(traceSteps).files : 0;
   const roleLine = agentMember
@@ -853,6 +867,8 @@ export function ChannelView({
                           onOpenWorkflowRun={openWorkflowRunDrawer}
                           colorIndex={agentIndex(members, message.senderId ?? "")}
                           onReply={setReplyTo}
+                          onAskToo={isReadOnly ? undefined : askToo}
+                          channelAgents={listeners}
                           steps={
                             message.streamRunId && lastMessageByRun.get(message.streamRunId) === message.id
                               ? lineByRun.get(message.streamRunId)
@@ -1018,6 +1034,7 @@ export function ChannelView({
               organizationId={organizationId}
               channel={{ ...currentChannel, memberIds: channelMemberIds }}
               members={members}
+              agentsDecide={agentsDecide}
               onSaved={setChannelMemberIds}
             />
           </div>

@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +13,8 @@ describe('Claude Code sign-in check on macOS', () => {
   function stubSecurity(exitCode: number) {
     const script = `#!/bin/sh\nprintf '%s\\n' "$@" > "${dir}/args"\nexit ${exitCode}\n`;
     writeFileSync(join(dir, 'security'), script, { mode: 0o755 });
+    // macOS scans a new script on its first start, which can take longer than the check waits.
+    spawnSync(join(dir, 'security'));
     vi.stubEnv('PATH', `${dir}:${process.env.PATH}`);
   }
 

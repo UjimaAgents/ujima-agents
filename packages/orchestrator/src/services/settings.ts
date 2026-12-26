@@ -25,6 +25,7 @@ import {
 import { AgentTeam, createAgent, defineRole, loadAgentTeam, normalizeProviderKey, type RoleConfig } from '@ujima/framework';
 import type { ProviderKind } from '@ujima/llm';
 import type { DiscoveredModel, ProviderAuthMode } from '@ujima/shared';
+import { decideAnswers } from './decisions.js';
 import type { ApiRepository } from './repository-reader.js';
 import type { TeamStore } from './team-store.js';
 import { listProviderStatuses, type ProviderStatus } from './team.js';
@@ -133,6 +134,8 @@ export interface UpdatePoliciesInput {
   requireApprovalForWrites?: boolean;
   requireApprovalForShell?: boolean;
   shellApprovalMode?: ShellApprovalMode;
+  /** Null turns decisions off. */
+  decisionModel?: string | null;
 }
 
 export interface UpdateChannelInput {
@@ -404,6 +407,34 @@ export class SettingsService {
 
     const result = await testProviderEndpoint(provider.kind as ProviderKind, provider.baseUrl, key.trim());
     return { provider: providerKey, ...result };
+  }
+
+  /** Decision models at OpenRouter. The list is public, a decision needs an account. */
+  async decisionModels(organizationId: string) {
+    requireOrganization(this.repo, organizationId);
+    return {
+      models: await publicRouterModels('decisions'),
+      needsConnection: !this.repo.getProviderCredential(organizationId, 'openrouter'),
+    };
+  }
+
+  /** Asks the model who would answer the last message of a person. Fails when the model cannot decide. */
+  async tryDecisionModel(organizationId: string, model: string): Promise<{ memberIds: string[]; text: string }> {
+    requireOrganization(this.repo, organizationId);
+    const team = this.loadTeamForOrganization(organizationId);
+    const agentIds = this.repo
+      .listMembers(organizationId)
+      .filter(({ kind, retiredAt }) => kind === AGENT_KIND && !retiredAt)
+      .map(({ id }) => id);
+    if (agentIds.length === 0) throw new Error('Add an agent first.');
+    const general = this.repo.listAllChannels(organizationId).find(({ kind }) => kind === 'general');
+    const threadId = general?.id ?? 'general';
+    const last = this.repo.getLatestHumanMessageInThread(organizationId, threadId);
+    const message = last ?? {
+      id: 'decision-model-try', organizationId, threadId, senderId: 'owner', senderKind: 'human' as const, kind: 'human' as const,
+      content: 'Hello team. What should we do first?', mentions: [], toolCalls: [], attachments: [], createdAt: new Date().toISOString(),
+    };
+    return { memberIds: await decideAnswers(this.repo, team, model, message, agentIds), text: message.content };
   }
 
   async modelPicker(organizationId: string, providerName: string) {
@@ -692,11 +723,14 @@ export class SettingsService {
 
   async updatePolicies(input: UpdatePoliciesInput): Promise<OrganizationSettingsResponse> {
     requireOrganization(this.repo, input.organizationId);
+    // Turns on only when the model really decides, so the first message does not find out.
+    if (input.decisionModel) await this.tryDecisionModel(input.organizationId, input.decisionModel);
     const team = this.loadTeamForOrganization(input.organizationId);
     const previousRequireApprovalForWrites = team.config.policies.requireApprovalForWrites;
     const previousRequireApprovalForShell = team.config.policies.requireApprovalForShell;
     const previousShellApprovalMode = team.config.policies.shellApprovalMode;
 
+    if (input.decisionModel !== undefined) team.config.policies.decisionModel = input.decisionModel ?? undefined;
     if (input.requireApprovalForWrites !== undefined) {
       team.config.policies.requireApprovalForWrites = input.requireApprovalForWrites;
     }

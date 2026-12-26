@@ -50,6 +50,8 @@ export interface TeamPoliciesDraft {
   requireApprovalForWrites: boolean;
   shellApprovalMode: ShellApprovalMode;
   workspaceBoundaryMode: "hard";
+  /** Absent while decisions are off. */
+  decisionModel?: string;
 }
 
 export interface TeamProviderDraft {

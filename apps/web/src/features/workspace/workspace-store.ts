@@ -4,7 +4,6 @@ import type {
   ActivityEvent,
   ApprovalRequest,
   Message,
-  MessageReaction,
   ReasoningEffort,
   RunState,
 } from "@ujima/shared/browser";
@@ -110,7 +109,8 @@ export interface WorkspaceState {
   appendRunChunk(message: ChatMessageData | undefined, activity?: ActivityEvent, expectedConversationKey?: string): void;
   appendRunChunkBatch(items: { message?: ChatMessageData; activity?: ActivityEvent }[], expectedConversationKey?: string): void;
   removeMessage(id: string): void;
-  setMessageReactions(messageId: string, reactions: MessageReaction[]): void;
+  /** What the team adds to a message after it was sent. */
+  patchMessage(messageId: string, patch: Pick<ChatMessageData, "reactions" | "takenBy">): void;
   replaceApprovals(approvals: ApprovalCardData[]): void;
   setPendingApprovals(approvals: ApprovalRequest[]): void;
   /** Adds a new request to `pendingApprovals`, or drops one that has an answer. */
@@ -224,7 +224,8 @@ function mergeChatMessages(current: ChatMessageData[], incoming: ChatMessageData
 
   const map = new Map<string, ChatMessageData>();
   for (const message of current) map.set(message.id, message);
-  for (const message of incoming) map.set(message.id, message);
+  // The answer to a send can arrive after the news of who takes the message.
+  for (const message of incoming) map.set(message.id, { takenBy: map.get(message.id)?.takenBy, ...message });
   return [...map.values()].sort((a, b) => Date.parse(a.createdAt ?? "") - Date.parse(b.createdAt ?? ""));
 }
 
@@ -764,9 +765,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
     }),
   removeMessage: (id) =>
     set((state) => ({ messages: state.messages.filter((message) => message.id !== id) })),
-  setMessageReactions: (messageId, reactions) =>
+  patchMessage: (messageId, patch) =>
     set((state) => ({
-      messages: state.messages.map((message) => (message.id === messageId ? { ...message, reactions } : message)),
+      messages: state.messages.map((message) => (message.id === messageId ? { ...message, ...patch } : message)),
     })),
   replaceApprovals: (approvals) =>
     set((state) => {

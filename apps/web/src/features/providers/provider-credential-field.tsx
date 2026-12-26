@@ -14,6 +14,7 @@ import {
   providerLabelFromToken,
   type ProviderAuthModeUI,
 } from "./catalog";
+import { OpenRouterSignInButton, canSignInToOpenRouter } from "./openrouter-sign-in";
 import { clientFetchJson } from "@/lib/client-api";
 
 export function ProviderCredentialField({
@@ -24,6 +25,7 @@ export function ProviderCredentialField({
   onAuthModeChange,
   onCodexConnectionChange,
   onClaudeCodeConnectionChange,
+  onSignedIn = onApiKeyChange,
 }: {
   provider: string;
   apiKey: string;
@@ -32,7 +34,11 @@ export function ProviderCredentialField({
   onAuthModeChange?: (mode: ProviderAuthModeUI) => void;
   onCodexConnectionChange?: (connected: boolean) => void;
   onClaudeCodeConnectionChange?: (connected: boolean) => void;
+  /** Set to go on as soon as a sign-in brings a key. */
+  onSignedIn?: (apiKey: string) => void;
 }) {
+  const [typesKey, setTypesKey] = useState(false);
+  const [signedIn, setSignedIn] = useState(false);
   const isOpenAI = isOpenAIProvider(provider);
   const isAnthropic = isAnthropicProvider(provider);
   const isCodex = isCodexProvider(provider);
@@ -196,6 +202,25 @@ export function ProviderCredentialField({
       placeholder={placeholder}
     />
   );
+
+  if (provider === "openrouter") {
+    if (signedIn && apiKey) return <Connected>Signed in to OpenRouter</Connected>;
+    if (!typesKey && canSignInToOpenRouter()) {
+      return (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2.5">
+          <OpenRouterSignInButton
+            onKey={(key) => {
+              setSignedIn(true);
+              onSignedIn(key);
+            }}
+          />
+          <Button kind="ghost" onClick={() => setTypesKey(true)}>
+            I have a key
+          </Button>
+        </div>
+      );
+    }
+  }
 
   if (!isOpenAI && !isAnthropic) {
     return keyInput(provider ? `${providerLabelFromToken(provider)} API key` : "Provider API key", "min-w-0 flex-1");

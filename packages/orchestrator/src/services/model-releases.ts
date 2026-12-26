@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { DiscoveredModel } from "@ujima/shared";
 
-type CatalogEntry = { release_date?: string; tool_call?: boolean; status?: string };
+interface CatalogEntry { release_date?: string; tool_call?: boolean; status?: string }
 type Catalog = Record<string, { models?: Record<string, CatalogEntry> }>;
 let catalog: Catalog = {};
 let nextRefresh = 0;

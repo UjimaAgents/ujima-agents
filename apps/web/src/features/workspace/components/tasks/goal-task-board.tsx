@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
+import { jsonRequest } from "@/lib/json-request";
 import type { Goal, GoalTask, GoalTaskStatus, InteractiveQuestion } from "@ujima/shared/browser";
 import { MAX_TASK_NUDGES } from "@ujima/shared/browser";
 import type { BootstrapResponse } from "@ujima/api-schema";
@@ -58,12 +59,6 @@ async function fetchGoalBoard(channelId?: string): Promise<GoalBoardData> {
     questions: details.flatMap((detail) => detail.questions ?? []),
   };
 }
-
-const jsonRequest = (method: string, body?: object): RequestInit => ({
-  method,
-  headers: { "Content-Type": "application/json" },
-  body: body && JSON.stringify(body),
-});
 
 /** The unfinished task that has to be done before this one. */
 export function waitsOn(task: GoalTask, tasks: GoalTask[]): GoalTask | undefined {

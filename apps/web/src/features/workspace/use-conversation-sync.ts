@@ -121,7 +121,7 @@ export function useConversationSync(
   const receiveMessage = useWorkspaceStore((state) => state.receiveMessage);
   const appendRunChunkBatchToStore = useWorkspaceStore((state) => state.appendRunChunkBatch);
   const removeMessage = useWorkspaceStore((state) => state.removeMessage);
-  const setMessageReactions = useWorkspaceStore((state) => state.setMessageReactions);
+  const patchMessage = useWorkspaceStore((state) => state.patchMessage);
   const replaceApprovals = useWorkspaceStore((state) => state.replaceApprovals);
   const replaceRuns = useWorkspaceStore((state) => state.replaceRuns);
   const upsertApproval = useWorkspaceStore((state) => state.upsertApproval);
@@ -265,7 +265,7 @@ export function useConversationSync(
           appendActivity,
           receiveMessage,
           removeMessage,
-          setMessageReactions,
+          patchMessage,
           setConversationError: (message, detail) =>
             setError(
               message
@@ -346,7 +346,7 @@ export function useConversationSync(
     queueRunChunk,
     receiveMessage,
     removeMessage,
-    setMessageReactions,
+    patchMessage,
     resetConversationFeed,
     setLoading,
     setMemberActivity,

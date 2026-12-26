@@ -144,13 +144,19 @@ export function updateMessage(db: DbHandle, message: Message): Message {
   // any edit / re-publish / compaction strips the idempotency
   // token and a subsequent retry would no longer dedupe.
   // Reactions are only added. Keep those that the caller's older copy does not have.
-  const reactions = [...(getMessage(db, payload.organizationId, payload.id)?.metadata?.reactions ?? [])];
+  const stored = getMessage(db, payload.organizationId, payload.id)?.metadata;
+  const reactions = [...(stored?.reactions ?? [])];
   for (const added of payload.metadata?.reactions ?? []) {
     if (!reactions.some((r) => r.memberId === added.memberId && r.emoji === added.emoji)) reactions.push(added);
   }
-  const metadata = reactions.length ? { ...payload.metadata, reactions } : payload.metadata;
+  const takenBy = payload.metadata?.takenBy ?? stored?.takenBy;
+  const metadata = {
+    ...payload.metadata,
+    ...(reactions.length ? { reactions } : {}),
+    ...(takenBy ? { takenBy } : {}),
+  };
   const metadataBlob: Record<string, unknown> = {
-    ...(metadata ?? {}),
+    ...metadata,
     ...(payload.clientMessageId ? { clientMessageId: payload.clientMessageId } : {}),
   };
 

@@ -31,7 +31,7 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 function Pressable({ href, disabled, className, children, title, ...props }: ButtonProps) {
   if (href !== undefined) {
     return (
-      <Link href={href} title={title} aria-label={props["aria-label"]} aria-disabled={disabled} className={className}>
+      <Link href={href} target={href.startsWith("http") ? "_blank" : undefined} title={title} aria-label={props["aria-label"]} aria-disabled={disabled} className={className}>
         {children}
       </Link>
     );

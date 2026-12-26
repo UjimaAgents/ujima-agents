@@ -16,6 +16,8 @@ You can also type a model ID that is not in the list. If the provider cannot be 
 
 Anthropic, OpenAI, Google, OpenRouter, Mistral, DeepSeek, xAI, Kimi, and z.ai connect with an API key.
 
+OpenRouter is one account for the models of many makers. Choose **Sign in with OpenRouter** and approve the access there, and Ujima gets its key without copying. The button needs the web UI at `localhost` or over HTTPS.
+
 Keys go to the local API and are saved on your computer. Ujima does not read `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` from the environment. See [Where secrets are stored](security.md#where-secrets-are-stored).
 
 ## Subscriptions

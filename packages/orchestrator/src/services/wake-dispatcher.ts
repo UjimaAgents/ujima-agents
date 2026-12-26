@@ -6,9 +6,11 @@ import {
   type Channel,
   type Message,
   type MessageMention,
+  type MessageTakenBy,
   type WakeReason,
   type WakeSuppressedReason,
 } from '@ujima/shared';
+import { NoDecisionError, type AnswerDecider } from './decisions.js';
 import { isVacuousAck } from './mirror-guard.js';
 import type { RealtimeService } from './context.js';
 import { normalizeToDottedToolName } from './run-reply-guard.js';
@@ -45,6 +47,9 @@ export const WAKEABLE_AGENT_DM_TERMINATORS = new Set([
 export interface WakeDispatcherDeps {
   repo: WakeDispatcherRepo;
   realtime: RealtimeService;
+  /** Present when the team lets a decision model pick who answers this message. */
+  decide?: (message: Message) => AnswerDecider | null;
+  onTaken?: (message: Message, takenBy: MessageTakenBy) => void;
   onMemberAlerted?: (input: {
     organizationId: string;
     memberId: string;
@@ -116,6 +121,8 @@ export class WakeDispatcher {
   /**
    * Alert channel readers when a human posts to a public channel without
    * addressing an agent. A mention names who should answer, so nobody else wakes.
+   * With decisions on, only the agents wake that should answer, and a message
+   * of an agent can wake its colleagues too.
    */
   async alertChannelReaders(
     message: Message,
@@ -124,7 +131,9 @@ export class WakeDispatcher {
   ): Promise<void> {
     const { repo } = this.deps;
     if (!channel || (channel.kind !== 'general' && channel.kind !== 'group')) return;
-    if (message.senderKind !== 'human' || message.kind === 'system' || message.senderId === 'system') return;
+    if (message.kind === 'system' || message.senderId === 'system') return;
+    const decide = this.deps.decide?.(message);
+    if (message.senderKind !== 'human' && (!decide || isVacuousAck(message.content))) return;
 
     const addressesAnAgent = mentions.some((mention) => {
       const member = repo.getMember(message.organizationId, mention.memberId);
@@ -139,7 +148,7 @@ export class WakeDispatcher {
             .map((memberId) => repo.getMember(message.organizationId, memberId))
             .filter((member): member is NonNullable<typeof member> => member !== null);
 
-    const fanout: Promise<void>[] = [];
+    const ready: string[] = [];
     for (const member of candidates) {
       if (member.kind !== AGENT_KIND) {
         this.emitWakeSuppressed(message, channel, member.id, 'non-agent-member');
@@ -166,9 +175,33 @@ export class WakeDispatcher {
         this.emitWakeSuppressed(message, channel, member.id, 'mode-passive');
         continue;
       }
-      fanout.push(this.alertMember(message, member.id, channel, 'channel-read'));
+      ready.push(member.id);
     }
-    await Promise.all(fanout);
+    const chosen = decide ? await this.chooseAnswers(message, ready, decide) : ready;
+    await Promise.all(
+      ready.map((memberId) =>
+        chosen.includes(memberId)
+          ? this.alertMember(message, memberId, channel, 'channel-read')
+          : this.emitWakeSuppressed(message, channel, memberId, 'not-chosen'),
+      ),
+    );
+  }
+
+  /** Without a decision every agent answers a person, and no agent answers an agent. */
+  private async chooseAnswers(message: Message, ready: string[], decide: AnswerDecider): Promise<string[]> {
+    const fromPerson = message.senderKind === 'human';
+    if (ready.length === 0 || (fromPerson && ready.length === 1)) return ready;
+    try {
+      const memberIds = await decide(ready);
+      if (memberIds.length) this.deps.onTaken?.(message, { memberIds });
+      return memberIds;
+    } catch (error) {
+      if (!(error instanceof NoDecisionError)) console.error('wake: decision failed', error);
+      if (!fromPerson) return [];
+      const problem = error instanceof NoDecisionError ? error.message : 'The decision failed.';
+      this.deps.onTaken?.(message, { memberIds: ready, problem });
+      return ready;
+    }
   }
 
   /**

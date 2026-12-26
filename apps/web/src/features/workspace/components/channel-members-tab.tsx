@@ -47,13 +47,19 @@ export function ChannelMembersTab({
   organizationId,
   channel,
   members,
+  agentsDecide,
   onSaved,
 }: {
   organizationId?: string;
   channel: Channel;
   members: Member[];
+  /** Decisions are on. */
+  agentsDecide: boolean;
   onSaved: (memberIds: string[]) => void;
 }) {
+  const modes = agentsDecide
+    ? { ...MODES, active: { label: "When it helps", description: "Answers when a message fits it." } }
+    : MODES;
   const knownMemberIds = useMemo(() => new Set(members.map((member) => member.id)), [members]);
   const savedMemberIds = useMemo(
     () => normalizeMemberIds(channel.memberIds.filter((memberId) => knownMemberIds.has(memberId))),
@@ -187,19 +193,19 @@ export function ChannelMembersTab({
                   trigger={(props) => (
                     <Button kind="soft" size="sm" busy={savingMode === member.id} disabled={loadingModes} {...props}>
                       <span className="sr-only">{member.name} answers: </span>
-                      {MODES[mode].label}
+                      {modes[mode].label}
                       <ChevronDown aria-hidden="true" />
                     </Button>
                   )}
                 >
-                  {(Object.keys(MODES) as ChannelMemberMode[]).map((option) => (
+                  {(Object.keys(modes) as ChannelMemberMode[]).map((option) => (
                     <MenuItem
                       key={option}
-                      description={MODES[option].description}
+                      description={modes[option].description}
                       selected={option === mode}
                       onClick={() => void setMode(member.id, option)}
                     >
-                      {MODES[option].label}
+                      {modes[option].label}
                     </MenuItem>
                   ))}
                 </Menu>

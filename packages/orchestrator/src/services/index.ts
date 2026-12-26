@@ -15,6 +15,7 @@ import { ApprovalService } from './approval.js';
 import { createAuthDomain } from './auth-domain.js';
 import { createNotificationsDomain } from './notifications-domain.js';
 import type { ApiServiceContext } from './context.js';
+import { answerDecider } from './decisions.js';
 import { ConversationService, type ConversationServiceOptions } from './conversation.js';
 import { WorkflowEngineService } from './workflow-engine.js';
 import { LiveWorkflowEffects } from './workflow-effects-live.js';
@@ -102,6 +103,7 @@ export {
   TEAM_CONFIG_SETTING_KEY,
   persistTeamConfig,
 } from './config-sync.js';
+export { answerDecider } from './decisions.js';
 export { ConversationService } from './conversation.js';
 export { canReadThread, threadReaders } from './thread-readers.js';
 export {
@@ -972,6 +974,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     },
     onMessagePublished: (msg) => handleMessagePublished?.(msg),
     summarizeConversation: (...args) => summarizeConversationPort.call(...args),
+    decide: answerDecider(context.repo, context.teamStore),
     autoCompactConversations: true,
     contextWindowTokens: (organizationId, threadId) => {
       const thread = threadId ? context.repo.getThread(organizationId, threadId) : null;

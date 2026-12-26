@@ -154,6 +154,7 @@ function normalizeDraft(raw: unknown, baseline: OnboardingDraft): OnboardingDraf
           })
         : baseline.policies.shellApprovalMode,
       workspaceBoundaryMode: "hard",
+      ...(typeof source.policies?.decisionModel === "string" ? { decisionModel: source.policies.decisionModel } : {}),
     },
   };
 }
@@ -286,8 +287,7 @@ export function OnboardingExperience({
     if (canOpenStep(stepId, completion)) goToStep(stepId);
   };
 
-  const handleTestProvider = async () => {
-    const provider = draft.providers[0];
+  const handleTestProvider = async (provider = draft.providers[0]) => {
     if (!provider) return;
     const signature = providerSignature(provider);
     setProviderTestState({ status: "testing", signature });
@@ -444,7 +444,7 @@ export function OnboardingExperience({
           droppedSecrets={initial.droppedSecrets}
           canCreate={ONBOARDING_STEPS.every((step) => step.id === "review" || completion[step.id])}
           providerTest={providerTest}
-          onTestProvider={() => void handleTestProvider()}
+          onTestProvider={(provider) => void handleTestProvider(provider)}
           onSubscriptionStatus={handleSubscriptionStatus}
         />
         <div className="md:hidden">{extras}</div>

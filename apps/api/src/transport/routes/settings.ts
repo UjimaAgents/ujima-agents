@@ -5,6 +5,8 @@ import type { Repository } from '@ujima/runtime-core';
 import { AGENT_KIND, ChannelSchema, IdSchema, MemberSchema, MemberShellApprovalModeSchema } from '@ujima/shared';
 import { ensureDirectMessageConversation } from '@ujima/orchestrator';
 import {
+  DecisionModelTryRequestSchema,
+  DecisionModelTryResponseSchema,
   ApiErrorSchema,
   ChannelOperationParamsSchema,
   ChannelUpdateSchema,
@@ -489,7 +491,42 @@ export function registerSettingsRoutes(
         requireApprovalForWrites: req.body.requireApprovalForWrites,
         requireApprovalForShell: req.body.requireApprovalForShell,
         shellApprovalMode: req.body.shellApprovalMode,
+        decisionModel: req.body.decisionModel,
       }),
+  });
+
+  register({
+    method: 'get',
+    path: '/settings/decision-models',
+    auth: { kind: 'org-session', organizationId: orgQuery },
+    schema: {
+      description: 'List the models that can decide which agents answer a message',
+      tags: ['Settings'],
+      querystring: OrganizationQuerySchema,
+      response: { 200: DiscoverModelsResponseSchema, 401: ApiErrorSchema, 403: ApiErrorSchema, 404: ApiErrorSchema },
+    },
+    error: { notFound: 'Organization not found' },
+    handler: async (_req, { organizationId }) => settings.decisionModels(organizationId),
+  });
+
+  register({
+    method: 'post',
+    path: '/settings/decision-models/try',
+    auth: { kind: 'org-session', organizationId: orgBody },
+    schema: {
+      description: 'Ask a model which agents would answer the last message',
+      tags: ['Settings'],
+      body: DecisionModelTryRequestSchema,
+      response: {
+        200: DecisionModelTryResponseSchema,
+        400: ApiErrorSchema,
+        401: ApiErrorSchema,
+        403: ApiErrorSchema,
+        404: ApiErrorSchema,
+      },
+    },
+    error: { notFound: 'Organization not found' },
+    handler: async (req, { organizationId }) => settings.tryDecisionModel(organizationId, req.body.model),
   });
 
   register({

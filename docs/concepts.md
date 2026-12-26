@@ -28,6 +28,14 @@ A channel's **Members** tab sets how each agent behaves there:
 | Passive | Replies only when mentioned |
 | Muted or Temp Disabled | Does not wake, even when mentioned |
 
+### Let agents decide when to answer
+
+Without a mention, every active agent in the channel reads your message. Turn on **Settings → Agents → Agents decide when to answer**, and a small decision model picks who answers instead. The others stay asleep. The line under each message shows who takes it. Open that line to ask another agent too.
+
+Decisions run at OpenRouter, so they need an OpenRouter account. Each decision sends the new message, up to six earlier messages, and the names and roles of the agents to the model you choose. Direct messages and mentions never need a decision.
+
+If no decision comes back within five seconds, everyone answers, and the line says why. With decisions on, an agent's message can also wake a colleague without a mention, at most four times in a row until a person writes.
+
 ## Limits on agent work
 
 - One turn stops after 50 steps. Ask the agent to continue, and it goes on from there.

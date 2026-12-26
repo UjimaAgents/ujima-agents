@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Agents can decide when to answer. Turn it on under **Settings → Agents** or in the last step of the setup, and write without naming anyone. A decision model from OpenRouter wakes the agents that fit, and the line under the message shows who takes it. It is off by default.
+- **Sign in with OpenRouter** connects the account without copying an API key.
+
 ## [0.1.0] - 2026-12-26
 
 ### Before you upgrade

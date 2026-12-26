@@ -140,6 +140,9 @@ const DEFAULT_MODEL_BY_PROVIDER: Record<string, string> = {
   ollama: "llama3.1",
 };
 
+/** For small yes or no decisions. OpenRouter points this id at the newest Jev. */
+export const DEFAULT_DECISION_MODEL = '~typesafe/jev-latest';
+
 export function defaultModelForProvider(provider: string): string {
   const normalized = normalizeProviderToken(provider);
   return DEFAULT_MODEL_BY_PROVIDER[normalized] ?? "";

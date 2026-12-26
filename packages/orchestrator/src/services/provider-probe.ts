@@ -126,13 +126,13 @@ export async function probeProviderConnection(input: ProviderProbeInput): Promis
 }
 
 /** Models from an OpenAI-style `{data:[{id}]}` or Gemini-style `{models:[{name}]}` listing. */
-function parseModels(body: unknown, kind: string): DiscoveredModel[] {
+function parseModels(body: unknown, kind: string, endpoint = '/chat/completions'): DiscoveredModel[] {
   const { data, models } = (body ?? {}) as { data?: unknown; models?: unknown };
   return [data, models].flatMap((list) => (Array.isArray(list) ? list : [])).flatMap((entry: ListedModel | null) => {
     const id = entry?.id ?? entry?.name ?? entry?.model;
     if (!entry || typeof id !== 'string') return [];
     // OpenRouter also lists models that only batch jobs can call.
-    if (entry.endpoints && !entry.endpoints.some((path) => path.endsWith('/chat/completions'))) return [];
+    if (entry.endpoints && !entry.endpoints.some((path) => path.endsWith(endpoint))) return [];
     const contextLength =
       entry.context_length ?? entry.max_input_tokens ?? entry.max_context_length ?? entry.inputTokenLimit;
     return [{
@@ -173,21 +173,27 @@ function pricePerMillion(perToken: string | undefined): number | undefined {
   return price >= 0 ? Number(price.toPrecision(6)) : undefined;
 }
 
-let routerIndex: Promise<DiscoveredModel[]> | undefined;
-let validUntil = 0;
+const routerIndex = new Map<RouterModelKind, { models: Promise<DiscoveredModel[]>; validUntil: number }>();
 
-export function publicRouterModels(): Promise<DiscoveredModel[]> {
-  if (routerIndex && Date.now() < validUntil) return routerIndex;
-  validUntil = Date.now() + 15 * 60_000;
-  routerIndex = fetch('https://openrouter.ai/api/v1/models', {
+/** `decisions`: models that answer questions with a probability. They cannot chat. */
+export type RouterModelKind = 'chat' | 'decisions';
+
+/** What OpenRouter lists today, so that Ujima never ships an old list. */
+export function publicRouterModels(kind: RouterModelKind = 'chat'): Promise<DiscoveredModel[]> {
+  const known = routerIndex.get(kind);
+  if (known && Date.now() < known.validUntil) return known.models;
+  const decisions = kind === 'decisions';
+  const models = fetch(`https://openrouter.ai/api/v1/models${decisions ? '?output_modalities=decisions' : ''}`, {
     headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000),
   }).then(async response => {
     if (!response.ok) throw new Error('Public models unavailable');
-    const models = parseModels(await response.json(), 'openrouter');
-    return withReleases('openrouter', models);
+    const listed = parseModels(await response.json(), 'openrouter', decisions ? '/decisions' : undefined);
+    return withReleases('openrouter', listed);
   }).catch(() => {
-    validUntil = Date.now() + 60_000;
+    entry.validUntil = Date.now() + 60_000;
     return [];
   });
-  return routerIndex;
+  const entry = { models, validUntil: Date.now() + 15 * 60_000 };
+  routerIndex.set(kind, entry);
+  return models;
 }

@@ -4,6 +4,7 @@ import {
   ChannelSchema,
   IdSchema,
   MessageReactionSchema,
+  MessageTakenBySchema,
   MessageSchema,
   RunStateSchema,
   TimestampSchema,
@@ -30,6 +31,7 @@ export const SocketEventNames = Object.freeze({
   threadMessage: 'thread:message',
   dmMessage: 'dm:message',
   messageReaction: 'message:reaction',
+  messageTaken: 'message:taken',
   approvalRequested: 'approval:requested',
   approvalResolved: 'approval:resolved',
   runStarted: 'run:started',
@@ -117,6 +119,15 @@ export const MessageReactionEventSchema = z.object({
   reactions: z.array(MessageReactionSchema),
 });
 export type MessageReactionEvent = z.infer<typeof MessageReactionEventSchema>;
+
+export const MessageTakenEventSchema = z.object({
+  organizationId: IdSchema,
+  threadId: IdSchema,
+  channelId: IdSchema.optional(),
+  messageId: IdSchema,
+  takenBy: MessageTakenBySchema,
+});
+export type MessageTakenEvent = z.infer<typeof MessageTakenEventSchema>;
 
 export const ApprovalRequestedEventSchema = z.object({
   organizationId: IdSchema,
@@ -252,6 +263,8 @@ export const WakeSuppressedReasonSchema = z.enum([
   'cross-org',
   'mode-blocked',
   'mode-passive',
+  /** A decision model picked other agents for this message. */
+  'not-chosen',
 ]);
 export type WakeSuppressedReason = z.infer<typeof WakeSuppressedReasonSchema>;
 
@@ -301,6 +314,7 @@ export const SocketEventSchemas = Object.freeze({
   [SocketEventNames.threadMessage]: ThreadMessageEventSchema,
   [SocketEventNames.dmMessage]: DMMessageEventSchema,
   [SocketEventNames.messageReaction]: MessageReactionEventSchema,
+  [SocketEventNames.messageTaken]: MessageTakenEventSchema,
   [SocketEventNames.approvalRequested]: ApprovalRequestedEventSchema,
   [SocketEventNames.approvalResolved]: ApprovalResolvedEventSchema,
   [SocketEventNames.runStarted]: RunEventSchema,

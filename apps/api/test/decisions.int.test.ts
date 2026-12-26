@@ -1,0 +1,174 @@
+import { rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ConversationService, SettingsService, answerDecider } from '@ujima/orchestrator';
+import { MessageSchema } from '@ujima/shared';
+import { createOnboardedFixture } from './helpers/create-onboarded-fixture.js';
+
+const MODEL = '~typesafe/jev-latest';
+
+type Question = { instructions: string };
+type Decision = { model: string; state: { newest_message: { text: string } }; questions: Record<string, Question> };
+
+describe('decisions about who answers', () => {
+  const folders: string[] = [];
+  const asked: Decision[] = [];
+  /** The chance for each agent by name, or the reply of OpenRouter when it does not decide. */
+  let reply: Record<string, number> | (() => Response | Promise<Response>);
+
+  beforeEach(() => {
+    asked.length = 0;
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      const decision = JSON.parse(String(init.body)) as Decision;
+      asked.push(decision);
+      if (typeof reply === 'function') return reply();
+      const chances = reply;
+      const answers = Object.entries(decision.questions).map(([key, { instructions }]) => {
+        const name = Object.keys(chances).find((agent) => instructions.includes(`Should ${agent} (`));
+        return [key, { type: 'noul', noul: chances[name ?? ''] ?? 0 }];
+      });
+      return Response.json({ answers: Object.fromEntries(answers) });
+    });
+  });
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    await Promise.all(folders.splice(0).map((folder) => rm(folder, { recursive: true, force: true })));
+  });
+
+  async function team(options: { on?: boolean } = {}) {
+    const fixture = await createOnboardedFixture({ agentNames: ['Ana', 'Ben', 'Cleo'] });
+    folders.push(fixture.archiveRoot);
+    const { repo, organizationId, ownerId, teamStore } = fixture;
+    const settings = new SettingsService(repo, teamStore);
+    settings.upsertProviders(organizationId, { openrouter: 'test-key' });
+    const woken: string[] = [];
+    const events: string[] = [];
+    const name = (id: string) => repo.getMember(organizationId, id)!.name;
+    const id = (agent: string) => repo.listMembers(organizationId).find((member) => member.name === agent)!.id;
+    const conversations = new ConversationService(
+      repo,
+      { emit: (event) => void events.push(event) },
+      { decide: answerDecider(repo, teamStore), onMemberAlerted: ({ memberId }) => void woken.push(name(memberId)) },
+    );
+    if (options.on !== false) {
+      reply = { Ana: 1 };
+      await settings.updatePolicies({ organizationId, decisionModel: MODEL });
+      asked.length = 0;
+    }
+    const say = async (senderId: string, content: string) => {
+      woken.length = 0;
+      const kind = senderId === ownerId ? 'human' : 'agent';
+      const message = conversations.publishMessage(
+        MessageSchema.parse({
+          id: randomUUID(), organizationId, threadId: 'general', channelId: 'general', senderId, content,
+          senderKind: kind, kind, createdAt: new Date().toISOString(),
+        }),
+      );
+      await vi.waitFor(() => expect(events.length).toBeGreaterThan(0));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const takenBy = repo.getMessage(organizationId, message.id)?.metadata?.takenBy;
+      return { woken: [...woken].sort(), takenBy: takenBy && { ...takenBy, memberIds: takenBy.memberIds.map(name).sort() } };
+    };
+    return { ...fixture, settings, say, id };
+  }
+
+  it('wakes every agent and asks no model while it is off', async () => {
+    const { say, ownerId } = await team({ on: false });
+    expect(await say(ownerId, 'The header is broken')).toEqual({ woken: ['Ana', 'Ben', 'Cleo'], takenBy: undefined });
+    expect(asked).toEqual([]);
+  });
+
+  it('wakes only the agents that fit, and says who they are', async () => {
+    const { say, ownerId } = await team();
+    reply = { Ana: 0.9, Ben: 0.2, Cleo: 0.6 };
+    expect(await say(ownerId, 'The header is broken')).toEqual({
+      woken: ['Ana', 'Cleo'],
+      takenBy: { memberIds: ['Ana', 'Cleo'] },
+    });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ model: MODEL, state: { newest_message: { text: 'The header is broken' } } });
+  });
+
+  it('stops agents that keep waking each other, until a person writes', async () => {
+    const { say, id, ownerId } = await team();
+    reply = { Ana: 1, Ben: 1 };
+    await say(ownerId, 'The header is broken');
+    const woken: string[] = [];
+    for (const agent of ['Ana', 'Ben', 'Ana', 'Ben', 'Ana']) woken.push(...(await say(id(agent), 'Please check it once more')).woken);
+    expect(woken).toEqual(['Ben', 'Ana', 'Ben', 'Ana']);
+    expect((await say(id('Ana'), '@Ben please check it')).woken).toEqual(['Ben']);
+    await say(ownerId, 'Go on');
+    expect((await say(id('Ana'), 'Please check it once more')).woken).toEqual(['Ben']);
+  });
+
+  it('gives a person the best agent when no agent fits well', async () => {
+    const { say, ownerId } = await team();
+    reply = { Ana: 0.1, Ben: 0.3, Cleo: 0.2 };
+    expect((await say(ownerId, 'Hm')).woken).toEqual(['Ben']);
+  });
+
+  it('does not ask a model when the message names an agent', async () => {
+    const { say, ownerId } = await team();
+    expect((await say(ownerId, '@Ben please look')).woken).toEqual(['Ben']);
+    expect(asked).toEqual([]);
+  });
+
+  it.each([
+    ['no credit', () => new Response('', { status: 402 }), 'OpenRouter has no credit left.'],
+    ['no reply', () => Promise.reject(new DOMException('late', 'TimeoutError')), 'OpenRouter did not reply.'],
+    [
+      'a refusal',
+      () => Response.json({ answers: { q0: { type: 'refusal' } } }),
+      'The model that decides gave no answer. Choose another one.',
+    ],
+  ])('wakes every agent for a person on %s, and says why', async (_case, failure, problem) => {
+    const { say, ownerId, id } = await team();
+    reply = failure;
+    expect(await say(ownerId, 'The header is broken')).toEqual({
+      woken: ['Ana', 'Ben', 'Cleo'],
+      takenBy: { memberIds: ['Ana', 'Ben', 'Cleo'], problem },
+    });
+    expect((await say(id('Ana'), 'The header needs a test')).woken).toEqual([]);
+  });
+
+  it('lets an agent hand work on without a name, and never to itself', async () => {
+    const { say, id } = await team();
+    reply = { Ana: 1, Ben: 0.8, Cleo: 0.1 };
+    expect((await say(id('Ana'), 'The header is done. It needs a test now.')).woken).toEqual(['Ben']);
+    expect(asked[0]?.questions).toHaveProperty('q1');
+    expect(asked[0]?.questions).not.toHaveProperty('q2');
+    reply = { Ben: 0.3 };
+    expect(await say(id('Ana'), 'I fixed the header.')).toEqual({ woken: [], takenBy: undefined });
+  });
+
+  it('turns on only when the model decides, and off again', async () => {
+    const { settings, organizationId, teamStore } = await team({ on: false });
+    const model = () => teamStore.getTeam(organizationId)?.config.policies.decisionModel;
+    reply = () => new Response('', { status: 402 });
+    await expect(settings.updatePolicies({ organizationId, decisionModel: MODEL })).rejects.toThrow('no credit left');
+    expect(model()).toBeUndefined();
+    reply = { Ben: 1 };
+    await settings.updatePolicies({ organizationId, decisionModel: MODEL });
+    expect(model()).toBe(MODEL);
+    await settings.updatePolicies({ organizationId, decisionModel: null });
+    expect(model()).toBeUndefined();
+  });
+
+  it('lists only models that can decide', async () => {
+    const { settings, organizationId } = await team({ on: false });
+    vi.stubGlobal('fetch', async (url: string) =>
+      Response.json({
+        data: String(url).endsWith('?output_modalities=decisions')
+          ? [
+              { id: MODEL, name: 'TypeSafe: Jev Latest', endpoints: ['/api/v1/decisions'], pricing: { prompt: '0.000000021' } },
+              { id: 'lab/extracts', endpoints: ['/api/alpha/extractions'] },
+            ]
+          : [],
+      }),
+    );
+    expect(await settings.decisionModels(organizationId)).toMatchObject({
+      needsConnection: false,
+      models: [{ id: MODEL, name: 'TypeSafe: Jev Latest', inputPrice: 0.021 }],
+    });
+  });
+});

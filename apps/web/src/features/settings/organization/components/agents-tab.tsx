@@ -20,6 +20,7 @@ import type {
   CreateAgentHandler,
   UpdateAgentHandler,
 } from "@/features/team/agent-mutations";
+import { DecisionsCard } from "@/features/decisions/decisions-card";
 import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
 import { AgentEditorModal } from "@/features/workspace/components/sidebar/agent-editor-modal";
 import { CreateAgentModal } from "@/features/workspace/components/sidebar/create-agent-modal";
@@ -38,6 +39,7 @@ export function AgentsTab({
   providers,
   rolePresets,
   onTeamSettingsChange,
+  onProvidersChange,
   onMemberUpdated,
   onMemberCreated,
 }: {
@@ -48,6 +50,7 @@ export function AgentsTab({
   providers: ProviderStatus[];
   rolePresets: RolePresetTemplate[];
   onTeamSettingsChange: (settings: TeamSettingsSummary) => void;
+  onProvidersChange: (providers: ProviderStatus[]) => void;
   onMemberUpdated: (member: Member) => void;
   onMemberCreated: (member: Member) => void;
 }) {
@@ -171,6 +174,19 @@ export function AgentsTab({
       <SettingsTabActions>{addButton}</SettingsTabActions>
 
       {agentMembers.length === 0 ? <EmptyState icon={Bot} title="No agents" action={addButton} /> : null}
+
+      {/* One agent answers everything, so there is nothing to decide. */}
+      {teamSettings && (activeAgents.length > 1 || teamSettings.policies.decisionModel) ? (
+        <DecisionsCard
+          orgId={orgId}
+          agents={activeAgents.map(({ id, name }) => ({ id, name, face: agentIndex(members, id) }))}
+          decisionModel={teamSettings.policies.decisionModel}
+          onChange={(decisionModel) =>
+            onTeamSettingsChange({ ...teamSettings, policies: { ...teamSettings.policies, decisionModel } })
+          }
+          onProvidersChange={onProvidersChange}
+        />
+      ) : null}
 
       {activeAgents.length > 0 ? (
         <div className="grid gap-3.5 sm:grid-cols-[repeat(auto-fill,minmax(320px,1fr))]">

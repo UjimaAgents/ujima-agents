@@ -74,6 +74,7 @@ export {
   BootstrapService,
   ConfigSyncService,
   canReadThread,
+  answerDecider,
   ConversationService,
   threadReaders,
   OnboardingService,

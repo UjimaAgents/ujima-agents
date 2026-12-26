@@ -141,7 +141,7 @@ function ProviderFormModalActive({
         {uiProvider ? (
           <div>
             <p className="mb-1.5 ml-1 font-bold">
-              {isOpenAIProvider(uiProvider) || isClaudeCodeMode ? "Sign-in method" : "API key"}
+              {isOpenAIProvider(uiProvider) || isClaudeCodeMode ? "Sign-in method" : uiProvider === "openrouter" ? "Account" : "API key"}
             </p>
             <ProviderCredentialField
               provider={uiProvider}
@@ -152,7 +152,6 @@ function ProviderFormModalActive({
               onCodexConnectionChange={setCodexConnected}
               onClaudeCodeConnectionChange={setClaudeCodeConnected}
             />
-            {uiProvider === "openrouter" && <a className="ml-1 mt-2 inline-block text-sub font-bold text-accent-ink" href="https://openrouter.ai/settings/keys" rel="noopener noreferrer" target="_blank">Get an OpenRouter key ↗</a>}
           </div>
         ) : null}
 

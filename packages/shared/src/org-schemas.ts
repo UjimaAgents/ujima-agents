@@ -303,6 +303,13 @@ export const MessageReactionSchema = z.object({
   at: TimestampSchema,
 });
 
+export const MessageTakenBySchema = z.object({
+  memberIds: z.array(IdSchema),
+  /** Why no decision was made. Then every agent answers. */
+  problem: z.string().optional(),
+});
+export type MessageTakenBy = z.infer<typeof MessageTakenBySchema>;
+
 export const MessageMetadataSchema = z
   .object({
     goalMode: z.boolean().optional(),
@@ -389,6 +396,8 @@ export const MessageMetadataSchema = z
     toolOutputShortened: z.boolean().optional(),
     /** Emoji that members put on this message with `message.react`. They are added, never removed. */
     reactions: z.array(MessageReactionSchema).optional(),
+    /** The agents that a decision model picked to answer this message. */
+    takenBy: MessageTakenBySchema.optional(),
     taskNudge: z
       .object({
         taskId: IdSchema,

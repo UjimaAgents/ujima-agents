@@ -28,6 +28,7 @@ const InlineTeamConfigSchema = z.object({
       requireApprovalForWrites: z.boolean(),
       requireApprovalForShell: z.boolean().optional(),
       shellApprovalMode: z.enum(['always_review', 'auto_review', 'allow_all']).optional(),
+      decisionModel: z.string().min(1).optional(),
       workspaceBoundaryMode: z.literal('hard'),
     })
     .optional(),

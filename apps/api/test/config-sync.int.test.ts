@@ -327,7 +327,7 @@ describe('team config reconcile', () => {
     const settings = new SettingsService(repo, teamStore);
     const requests: string[] = [];
     vi.stubGlobal('fetch', async (url: string) => {
-      requests.push(url);
+      if (url.startsWith('https://example.test/')) requests.push(url);
       return Response.json({ data: [{ id: 'small', context_length: 40_000 }, { id: 'unknown' }] });
     });
     try {

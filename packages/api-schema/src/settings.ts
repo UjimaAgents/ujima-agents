@@ -46,6 +46,7 @@ const TeamSettingsPolicySchema = z.object({
   requireApprovalForWrites: z.boolean(),
   requireApprovalForShell: z.boolean().optional(),
   shellApprovalMode: ShellApprovalModeSchema,
+  decisionModel: z.string().optional(),
   workspaceBoundaryMode: z.string(),
 });
 
@@ -144,7 +145,20 @@ export const PoliciesUpdateSchema = z.object({
   requireApprovalForWrites: z.boolean().optional(),
   requireApprovalForShell: z.boolean().optional(),
   shellApprovalMode: ShellApprovalModeSchema.optional(),
+  /** Null turns decisions off. */
+  decisionModel: z.string().min(1).nullable().optional(),
 });
+
+/** Asks a decision model who would answer the last message of a person. */
+export const DecisionModelTryRequestSchema = z.object({
+  organizationId: IdSchema,
+  model: z.string().min(1),
+});
+export const DecisionModelTryResponseSchema = z.object({
+  memberIds: z.array(IdSchema),
+  text: z.string(),
+});
+export type DecisionModelTryResponse = z.infer<typeof DecisionModelTryResponseSchema>;
 
 export const MemberShellApprovalUpdateSchema = z.object({
   shellApprovalMode: MemberShellApprovalModeSchema.optional(),
