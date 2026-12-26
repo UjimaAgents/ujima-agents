@@ -1748,7 +1748,8 @@ function runStepToTraceStep(input: ReasoningTraceInput, step: RunStep): TraceSte
         toolName: step.toolId,
         args: {
           ...step.input,
-          action: step.action,
+          // The daemon sends the same: an app has actions of its own.
+          action: step.toolId === "computer" ? step.input?.action : step.action,
           resourceType: step.resourceType,
           resourcePath: step.resourcePath,
         },

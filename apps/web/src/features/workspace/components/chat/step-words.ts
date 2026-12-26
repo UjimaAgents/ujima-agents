@@ -57,6 +57,9 @@ export function computerTitle(op: AggregatedOperation): string {
     direction?: string;
   };
   const now = op.status === "running";
+  // The step ended with a question for the person, so nobody can say that it was done.
+  const { questionId, selectedOption } = (op.toolResult ?? {}) as { questionId?: string; selectedOption?: string };
+  if (questionId || selectedOption) return `Paused in ${app}`;
   const name = target?.name ? `“${target.name}”` : "an element";
   const typed = text && text.length > 60 ? `${text.slice(0, 59)}…` : text;
   switch (action) {

@@ -23,6 +23,7 @@ describe("summarizeSteps", () => {
     expect(summarizeSteps([step({ action: "open" }), step(typed)]).text).toBe("Used Parcel Desk, 2 steps");
     expect(computerTitle(step(typed, { status: "running" }))).toBe("Types 1.2 in “Weight, kg”");
     expect(computerTitle(step({ action: "press", target: { name: "Buy label" } }))).toBe("Pressed “Buy label”");
+    expect(computerTitle(step(typed, { toolResult: { status: "waiting_for_input", questionId: "q" } }))).toBe("Paused in Parcel Desk");
   });
 
   it("uses the singular and the plural", () => {

@@ -55,7 +55,8 @@ import { isPathScopedToolId, usesPathResolution } from "../path-scoped-tools.js"
 function toolCallArgsForClient(inv: ToolInvocationInput): Record<string, unknown> {
   return {
     ...inv.input,
-    action: inv.action,
+    // Every other tool names its action here. This one has more actions than the policy knows.
+    action: inv.toolId === "computer" ? inv.input?.action : inv.action,
     resourceType: inv.resourceType,
     ...(inv.resourcePath !== undefined ? { resourcePath: inv.resourcePath } : {}),
   };
@@ -698,6 +699,14 @@ export class ToolServiceImpl implements ToolService {
     };
   }
 
+  /** Names the model that reads the window of an app, so that a person knows it before a yes. */
+  private readerOf({ toolId, organizationId, memberId }: ToolInvocationInput): string {
+    const member = toolId === "computer" ? this.repo.getMember(organizationId, memberId) : null;
+    if (!member) return "";
+    const model = member.model ?? requireTeam(this.teamStore, organizationId).getRole(member.roleName)?.model;
+    return model ? `;model=${encodeURIComponent(model)}` : "";
+  }
+
   private requestHumanApproval(
     preparedInvocation: ToolInvocationInput,
     approvalScope: string,
@@ -718,7 +727,7 @@ export class ToolServiceImpl implements ToolService {
       resourceType: preparedInvocation.resourceType,
       resourcePath: preparedInvocation.resourcePath || approvalScope,
       action: preparedInvocation.action,
-      reason: `Tool action requires approval;scope=${encodeURIComponent(displayScope)}`,
+      reason: `Tool action requires approval;scope=${encodeURIComponent(displayScope)}${this.readerOf(preparedInvocation)}`,
       approvalScope,
     });
     console.info('[approval-required]', {

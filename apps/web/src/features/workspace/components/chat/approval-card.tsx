@@ -330,8 +330,11 @@ export const ApprovalCard = memo(function ApprovalCard({
         title="Always allow"
         message={
           <>
-            {data.requestedBy} won&apos;t ask again for this:{" "}
-            <strong className="text-ink">{confirmingGrant ? <ScopedLabelText label={optionLabels[confirmingGrant]} /> : null}</strong>.
+            {data.requestedBy} won&apos;t ask again {computer ? "to use" : "for this:"}{" "}
+            <strong className="text-ink">
+              {computer ? computer.name : confirmingGrant ? <ScopedLabelText label={optionLabels[confirmingGrant]} /> : null}
+            </strong>
+            .{computer ? " An important press still needs your yes each time." : ""}{" "}
             You can take this back in Settings → {computer ? "Tools" : "Policies"}.
           </>
         }

@@ -115,7 +115,7 @@ describe('agents that use an app on this Mac', () => {
   it('asks once for an app, then works in it and tells the model that the window is only data', async () => {
     const { id } = await run('kofi', [open], [use('type', { n: 2, text: '1.2' })], [use('press', { n: 1 })], [open]);
     expect(status(id)).toBe('waiting_for_approval');
-    expect(pending()[0]).toMatchObject({ resourceType: 'app', resourcePath: 'Parcel Desk' });
+    expect(pending()[0]).toMatchObject({ resourceType: 'app', resourcePath: 'Parcel Desk', reason: expect.stringContaining('model=m') });
     await approve();
     await settled(id, 'completed');
     expect(actions()).toEqual(['type Weight, kg 1.2', 'press Save']);

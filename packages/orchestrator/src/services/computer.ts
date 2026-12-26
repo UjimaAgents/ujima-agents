@@ -361,7 +361,7 @@ function fingerprint(view: ComputerView): string {
 
 // ── A call ────────────────────────────────────────────────────────
 
-const GO_ON = `Go on${QUESTION_RECOMMENDED_SUFFIX}`;
+const GO_ON = `Go on ${QUESTION_RECOMMENDED_SUFFIX}`;
 const LEAVE_IT = 'No, I do the rest';
 
 export async function runComputerCall(context: ToolExecutionContext): Promise<unknown> {

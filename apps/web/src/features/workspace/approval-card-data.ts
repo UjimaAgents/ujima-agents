@@ -120,7 +120,7 @@ export function approvalToCard(
       ? {
           ...computer,
           organizationId: approval.organizationId,
-          model: state.members.find((member) => member.id === approval.requestedBy)?.model,
+          model: parseApprovalReasonValue(approval.reason, "model") ?? undefined,
         }
       : undefined,
     shellScope,

@@ -471,7 +471,8 @@ export function describeStep(op: AggregatedOperation): Step {
       return { title: `${running ? "Reads" : "Read"} skill ${op.skillRead?.skillName ?? ""}` };
     case "computer": {
       const { content, error } = (op.toolResult ?? {}) as { content?: string; error?: string };
-      const text = error ?? content;
+      // The rest of the text is for the model.
+      const text = error ?? content?.match(/<app_window>\n([\s\S]*?)\n?<\/app_window>/)?.[1] ?? content;
       return {
         title: computerTitle(op),
         trailing: failed,
