@@ -381,7 +381,9 @@ func scroll(_ app: App, _ scene: Scene, _ point: CGPoint?, _ direction: String, 
 }
 
 func open(_ id: String) throws -> [String: Any] {
-    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { throw Fail("The app is not on this Mac.") }
+    // An app that runs from an unusual folder, such as Downloads, is not always known by its identifier.
+    let running = DispatchQueue.main.sync { NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.bundleURL }
+    guard let url = running ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { throw Fail("The app is not on this Mac.") }
     let config = NSWorkspace.OpenConfiguration()
     (config.activates, config.addsToRecentItems, config.promptsUserIfNeeded) = (false, false, false)
     let done = DispatchSemaphore(value: 0)

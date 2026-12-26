@@ -207,6 +207,39 @@ describe('agents that use an app on this Mac', () => {
     expect(actions()).toEqual(['press Buy label']);
   });
 
+  it('asks a person on the phone too, and no model answers for them in goal mode', async () => {
+    const phone: string[] = [];
+    const real = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string | URL, init?: RequestInit) => {
+      if (!String(url).startsWith('https://api.telegram.org/')) return real(url, init);
+      phone.push((JSON.parse(String(init?.body)) as { text: string }).text);
+      return Response.json({ ok: true });
+    });
+    const now = new Date().toISOString();
+    const channelId = fixture.repo.getChannel(organizationId(), 'general')!.id;
+    fixture.repo.saveNotificationChannel({
+      id: 'phone', organizationId: organizationId(), provider: 'telegram', enabled: true, notifyMessages: false, notifyApprovals: true,
+      configJson: JSON.stringify({ botToken: 'token', chatId: '1' }), createdAt: now, updatedAt: now,
+    });
+    fixture.repo.saveMessage(MessageSchema.parse({
+      id: 'goal', organizationId: organizationId(), threadId: channelId, channelId, senderId: fixture.ownerId, content: 'Send the parcel',
+      senderKind: 'human', kind: 'human', createdAt: now, metadata: { goalMode: true },
+    }));
+    try {
+      const { id } = await run('kofi', [open], [use('press', { n: 4 })]);
+      const asked = requests.length;
+      await vi.waitFor(() => expect(phone).toEqual([expect.stringContaining('kofi asks: Can I use Parcel Desk?')]));
+      expect(requests).toHaveLength(asked);
+      await approve();
+      await vi.waitFor(() => expect(phone[1]).toMatch(/kofi asks: Can I press “Buy label” in Parcel Desk\?[^]*Total €6\.40/));
+      expect(status(id)).toBe('waiting_for_approval');
+      expect(requests).toHaveLength(asked + 1);
+      expect(actions()).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('stops in the middle of an action when the person writes "Stop"', async () => {
     world({ slow: true });
     const { id } = await run('kofi', [open], [use('type', { n: 2, text: '1.2' })], [use('press', { n: 1 })]);
@@ -221,7 +254,9 @@ describe('agents that use an app on this Mac', () => {
     // The computer is free at once.
     world({ slow: false });
     const next = await run('ines', [open]);
-    expect(status(next.id)).toBe('waiting_for_approval');
+    await approve();
+    await settled(next.id, 'completed');
+    expect(outputs(next.id).at(-1)).toContain('New label');
     expect(status(id)).toBe('cancelled');
     expect(actions()).toEqual(['type Weight, kg 1.2']);
   });
