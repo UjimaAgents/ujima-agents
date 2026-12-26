@@ -21,14 +21,8 @@ export type { CacheRecovery, ConnectResult } from './cache-recovery';
 export { parseMCPConfigJSON, parseMCPConfigObject } from './parse-config';
 export type { ParseConfigResult } from './parse-config';
 
-export {
-  CURATED_REGISTRY,
-  listRegistry,
-  findRegistryEntry,
-  searchRegistry,
-  instantiateFromRegistry,
-} from './registry';
-export type { RegistryEntry, InstantiateOptions } from './registry';
+export { CURATED_REGISTRY, findRegistryEntry } from './registry';
+export type { RegistryEntry } from './registry';
 
 export {
   SIGN_IN_NEEDED,

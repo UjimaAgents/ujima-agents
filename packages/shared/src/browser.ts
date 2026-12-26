@@ -2,14 +2,7 @@ export const UJIMA_VERSION = "0.1.0";
 export * from "./provider-kinds.js";
 export * from "./types.js";
 export * from "./conversation-markers.js";
-export {
-  appendEvents,
-  compareActivityEvents,
-  filterActivity,
-  uniqueAgents,
-  uniqueTypes,
-} from "./activity-stream.js";
-export type {ActivityEvent, ActivityFilter} from "./activity-stream.js";
+export * from "./activity-stream.js";
 export * from "./governance-policy.js";
 export * from "./classify-tool.js";
 export * from "./effective-classification.js";
