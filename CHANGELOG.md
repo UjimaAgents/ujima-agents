@@ -10,9 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Agents decide when to answer. Write without naming anyone, and a small model wakes the agents that fit. The line under the message shows who takes it. Ujima picks the model: one made for decisions, or else the cheapest one of a provider or subscription you connected. Choose another one in the last step of the setup or under **Settings → Providers**.
-- Your phone gets fewer messages. A small model finds the ones that need a person now. Approvals and questions always arrive, and webhooks still get everything.
+- Your phone gets fewer messages. A small model finds the ones that need a person now. Progress notes and chats between agents stay in the chat. Approvals and questions always arrive, and webhooks still get everything.
 - An agent at work leaves a separate request for later and answers it in a turn of its own. Corrections and questions about the work still reach it before its next step.
-- Write "Stop" to end the work of an agent at once.
+- Write "Stop" to end the work in a chat at once, or mention an agent to stop only that one.
 - Agents skip heartbeats and memory reviews when there is clearly nothing to do. Schedules always run.
 - **Sign in with OpenRouter** connects the account without copying an API key.
 

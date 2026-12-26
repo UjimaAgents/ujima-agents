@@ -77,7 +77,6 @@ export type ChannelStore = Pick<
  */
 export type ConversationStore = Pick<
   ApiRepository,
-  | 'findActiveRunForMemberThread'
   | 'ensureThread'
   | 'findMessageByClientId'
   | 'getAttachment'

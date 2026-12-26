@@ -977,16 +977,18 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
   let handleMessagePublished: ((msg: Message) => void) | undefined;
   const conversations = new ConversationService(context.repo, context.realtime, {
     onMemberAlerted: async (input) => {
-      const { organizationId, memberId, threadId, messageId } = input;
-      const message = context.repo.getMessage(organizationId, messageId);
-      const run = context.repo.findActiveRunForMemberThread(organizationId, memberId, threadId);
-      if (message && run && isStopRequest(context.repo, message)) {
-        cancelRunPort.call(organizationId, run.id, 'Stopped by user');
-        return;
-      }
       await wakeMemberPort.call(input);
     },
     onMessagePublished: (msg) => handleMessagePublished?.(msg),
+    stopWork: (message) => {
+      if (!isStopRequest(context.repo, message)) return false;
+      const { organizationId, threadId, mentions } = message;
+      const runs = context.repo
+        .listActiveRuns(organizationId)
+        .filter((run) => run.threadId === threadId && (!mentions.length || mentions.includes(run.agentId)));
+      for (const { id } of runs) cancelRunPort.call(organizationId, id, 'Stopped by user');
+      return runs.length > 0;
+    },
     summarizeConversation: (...args) => summarizeConversationPort.call(...args),
     decide: answerDecider(context.repo, context.teamStore, decisions),
     autoCompactConversations: true,

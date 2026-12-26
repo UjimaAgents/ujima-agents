@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { normalizeToDottedToolName } from '@ujima/agent-core';
-import { latestMessages, quote, type Decisions } from './decisions.js';
+import { selectPromptContextMessages } from '../utils/prompt-context.js';
+import { quote, type Decisions } from './decisions.js';
 import type { ApiRepository } from './repository-reader.js';
 import type { TeamStore } from './team-store.js';
 import type { ToolService } from './tool-service.js';
@@ -121,7 +122,11 @@ export class MemoryReviewService {
 
   private async reviewTurn(input: { organizationId: string; memberId: string; channelId: string; runId: string }) {
     const { organizationId, channelId, runId } = input;
-    const recent = latestMessages(this.repo, organizationId, channelId).slice(-this.reviewContextSize);
+    // The same messages that the review reads.
+    const recent = selectPromptContextMessages(
+      this.repo.listMessages(organizationId, channelId, undefined, 600).data,
+      this.reviewContextSize,
+    );
     const state = { messages: quote(this.repo, recent, 4_000) };
     if (await this.decisions?.isClearlyNo(organizationId, `memory:${runId}`, state, WORTH_SAVING)) return;
     await this.spawnReview(input);

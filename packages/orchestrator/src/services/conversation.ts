@@ -48,6 +48,8 @@ export type { WakePolicy, PublishMessageOptions, MemberAlertInput } from './conv
 export interface ConversationServiceOptions {
   onMemberAlerted?: (input: MemberAlertInput) => Promise<void> | void;
   onMessagePublished?: (message: Message) => void | Promise<void>;
+  /** Ends the work in a chat when a message only says stop. Returns true when it did, and then nobody wakes. */
+  stopWork?: (message: Message) => boolean;
   summarizeConversation?: (
     messages: Message[],
     mode: 'summary' | 'archive',
@@ -62,6 +64,7 @@ export interface ConversationServiceOptions {
 export class ConversationService {
   private readonly onMemberAlerted?: (input: MemberAlertInput) => Promise<void> | void;
   private readonly onMessagePublished?: (message: Message) => void | Promise<void>;
+  private readonly stopWork?: ConversationServiceOptions['stopWork'];
   private readonly summarizeConversation?: ConversationServiceOptions['summarizeConversation'];
   private readonly contextWindowTokens: NonNullable<ConversationServiceOptions['contextWindowTokens']>;
   private readonly autoCompactConversations: boolean;
@@ -79,6 +82,7 @@ export class ConversationService {
   ) {
     this.onMemberAlerted = options.onMemberAlerted;
     this.onMessagePublished = options.onMessagePublished;
+    this.stopWork = options.stopWork;
     this.summarizeConversation = options.summarizeConversation;
     this.contextWindowTokens = options.contextWindowTokens ?? (() => 128_000);
     this.autoCompactConversations = options.autoCompactConversations ?? false;
@@ -348,6 +352,7 @@ export class ConversationService {
       const suppressWake =
         options?.wakePolicy === 'never' ||
         isWorkflowCommand ||
+        this.stopWork?.(emittedMessage) ||
         this.wakeDispatcher.shouldSuppressDmWake(emittedMessage, channel);
       if (!suppressWake) {
         this.wakeDispatcher.fanout('alertMentionedMembers', this.wakeDispatcher.alertMentionedMembers(emittedMessage, resolvedMentions, channel));

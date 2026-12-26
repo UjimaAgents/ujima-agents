@@ -55,7 +55,7 @@ async function nothingIsOpen({ repo, decisions }: SchedulerDomainInput, job: Sch
     task: `${job.name}: ${job.prompt}`,
     now: new Date().toISOString(),
     last_look: lastRunAt,
-    messages: quote(repo, messages.slice(-6)),
+    messages: quote(repo, messages.filter(({ metadata }) => !metadata?.runProgress).slice(-6)),
   };
   return decisions.isClearlyNo(organizationId, `heartbeat:${job.id}`, state, COULD_FIND_SOMETHING);
 }
@@ -112,9 +112,9 @@ export function createSchedulerDomain(input: SchedulerDomainInput): SchedulerDom
       if (!channelId || !input.repo.getChannel(job.organizationId, channelId)) {
         throw new ScheduledJobSetupError('Choose a channel for this heartbeat, then resume it.');
       }
-      if (await nothingIsOpen(input, job, channelId)) return;
       // Already at work here: skip this beat instead of queueing beats behind the run.
       if (input.repo.findActiveRunForMemberThread(job.organizationId, job.memberId, channelId)) return;
+      if (await nothingIsOpen(input, job, channelId)) return;
       // Hidden: a heartbeat is visible only when the agent has something to report.
       await wakeAgent({ ...job, channelId }, 'heartbeat', `Heartbeat: ${job.name}`, {
         traceOnly: true,

@@ -167,7 +167,7 @@ describe('small decisions on the production service graph', () => {
       expect(asked).toEqual([]);
     });
 
-    it('stops only the agents at work when a channel is told to stop', async () => {
+    it.each(['active', 'passive'] as const)('stops only the agents at work in a channel, also an agent that is %s', async (mode) => {
       const bob = makeScriptedModel([]);
       let entered = false;
       const alice = makeScriptedModel([
@@ -177,6 +177,7 @@ describe('small decisions on the production service graph', () => {
         },
       ]);
       const stack = await start({ [ALICE]: alice.model, [BOB]: bob.model });
+      stack.repo.setChannelMemberMode(stack.organizationId, stack.repo.getChannel(stack.organizationId, 'general')!.id, ALICE, mode);
       stack.say('@alice build the header');
       await vi.waitFor(() => expect(entered).toBe(true), 5_000);
       stack.say('Stop');
@@ -216,6 +217,8 @@ describe('small decisions on the production service graph', () => {
       repo.saveScheduledJob({ ...job, lastRunAt: ago(1), nextRunAt: ago(0.1) });
       const run = async () => {
         stack.services.scheduler.start();
+        // The run and the decision are both over once the job is.
+        await vi.waitFor(() => expect(asked.length + prompts.length).toBeGreaterThan(0), 5_000);
         await new Promise((resolve) => setTimeout(resolve, 500));
         stack.services.scheduler.stop();
         return prompts.length;
