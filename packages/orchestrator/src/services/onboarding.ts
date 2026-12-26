@@ -430,16 +430,15 @@ export class OnboardingService {
     createdBy: string,
   ): Promise<void> {
     if (!this.pluginRegistry) return;
-    const seeded = new Set(
-      JSON.parse(this.repo.getWorkspaceSetting(organizationId, SEEDED_SKILLS_KEY) ?? '[]') as string[],
-    );
     for (const url of DEFAULT_SKILL_URLS) {
-      if (seeded.has(url)) continue;
       try {
+        // Read inside the try: the daemon can stop, and close the database, during a download.
+        const seeded = JSON.parse(this.repo.getWorkspaceSetting(organizationId, SEEDED_SKILLS_KEY) ?? '[]') as string[];
+        if (seeded.includes(url)) continue;
         if (!this.repo.getPluginInstallBySourceUrl(organizationId, url)) {
           await this.pluginRegistry.installFromUrl({ organizationId, createdBy, sourceUrl: url });
         }
-        this.repo.saveWorkspaceSetting(organizationId, SEEDED_SKILLS_KEY, JSON.stringify([...seeded.add(url)]));
+        this.repo.saveWorkspaceSetting(organizationId, SEEDED_SKILLS_KEY, JSON.stringify([...seeded, url]));
       } catch (err) {
         // best-effort: log and continue — a bad URL or network hiccup
         // should never break org creation or the migration sweep.
