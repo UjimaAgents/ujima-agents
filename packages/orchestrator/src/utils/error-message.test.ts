@@ -64,7 +64,7 @@ describe('describeRunFailure', () => {
     );
     const signedOut = Object.assign(apiCallError(401), { message: 'Codex returned 401: Unauthorized' });
     expect(describeRunFailure(signedOut, { providerKind: 'openai-codex' }).message).toBe(
-      'OpenAI Codex rejected your sign-in. Run "codex login", then retry. (Codex returned 401: Unauthorized)',
+      'OpenAI Codex rejected your sign-in. Reconnect it in Settings → Providers, then retry. (Codex returned 401: Unauthorized)',
     );
   });
 

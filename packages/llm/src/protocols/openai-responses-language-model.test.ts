@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { OpenAIResponsesLanguageModel } from './openai-responses-language-model.js';
 
 describe('OpenAIResponsesLanguageModel', () => {
-  it('scopes Codex turn state by conversation and clears it after a terminal response', async () => {
+  it('scopes Codex turn state by run and clears it after a terminal response', async () => {
     const requestHeaders: Headers[] = [];
     let requestNumber = 0;
     const model = new OpenAIResponsesLanguageModel('gpt-5.4-mini', {
@@ -29,10 +29,10 @@ describe('OpenAIResponsesLanguageModel', () => {
       },
     });
 
-    const run = async (conversationKey: string) => {
+    const run = async (run: string) => {
       const result = await model.doStream({
         prompt: [{ role: 'user', content: [{ type: 'text', text: 'go' }] }],
-        providerOptions: { openai: { conversationKey } },
+        providerOptions: { codex: { run } },
       });
       const reader = result.stream.getReader();
       while (!(await reader.read()).done) {
@@ -40,10 +40,10 @@ describe('OpenAIResponsesLanguageModel', () => {
       }
     };
 
-    await run('org:thread-a:run-a');
-    await run('org:thread-b:run-b');
-    await run('org:thread-a:run-a');
-    await run('org:thread-a:run-a');
+    await run('run-a');
+    await run('run-b');
+    await run('run-a');
+    await run('run-a');
 
     expect(requestHeaders[0]?.get('x-codex-turn-state')).toBeNull();
     expect(requestHeaders[1]?.get('x-codex-turn-state')).toBeNull();
@@ -144,6 +144,62 @@ describe('OpenAIResponsesLanguageModel', () => {
         },
       },
     });
+  });
+
+  it('sends each thought back in one piece, and none that Codex cannot read', async () => {
+    let requestBody: any;
+    const model = new OpenAIResponsesLanguageModel('gpt-5.4-mini', {
+      fetch: async (_request, init) => {
+        requestBody = JSON.parse(String(init?.body));
+        return new Response('{"id":"r","created_at":1,"model":"m","output":[]}');
+      },
+    });
+    const thought = (text: string, itemId: string, reasoningEncryptedContent: string | null) =>
+      ({ type: 'reasoning', text, providerOptions: { openai: { itemId, reasoningEncryptedContent } } }) as const;
+    await model.doGenerate({
+      prompt: [
+        { role: 'user', content: [{ type: 'text', text: 'go' }] },
+        {
+          role: 'assistant',
+          content: [
+            thought('first', 'rs_1', null),
+            thought('second', 'rs_1', 'enc-1'),
+            thought('', 'rs_2', 'enc-2'),
+            thought('of another provider', 'rs_3', null),
+          ],
+        },
+      ],
+    });
+    expect(requestBody.input.slice(1)).toEqual([
+      {
+        type: 'reasoning',
+        id: 'rs_1',
+        encrypted_content: 'enc-1',
+        summary: [{ type: 'summary_text', text: 'first' }, { type: 'summary_text', text: 'second' }],
+      },
+      { type: 'reasoning', id: 'rs_2', encrypted_content: 'enc-2', summary: [] },
+    ]);
+  });
+
+  it.each([
+    ['gpt-5.4-mini', undefined, { summary: 'auto' }],
+    ['gpt-5.4-mini', 'low', { effort: 'low', summary: 'auto' }],
+    ['gpt-5.4-mini', 'none', { effort: 'none' }],
+    ['gpt-5.3-codex-spark', 'low', { effort: 'low' }],
+  ])('asks %s with effort %s for a summary of its thinking where there is one', async (modelId, reasoningEffort, reasoning) => {
+    let requestBody: any;
+    const model = new OpenAIResponsesLanguageModel(modelId, {
+      fetch: async (_request, init) => {
+        requestBody = JSON.parse(String(init?.body));
+        return new Response('{"id":"r","created_at":1,"model":"m","output":[]}');
+      },
+    });
+    await model.doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'go' }] }],
+      providerOptions: { openai: { ...(reasoningEffort && { reasoningEffort }) } },
+    });
+    expect(requestBody).toMatchObject({ include: ['reasoning.encrypted_content'] });
+    expect(requestBody.reasoning).toEqual(reasoning);
   });
 
   it('can omit max_output_tokens when transport does not support it', async () => {

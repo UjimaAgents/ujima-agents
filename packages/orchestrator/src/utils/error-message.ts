@@ -68,10 +68,10 @@ export interface RunFailure {
 
 const PROVIDERS_SETTINGS_PATH = 'Settings → Providers';
 
-/** Providers that use a sign-in on this computer, with the command that renews it. */
-const SIGN_IN_COMMANDS: Record<string, string> = {
-  'openai-codex': 'codex login',
-  'anthropic-claude-code': 'claude auth login',
+/** Providers that use a sign-in on this computer, with the way to renew it. */
+const SIGN_IN_AGAIN: Record<string, string> = {
+  'openai-codex': `Reconnect it in ${PROVIDERS_SETTINGS_PATH}`,
+  'anthropic-claude-code': 'Run "claude auth login"',
 };
 
 const DEFAULT_PROVIDER_ORIGINS: Record<string, string> = {
@@ -104,10 +104,10 @@ export function friendlyProviderErrorMessage(
   const kind = context.providerKind?.trim().toLowerCase() || undefined;
   const provider = providerDisplayName(kind);
   const isOllama = kind === 'ollama';
-  const signInCommand = SIGN_IN_COMMANDS[kind ?? ''];
+  const signInAgain = SIGN_IN_AGAIN[kind ?? ''];
   switch (code) {
     case 'auth':
-      if (signInCommand) return `${provider} rejected your sign-in. Run "${signInCommand}", then retry.`;
+      if (signInAgain) return `${provider} rejected your sign-in. ${signInAgain}, then retry.`;
       return `${provider} rejected the API key. Update it in ${PROVIDERS_SETTINGS_PATH}, then retry.`;
     case 'unreachable': {
       const baseUrl = displayBaseUrl(kind, context.baseUrl, context.url);
@@ -119,7 +119,7 @@ export function friendlyProviderErrorMessage(
         : `Can't reach ${provider}. Check that it's running, then retry.`;
     }
     case 'rate_limited':
-      if (signInCommand) return `${provider} is limiting your usage.`;
+      if (signInAgain) return `${provider} is limiting your usage.`;
       return `${provider} is rate-limiting requests. Wait a minute, then retry.`;
     case 'not_configured':
       return `No model provider is connected for ${context.agentName ?? 'this agent'}. Add one in ${PROVIDERS_SETTINGS_PATH}.`;
@@ -145,7 +145,7 @@ export function describeRunFailure(error: unknown, context: RunFailureContext = 
   }
   // A plan's usage limit can last for hours, and only the provider's own words say so.
   const showReason =
-    classified.code !== 'unreachable' && SIGN_IN_COMMANDS[context.providerKind ?? ''] !== undefined;
+    classified.code !== 'unreachable' && SIGN_IN_AGAIN[context.providerKind ?? ''] !== undefined;
   return {
     message: showReason ? `${friendly} (${errorMessage(error)})` : friendly,
     code: classified.code,

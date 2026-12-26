@@ -35,6 +35,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Agents that use a Claude subscription now work like all others. They see pictures and documents, wait for approvals and answers, hear new messages before their next step, follow the full description of each tool, and show their thinking. The reasoning setting **None** works too.
 - A Claude subscription is no longer replaced by an `ANTHROPIC_API_KEY` from the environment of Ujima, which would cost money.
 - **Test** under **Settings → Providers** asks Claude for an answer. Before, it only looked for a login, so an expired one passed.
+- Agents on a ChatGPT subscription no longer stop when the sign-in gets old. Ujima renews it in time, also when Codex renews it too.
+- The sign-in to Codex works with the Codex program again, which could not read the login that Ujima saved. **Reconnect** now waits for the new sign-in, and a short loss of the connection does not end it.
+- Agents on a ChatGPT subscription answer faster in long runs: they keep one connection, and Codex can use its cache. They also show their thinking and remember it from step to step.
+- When a ChatGPT plan is used up, the message says when it works again.
+- A login of Codex with an API key works. Its agents use the OpenAI API.
+- **Test** checks the sign-in to Codex with OpenAI, and the model list comes from there. Before, it only looked for a file.
 
 ## [0.1.0] - 2026-12-26
 

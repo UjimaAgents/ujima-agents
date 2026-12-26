@@ -6,7 +6,7 @@ import type { LanguageModelV3, SharedV3ProviderOptions } from '@ai-sdk/provider'
 import { defaultSettingsMiddleware, wrapLanguageModel, type LanguageModel, type LanguageModelMiddleware } from 'ai';
 import type { ReasoningEffort } from '@ujima/shared';
 import { clampReasoningEffortForProvider, isClaude5OrLater, isKeylessProviderKind, isRouterKind, ROUTERS } from '@ujima/shared';
-import { createCodexResponsesModel } from './codex-responses.js';
+import { createCodexResponsesModel, type CodexTokenSource } from './codex-responses.js';
 import { createClaudeCodeModel } from './claude-code-sdk.js';
 import { LLMError, PROVIDER_KINDS, type ProviderKind } from './types.js';
 
@@ -210,6 +210,8 @@ export interface SelectLanguageModelInput {
   cwd?: string;
   /** API key. Required unless {@link isKeylessProviderKind}. */
   apiKey?: string;
+  /** The ChatGPT sign-in of this computer, for `openai-codex`. It is used before `apiKey`. */
+  codexToken?: CodexTokenSource;
   /** Custom base URL. Hosted kinds default to their public address; `ollama` defaults to `http://127.0.0.1:11434/v1`. */
   baseUrl?: string;
   reasoningEffort?: ReasoningEffort;
@@ -233,7 +235,8 @@ export function selectLanguageModel(input: SelectLanguageModelInput): LanguageMo
   }
 
   if (input.kind === 'openai-codex') {
-    const accessToken = input.apiKey ?? process.env.UJIMA_CODEX_ACCESS_TOKEN ?? process.env.CHATGPT_ACCESS_TOKEN;
+    const accessToken =
+      input.codexToken ?? input.apiKey ?? process.env.UJIMA_CODEX_ACCESS_TOKEN ?? process.env.CHATGPT_ACCESS_TOKEN;
     if (!accessToken) {
       throw new LLMError('not_configured', 'openai-codex responses transport requires apiKey or UJIMA_CODEX_ACCESS_TOKEN');
     }

@@ -78,15 +78,38 @@ export function releaseDay(value: unknown): string | undefined {
   return Number.isFinite(date.getTime()) && date.toISOString().startsWith(day) ? day : undefined;
 }
 
-async function codexModels(): Promise<DiscoveredModel[]> {
+interface CodexModels {
+  client_version?: string;
+  models: { slug: string; visibility?: string }[];
+}
+
+/** The list that Codex sent last. */
+let liveCodexModels: DiscoveredModel[] = [];
+
+const shownModels = ({ models }: CodexModels): DiscoveredModel[] =>
+  models.filter((m) => m.visibility !== "hide" && typeof m.slug === "string").map((m) => ({ id: m.slug }));
+
+/** Keeps the list that Codex just sent. One in another shape does not count. */
+export function keepCodexModels(answer: unknown): void {
   try {
-    const path = join(process.env.CODEX_HOME || join(homedir(), ".codex"), "models_cache.json");
-    const { models } = JSON.parse(await readFile(path, "utf8")) as { models: { slug: string; visibility?: string }[] };
-    return models.filter((m) => m.visibility !== "hide" && typeof m.slug === "string").map((m) => ({ id: m.slug }));
+    liveCodexModels = shownModels(answer as CodexModels);
   } catch {
-    return [];
+    liveCodexModels = [];
   }
 }
+
+/** The list that the Codex program saved on this computer. */
+export async function savedCodexModels(): Promise<CodexModels> {
+  try {
+    const path = join(process.env.CODEX_HOME || join(homedir(), ".codex"), "models_cache.json");
+    const saved = JSON.parse(await readFile(path, "utf8")) as CodexModels;
+    return Array.isArray(saved.models) ? saved : { models: [] };
+  } catch {
+    return { models: [] };
+  }
+}
+
+const codexModels = async () => (liveCodexModels.length ? liveCodexModels : shownModels(await savedCodexModels()));
 
 const sources: Record<string, string> = {
   "openai-codex": "openai",

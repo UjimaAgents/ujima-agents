@@ -20,6 +20,8 @@ export {
   getDefaultOpenAiCompatBaseUrl,
   type SelectLanguageModelInput,
 } from './select.js';
+export { CODEX_BASE_URL, codexFetch, readCodexToken, type CodexTokenSource } from './codex-responses.js';
+export type { CodexRequestScope } from './protocols/openai-responses-api-types.js';
 export {
   createClaudeCodeModel,
   type ClaudeCodeModelOptions,

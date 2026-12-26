@@ -37,10 +37,10 @@ These services have models of Anthropic, OpenAI, Google, and many others behind 
 
 ## Subscriptions
 
-- **ChatGPT:** sign in with the Codex CLI on the same computer. Ujima uses that login.
+- **ChatGPT:** choose **Connect Codex** and enter the code on the page of OpenAI. If you use the Codex program on the same computer, Ujima finds its login. Both share it, and Ujima keeps it fresh. If Codex has an API key instead of an account, agents use the OpenAI API with that key.
 - **Claude:** install [Claude Code](https://code.claude.com/docs) and run `claude auth login` on the same computer. Ujima runs that program and does not include a copy. On a computer without a browser, run `claude setup-token` and start Ujima with the token in `CLAUDE_CODE_OAUTH_TOKEN`. An `ANTHROPIC_API_KEY` in the environment is not used here, so a run never moves from the subscription to paid API use.
 
-Then choose the subscription under **Connection** when you add the provider. **Test** under **Settings → Providers** asks the subscription for a real answer, which uses very little of it.
+Then choose the subscription under **Connection** when you add the provider. **Test** under **Settings → Providers** shows if the sign-in still works. For Claude it asks for one short answer, which uses very little of the plan.
 
 ## Ollama
 
