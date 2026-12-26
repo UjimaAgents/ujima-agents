@@ -111,6 +111,7 @@ export {
   summarizeTeam,
   validateProviderKeys,
 } from './services/index.js';
+export { computerAccess, pauseComputer } from './services/computer.js';
 export { materializeMcpDef } from './services/mcp-runtime.js';
 export { createSpiritModelResolver } from './utils/create-spirit-model-resolver.js';
 export {

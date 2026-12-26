@@ -8,6 +8,7 @@ import {
   canonicalizeApprovalGrantScope,
   formatPersistedApprovalGrantReason,
   parseApprovalReasonValue,
+  parseComputerScope,
   parseConnectorScope,
   stripApprovalScopeDisplayFields,
   type ApprovalRequest,
@@ -222,6 +223,13 @@ export class ApprovalService {
 
   async resolveApproval(input: ApprovalResolveInput): Promise<ApprovalRequest> {
     const existing = this.repo.getApproval(input.organizationId, input.approvalId);
+    const computer = parseComputerScope(parseApprovalReasonValue(existing?.reason, 'scope'));
+    if (computer && input.status === 'approved') {
+      // An app is allowed for the task at least, and an important press never for more than this one time.
+      const resolution =
+        computer.kind === 'press' ? 'allow_once' : input.resolution === 'allow_always' ? 'allow_always' : 'allow_family';
+      input = { ...input, resolution };
+    }
     const rawScope = existing?.reason ? parseApprovalReasonValue(existing.reason, 'scope') ?? undefined : undefined;
     const operationalScope = existing ? extractOperationalScope(existing) : undefined;
     const persistedScope =

@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { ApprovalRequest, Message } from '@ujima/shared';
+import { computerQuestion, type ApprovalRequest, type ComputerScope, type Message } from '@ujima/shared';
 import type { ApiRepository } from './repository-reader.js';
 
 interface NotificationChannel {
@@ -25,6 +25,8 @@ export interface NotifyApprovalInput {
   action: string;
   resourcePath: string;
   approvalId: string;
+  /** For an app on this Mac, or a press in it. */
+  computer?: ComputerScope | null;
 }
 
 export class NotificationService {
@@ -202,7 +204,11 @@ export class NotificationService {
     }
     if (this.logErrors) console.error(`[notify] found ${active.length} channel(s) for approval`);
 
-    const text = `🔓 Approval needed: ${input.requesterName} wants to ${input.action} on ${input.resourcePath} (${input.resourceType})`;
+    const text = input.computer
+      ? `🔓 ${input.requesterName} asks: ${computerQuestion(input.computer)} ${
+          input.computer.kind === 'app' ? 'A yes counts for this task.' : ['The window shows:', ...(input.computer.shows ?? [])].join('\n').slice(0, 800)
+        }`
+      : `🔓 Approval needed: ${input.requesterName} wants to ${input.action} on ${input.resourcePath} (${input.resourceType})`;
     for (const channel of active) {
       try {
         if (channel.provider === 'telegram') {

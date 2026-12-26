@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Sign in with OpenRouter** connects the account without copying an API key.
 - **Meta** is a provider, with its Muse models.
 - Five more services with one account for the models of many makers: Vercel AI Gateway, Requesty, Kilo, Poe, and Eden AI. See [Model providers](docs/providers.md#one-account-for-many-makers).
+- Agents can use an app on your Mac in the background, while you keep your mouse and keyboard. An agent asks once for each app, and again before every press that may send, pay, delete, install, or sign in. Terminals, browsers, password managers, and system apps stay closed. Take an app away under **Settings → Tools**.
 
 ### Changed
 

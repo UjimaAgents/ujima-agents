@@ -4,6 +4,8 @@ import {
   SocketEventNames,
   getDirectMessageThreadId,
   isOneToOneThread,
+  parseApprovalReasonValue,
+  parseComputerScope,
   type MemberAlertFailureStage,
   type Member,
   type Message,
@@ -15,6 +17,7 @@ import { ApprovalService } from './approval.js';
 import { createAuthDomain } from './auth-domain.js';
 import { createNotificationsDomain } from './notifications-domain.js';
 import type { ApiServiceContext } from './context.js';
+import { onComputerStop } from './computer.js';
 import { answerDecider, createDecisions } from './decisions.js';
 import { interjectionDecider, isStopRequest } from './interjections.js';
 import { ConversationService, type ConversationServiceOptions } from './conversation.js';
@@ -1456,6 +1459,9 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
       action: input.action,
       resourcePath: input.resourcePath,
       approvalId: input.approvalId,
+      computer: parseComputerScope(
+        parseApprovalReasonValue(context.repo.getApproval(input.organizationId, input.approvalId)?.reason, 'scope'),
+      ),
     });
   });
   const adminDomain = createAdminDomain({
@@ -1684,6 +1690,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
   // the workflow engine (child-run → node-run correlation + completion
   // decisions), drain-pending-member-alert, memory-review's turn
   // counter, and the trajectory writer.
+  onComputerStop((organizationId, runId) => void spirits.cancelRun(organizationId, runId, 'Stopped by the person in the app.'));
   spirits.setRunCompletedHook(async (run) => {
     if (run.status === 'waiting_for_input') {
       const { organizationId, id, agentId } = run;

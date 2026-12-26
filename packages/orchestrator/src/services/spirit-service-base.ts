@@ -21,6 +21,8 @@ import { ACTIVE_GOAL_STATUSES, goalModeEnabledFromMessage, pendingGoalTasksPromp
 import { scheduleModeEnabledFromMessage } from './schedule-prompt.js';
 import type { AgentLoopChunk } from './agent-loop.js';
 import { normalizeStepTokenUsage } from './token-usage.js';
+import { releaseComputer } from './computer.js';
+import { isLiveStatus } from './live-status.js';
 import { SILENT_TERMINATING_TOOLS } from './run-reply-guard.js';
 import { wrapAttachmentCapture } from '../utils/tool-output.js';
 import type { HumanPause } from './agent-loop.js';
@@ -252,6 +254,7 @@ export class SpiritServiceBase {
 
   protected invokeRunTerminalHook(run: RunState): void {
     this.heldMessages.delete(this.runKey(run.organizationId, run.id));
+    if (!isLiveStatus(run.status)) releaseComputer(run.id);
     if (!this.runCompletedHook) return;
     try {
       const result = this.runCompletedHook(run);

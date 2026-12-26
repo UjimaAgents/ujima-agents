@@ -1,47 +1,14 @@
 import { existsSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer, type Server } from 'node:http';
+import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { text } from 'node:stream/consumers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RoleConfigSchema } from '@ujima/framework';
 import { createApiServices, type ApiServices } from '@ujima/orchestrator';
 import { createPermissionMiddleware } from '@ujima/permissions';
 import { createOnboardedFixture } from './helpers/create-onboarded-fixture.js';
-
-type ToolCall = { toolName: string; input: Record<string, unknown> };
-
-/** An OpenAI-compatible model on this machine. Each call of `nextStep` is one model step. */
-function startScriptedModel(nextStep: (request: string) => ToolCall[] | undefined): Promise<Server> {
-  let callCount = 0;
-  const server = createServer(async (request, response) => {
-    const calls = nextStep(await text(request));
-    const delta = calls
-      ? {
-          tool_calls: calls.map((call, index) => ({
-            index,
-            id: `call-${++callCount}`,
-            type: 'function',
-            function: { name: call.toolName, arguments: JSON.stringify(call.input) },
-          })),
-        }
-      : { content: 'Done.' };
-    const chunk = (part: object, finish_reason: string | null) =>
-      `data: ${JSON.stringify({
-        id: 'x',
-        object: 'chat.completion.chunk',
-        created: 1,
-        model: 'm',
-        choices: [{ index: 0, delta: part, finish_reason }],
-      })}\n\n`;
-    response.writeHead(200, { 'content-type': 'text/event-stream' });
-    response.end(
-      `${chunk({ role: 'assistant', ...delta }, null)}${chunk({}, calls ? 'tool_calls' : 'stop')}data: [DONE]\n\n`,
-    );
-  });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
-}
+import { startScriptedModel, type ToolCall } from './helpers/scripted-model.js';
 
 describe('tool approvals, end to end', () => {
   let fixture: Awaited<ReturnType<typeof createOnboardedFixture>>;

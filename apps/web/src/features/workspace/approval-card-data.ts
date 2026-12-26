@@ -1,6 +1,8 @@
 import {
+  computerQuestion,
   parseApprovalDisplayScopesFromReason,
   parseApprovalReasonValue,
+  parseComputerScope,
   type ApprovalRequest,
   type Member,
 } from "@ujima/shared/browser";
@@ -17,6 +19,7 @@ export function approvalToCard(
     filesystem: fsParsed,
     connector: connectorParsed,
   } = parseApprovalDisplayScopesFromReason(approval.reason);
+  const computer = parseComputerScope(parseApprovalReasonValue(approval.reason, "scope"));
   const note = parseApprovalReasonValue(approval.reason, "note");
   const actionLabel = approval.action
     ? `${approval.action}${approval.resourcePath ? ` · \`${approval.resourcePath}\`` : ""}`
@@ -91,6 +94,8 @@ export function approvalToCard(
   // the parser so the discriminator is consistent across the codebase.
   if (attachmentRequestScope) {
     title = `Can I add ${attachmentRequestScope.serverDisplayName} to ${attachmentRequestScope.targetDisplayName}?`;
+  } else if (computer) {
+    title = computerQuestion(computer);
   } else if (shellParsed) {
     title = "Can I run this command?";
     shellScope = shellParsed;
@@ -110,7 +115,14 @@ export function approvalToCard(
     threadId: approval.threadId,
     requestedByMemberId: approval.requestedBy,
     title,
-    description,
+    description: computer ? "" : description,
+    computerScope: computer
+      ? {
+          ...computer,
+          organizationId: approval.organizationId,
+          model: parseApprovalReasonValue(approval.reason, "model") ?? undefined,
+        }
+      : undefined,
     shellScope,
     filesystemScope,
     connectorScope,

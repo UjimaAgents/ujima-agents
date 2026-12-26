@@ -366,6 +366,40 @@ export function buildConnectorScope(input: ParsedConnectorScope): string {
   })}`;
 }
 
+/** What an agent asks for before it uses an app on this computer, or presses something important in it. */
+export interface ComputerScope {
+  kind: 'app' | 'press';
+  /** Each agent asks for itself. */
+  memberId: string;
+  bundleId: string;
+  /** The app, as a person knows it. */
+  name: string;
+  /** For a press: what is pressed, where, what the window shows, and a mark of the whole window. A changed window asks again. */
+  label?: string;
+  window?: string;
+  shows?: string[];
+  seen?: string;
+}
+
+/** The question for a person, in the words of the agent. */
+export function computerQuestion({ kind, name, label }: ComputerScope): string {
+  return kind === 'app' ? `Can I use ${name}?` : `Can I press “${label}” in ${name}?`;
+}
+
+export function buildComputerScope(scope: ComputerScope): string {
+  return `computer:${JSON.stringify(scope)}`;
+}
+
+export function parseComputerScope(scope: string | null | undefined): ComputerScope | null {
+  if (!scope?.startsWith('computer:')) return null;
+  try {
+    const parsed = JSON.parse(scope.slice('computer:'.length)) as ComputerScope;
+    return (parsed.kind === 'app' || parsed.kind === 'press') && parsed.bundleId && parsed.memberId ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function canonicalizeApprovalGrantScope(scope: string): string {
   return canonicalizeApprovalScope(scope, false);
 }
@@ -560,6 +594,8 @@ function parseWorkspaceWriteScope(scope: string): ParsedFilesystemScope | null {
  * - Paths are posix-normalized; legacy write:/edit: shapes map to filesystem grants.
  */
 function canonicalizeApprovalScope(scope: string, family: boolean): string {
+  if (scope.startsWith('computer:')) return scope;
+
   const shell = parseShellScope(scope);
   if (shell) {
     return `shell:${JSON.stringify({

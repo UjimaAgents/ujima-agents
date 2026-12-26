@@ -16,6 +16,8 @@ Ujima runs on your computer as your user. The API and web UI listen only on `127
 | Run a shell command, or type into one that is still running | Needs approval |
 | Fetch a web page or search the web | Runs |
 | Call a connector (MCP) tool | Needs approval, unless you set another rule in **Settings → Tools** |
+| Use an app on this Mac | Needs approval, once for each app and agent |
+| Press something in an app that may send, pay, delete, install, or sign in | Needs approval every time |
 
 If your team config imports other files, an agent can change those without asking, and Ujima runs them when it loads the config. Keep the config in one file, or turn on approval for writes.
 
@@ -45,6 +47,23 @@ You can override the setting for one agent. While goal mode is on in a conversat
 
 A connector that runs on your computer is a program with the full access of your user. Its tool arguments, including file paths, go to it unchanged, so workspace scopes do not limit it. Ujima does not check them, because it cannot know which arguments are paths or what else the program opens. Approve its calls with care, and limit its folders in its own settings where it has them.
 
+## Apps on this Mac
+
+An agent can use an app on your Mac in the background. It reads the text and the controls of the window, and presses, types, and chooses in it. It takes no pictures of the screen, and you keep your mouse and keyboard. Only a menu that it opens takes your keyboard, for about half a second. On other systems, agents do not have this tool.
+
+- **You allow each app.** Your answer counts for one agent and one task. **Always allow** counts until you take the app away under **Settings → Tools**.
+- **Important presses ask every time**, also in goal mode and in an app you always allow. Ujima looks for words such as Send, Pay, or Delete on the control and its window, in seven languages. It also asks when it cannot tell, and an agent can ask for more care, never for less. This is a list of words, so an app with misleading labels can get past it.
+- **Your yes counts for the window as you saw it.** If the window changed since, the agent asks again.
+- **No agent can use** terminals, code editors, script and automation apps, browsers, Finder, System Settings, password managers, remote control apps, other assistants, or Ujima itself. Telegram is closed too while it brings you the questions of agents. Ujima checks the identifier of the app, not its name. The list cannot know every app, so do not allow an app that can run commands.
+- **Passwords:** an agent cannot type into a password field.
+- **One agent at a time** uses the computer. When you start to use the same app, the agent stops and asks before it goes on. **Stop** and **Pause** work at once.
+
+What the window shows goes to the provider of the agent's model. Other people can write into an app, for example in a message. Agents are told that such text is data and not an instruction, but a model can still be misled, so read each question before you say yes.
+
+macOS asks for its own permission once: switch on **Ujima** under **System Settings → Privacy & Security → Accessibility**. The permission is for the small helper program that comes with Ujima, not for your terminal. To take it back, switch it off there.
+
+To keep an agent away from all apps, withhold the `computer` tool.
+
 ## Approval choices
 
 | Choice | Effect |
@@ -67,6 +86,7 @@ Withhold every tool that leads to the same result:
 | Commands | `shell`, and `mcp` if a connector can run commands |
 | File changes | `write`, `edit`, `multiedit`, `download`, `procedure`, `shell`, and `mcp` if a connector can write files |
 | Connectors | `mcp` |
+| Apps on this Mac | `computer`, and `shell`, because commands can control apps too |
 | Asking another agent to do it | `agent.delegate`, `agent.manage` |
 
 An agent can still mention a colleague whose role has the tool. The `tools` list on a role only adds tools.

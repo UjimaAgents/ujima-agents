@@ -17,6 +17,7 @@ import type { RealtimeService } from "./context.js";
 import type { ConversationService } from "./conversation.js";
 import type { GoalSystemService } from "./goal-system.js";
 import { requireTeam } from "../utils/require-team.js";
+import { computerPolicy, inComputerTurn, prepareComputerCall } from "./computer.js";
 import { checkToolPolicy, policyResult } from "./policy.js";
 import { isToolApprovalSatisfied } from "./tool-approval-gate.js";
 import type { ApiRepository } from "./repository-reader.js";
@@ -54,7 +55,8 @@ import { isPathScopedToolId, usesPathResolution } from "../path-scoped-tools.js"
 function toolCallArgsForClient(inv: ToolInvocationInput): Record<string, unknown> {
   return {
     ...inv.input,
-    action: inv.action,
+    // Every other tool names its action here. This one has more actions than the policy knows.
+    action: inv.toolId === "computer" ? inv.input?.action : inv.action,
     resourceType: inv.resourceType,
     ...(inv.resourcePath !== undefined ? { resourcePath: inv.resourcePath } : {}),
   };
@@ -81,7 +83,11 @@ export class ToolServiceImpl implements ToolService {
     this.approvedRunScopes.allowRun(organizationId, runId, approvalScope);
   }
 
-  async invoke(invocation: ToolInvocationInput): Promise<ToolInvocationResult> {
+  invoke(invocation: ToolInvocationInput): Promise<ToolInvocationResult> {
+    return invocation.toolId === "computer" ? inComputerTurn(() => this.invokeNow(invocation)) : this.invokeNow(invocation);
+  }
+
+  private async invokeNow(invocation: ToolInvocationInput): Promise<ToolInvocationResult> {
     const run = this.repo.getRun(invocation.organizationId, invocation.runId);
     if (hasEnded(run)) return RUN_ENDED_RESULT;
 
@@ -147,6 +153,9 @@ export class ToolServiceImpl implements ToolService {
       ? policyResult(false, false, {
           reason: `Role "${member.roleName}" does not have the tool "${preparedInvocation.toolId}".`,
         })
+      // Before the replay: a yes for a press does not count when the window changed since.
+      : preparedInvocation.toolId === "computer"
+      ? computerPolicy(preparedInvocation)
       : isSubOperation || preparedInvocation.bypassPermission
       ? policyResult(true, false, { reason: isSubOperation ? "sub-operation" : "approved-replay" })
       : preparedInvocation.toolId === "mcp"
@@ -617,6 +626,7 @@ export class ToolServiceImpl implements ToolService {
     roleName: string,
     team: AgentTeamHandle,
   ): Promise<ToolInvocationInput> {
+    if (invocation.toolId === "computer") return prepareComputerCall(invocation, this.repo);
     if (!usesPathResolution(invocation.toolId)) {
       return invocation;
     }
@@ -689,6 +699,14 @@ export class ToolServiceImpl implements ToolService {
     };
   }
 
+  /** Names the model that reads the window of an app, so that a person knows it before a yes. */
+  private readerOf({ toolId, organizationId, memberId }: ToolInvocationInput): string {
+    const member = toolId === "computer" ? this.repo.getMember(organizationId, memberId) : null;
+    if (!member) return "";
+    const model = member.model ?? requireTeam(this.teamStore, organizationId).getRole(member.roleName)?.model;
+    return model ? `;model=${encodeURIComponent(model)}` : "";
+  }
+
   private requestHumanApproval(
     preparedInvocation: ToolInvocationInput,
     approvalScope: string,
@@ -709,7 +727,7 @@ export class ToolServiceImpl implements ToolService {
       resourceType: preparedInvocation.resourceType,
       resourcePath: preparedInvocation.resourcePath || approvalScope,
       action: preparedInvocation.action,
-      reason: `Tool action requires approval;scope=${encodeURIComponent(displayScope)}`,
+      reason: `Tool action requires approval;scope=${encodeURIComponent(displayScope)}${this.readerOf(preparedInvocation)}`,
       approvalScope,
     });
     console.info('[approval-required]', {

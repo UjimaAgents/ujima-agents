@@ -1,8 +1,11 @@
 import { memo, useEffect, useState } from "react";
+import { Pause } from "lucide-react";
 import { MemberFace } from "@/components/ui/agent-face";
+import { Button } from "@/components/ui/button";
 import { useFaceState } from "../hooks/use-face-state";
 import { AnimatedCharacters, formatTokens } from "./chat/chat-token-count";
 import { MessageSteps } from "./chat/message-steps";
+import { usedApp } from "./chat/step-words";
 import type { TraceStepData } from "./chat/trace-types";
 import { groupTraceSteps } from "../trace-grouping";
 
@@ -29,6 +32,7 @@ export const TypingIndicator = memo(function TypingIndicator({
   tokenUsage,
   changeSummary,
   onOpenChanges,
+  onPause,
 }: {
   label: string;
   typing: { id: string; name: string; kind: string }[];
@@ -40,11 +44,17 @@ export const TypingIndicator = memo(function TypingIndicator({
   tokenUsage?: { inputTokens: number; outputTokens: number };
   changeSummary?: { files: number; additions: number; deletions: number };
   onOpenChanges?: () => void;
+  /** Stops the agent in an app. It asks before it goes on. */
+  onPause?: (runId: string) => void;
 }) {
   const faceState = useFaceState();
   const elapsed = useElapsed(startedAt);
   const hasChanges = !!changeSummary && changeSummary.files > 0;
-  const hasSteps = groupTraceSteps(steps).some((step) => step.aggregatedOperations?.length);
+  const operations = groupTraceSteps(steps).flatMap((step) => step.aggregatedOperations ?? []);
+  const hasSteps = operations.length > 0;
+  // Only while the app is what the agent works on now, and for one agent, since the line names one.
+  const app = typing.length === 1 && operations.at(-1)?.type === "computer" ? usedApp(operations) : undefined;
+  const runId = steps.findLast((step) => step.toolName === "computer")?.runId;
 
   return (
     <div className="flex animate-in items-end gap-3.5 py-2">
@@ -55,11 +65,19 @@ export const TypingIndicator = memo(function TypingIndicator({
       </div>
       <div className="flex min-w-0 flex-col items-start gap-1">
         <p className="ml-4.5 text-small text-faint">
-          {label}
+          {app ? `${typing[0].name} uses ${app} now` : label}
           {elapsed ? `, ${elapsed}` : ""}
         </p>
         {hasSteps ? (
-          <MessageSteps live steps={steps} onOpenDetails={onOpenDetails} />
+          <div className="flex max-w-full flex-wrap items-end gap-2">
+            <MessageSteps live steps={steps} onOpenDetails={onOpenDetails} />
+            {app && runId && onPause ? (
+              <Button kind="soft" size="sm" onClick={() => onPause(runId)}>
+                <Pause />
+                Pause
+              </Button>
+            ) : null}
+          </div>
         ) : (
           <div aria-hidden="true" className="flex h-12 items-center gap-1 rounded-bubble rounded-bl-lg bg-fill px-4.5">
             {["[animation-delay:-0.3s]", "[animation-delay:-0.15s]", ""].map((delay) => (

@@ -45,5 +45,18 @@ describe('telegram callback delivery', () => {
     svc.stopPolling();
     setIntervalSpy.mockRestore();
   });
+});
 
+it('asks on the phone in a full sentence before an important press, with what the window shows', async () => {
+  const fetch = vi.fn(async () => new Response('{"ok":true}'));
+  vi.stubGlobal('fetch', fetch);
+  const channel = { id: 'c', provider: 'telegram', configJson: JSON.stringify({ botToken: 't', chatId: '1' }), enabled: true, notifyApprovals: true };
+  const service = new NotificationService({ listNotificationChannels: () => [channel] } as never);
+  service.logErrors = false;
+  await service.notifyApproval({
+    organizationId: 'o', requesterName: 'Kofi', resourceType: 'app', action: 'execute', resourcePath: 'Parcel Desk', approvalId: 'a',
+    computer: { kind: 'press', memberId: 'kofi', bundleId: 'x', name: 'Parcel Desk', label: 'Buy label', shows: ['Total €6.40'] },
+  });
+  vi.unstubAllGlobals();
+  expect(JSON.stringify(fetch.mock.calls)).toMatch(/Kofi asks: Can I press “Buy label” in Parcel Desk\?.*Total €6\.40/);
 });

@@ -93,6 +93,14 @@ export function copyArtifacts(stagingDir: string, rustTriple: string, distDir = 
       if (triple !== rustTriple) rmSync(join(dir, triple), { recursive: true });
     }
   }
+  // The helper to use Mac apps exists for Macs only.
+  const helper = join(u, "cli/runtime/api/bin/computer");
+  if (rustTriple.includes("darwin")) {
+    if (!existsSync(join(helper, rustTriple))) throw new Error("No computer helper for " + rustTriple + " in the API runtime");
+    for (const triple of readdirSync(helper)) if (triple !== rustTriple) rmSync(join(helper, triple), { recursive: true });
+  } else {
+    rmSync(helper, { recursive: true, force: true });
+  }
   // The launchers must not set UJIMA_HOME: that is the user's data folder.
   if (rustTriple.includes("windows")) {
     writeFileSync(join(u, "ujima.bat"), "@echo off\r\nsetlocal\r\nset \"UJIMA_ROOT=%~dp0\"\r\nset \"PATH=%UJIMA_ROOT%node\\bin;%PATH%\"\r\n\"%UJIMA_ROOT%node\\bin\\node.exe\" \"%UJIMA_ROOT%cli\\cli.js\" %*\r\n");

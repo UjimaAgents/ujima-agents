@@ -15,7 +15,7 @@ import {
   RunJobTerminateSchema,
 } from '@ujima/api-schema';
 import type { ApprovalService, AuthService, SpiritService } from '@ujima/orchestrator';
-import { canReadThread, listBackgroundJobs, peekBackgroundJob, terminateBackgroundJob } from '@ujima/orchestrator';
+import { canReadThread, computerAccess, listBackgroundJobs, pauseComputer, peekBackgroundJob, terminateBackgroundJob } from '@ujima/orchestrator';
 import { z } from 'zod';
 import { httpError } from './route-errors.js';
 import {
@@ -202,6 +202,54 @@ export function registerRunRoutes(
       requireRun(ctx, req.params.runId);
       return runs.cancelRun(ctx.organizationId, req.params.runId);
     },
+  });
+
+  register({
+    method: 'post',
+    path: '/runs/:runId/pause',
+    auth: { kind: 'org-session', organizationId: orgBody },
+    workspaceRoot: true,
+    schema: {
+      description: 'Stop what the agent does in an app of this Mac. It asks before it goes on',
+      tags: ['Runs'],
+      params: RunIdParamsSchema,
+      body: RunCancelSchema,
+      response: { 200: z.object({ paused: z.boolean() }), 400: ApiErrorSchema, 401: ApiErrorSchema, 403: ApiErrorSchema, 404: ApiErrorSchema },
+    },
+    error: { workspaceRoot: true, byPrefix: { 'Run not found': 404 }, fallback: 400 },
+    handler: async (req, ctx) => {
+      requireRun(ctx, req.params.runId);
+      return { paused: pauseComputer(req.params.runId) };
+    },
+  });
+
+  const ComputerAccessSchema = z.object({ available: z.boolean(), granted: z.boolean() });
+  register({
+    method: 'get',
+    path: '/computer/access',
+    auth: { kind: 'org-session', organizationId: orgQuery },
+    schema: {
+      description: 'Whether macOS lets agents use apps on this Mac',
+      tags: ['Runs'],
+      querystring: ApprovalListQuerySchema,
+      response: { 200: ComputerAccessSchema, 400: ApiErrorSchema, 401: ApiErrorSchema, 403: ApiErrorSchema },
+    },
+    error: { fallback: 400 },
+    handler: async () => computerAccess(),
+  });
+
+  register({
+    method: 'post',
+    path: '/computer/access',
+    auth: { kind: 'org-session', organizationId: orgBody },
+    schema: {
+      description: 'Open the list in System Settings where a person switches Ujima on',
+      tags: ['Runs'],
+      body: RunCancelSchema,
+      response: { 200: ComputerAccessSchema, 400: ApiErrorSchema, 401: ApiErrorSchema, 403: ApiErrorSchema },
+    },
+    error: { fallback: 400 },
+    handler: async () => computerAccess(true),
   });
 
   register({

@@ -495,6 +495,14 @@ export function ChannelView({
       setStopError(failure.reason instanceof Error ? failure.reason.message : "Unable to stop the run.");
     }
   }, [stopAgentRun, stoppableRunIds]);
+  const pauseRun = useCallback((runId: string) => {
+    setStopError(undefined);
+    clientFetchJson(`/api/runs/${encodeURIComponent(runId)}/pause`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ organizationId }),
+    }, "Unable to pause the agent.").catch((error: Error) => setStopError(error.message));
+  }, [organizationId]);
   const answerQuestion = useCallback(
     async (questionId: string, selectedOption: string) => {
       setResolvingQuestions((state) => ({ ...state, [questionId]: true }));
@@ -897,6 +905,7 @@ export function ChannelView({
                   tokenUsage={typingTokenUsage}
                   changeSummary={liveChangeSummary}
                   onOpenChanges={openChangesTab}
+                  onPause={pauseRun}
                 />
               ) : null}
               {hasPrompts ? (

@@ -166,9 +166,9 @@ function readGrants(db: DbHandle, organizationId: string): ApprovalGrant[] {
   });
 }
 
-/** A connector is allowed as a whole only for the rest of one run. The approval card says so. */
+/** A connector as a whole, or an app on this computer, is allowed only for the rest of one run. The approval card says so. */
 function isRunGrant(grant: ApprovalGrant): boolean {
-  return grant.reason.startsWith(APPROVAL_GRANT_FAMILY_PREFIX) && grant.scope.startsWith('connector:');
+  return grant.reason.startsWith(APPROVAL_GRANT_FAMILY_PREFIX) && /^(connector|computer):/.test(grant.scope);
 }
 
 /** Grants that outlive the run they were given in. They cover the whole organization. */

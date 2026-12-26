@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import {
+  AppWindow,
   BookOpen,
   Brain,
   Clock,
@@ -33,6 +34,7 @@ const TOOL_ICONS: Record<AggregatedOperation["type"], LucideIcon> = {
   schedule: Clock,
   message: MessageSquare,
   delegate: GitBranch,
+  computer: AppWindow,
 };
 
 /** Space between two steps. The icon tile is 34px wide with 12px to its text. */

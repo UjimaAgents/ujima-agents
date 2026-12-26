@@ -8,6 +8,7 @@ import {
 import { findToolApprovalRequiredError, findToolInputRequiredError } from './tool-loop-result.js';
 import { pendingApprovalRunSummary } from './approval-summary.js';
 import { stopForegroundCommands } from '../tools/shell.js';
+import { releaseComputer } from './computer.js';
 import type { CreateRunInput } from './spirit-types.js';
 import { SpiritServiceAgentRun } from './spirit-agent-run.js';
 
@@ -193,6 +194,7 @@ export class SpiritService extends SpiritServiceAgentRun {
     this.runAbortControllers.get(key)?.abort();
     this.runAbortControllers.delete(key);
     stopForegroundCommands(runId);
+    releaseComputer(runId);
     this.cancelDelegatesOf(cancelled);
 
     this.realtime.emit(

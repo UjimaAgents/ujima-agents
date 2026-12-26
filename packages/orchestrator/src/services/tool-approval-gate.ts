@@ -14,6 +14,10 @@ export function isToolApprovalSatisfied(input: {
   invocation: ToolInvocationInput;
 }): boolean {
   if (!input.policy.requiresApproval) return true;
+  // What still needs a yes here has no grant that counts, see `prepareComputerCall`.
+  if (input.invocation.toolId === 'computer') {
+    return input.approvedRunScopes.consumeScope(input.organizationId, input.runId, input.approvalScope);
+  }
   if (
     input.approvedRunScopes.consumeApprovedRun(
       input.organizationId,

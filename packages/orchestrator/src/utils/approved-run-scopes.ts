@@ -28,16 +28,15 @@ export class ApprovedRunScopeTracker {
     return this.approvedRuns.has(key);
   }
 
-  consumeApprovedRun(organizationId: string, runId: string, approvalScope: string): boolean {
-    const scopedKey = this.scopedRunKey(
-      organizationId,
-      runId,
-      canonicalizeApprovalGrantScope(approvalScope),
+  /** Uses up an approval of exactly this scope. */
+  consumeScope(organizationId: string, runId: string, approvalScope: string): boolean {
+    return this.approvedRunScopes.delete(
+      this.scopedRunKey(organizationId, runId, canonicalizeApprovalGrantScope(approvalScope)),
     );
-    if (this.approvedRunScopes.has(scopedKey)) {
-      this.approvedRunScopes.delete(scopedKey);
-      return true;
-    }
+  }
+
+  consumeApprovedRun(organizationId: string, runId: string, approvalScope: string): boolean {
+    if (this.consumeScope(organizationId, runId, approvalScope)) return true;
     const key = this.runKey(organizationId, runId);
     if (!this.approvedRuns.has(key)) {
       return false;

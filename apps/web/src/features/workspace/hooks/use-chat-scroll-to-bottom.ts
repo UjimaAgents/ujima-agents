@@ -105,7 +105,7 @@ export function useChatScrollToBottom({
     }
   }, [virtualizerTotalSize, scrollToLatest, feed.messages.length]);
 
-  // An open panel or a long draft makes the list lower. Keep the last message in view.
+  // An open panel or a long draft makes the list lower, and each live step makes its content longer. Keep the end in view.
   const hasMessages = feed.messages.length > 0;
   useEffect(() => {
     if (!listRef.current || !hasMessages) return;
@@ -113,8 +113,9 @@ export function useChatScrollToBottom({
       if (isAtBottomRef.current) scrollToLatest("auto");
     });
     observer.observe(listRef.current);
+    if (bottomRef.current?.parentElement) observer.observe(bottomRef.current.parentElement);
     return () => observer.disconnect();
-  }, [hasMessages, listRef, scrollToLatest]);
+  }, [hasMessages, listRef, bottomRef, scrollToLatest]);
 
   return { scrollToLatest, handleScroll, newMessageCount };
 }

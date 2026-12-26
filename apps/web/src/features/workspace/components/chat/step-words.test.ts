@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { summarizeSteps } from "./step-words";
+import { computerTitle, summarizeSteps } from "./step-words";
 import type { AggregatedOperation } from "./trace-types";
 
 const op = (type: AggregatedOperation["type"], extra: Partial<AggregatedOperation> = {}): AggregatedOperation => ({
@@ -15,6 +15,15 @@ describe("summarizeSteps", () => {
   it("counts reads and searches and names a failed test run", () => {
     const steps = [op("shell", { command: "node --test", status: "failed" }), op("read"), op("read"), op("search")];
     expect(summarizeSteps(steps)).toEqual({ text: "Read 2 files, searched, ran the tests", failed: 1 });
+  });
+
+  it("names the app that an agent used, and each thing it did there", () => {
+    const step = (toolInput: Record<string, unknown>, extra = {}) => op("computer", { toolInput: { app: "Parcel Desk", ...toolInput }, ...extra });
+    const typed = { action: "type", text: "1.2", target: { name: "Weight, kg" } };
+    expect(summarizeSteps([step({ action: "open" }), step(typed)]).text).toBe("Used Parcel Desk, 2 steps");
+    expect(computerTitle(step(typed, { status: "running" }))).toBe("Types 1.2 in “Weight, kg”");
+    expect(computerTitle(step({ action: "press", target: { name: "Buy label" } }))).toBe("Pressed “Buy label”");
+    expect(computerTitle(step(typed, { toolResult: { status: "waiting_for_input", questionId: "q" } }))).toBe("Paused in Parcel Desk");
   });
 
   it("uses the singular and the plural", () => {
