@@ -428,7 +428,7 @@ export function createTransport(opts: TransportOptions): Transport {
       }
     },
     async close() {
-      services?.calls.endAll();
+      services?.calls?.endAll();
       scheduler?.stop();
       notifications?.stopPolling();
       io.disconnectSockets(true);
