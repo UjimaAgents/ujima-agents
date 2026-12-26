@@ -288,9 +288,18 @@ func press(_ app: App, _ scene: Scene, _ control: Control) throws {
     }
 }
 
+/// The text without characters that are keys: a tab moves on to the next control, where a space would press it, and a carriage return sends.
+func typeable(_ text: String) -> [Character] {
+    text.compactMap { character in
+        if character.isNewline { return "\n" }
+        if character == "\t" { return " " }
+        return character.unicodeScalars.contains { $0.properties.generalCategory == .control || (0xF700...0xF8FF).contains($0.value) } ? nil : character
+    }
+}
+
 /// Characters as key events. A line break goes as shift+return, because return alone sends the message in a chat.
 func send(_ app: App, _ text: String) throws {
-    for (index, character) in text.enumerated() {
+    for (index, character) in typeable(text).enumerated() {
         if index % 20 == 0 { try check(app) }
         let units = Array(String(character).utf16), newline = character == "\n"
         for down in [true, false] {
