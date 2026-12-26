@@ -1,5 +1,6 @@
 import {
   ApprovalRequestSchema,
+  MemberAlertFailedEventSchema,
   MessageReactionEventSchema,
   MessageTakenEventSchema,
   MessageSchema,
@@ -31,7 +32,6 @@ import {
   runToActivity,
   socketEventToActivity,
   toolToActivity,
-  type MemberAlertFailedPayload,
   type MemberAlertedPayload,
 } from "./activity-events";
 import { formatTimestamp } from "./lib/format-timestamp";
@@ -154,9 +154,11 @@ export function handleStreamEvent(
       return;
     }
     case "member.alert_failed": {
-      const failure = parseMemberAlertFailedPayload(envelope.payload);
-      if (!failure) return;
-      actions.setConversationError(failure.error);
+      const parsed = MemberAlertFailedEventSchema.safeParse(envelope.payload);
+      if (!parsed.success) return;
+      const failure = parsed.data;
+      const { runId, memberId: agentId, errorCode } = failure;
+      actions.setConversationError(failure.error, runId ? { runId, agentId, errorCode } : undefined);
       actions.setMemberActivity(failure.memberId, "error");
       actions.appendActivity(memberAlertFailedToActivity(failure));
       return;
@@ -235,38 +237,6 @@ function parseMemberAlertedPayload(payload: unknown): MemberAlertedPayload | nul
     messageId: body.messageId,
     byMemberId: body.byMemberId,
     reason: body.reason,
-  };
-}
-
-function parseMemberAlertFailedPayload(payload: unknown): MemberAlertFailedPayload | null {
-  const body = payload as Partial<MemberAlertFailedPayload>;
-  if (
-    typeof body.organizationId !== "string" ||
-    typeof body.memberId !== "string" ||
-    typeof body.messageId !== "string" ||
-    typeof body.byMemberId !== "string" ||
-    typeof body.reason !== "string" ||
-    typeof body.stage !== "string" ||
-    typeof body.error !== "string" ||
-    typeof body.occurredAt !== "string"
-  ) {
-    return null;
-  }
-  if (!["run_create", "run_failed"].includes(body.stage)) {
-    return null;
-  }
-  return {
-    organizationId: body.organizationId,
-    memberId: body.memberId,
-    channelId: body.channelId,
-    threadId: body.threadId,
-    messageId: body.messageId,
-    byMemberId: body.byMemberId,
-    reason: body.reason,
-    stage: body.stage as MemberAlertFailedPayload["stage"],
-    runId: body.runId,
-    error: body.error,
-    occurredAt: body.occurredAt,
   };
 }
 

@@ -173,6 +173,29 @@ describe("handleStreamEvent", () => {
     ]);
   });
 
+  it("keeps the reason of the failure when the alert about it follows the run", () => {
+    const { actions } = makeActions();
+    const details: unknown[] = [];
+    actions.setConversationError = (_message, detail) => details.push(detail);
+    const run = makeRun({ status: "failed", summary: "boom", errorCode: "not_configured" });
+    const alert = {
+      organizationId: "org",
+      memberId: "ava",
+      messageId: "m1",
+      byMemberId: "owner",
+      reason: "mention",
+      stage: "run_failed",
+      runId: "run-1",
+      error: "boom",
+      errorCode: "not_configured",
+      occurredAt: "2026-08-21T00:00:00.000Z",
+    };
+    handleStreamEvent({ type: "socket", event: "run:completed", payload: { run } }, actions);
+    handleStreamEvent({ type: "socket", event: "member.alert_failed", payload: alert }, actions);
+    expect(details).toHaveLength(2);
+    expect(details[1]).toEqual(details[0]);
+  });
+
   it("batches run chunks without flushing first", () => {
     const { actions, calls } = makeActions();
     handleStreamEvent(
