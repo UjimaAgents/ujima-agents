@@ -14,8 +14,28 @@ env:
   BUN_VERSION: '1.3.11'
 
 jobs:
+  # ── The helper that lets agents use Mac apps. Only a Mac can build it ──
+  computer-helper:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Build for both kinds of Mac
+        run: bun packages/orchestrator/native/computer/build.ts all
+
+      - name: Upload helper
+        uses: actions/upload-artifact@v4
+        with:
+          name: computer-helper
+          path: packages/orchestrator/bin/computer
+
   # ── Build & publish npm tarball ──────────────────────────────
   npm:
+    needs: [computer-helper]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +51,12 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      - name: Get the helper for Mac apps
+        uses: actions/download-artifact@v4
+        with:
+          name: computer-helper
+          path: packages/orchestrator/bin/computer
 
       - name: Build distribution
         run: bun run release:dist

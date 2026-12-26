@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -34,6 +34,7 @@ describe('platform bundle', () => {
       write(`dist/runtime/api/bin/${tool}/${triple}/${tool}`);
       write(`dist/runtime/api/bin/${tool}/x86_64-pc-windows-msvc/${tool}.exe`);
     }
+    for (const mac of [triple, 'x86_64-apple-darwin']) write(`dist/runtime/api/bin/computer/${mac}/Ujima.app/Contents/MacOS/Ujima`);
   });
 
   it('puts the runtime where the CLI looks for it, with only this platform\'s tools', () => {
@@ -44,6 +45,12 @@ describe('platform bundle', () => {
     expect(existsSync(join(runtime!, 'web/server.js'))).toBe(true);
     expect(existsSync(join(runtime!, 'api/bin/rg', triple))).toBe(true);
     expect(existsSync(join(runtime!, 'api/bin/rg/x86_64-pc-windows-msvc'))).toBe(false);
+    expect(readdirSync(join(runtime!, 'api/bin/computer'))).toEqual([triple]);
+  });
+
+  it('has the helper to use Mac apps on a Mac only', () => {
+    copyArtifacts(join(dir, 'staging'), 'x86_64-pc-windows-msvc', join(dir, 'dist'));
+    expect(existsSync(join(bundle(), 'cli/runtime/api/bin/computer'))).toBe(false);
   });
 
   it.skipIf(process.platform === 'win32')('starts through a link and keeps the user\'s data folder', () => {

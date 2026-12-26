@@ -4,8 +4,8 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", "out/**", ".vite/**", ".next/**", "!.next/cache/**"],
-      "inputs": ["src/**", "tsconfig.json", "package.json"]
+      "outputs": ["dist/**", "bin/computer/**", "out/**", ".vite/**", ".next/**", "!.next/cache/**"],
+      "inputs": ["src/**", "native/**", "tsconfig.json", "package.json"]
     },
     "dev": {
       "dependsOn": ["^build"],

@@ -12,6 +12,7 @@ const VENDOR_PLATFORMS = [
   ['windows', 'arm64'],
 ] as const;
 
+const COMPUTER_HELPER = 'Ujima.app/Contents/MacOS/Ujima';
 const ORCHESTRATOR_BIN = join(REPO_ROOT, 'packages/orchestrator/bin');
 
 /** Download rg + fd for all platforms we ship in the npm tarball. */
@@ -20,6 +21,16 @@ export async function vendorAllCliBinaries(): Promise<void> {
   if (result.exitCode !== 0) {
     console.error(result.stderr.toString());
     throw new Error('Failed to vendor CLI binaries for release');
+  }
+}
+
+/** The helper for the `computer` tool, for both kinds of Mac. A release from another system gets it from a Mac first, see `release.yml`. */
+async function buildComputerHelper(): Promise<void> {
+  await $`bun packages/orchestrator/native/computer/build.ts all`.cwd(REPO_ROOT);
+  for (const triple of ['aarch64-apple-darwin', 'x86_64-apple-darwin']) {
+    const helper = join(ORCHESTRATOR_BIN, 'computer', triple, COMPUTER_HELPER);
+    if (existsSync(helper)) chmodSync(helper, 0o755);
+    else console.warn(`No ${helper}: agents cannot use Mac apps with this build.`);
   }
 }
 
@@ -64,6 +75,7 @@ function ensureExecutableBits(binRoot: string): void {
 export async function copyApiBinariesToRuntime(apiRuntimeDir: string): Promise<void> {
   await vendorAllCliBinaries();
   assertExecutableBinaries(ORCHESTRATOR_BIN);
+  await buildComputerHelper();
 
   const dest = join(apiRuntimeDir, 'bin');
   if (existsSync(dest)) {
