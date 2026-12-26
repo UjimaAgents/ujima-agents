@@ -1,6 +1,6 @@
 import type { LanguageModel } from 'ai';
 import type { AgentTeamHandle, Decider } from '@ujima/framework';
-import type { Message } from '@ujima/shared';
+import { DECISION_SERVICES, OPENAI_DECISIONS, type Message } from '@ujima/shared';
 import { providerDisplayName } from '@ujima/llm';
 import { askModel } from '../utils/ask-model.js';
 import { describeRunFailure, type RunFailureContext } from '../utils/error-message.js';
@@ -8,7 +8,6 @@ import { providerConfigOf, providerModel } from '../utils/to-model-messages.js';
 import type { ApiRepository } from './repository-reader.js';
 import type { TeamStore } from './team-store.js';
 
-const DECISIONS_URL = 'https://openrouter.ai/api/v1/decisions';
 /** A person waits for the result, so a slow decision is worse than none. */
 const TIMEOUT_MS = 5_000;
 /** Chat models start slower, above all those of a subscription. */
@@ -24,7 +23,7 @@ export class NoDecisionError extends Error {}
 
 /**
  * Asks yes or no questions about `state`. Returns how likely each "yes" is, 0 to 1, in the order of the questions.
- * OpenRouter has models made for this. At any other provider a chat model answers.
+ * Some providers have models made for this. At any other one a chat model answers.
  */
 export async function askDecisions(
   repo: Pick<ApiRepository, 'getProviderCredential'>,
@@ -40,10 +39,14 @@ export async function askDecisions(
   const getProviderCredential = (orgId: string, name: string) => repo.getProviderCredential(orgId, name);
   let answers: unknown[];
   try {
-    if (kind === 'openrouter' && !config?.baseUrl) {
+    const service = DECISION_SERVICES[kind];
+    const byOpenAi = kind === 'openai' && model === OPENAI_DECISIONS.model;
+    if ((service || byOpenAi) && !config?.baseUrl) {
       const key = getProviderCredential(organizationId, provider)?.trim();
       if (!key) throw new NoDecisionError(`${label} is not connected.`);
-      answers = await askDecisionModel(key, model, state, questions);
+      answers = service
+        ? await askDecisionModel(service.url, key, model, state, questions)
+        : await askOpenAi(key, state, questions);
     } else {
       const chat = providerModel({ organizationId, team, providerName: provider, modelId: model, getProviderCredential });
       if (!chat) throw new NoDecisionError(`${label} is not connected.`);
@@ -71,22 +74,36 @@ function whyNot(error: unknown, label: string, context: RunFailureContext): stri
   return `${label} could not decide.`;
 }
 
-async function askDecisionModel(key: string, model: string, state: object, questions: string[]): Promise<unknown[]> {
-  const response = await fetch(DECISIONS_URL, {
+async function post<T>(url: string, key: string, body: object): Promise<T | null> {
+  const response = await fetch(url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model,
-      state,
-      questions: Object.fromEntries(questions.map((instructions, index) => [`q${index}`, { type: 'noul', instructions }])),
-    }),
+    body: JSON.stringify(body),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (!response.ok) {
     throw Object.assign(new Error(await response.text().catch(() => '')), { status: response.status });
   }
-  const body = (await response.json().catch(() => null)) as { answers?: Record<string, { noul?: unknown }> } | null;
-  return questions.map((_question, index) => body?.answers?.[`q${index}`]?.noul);
+  return (await response.json().catch(() => null)) as T | null;
+}
+
+async function askDecisionModel(url: string, key: string, model: string, state: object, questions: string[]) {
+  const reply = await post<{ answers?: Record<string, { noul?: unknown }> }>(url, key, {
+    model,
+    state,
+    questions: Object.fromEntries(questions.map((instructions, index) => [`q${index}`, { type: 'noul', instructions }])),
+  });
+  return questions.map((_question, index) => reply?.answers?.[`q${index}`]?.noul);
+}
+
+async function askOpenAi(key: string, state: object, questions: string[]) {
+  const { url, model } = OPENAI_DECISIONS;
+  const reply = await post<{ answers?: { probability?: unknown }[] }>(url, key, {
+    model,
+    input: JSON.stringify(state),
+    questions: questions.map((instructions) => ({ type: 'predicate', instructions })),
+  });
+  return questions.map((_question, index) => reply?.answers?.[index]?.probability);
 }
 
 const CHAT_INSTRUCTIONS =

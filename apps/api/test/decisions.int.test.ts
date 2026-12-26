@@ -171,6 +171,20 @@ describe('decisions about who answers', () => {
     );
   });
 
+  it('uses the model that OpenAI made for decisions', async () => {
+    const { settings, organizationId, say, ownerId } = await team({ on: false });
+    settings.upsertProviders(organizationId, { openai: 'test-key' });
+    vi.stubGlobal('fetch', async (url: string | URL, init: RequestInit) => {
+      expect(String(url)).toBe('https://api.openai.com/v1/decisions');
+      const { questions } = JSON.parse(String(init.body)) as { questions: { type: string; instructions: string }[] };
+      return Response.json({
+        answers: questions.map(({ type, instructions }) => ({ type, probability: instructions.includes('Should Cleo') ? 0.9 : 0.1 })),
+      });
+    });
+    await settings.updatePolicies({ organizationId, decider: { provider: 'openai', model: 'gpt-6-luna' } });
+    expect(await say(ownerId, 'The header is broken')).toEqual({ woken: ['Cleo'], takenBy: { memberIds: ['Cleo'] } });
+  });
+
   it('says when the provider is not connected', async () => {
     const { settings, organizationId } = await team({ on: false });
     await expect(
