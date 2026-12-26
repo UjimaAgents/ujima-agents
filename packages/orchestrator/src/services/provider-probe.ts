@@ -96,7 +96,7 @@ export async function probeProviderConnection(input: ProviderProbeInput): Promis
     headers['x-api-key'] = apiKey;
     headers['anthropic-version'] = '2023-06-01';
   } else if (kind === 'google') {
-    url = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000';
+    url = `${configuredBaseUrl ?? 'https://generativelanguage.googleapis.com/v1beta'}/models?pageSize=1000`;
     headers['x-goog-api-key'] = apiKey;
   } else if (baseUrl) {
     url = `${baseUrl}/models`;

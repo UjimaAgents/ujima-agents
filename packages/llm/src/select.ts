@@ -271,13 +271,13 @@ export function selectLanguageModel(input: SelectLanguageModelInput): LanguageMo
     case 'anthropic': {
       return reasoning(
         wrapLanguageModel({
-          model: createAnthropic({ apiKey }).messages(input.modelId),
+          model: createAnthropic({ apiKey, baseURL: input.baseUrl }).messages(input.modelId),
           middleware: isClaude5OrLater(input.modelId) ? [cacheAgentPrompt, roomToThink] : cacheAgentPrompt,
         }),
       );
     }
     case 'openai':
-      return reasoning(createOpenAI({ apiKey }).responses(input.modelId));
+      return reasoning(createOpenAI({ apiKey, baseURL: input.baseUrl }).responses(input.modelId));
     case 'meta':
       return reasoning(
         wrapLanguageModel({
@@ -286,7 +286,7 @@ export function selectLanguageModel(input: SelectLanguageModelInput): LanguageMo
         }),
       );
     case 'google':
-      return reasoning(createGoogleGenerativeAI({ apiKey }).languageModel(input.modelId));
+      return reasoning(createGoogleGenerativeAI({ apiKey, baseURL: input.baseUrl }).languageModel(input.modelId));
     case 'deepseek':
       // DeepSeek's direct chat API rejects multimodal `image_url`
       // blocks. The official SDK silently drops non-text parts so the

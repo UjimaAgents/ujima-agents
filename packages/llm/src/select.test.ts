@@ -39,6 +39,12 @@ describe('selectLanguageModel', () => {
     },
   );
 
+  // An address that is ignored sends the key and the text to a server that the person did not choose.
+  it.each(PROVIDER_KINDS.filter((kind) => kind !== 'anthropic-claude-code'))('calls %s at the address that a person entered', async (kind) => {
+    const { url } = await requestSentBy({ kind, modelId: 'm', apiKey: 'k', baseUrl: 'https://own.test/v1' });
+    expect(url).toMatch(/^https:\/\/own\.test\/v1\//);
+  });
+
   it.each<[ProviderKind, string]>([
     ['anthropic', 'https://api.anthropic.com/v1/messages'],
     ['openai', 'https://api.openai.com/v1/responses'],

@@ -80,6 +80,10 @@ describe('probeProviderConnection', () => {
     expect(await probeProviderConnection({ provider: 'google', apiKey: 'k', fetchImpl: google })).toMatchObject({
       models: [{ id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', contextLength: 1_048_576 }],
     });
+    const own = provider({ 'https://own.test/v1beta/models?pageSize=1000': { models: [{ name: 'models/gemini-3.5-flash' }] } });
+    expect(
+      await probeProviderConnection({ provider: 'google', apiKey: 'k', baseUrl: 'https://own.test/v1beta/', fetchImpl: own }),
+    ).toMatchObject({ ok: true });
   });
 });
 
