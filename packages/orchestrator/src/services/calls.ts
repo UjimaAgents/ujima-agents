@@ -40,6 +40,8 @@ import { listProviderStatuses } from './team.js';
 /** The last words can arrive after the voice hands the work over. */
 const SETTLE_MS = 700;
 const EARLIER_MESSAGES = 12;
+/** The page asks for its call every few seconds. A page that crashed cannot end the call, and the call costs money. */
+const PAGE_GONE_MS = 90_000;
 /** What a voice says at once. The whole text is in the chat. */
 const SPOKEN_CHARACTERS = 900;
 const PRESS_A_BUTTON =
@@ -77,6 +79,8 @@ interface LiveCall {
   /** The last message of the person in a channel. */
   asked?: Message;
   trial: boolean;
+  /** Ends the call when the page is gone. */
+  gone?: ReturnType<typeof setTimeout>;
 }
 
 type VoiceModelChoice = (typeof VOICE_MODELS)[number];
@@ -175,12 +179,20 @@ export class CallService {
     }
     if (call.state.ended) throw new CallError('The call ended before it started. Try again.');
     this.calls.set(call.state.id, call);
+    this.pageIsThere(call);
     return { call: call.state, answer: call.voice.answer };
   }
 
   /** The call of this person, or nothing when it is over. */
   get(organizationId: string, memberId: string, callId: string): Call | undefined {
-    return this.find(organizationId, memberId, callId)?.state;
+    const call = this.find(organizationId, memberId, callId);
+    if (call) this.pageIsThere(call);
+    return call?.state;
+  }
+
+  private pageIsThere(call: LiveCall): void {
+    clearTimeout(call.gone);
+    call.gone = setTimeout(() => this.finish(call, 'The page was closed.'), PAGE_GONE_MS).unref();
   }
 
   end(organizationId: string, memberId: string, callId: string): void {
@@ -412,6 +424,7 @@ export class CallService {
     const { state, organizationId } = call;
     if (state.ended) return;
     this.calls.delete(state.id);
+    clearTimeout(call.gone);
     call.voice?.close();
     const { id, agentId, personId, threadId, startedAt } = state;
     const ended: Omit<CallRecord, 'lines'> = {

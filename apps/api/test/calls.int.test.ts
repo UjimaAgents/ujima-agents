@@ -223,6 +223,21 @@ describe('calls', () => {
     expect(record(call.threadId)).toMatchObject({ problem: 'The connection broke.', lines: [{ text: 'Hello?' }] });
   });
 
+  it('ends when the page is gone, because it cannot say so', async () => {
+    const { api, provider, organizationId, id, shown, tryStart } = await team();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    cleanUps.push(() => vi.useRealTimers());
+    const { call } = (await tryStart({ agentId: id('Ines') })).body;
+    vi.advanceTimersByTime(80_000);
+    expect((await api('GET', `/calls/${call.id}?organizationId=${organizationId}`)).status).toBe(200);
+    vi.advanceTimersByTime(80_000);
+    expect(shown()?.ended).toBeUndefined();
+    vi.advanceTimersByTime(11_000);
+    expect(shown().ended).toMatchObject({ problem: 'The page was closed.' });
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(provider.sent('session.close')).toHaveLength(1));
+  });
+
   it('works with the Realtime model too', async () => {
     const { model } = makeScriptedModel([textParts('Nine refunds.')]);
     const { provider, id, start, messages, policies, record, api, organizationId } = await team({ models: { Ines: model } });
