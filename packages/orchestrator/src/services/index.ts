@@ -16,6 +16,7 @@ import { createAuthDomain } from './auth-domain.js';
 import { createNotificationsDomain } from './notifications-domain.js';
 import type { ApiServiceContext } from './context.js';
 import { answerDecider, createDecisions } from './decisions.js';
+import { interjectionDecider, isStopRequest } from './interjections.js';
 import { ConversationService, type ConversationServiceOptions } from './conversation.js';
 import { WorkflowEngineService } from './workflow-engine.js';
 import { LiveWorkflowEffects } from './workflow-effects-live.js';
@@ -292,6 +293,8 @@ interface WakeMemberDeps {
     Pick<ApiRepository, 'listActiveRuns'> &
     Partial<Pick<ApiRepository, 'getMessage' | 'getMember' | 'getLatestHumanMessageInThread' | 'agentTurnsSinceHumanMessage'>>;
   conversations?: Pick<ConversationService, 'publishMessage'>;
+  /** Called for a message that arrives while its agent is at work. */
+  onQueued?: (alert: PendingThreadAlert) => Promise<void>;
 }
 
 /**
@@ -671,6 +674,7 @@ export async function wakeMemberWithFailureEvents(
     : threadHasActiveRun(deps.repo, input.organizationId, input.threadId);
   if (busy) {
     enqueuePendingThreadAlert(deps.repo, pendingMemberAlertWithCreatedAt(input, deps.repo));
+    void deps.onQueued?.(input).catch((error) => console.error('wake: could not judge a new message', error));
     return undefined;
   }
   // createRun stores the run before it first waits, so a second wake cannot pass the check above.
@@ -973,6 +977,13 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
   let handleMessagePublished: ((msg: Message) => void) | undefined;
   const conversations = new ConversationService(context.repo, context.realtime, {
     onMemberAlerted: async (input) => {
+      const { organizationId, memberId, threadId, messageId } = input;
+      const message = context.repo.getMessage(organizationId, messageId);
+      const run = context.repo.findActiveRunForMemberThread(organizationId, memberId, threadId);
+      if (message && run && isStopRequest(context.repo, message)) {
+        cancelRunPort.call(organizationId, run.id, 'Stopped by user');
+        return;
+      }
       await wakeMemberPort.call(input);
     },
     onMessagePublished: (msg) => handleMessagePublished?.(msg),
@@ -1336,6 +1347,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     realtime: context.realtime,
     repo: context.repo,
     conversations,
+    onQueued: interjectionDecider(context.repo, decisions, (...held) => spirits.holdMessage(...held)),
   };
 
   wakeMemberPort.bind((input) => wakeMemberWithFailureEvents(wakeMemberDeps, input));

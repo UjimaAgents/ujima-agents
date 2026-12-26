@@ -53,6 +53,8 @@ export class SpiritServiceBase {
   protected readonly deferredApprovalResumes = new Set<string>();
   private readonly approvedReplays = new Set<string>();
   protected readonly runAbortControllers = new Map<string, AbortController>();
+  /** Messages that a working agent reads only after its run, by run. */
+  protected readonly heldMessages = new Map<string, Set<string>>();
   protected runCompletedHook?: (run: RunState) => Promise<void> | void;
   protected readonly attachmentApprovalRequester?: SpiritServiceOptions['attachmentApprovalRequester'];
   protected readonly attachmentCapture?: SpiritServiceOptions['attachmentCapture'];
@@ -241,7 +243,15 @@ export class SpiritServiceBase {
     this.runCompletedHook = hook;
   }
 
+  /** Leaves a message in the queue until the run has ended. Does nothing when the run has ended already. */
+  holdMessage(organizationId: string, runId: string, messageId: string): void {
+    const key = this.runKey(organizationId, runId);
+    if (!this.runAbortControllers.has(key)) return;
+    this.heldMessages.set(key, (this.heldMessages.get(key) ?? new Set()).add(messageId));
+  }
+
   protected invokeRunTerminalHook(run: RunState): void {
+    this.heldMessages.delete(this.runKey(run.organizationId, run.id));
     if (!this.runCompletedHook) return;
     try {
       const result = this.runCompletedHook(run);

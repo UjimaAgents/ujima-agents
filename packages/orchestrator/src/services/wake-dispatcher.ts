@@ -11,6 +11,7 @@ import {
   type WakeSuppressedReason,
 } from '@ujima/shared';
 import { NoDecisionError } from './decisions.js';
+import { isStopRequest } from './interjections.js';
 import { isVacuousAck } from './mirror-guard.js';
 import type { RealtimeService } from './context.js';
 import { normalizeToDottedToolName } from './run-reply-guard.js';
@@ -35,6 +36,7 @@ export interface WakeDispatcherRepo {
     organizationId: string,
     channelId: string,
   ): { memberIds: string[]; kind?: string } | null;
+  findActiveRunForMemberThread(organizationId: string, memberId: string, threadId: string): object | null;
 }
 
 export const WAKEABLE_AGENT_DM_TERMINATORS = new Set([
@@ -189,6 +191,12 @@ export class WakeDispatcher {
   /** Without a decision every agent answers a person, and no agent answers an agent. */
   private async chooseAnswers(message: Message, ready: string[]): Promise<string[]> {
     const fromPerson = message.senderKind === 'human';
+    if (isStopRequest(this.deps.repo, message)) {
+      const working = ready.filter((id) =>
+        this.deps.repo.findActiveRunForMemberThread(message.organizationId, id, message.threadId),
+      );
+      if (working.length) return working;
+    }
     if (ready.length === 0 || (fromPerson && ready.length === 1)) return ready;
     try {
       const memberIds = await this.deps.decide?.(message, ready);

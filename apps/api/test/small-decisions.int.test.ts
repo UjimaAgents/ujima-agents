@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeScriptedModel, textParts, toolCallParts } from './helpers/mock-language-models.js';
+import { makeScriptedModel, textParts, toolCallParts, untilAborted } from './helpers/mock-language-models.js';
 import { createServiceStack, type AgentModels } from './helpers/service-stack.js';
 
 interface Decision { state: Record<string, unknown>; questions: Record<string, { instructions: string }> }
@@ -103,6 +103,88 @@ describe('small decisions on the production service graph', () => {
       chance = NO;
       stack.dm(ALICE, 'Paint it');
       await vi.waitFor(() => expect(phone).toEqual([expect.stringContaining('alice asks: Which color?')]), 5_000);
+    });
+  });
+
+  describe('a message to an agent at work', () => {
+    /** Alice is in the first step of her work until `goOn` is called. Her later steps only answer. */
+    async function atWork() {
+      let goOn!: () => void;
+      const waiting = new Promise<void>((resolve) => (goOn = resolve));
+      const { model, prompts } = makeScriptedModel([
+        async () => {
+          await waiting;
+          return toolCallParts('list', 'channel_list', {});
+        },
+        textParts('The header is done.'),
+        textParts('The second thing is done too.'),
+      ]);
+      const stack = await start({ [ALICE]: model });
+      const runs = () => stack.repo.listRuns(stack.organizationId, undefined, 100).data;
+      stack.dm(ALICE, 'Build the header');
+      await vi.waitFor(() => expect(prompts).toHaveLength(1), 5_000);
+      return { stack, prompts, runs, goOn };
+    }
+
+    it.each([
+      ['now when it changes the work', YES, 1],
+      ['after the work when it can wait', NO, 2],
+      ['now, as before, when the model fails', FAILS, 1],
+    ])('is read %s', async (_case, reply, runCount) => {
+      const { stack, prompts, runs, goOn } = await atWork();
+      chance = reply;
+      stack.dm(ALICE, 'Something new');
+      await vi.waitFor(() => expect(asked).toHaveLength(1), 5_000);
+      expect(asked[0]!.state).toMatchObject({ work_of_alice: 'Build the header' });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      goOn();
+      await vi.waitFor(() => {
+        expect(runs()).toHaveLength(runCount);
+        expect(runs().every(({ status }) => status === 'completed')).toBe(true);
+      }, 5_000);
+      expect(JSON.stringify(prompts[1]).includes('Something new')).toBe(runCount === 1);
+      expect(JSON.stringify(prompts.at(-1))).toContain('Something new');
+      expect(prompts).toHaveLength(runCount + 1);
+    });
+
+    it('does not hold up the agent while the model decides', async () => {
+      const { stack, prompts, goOn } = await atWork();
+      vi.stubGlobal('fetch', () => new Promise(() => undefined));
+      stack.dm(ALICE, 'Something new');
+      goOn();
+      await vi.waitFor(() => expect(JSON.stringify(prompts[1])).toContain('Something new'), 2_000);
+    });
+
+    it.each(['Stop', 'please stop now!', '@alice stop.'])('stops at once on "%s", without a model', async (text) => {
+      const { stack, prompts, runs } = await atWork();
+      stack.dm(ALICE, text);
+      expect(runs().map(({ status }) => status)).toEqual(['cancelled']);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(runs()).toHaveLength(1);
+      expect(prompts).toHaveLength(1);
+      expect(asked).toEqual([]);
+    });
+
+    it('stops only the agents at work when a channel is told to stop', async () => {
+      const bob = makeScriptedModel([]);
+      let entered = false;
+      const alice = makeScriptedModel([
+        (options) => {
+          entered = true;
+          return untilAborted(options);
+        },
+      ]);
+      const stack = await start({ [ALICE]: alice.model, [BOB]: bob.model });
+      stack.say('@alice build the header');
+      await vi.waitFor(() => expect(entered).toBe(true), 5_000);
+      stack.say('Stop');
+      await vi.waitFor(() =>
+        expect(stack.repo.listRuns(stack.organizationId, undefined, 100).data).toMatchObject([
+          { agentId: ALICE, status: 'cancelled' },
+        ]),
+      );
+      expect(bob.prompts).toEqual([]);
+      expect(asked).toEqual([]);
     });
   });
 });

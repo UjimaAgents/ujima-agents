@@ -358,6 +358,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
         threadId: input.threadId,
         agentId: input.agentId,
         promptMessageIds,
+        heldMessageIds: this.heldMessages.get(this.runKey(input.organizationId, input.runId)),
       });
     // A run that continues after a pause ends its prompt with the messages sent meanwhile.
     // Left in the queue, they would start a second run that answers them again.
