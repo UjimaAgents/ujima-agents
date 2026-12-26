@@ -6,10 +6,11 @@ import { Button, IconButton } from "@/components/ui/button";
 import { FieldShell, TextInput } from "@/components/ui/form-fields";
 import { Modal } from "@/components/ui/modal";
 import { Notice } from "@/components/ui/notice";
-import { defaultDecisionModel } from "@ujima/shared/browser";
-import { Group, Row, SearchField, Toggle } from "@/components/ui/parts";
+import { Group, Row, SearchField } from "@/components/ui/parts";
 import { ModelField } from "@/components/ui/provider-model-fields";
 import { Select } from "@/components/ui/select";
+import { modelTitle } from "@/features/decisions/decision-model";
+import { useDecisionModels } from "@/features/decisions/use-decision-models";
 import { ProviderCredentialField } from "@/features/providers/provider-credential-field";
 import {
   PROVIDER_OPTIONS,
@@ -144,11 +145,13 @@ export function ActivationOnboardingForm(props: Props) {
 
   const provider = draft.providers[0];
   const role = draft.roles[0];
+  const { decider } = draft.policies;
   const providerName = provider?.name ?? "";
   const signature = providerSignature(provider);
   const isSubscription = providerName === "openai-codex" || providerName === "anthropic-claude-code";
   const providerTested = providerTest.status === "success";
   const liveModels = (providerTest.status === "success" && providerTest.models) || [];
+  const deciders = useDecisionModels(undefined, step.id === "review" ? providerName : undefined)?.models ?? [];
   const providerLabel = providerLabelFromToken(resolveUiProviderToken(providerName));
   // On the provider step, "Test connection" is the next action until it passes.
   const continueBlocked = step.id === "provider" && !providerTested;
@@ -443,19 +446,27 @@ export function ActivationOnboardingForm(props: Props) {
         </>
       ) : null}
 
-      {step.id === "review" && providerName ? (
-        <div className="flex items-center gap-4 rounded-3xl bg-tint-strong px-5 py-4">
-          <div className="min-w-0 flex-1">
-            <h2 className="font-bold">Agents decide when to answer</h2>
-            <p className="text-sub text-mute">Write without naming anyone. You can switch this off at any time.</p>
+      {step.id === "review" && deciders.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-3xl bg-tint-strong px-5 py-4">
+          <div className="min-w-0 flex-[1_1_220px]">
+            <h2 className="font-bold">Which model decides who answers?</h2>
+            <p className="text-sub text-mute">Write without naming anyone. This model wakes the agents that fit.</p>
           </div>
-          <Toggle
-            label="Agents decide when to answer"
-            checked={draft.policies.decider?.provider === providerName}
-            onChange={(on) =>
+          <Select
+            ariaLabel="Model that decides who answers"
+            className="w-56 max-md:w-full"
+            menuPlacement="up"
+            value={decider?.provider === providerName ? decider.model : deciders[0]!.id}
+            options={deciders.map((model, index) => ({
+              value: model.id,
+              label: `${modelTitle(model).title}${index === 0 ? " (recommended)" : ""}`,
+              selectedLabel: modelTitle(model).title,
+            }))}
+            // Without a choice Ujima keeps the best model for this up to date.
+            onChange={({ target: { value } }) =>
               update("policies", {
                 ...draft.policies,
-                decider: on ? { provider: providerName, model: defaultDecisionModel(providerName, liveModels) } : undefined,
+                decider: value === deciders[0]!.id ? undefined : { provider: providerName, model: value },
               })
             }
           />

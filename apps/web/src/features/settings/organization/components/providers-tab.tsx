@@ -15,6 +15,9 @@ import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
 import { useSettingsPage } from "@/features/settings/shared/settings-workspace-context";
 import { PROVIDER_OPTIONS, normalizeProviderKey, providerLabelFromToken } from "@/features/providers/catalog";
 import { credentialStatusLabel } from "@/features/providers/provider-status-copy";
+import { agentIndex } from "@/components/ui/agent-face";
+import { DeciderRow } from "@/features/decisions/decider-row";
+import { useDecisionModels } from "@/features/decisions/use-decision-models";
 import { ProviderFormModal } from "./providers/provider-form-modal";
 
 export const ProvidersTab = memo(function ProvidersTab({
@@ -39,21 +42,25 @@ export const ProvidersTab = memo(function ProvidersTab({
   const [error, setError] = useState<string | null>(null);
 
   const { members, teamSettings } = useSettingsPage();
+  const agents = members.filter((member) => member.kind === "agent" && !member.retiredAt);
   /** The agents that run on a provider, by their own choice or that of their role, and whether it decides who answers. */
   const usedBy = (name: string) => {
-    const names = members
-      .filter((member) => member.kind === "agent" && !member.retiredAt)
+    const names = agents
       .filter((member) => {
         const llm = member.llm ?? teamSettings?.roles.find((role) => role.name === member.roleName)?.provider;
         return llm && normalizeProviderKey(llm) === normalizeProviderKey(name);
       })
       .map((member) => member.name);
-    const decides = teamSettings?.policies.decider?.provider === name;
+    const decides = deciding?.decider?.provider === name;
     if (names.length === 0) return decides ? "Decides who answers" : "Not used by an agent";
     return `Used by ${new Intl.ListFormat("en-GB").format(names)}${decides ? ". Also decides who answers" : ""}`;
   };
 
   const configured = useMemo(() => providers.filter((p) => p.hasKey), [providers]);
+  const connected = configured.map(({ name }) => name);
+  const [saves, setSaves] = useState(0);
+  // One agent answers everything, so there is nothing to decide.
+  const deciding = useDecisionModels(agents.length > 1 ? orgId : undefined, undefined, `${saves} ${connected}`);
   const usedNames = useMemo(
     () => new Set(configured.map((p) => normalizeProviderKey(p.name))),
     [configured],
@@ -186,6 +193,15 @@ export const ProvidersTab = memo(function ProvidersTab({
               );
             })}
           </Group>
+          {deciding ? (
+            <DeciderRow
+              orgId={orgId}
+              agents={agents.map(({ id, name }) => ({ id, name, face: agentIndex(members, id) }))}
+              connected={connected}
+              deciding={deciding}
+              onSaved={() => setSaves((count) => count + 1)}
+            />
+          ) : null}
           <Notice icon={KeyRound} title="Keys stay with Ujima on this computer." />
         </>
       )}

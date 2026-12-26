@@ -154,6 +154,13 @@ export const PoliciesUpdateSchema = z.object({
 });
 
 /** Asks a model who would answer the last message of a person. */
+export const DecisionModelsResponseSchema = z.object({
+  /** Who decides now. Absent when no connected provider can decide. */
+  decider: DeciderSchema.optional(),
+  models: z.array(DiscoveredModelSchema),
+});
+export type DecisionModelsResponse = z.infer<typeof DecisionModelsResponseSchema>;
+
 export const DecisionModelTryRequestSchema = z.object({
   organizationId: IdSchema,
   decider: DeciderSchema,

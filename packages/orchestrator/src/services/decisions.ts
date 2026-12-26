@@ -1,10 +1,12 @@
 import type { LanguageModel } from 'ai';
 import type { AgentTeamHandle, Decider } from '@ujima/framework';
-import { DECISION_SERVICES, OPENAI_DECISIONS, type Message } from '@ujima/shared';
+import type { Message } from '@ujima/shared';
 import { providerDisplayName } from '@ujima/llm';
 import { askModel } from '../utils/ask-model.js';
 import { describeRunFailure, type RunFailureContext } from '../utils/error-message.js';
 import { providerConfigOf, providerModel } from '../utils/to-model-messages.js';
+import { currentDecider, DECISION_SERVICES } from './decision-models.js';
+import { canThinkLittle } from './model-releases.js';
 import type { ApiRepository } from './repository-reader.js';
 import type { TeamStore } from './team-store.js';
 
@@ -16,7 +18,10 @@ const EARLIER_MESSAGES = 6;
 /** How often agents may wake each other this way until a person writes. Naming an agent always works. */
 const MAX_HANDOVERS = 4;
 
-type DecisionStore = Pick<ApiRepository, 'getMember' | 'getProviderCredential' | 'listMessages'>;
+type DecisionStore = Pick<
+  ApiRepository,
+  'getMember' | 'getProviderCredential' | 'listMembers' | 'listMessages' | 'listProviderCredentials'
+>;
 
 /** Says in one sentence why no decision was made. A person reads it in the chat. */
 export class NoDecisionError extends Error {}
@@ -40,15 +45,16 @@ export async function askDecisions(
   let answers: unknown[];
   try {
     const service = DECISION_SERVICES[kind];
-    const byOpenAi = kind === 'openai' && model === OPENAI_DECISIONS.model;
-    if ((service || byOpenAi) && !config?.baseUrl) {
+    if (service && !config?.baseUrl && (kind !== 'openai' || model === service.model)) {
       const key = getProviderCredential(organizationId, provider)?.trim();
       if (!key) throw new NoDecisionError(`${label} is not connected.`);
-      answers = service
-        ? await askDecisionModel(service.url, key, model, state, questions)
-        : await askOpenAi(key, state, questions);
+      answers = await (kind === 'openai' ? askOpenAi : askDecisionModel)(service.url, key, model, state, questions);
     } else {
-      const chat = providerModel({ organizationId, team, providerName: provider, modelId: model, getProviderCredential });
+      const chat = providerModel({
+        organizationId, team, providerName: provider, modelId: model, getProviderCredential,
+        // Without this a model thinks as long as its maker finds best, and a person waits.
+        reasoningEffort: (await canThinkLittle(kind, model)) ? 'low' : undefined,
+      });
       if (!chat) throw new NoDecisionError(`${label} is not connected.`);
       answers = await askChatModel(chat, state, questions);
     }
@@ -96,8 +102,7 @@ async function askDecisionModel(url: string, key: string, model: string, state: 
   return questions.map((_question, index) => reply?.answers?.[`q${index}`]?.noul);
 }
 
-async function askOpenAi(key: string, state: object, questions: string[]) {
-  const { url, model } = OPENAI_DECISIONS;
+async function askOpenAi(url: string, key: string, model: string, state: object, questions: string[]) {
   const reply = await post<{ answers?: { probability?: unknown }[] }>(url, key, {
     model,
     input: JSON.stringify(state),
@@ -117,6 +122,7 @@ async function askChatModel(model: LanguageModel, state: object, questions: stri
     system: CHAT_INSTRUCTIONS,
     prompt: JSON.stringify({ state, questions }),
     maxOutputTokens: 1_000,
+    maxRetries: 0,
     abortSignal: AbortSignal.timeout(CHAT_TIMEOUT_MS),
   });
   // A model that thinks aloud puts its answer last.
@@ -128,15 +134,12 @@ async function askChatModel(model: LanguageModel, state: object, questions: stri
   }
 }
 
-/** The agents that should answer `message`, the best one first. */
-export type AnswerDecider = (agentIds: string[]) => Promise<string[]>;
-
-/** Decides who answers a message. Null for a team that has decisions off. */
+/** Picks who answers a message, the best agent first. Null when no connected provider can decide. */
 export function answerDecider(repo: DecisionStore, teamStore: TeamStore) {
-  return (message: Message): AnswerDecider | null => {
+  return async (message: Message, agentIds: string[]): Promise<string[] | null> => {
     const team = teamStore.getTeam(message.organizationId);
-    const decider = team?.config.policies.decider;
-    return team && decider ? (agentIds) => decideAnswers(repo, team, decider, message, agentIds) : null;
+    const decider = team && (await currentDecider(repo, team, message.organizationId));
+    return team && decider ? decideAnswers(repo, team, decider, message, agentIds) : null;
   };
 }
 

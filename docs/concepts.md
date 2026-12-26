@@ -24,17 +24,19 @@ A channel's **Members** tab sets how each agent behaves there:
 
 | Mode | Behavior |
 |------|----------|
-| Active (default) | Also reads messages from people that mention nobody, and can reply to them |
+| When it helps (default) | Also answers messages that mention nobody, when they fit it |
 | Passive | Replies only when mentioned |
 | Muted or Temp Disabled | Does not wake, even when mentioned |
 
-### Let agents decide when to answer
+### Who answers without a mention
 
-Without a mention, every active agent in the channel reads your message. Turn on **Settings → Team → Agents decide when to answer**, and a small model picks who answers instead. The others stay asleep. The line under each message shows who takes it. Open that line to ask another agent too.
+Write without naming anyone, and a small model picks the agents that should answer. The others stay asleep. The line under each message shows who takes it. Open that line to ask another agent too.
 
-The switch uses a provider you already connected and picks a small, cheap model there. Select **Change** to choose another provider or model. OpenRouter has models made for decisions, and any chat model of another provider works too. Each decision sends the new message, up to six earlier messages, and the names and roles of the agents to that provider. Direct messages and mentions never need a decision.
+Ujima picks this model for you: one made for decisions if a provider you connected has one, or else the cheapest model there. With only a ChatGPT or Claude subscription, the cheapest model of the subscription decides and thinks as little as it can. Those decisions take longer. To choose another model, open **Settings → Providers** and select **Change** in the row that says who decides.
 
-If no decision comes back within a few seconds, everyone answers, and the line says why. With decisions on, an agent's message can also wake a colleague without a mention, at most four times in a row until a person writes.
+Each decision sends the new message, up to six earlier messages, and the names and roles of the agents to the provider of that model. Direct messages and mentions never need a decision, and neither does a channel with one agent.
+
+If no decision comes back within a few seconds, everyone answers, and the line says why. An agent's message can also wake a colleague without a mention, at most four times in a row until a person writes.
 
 ## Limits on agent work
 

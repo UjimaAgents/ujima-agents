@@ -293,7 +293,7 @@ describe('createCodexResponsesModel', () => {
     expect(await result.text).toBe('http fallback');
   });
 
-  it('forwards reasoning settings for openai-codex like the normal openai path', async () => {
+  it.each(['gpt-5.4-mini', 'gpt-6-luna'])('forwards reasoning settings for %s like the normal openai path', async (modelId) => {
     let requestBody: any;
     vi.stubGlobal('fetch', async (_request: Parameters<typeof fetch>[0], init?: RequestInit) => {
       requestBody = JSON.parse(String(init?.body));
@@ -319,7 +319,7 @@ describe('createCodexResponsesModel', () => {
 
     const model = selectLanguageModel({
       kind: 'openai-codex',
-      modelId: 'gpt-5.4-mini',
+      modelId,
       apiKey: 'token',
       reasoningEffort: 'high',
       baseUrl: 'https://codex.test/backend-api/codex',

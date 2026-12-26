@@ -77,8 +77,6 @@ interface ChannelViewProps {
   /** False while the live event stream is down. */
   live: boolean;
   orgShellApprovalMode: ShellApprovalMode;
-  /** Decisions are on: an agent answers when a message fits it. */
-  agentsDecide: boolean;
   onOpenAgentEditor?: () => void;
   goalMode: boolean;
   onGoalModeChange: (active: boolean) => void;
@@ -106,7 +104,6 @@ export function ChannelView({
   roles,
   live,
   orgShellApprovalMode,
-  agentsDecide,
   onOpenAgentEditor,
   goalMode,
   onGoalModeChange,
@@ -1034,7 +1031,6 @@ export function ChannelView({
               organizationId={organizationId}
               channel={{ ...currentChannel, memberIds: channelMemberIds }}
               members={members}
-              agentsDecide={agentsDecide}
               onSaved={setChannelMemberIds}
             />
           </div>

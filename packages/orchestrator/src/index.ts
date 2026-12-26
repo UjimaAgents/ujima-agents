@@ -75,6 +75,7 @@ export {
   ConfigSyncService,
   canReadThread,
   answerDecider,
+  publicDecisionModels,
   ConversationService,
   threadReaders,
   OnboardingService,

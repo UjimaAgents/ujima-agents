@@ -104,6 +104,7 @@ export {
   persistTeamConfig,
 } from './config-sync.js';
 export { answerDecider } from './decisions.js';
+export { publicDecisionModels } from './decision-models.js';
 export { ConversationService } from './conversation.js';
 export { canReadThread, threadReaders } from './thread-readers.js';
 export {

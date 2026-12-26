@@ -5,6 +5,7 @@ import type { Repository } from '@ujima/runtime-core';
 import { AGENT_KIND, ChannelSchema, IdSchema, MemberSchema, MemberShellApprovalModeSchema } from '@ujima/shared';
 import { ensureDirectMessageConversation } from '@ujima/orchestrator';
 import {
+  DecisionModelsResponseSchema,
   DecisionModelTryRequestSchema,
   DecisionModelTryResponseSchema,
   ApiErrorSchema,
@@ -500,10 +501,10 @@ export function registerSettingsRoutes(
     path: '/settings/decision-models',
     auth: { kind: 'org-session', organizationId: orgQuery },
     schema: {
-      description: 'List the models of a provider that can decide which agents answer a message',
+      description: 'Say which model decides who answers a message, and list the models that could',
       tags: ['Settings'],
-      querystring: OrganizationQuerySchema.extend({ provider: z.string().min(1) }),
-      response: { 200: DiscoverModelsResponseSchema, 401: ApiErrorSchema, 403: ApiErrorSchema, 404: ApiErrorSchema },
+      querystring: OrganizationQuerySchema.extend({ provider: z.string().min(1).optional() }),
+      response: { 200: DecisionModelsResponseSchema, 401: ApiErrorSchema, 403: ApiErrorSchema, 404: ApiErrorSchema },
     },
     error: { notFound: 'Organization not found' },
     handler: async (req, { organizationId }) => settings.decisionModels(organizationId, req.query.provider),

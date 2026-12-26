@@ -71,7 +71,11 @@ function reasoningSettings(
   return defaultSettingsMiddleware({
     settings: {
       providerOptions: {
-        openai: { reasoningEffort: openAiEffort as 'low' | 'medium' | 'high' | 'xhigh' },
+        openai: {
+          reasoningEffort: openAiEffort as 'low' | 'medium' | 'high' | 'xhigh',
+          // The installed adapter does not know these models, and would leave the effort out.
+          ...(/^gpt-([6-9]|\d\d)/.test(modelId ?? '') && { forceReasoning: true }),
+        },
       },
     },
   });

@@ -1,9 +1,18 @@
 import { mkdir, readFile, stat, writeFile, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import type { DiscoveredModel } from "@ujima/shared";
 
-interface CatalogEntry { release_date?: string; tool_call?: boolean; status?: string }
+interface CatalogEntry {
+  name?: string;
+  release_date?: string;
+  tool_call?: boolean;
+  status?: string;
+  cost?: { input?: number; output?: number };
+  modalities?: { output?: string[] };
+  reasoning_options?: { type: string; values?: string[] }[];
+}
 type Catalog = Record<string, { models?: Record<string, CatalogEntry> }>;
 let catalog: Catalog = {};
 let nextRefresh = 0;
@@ -99,7 +108,8 @@ export async function withReleases(kind: string, models: DiscoveredModel[]): Pro
   return models.map((model) => {
     const id = kind === "ollama" ? model.id.replace(/:(latest|cloud)$/, "") : model.id;
     const releasedAt = releaseDay(entries[id]?.release_date) ?? model.releasedAt;
-    return releasedAt ? { ...model, releasedAt } : model;
+    const name = model.name ?? entries[id]?.name;
+    return { ...model, ...(name && { name }), ...(releasedAt && { releasedAt }) };
   });
 }
 
@@ -107,5 +117,30 @@ export async function publicModels(kind: string): Promise<DiscoveredModel[]> {
   const entries = (await releases())[sources[kind] ?? kind]?.models ?? {};
   return Object.entries(entries)
     .filter(([, entry]) => entry.status !== "deprecated" && entry.tool_call !== false)
-    .map(([id, entry]) => ({ id, releasedAt: releaseDay(entry.release_date) }));
+    .map(([id, entry]) => ({ id, name: entry.name, releasedAt: releaseDay(entry.release_date) }));
+}
+
+/** The entries of a provider as far as they are known now, because a person waits for the answer. */
+async function entriesNow(kind: string): Promise<Record<string, CatalogEntry>> {
+  await Promise.race([releases(), wait(1_000, undefined, { ref: false })]);
+  return catalog[sources[kind] ?? kind]?.models ?? {};
+}
+
+/** The cheapest current model of a provider that writes text. Undefined while no prices are known. */
+export async function cheapestModel(kind: string): Promise<string | undefined> {
+  const [entries, ofLogin] = await Promise.all([entriesNow(kind), kind === "openai-codex" ? codexModels() : []]);
+  const price = (id: string) => [entries[id]?.cost?.input ?? 0, entries[id]?.cost?.output ?? 0] as const;
+  return Object.entries(entries)
+    .filter(([id, { tool_call, status, modalities }]) =>
+      price(id)[0] > 0 && tool_call && !status && modalities?.output?.join() === "text" &&
+      (!ofLogin.length || ofLogin.some((model) => model.id === id)))
+    .map(([id]) => id)
+    // A model for one profession costs the same as the plain one and has a longer name.
+    .sort((a, b) => price(a)[0] - price(b)[0] || price(a)[1] - price(b)[1] || a.length - b.length)[0];
+}
+
+/** Whether a model can be told to think little. Some models refuse a request that sets how much they think. */
+export async function canThinkLittle(kind: string, modelId: string): Promise<boolean> {
+  const { reasoning_options: options = [] } = (await entriesNow(kind))[modelId] ?? {};
+  return options.some(({ type, values }) => type === "effort" && values?.includes("low"));
 }

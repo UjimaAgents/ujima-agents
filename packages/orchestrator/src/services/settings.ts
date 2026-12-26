@@ -24,7 +24,8 @@ import {
 } from '@ujima/shared';
 import { AgentTeam, createAgent, defineRole, loadAgentTeam, normalizeProviderKey, type Decider, type RoleConfig } from '@ujima/framework';
 import type { ProviderKind } from '@ujima/llm';
-import { decisionModels, getModelOptionsForProvider, type DiscoveredModel, type ProviderAuthMode } from '@ujima/shared';
+import type { DiscoveredModel, ProviderAuthMode } from '@ujima/shared';
+import { automaticDecider, currentDecider, decisionModels } from './decision-models.js';
 import { decideAnswers } from './decisions.js';
 import type { ApiRepository } from './repository-reader.js';
 import type { TeamStore } from './team-store.js';
@@ -409,13 +410,14 @@ export class SettingsService {
     return { provider: providerKey, ...result };
   }
 
-  /** The models of a connected provider that can decide, the best choice first. */
-  async decisionModels(organizationId: string, providerName: string) {
-    const listed = await (normalizeProviderKey(providerName) === 'openrouter'
-      ? publicRouterModels('decisions')
-      : this.discoverModels(organizationId, providerName));
-    const known = getModelOptionsForProvider(providerName).map(({ value, label }) => ({ id: value, name: label }));
-    return { models: decisionModels(providerName, listed.length ? listed : known) };
+  /** Who decides now, and the models that can decide at one provider (its own by default), the best choice first. */
+  async decisionModels(organizationId: string, chosenProvider?: string) {
+    requireOrganization(this.repo, organizationId);
+    const decider = await currentDecider(this.repo, this.loadTeamForOrganization(organizationId), organizationId);
+    const providerName = chosenProvider ?? decider?.provider;
+    if (!providerName) return { models: [] };
+    const chat = await this.discoverModels(organizationId, providerName).catch(() => []);
+    return { decider, models: await decisionModels(normalizeProviderKey(providerName), chat) };
   }
 
   /** Asks the model who would answer the last message of a person. Fails when the model cannot decide. */
@@ -723,14 +725,20 @@ export class SettingsService {
 
   async updatePolicies(input: UpdatePoliciesInput): Promise<OrganizationSettingsResponse> {
     requireOrganization(this.repo, input.organizationId);
-    // Turns on only when the model really decides, so the first message does not find out.
+    // Saves only a model that really decides, so the first message does not find out.
     if (input.decider) await this.tryDecider(input.organizationId, input.decider);
     const team = this.loadTeamForOrganization(input.organizationId);
     const previousRequireApprovalForWrites = team.config.policies.requireApprovalForWrites;
     const previousRequireApprovalForShell = team.config.policies.requireApprovalForShell;
     const previousShellApprovalMode = team.config.policies.shellApprovalMode;
 
-    if (input.decider !== undefined) team.config.policies.decider = input.decider ?? undefined;
+    if (input.decider !== undefined) {
+      const automatic = await automaticDecider(this.repo, team, input.organizationId);
+      const { provider, model } = input.decider ?? {};
+      // The automatic choice stays automatic, so it moves on with newer models.
+      const same = provider === automatic?.provider && model === automatic?.model;
+      team.config.policies.decider = same ? undefined : (input.decider ?? undefined);
+    }
     if (input.requireApprovalForWrites !== undefined) {
       team.config.policies.requireApprovalForWrites = input.requireApprovalForWrites;
     }

@@ -1,24 +1,25 @@
 import { useEffect, useState } from "react";
-import type { DiscoverModelsResponse } from "@ujima/api-schema";
-import type { DiscoveredModel } from "@ujima/shared/browser";
-import { settingsFetch } from "@/features/settings/shared/settings-api";
+import type { DecisionModelsResponse } from "@ujima/api-schema";
+import { clientFetchJson } from "@/lib/client-api";
 
-/** The models of a provider that can decide, the best choice first. Null until the list is there. */
-export function useDecisionModels(orgId: string, provider: string | undefined): DiscoveredModel[] | null {
-  const [listing, setListing] = useState<{ provider: string; models: DiscoveredModel[] } | null>(null);
+/**
+ * Who decides now, and the models of `provider` that can, the best choice first. Null until the list is there.
+ * The provider is that of the model that decides, unless it is given. Without `orgId` there is no organization yet.
+ */
+export function useDecisionModels(orgId: string | undefined, provider: string | undefined, version = ""): DecisionModelsResponse | null {
+  const query = new URLSearchParams({ ...(orgId && { organizationId: orgId }), ...(provider && { provider }) });
+  const url = orgId ? `/api/settings/decision-models?${query}` : provider ? `/api/onboarding/decision-models?${query}` : null;
+  const key = `${url} ${version}`;
+  const [listing, setListing] = useState<{ key: string; reply: DecisionModelsResponse } | null>(null);
   useEffect(() => {
-    if (!provider) return;
+    if (!url) return;
     let current = true;
-    settingsFetch<DiscoverModelsResponse>(
-      `/api/settings/decision-models?${new URLSearchParams({ organizationId: orgId, provider })}`,
-      undefined,
-      "Unable to read the list of models.",
-    )
+    clientFetchJson<DecisionModelsResponse>(url, undefined, "Unable to read the list of models.")
       .catch(() => ({ models: [] }))
-      .then(({ models }) => current && setListing({ provider, models }));
+      .then((reply) => current && setListing({ key, reply }));
     return () => {
       current = false;
     };
-  }, [orgId, provider]);
-  return listing?.provider === provider ? listing!.models : null;
+  }, [url, key]);
+  return listing?.key === key ? listing.reply : null;
 }

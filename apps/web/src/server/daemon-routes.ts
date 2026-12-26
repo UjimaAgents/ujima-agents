@@ -86,6 +86,7 @@ const DAEMON_ROUTES: readonly [methods: string, path: string, options?: DaemonRo
   ["DELETE", "settings/providers/{providerName}"],
   ["GET", "settings/providers/{providerName}/models"],
   ["POST", "settings/providers/{providerName}/test"],
+  ["GET", "onboarding/decision-models"],
   ["GET", "settings/decision-models"],
   ["POST", "settings/decision-models/try"],
   ["GET POST", "settings/culture", { daemonPath: "org/culture" }],

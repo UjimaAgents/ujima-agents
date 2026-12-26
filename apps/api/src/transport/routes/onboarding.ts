@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import {
   OnboardingRequestSchema,
   OnboardingResponseSchema,
   OnboardingTestProviderRequestSchema,
   OnboardingTestProviderResponseSchema,
   BootstrapResponseSchema,
+  DecisionModelsResponseSchema,
   ApiErrorSchema,
 } from '@ujima/api-schema';
 import type { OnboardingResponse } from '@ujima/api-schema';
@@ -17,7 +19,7 @@ import type {
   OnboardingService,
   TeamStore,
 } from '@ujima/orchestrator';
-import { probeProviderConnection } from '@ujima/orchestrator';
+import { probeProviderConnection, publicDecisionModels } from '@ujima/orchestrator';
 import { readSessionToken } from '../session-token.js';
 import { apiError, errorMessage } from './route-errors.js';
 import { OnboardingAttemptLifecycle } from '../onboarding-attempt-cache.js';
@@ -89,6 +91,15 @@ export function registerOnboardingRoutes(
       ? { ok: true as const, ...(result.models ? { models: result.models } : {}) }
       : { ok: false as const, code: result.code, message: result.message };
   });
+
+  app.get('/onboarding/decision-models', {
+    schema: {
+      description: 'List the models of a provider that can decide who answers a message, the best choice first',
+      tags: ['Onboarding'],
+      querystring: z.object({ provider: z.string().min(1) }),
+      response: { 200: DecisionModelsResponseSchema },
+    },
+  }, async (req) => ({ models: await publicDecisionModels(req.query.provider) }));
 
   app.post('/onboarding', {
     schema: {

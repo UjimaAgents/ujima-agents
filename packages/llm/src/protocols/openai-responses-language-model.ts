@@ -930,7 +930,7 @@ function randomId(prefix: string): string {
 
 function getModelConfig(modelId: string): { isReasoningModel: boolean; systemMessageRole: 'system' | 'developer' } {
   if (modelId.startsWith('gpt-5-chat')) return { isReasoningModel: false, systemMessageRole: 'system' };
-  if (modelId.startsWith('o') || modelId.startsWith('gpt-5') || modelId.startsWith('codex-') || modelId.startsWith('computer-use')) {
+  if (modelId.startsWith('o') || /^gpt-([5-9]|\d\d)/.test(modelId) || modelId.startsWith('codex-') || modelId.startsWith('computer-use')) {
     return { isReasoningModel: true, systemMessageRole: 'developer' };
   }
   return { isReasoningModel: false, systemMessageRole: 'system' };

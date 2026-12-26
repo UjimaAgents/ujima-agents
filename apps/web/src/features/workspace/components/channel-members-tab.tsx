@@ -22,7 +22,7 @@ interface MemberMode {
 }
 
 const MODES: Record<ChannelMemberMode, { label: string; description: string }> = {
-  active: { label: "Always", description: "Answers every message." },
+  active: { label: "When it helps", description: "Answers when a message fits it." },
   passive: { label: "If named", description: "Reads along and answers when you @mention it." },
   muted: { label: "Never", description: "Stays out of this channel." },
   temp_disable: { label: "Paused", description: "Switched off for now." },
@@ -47,19 +47,13 @@ export function ChannelMembersTab({
   organizationId,
   channel,
   members,
-  agentsDecide,
   onSaved,
 }: {
   organizationId?: string;
   channel: Channel;
   members: Member[];
-  /** Decisions are on. */
-  agentsDecide: boolean;
   onSaved: (memberIds: string[]) => void;
 }) {
-  const modes = agentsDecide
-    ? { ...MODES, active: { label: "When it helps", description: "Answers when a message fits it." } }
-    : MODES;
   const knownMemberIds = useMemo(() => new Set(members.map((member) => member.id)), [members]);
   const savedMemberIds = useMemo(
     () => normalizeMemberIds(channel.memberIds.filter((memberId) => knownMemberIds.has(memberId))),
@@ -193,19 +187,19 @@ export function ChannelMembersTab({
                   trigger={(props) => (
                     <Button kind="soft" size="sm" busy={savingMode === member.id} disabled={loadingModes} {...props}>
                       <span className="sr-only">{member.name} answers: </span>
-                      {modes[mode].label}
+                      {MODES[mode].label}
                       <ChevronDown aria-hidden="true" />
                     </Button>
                   )}
                 >
-                  {(Object.keys(modes) as ChannelMemberMode[]).map((option) => (
+                  {(Object.keys(MODES) as ChannelMemberMode[]).map((option) => (
                     <MenuItem
                       key={option}
-                      description={modes[option].description}
+                      description={MODES[option].description}
                       selected={option === mode}
                       onClick={() => void setMode(member.id, option)}
                     >
-                      {modes[option].label}
+                      {MODES[option].label}
                     </MenuItem>
                   ))}
                 </Menu>

@@ -9,12 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Agents can decide when to answer. Turn it on under **Settings → Team** or in the last step of the setup, and write without naming anyone. A small model of any provider you connected wakes the agents that fit, and the line under the message shows who takes it. It is off by default.
+- Agents decide when to answer. Write without naming anyone, and a small model wakes the agents that fit. The line under the message shows who takes it. Ujima picks the model: one made for decisions, or else the cheapest one of a provider or subscription you connected. Choose another one in the last step of the setup or under **Settings → Providers**.
 - **Sign in with OpenRouter** connects the account without copying an API key.
 
 ### Changed
 
+- After the upgrade, a message that names nobody no longer wakes every agent in the channel. The newest messages of the channel go to the provider of the model that decides. To hear from an agent for certain, mention it.
 - Settings has 6 pages instead of 15: General, Team, Providers, Tools, Policies, and Automation. The earlier pages are views at the top of these. Links to them still work.
+
+### Fixed
+
+- The reasoning setting of an agent now works with GPT-6 models. It was left out of the request before.
 
 ## [0.1.0] - 2026-12-26
 

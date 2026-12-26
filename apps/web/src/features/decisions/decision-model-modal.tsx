@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { defaultDecisionModel } from "@ujima/shared/browser";
 import type { Decider, DecisionModelTryResponse } from "@ujima/api-schema";
 import { AgentFace } from "@/components/ui/agent-face";
 import { Button } from "@/components/ui/button";
@@ -45,9 +44,9 @@ export function DecisionModelModal({
   const [provider, setProvider] = useState(current.provider);
   /** Empty until the person chooses one at this provider. */
   const [picked, setPicked] = useState(current.model);
-  const models = useDecisionModels(orgId, provider);
-  const recommended = defaultDecisionModel(provider, models ?? []);
-  const model = picked || (models ? recommended : "");
+  const models = useDecisionModels(orgId, provider)?.models;
+  const recommended = models?.[0]?.id;
+  const model = picked || recommended;
   const [trial, setTrial] = useState<Trial | null>(null);
 
   useEffect(() => {
@@ -89,7 +88,7 @@ export function DecisionModelModal({
           <Button kind="soft" onClick={onClose}>
             Cancel
           </Button>
-          <Button busy={saving} disabled={!tried?.result} onClick={() => onSave({ provider, model })}>
+          <Button busy={saving} disabled={!model || !tried?.result} onClick={() => model && onSave({ provider, model })}>
             Save
           </Button>
         </>

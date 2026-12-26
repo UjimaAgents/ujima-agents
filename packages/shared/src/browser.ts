@@ -21,8 +21,6 @@ export { ChannelMcpAttachmentSchema } from "./org-schemas.js";
 export type { ChannelMcpAttachment } from "./org-schemas.js";
 export {
   MODEL_OPTIONS_BY_PROVIDER,
-  decisionModels,
-  defaultDecisionModel,
   defaultModelForProvider,
   getModelOptionsForProvider,
   backgroundModelFor,

@@ -1,4 +1,3 @@
-import type { DiscoveredModel } from "./provider-kinds.js";
 export interface ProviderModelOption {
   value: string;
   label: string;
@@ -154,42 +153,6 @@ const BACKGROUND_MODEL_BY_PROVIDER: Record<string, string> = {
   mistral: "mistral-small-4",
   deepseek: "deepseek-v4-flash",
 };
-
-/** Models with these words cannot chat, and the lists of some providers do not say so. */
-const CANNOT_CHAT = /embed|image|audio|tts|speech|voice|realtime|live|transcri|whisper|moderation|rerank|ocr|dall-e|sora|veo/i;
-
-/** Services with an address for yes or no decisions, and the model to use there until the person chooses one. */
-export const DECISION_SERVICES: Partial<Record<string, { url: string; model: string }>> = {
-  openrouter: { url: "https://openrouter.ai/api/v1/decisions", model: "~typesafe/jev-latest" },
-  // Vercel's /v1/decisions takes another format. This address takes the same one as the others.
-  vercel: { url: "https://ai-gateway.vercel.sh/typesafe/v1/systemone", model: "typesafe-ai/jev" },
-  requesty: { url: "https://router.requesty.ai/v1/decisions", model: "typesafe/jev-1.16.0" },
-  kilo: { url: "https://ai-gateway.kilo.ai/api/v1/systemone", model: "typesafe/jev-1.16" },
-  edenai: { url: "https://api.edenai.run/v3/alpha/decisions", model: "jev-latest" },
-};
-
-/** OpenAI has one model that decides, and it also chats. */
-export const OPENAI_DECISIONS = { url: "https://api.openai.com/v1/decisions", model: "gpt-6-luna" };
-
-/** Which models can make small yes or no decisions, the best choice first. */
-export function decisionModels(provider: string, listed: readonly DiscoveredModel[]): DiscoveredModel[] {
-  const kind = normalizeProviderToken(provider);
-  const service = kind === "openai" ? OPENAI_DECISIONS : DECISION_SERVICES[kind];
-  const best = service?.model ?? BACKGROUND_MODEL_BY_PROVIDER[kind];
-  const isSmall = ({ id }: DiscoveredModel) => /\b(mini|nano|haiku|flash|lite|small|ministral|air|fast|luna)\b/i.test(id);
-  const rank = (model: DiscoveredModel) => (model.id === best ? 0 : isSmall(model) ? 1 : 2);
-  return listed
-    .filter(({ id }) => !CANNOT_CHAT.test(id))
-    .sort((a, b) => rank(a) - rank(b) || (b.releasedAt ?? "").localeCompare(a.releasedAt ?? ""));
-}
-
-/** The model that decides until the person chooses one. `listed` can be empty or hold only chat models. */
-export function defaultDecisionModel(provider: string, listed: readonly DiscoveredModel[]): string {
-  const kind = normalizeProviderToken(provider);
-  const service = DECISION_SERVICES[kind];
-  if (service) return service.model;
-  return decisionModels(kind, listed)[0]?.id ?? BACKGROUND_MODEL_BY_PROVIDER[kind] ?? defaultModelForProvider(kind);
-}
 
 /** The model for background work: a cheap one from the same provider, or `mainModel` when there is none. */
 export function backgroundModelFor(

@@ -36,10 +36,6 @@ export {
   getModelOptionsForProvider,
   isClaude5OrLater,
   backgroundModelFor,
-  DECISION_SERVICES,
-  decisionModels,
-  defaultDecisionModel,
-  OPENAI_DECISIONS,
 } from "./model-catalog.js";
 export type {ProviderModelOption} from "./model-catalog.js";
 export type {ProviderAuthMode} from "./provider-kinds.js";

@@ -41,7 +41,7 @@ const PolicySchemaBase = z.object({
   requireApprovalForWrites: z.boolean().default(false),
   requireApprovalForShell: z.boolean().optional(),
   shellApprovalMode: ShellApprovalModeSchema.optional(),
-  /** The model for small yes or no decisions, such as which agents answer a message. Absent means off. */
+  /** The model for small yes or no decisions, such as which agents answer a message. Without one Ujima chooses. */
   decider: ProviderModelSchema.optional(),
   workspaceBoundaryMode: z.enum(['hard']).default('hard'),
 });

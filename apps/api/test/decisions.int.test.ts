@@ -36,12 +36,12 @@ describe('decisions about who answers', () => {
     await Promise.all(folders.splice(0).map((folder) => rm(folder, { recursive: true, force: true })));
   });
 
-  async function team(options: { on?: boolean } = {}) {
+  async function team(keys: Record<string, string> = { openrouter: 'test-key' }) {
     const fixture = await createOnboardedFixture({ agentNames: ['Ana', 'Ben', 'Cleo'] });
     folders.push(fixture.archiveRoot);
     const { repo, organizationId, ownerId, teamStore } = fixture;
     const settings = new SettingsService(repo, teamStore);
-    settings.upsertProviders(organizationId, { openrouter: 'test-key' });
+    settings.upsertProviders(organizationId, keys);
     const woken: string[] = [];
     const events: string[] = [];
     const name = (id: string) => repo.getMember(organizationId, id)!.name;
@@ -51,11 +51,6 @@ describe('decisions about who answers', () => {
       { emit: (event) => void events.push(event) },
       { decide: answerDecider(repo, teamStore), onMemberAlerted: ({ memberId }) => void woken.push(name(memberId)) },
     );
-    if (options.on !== false) {
-      reply = { Ana: 1 };
-      await settings.updatePolicies({ organizationId, decider });
-      asked.length = 0;
-    }
     const say = async (senderId: string, content: string) => {
       woken.length = 0;
       const kind = senderId === ownerId ? 'human' : 'agent';
@@ -73,9 +68,10 @@ describe('decisions about who answers', () => {
     return { ...fixture, settings, say, id };
   }
 
-  it('wakes every agent and asks no model while it is off', async () => {
-    const { say, ownerId } = await team({ on: false });
+  it('wakes every agent for a person while no provider can decide', async () => {
+    const { say, ownerId, id } = await team({});
     expect(await say(ownerId, 'The header is broken')).toEqual({ woken: ['Ana', 'Ben', 'Cleo'], takenBy: undefined });
+    expect((await say(id('Ana'), 'The header needs a test')).woken).toEqual([]);
     expect(asked).toEqual([]);
   });
 
@@ -142,21 +138,22 @@ describe('decisions about who answers', () => {
     expect(await say(id('Ana'), 'I fixed the header.')).toEqual({ woken: [], takenBy: undefined });
   });
 
-  it('turns on only when the model decides, and off again', async () => {
-    const { settings, organizationId, teamStore } = await team({ on: false });
+  it('saves only a model that decides, and leaves the choice of Ujima automatic', async () => {
+    const { settings, organizationId, teamStore } = await team();
+    const other = { provider: 'openrouter', model: 'lab/decider' };
     const model = () => teamStore.getTeam(organizationId)?.config.policies.decider;
     reply = () => new Response('', { status: 402 });
-    await expect(settings.updatePolicies({ organizationId, decider })).rejects.toThrow('no credit left');
+    await expect(settings.updatePolicies({ organizationId, decider: other })).rejects.toThrow('no credit left');
     expect(model()).toBeUndefined();
     reply = { Ben: 1 };
+    await settings.updatePolicies({ organizationId, decider: other });
+    expect(model()).toEqual(other);
     await settings.updatePolicies({ organizationId, decider });
-    expect(model()).toEqual(decider);
-    await settings.updatePolicies({ organizationId, decider: null });
     expect(model()).toBeUndefined();
   });
 
   it('lets a chat model of any other provider decide', async () => {
-    const { settings, organizationId, say, ownerId } = await team({ on: false });
+    const { settings, organizationId, say, ownerId } = await team();
     settings.upsertProviders(organizationId, { mistral: 'test-key' });
     let text = 'I think about it. [0.1, 0.9, 0.2]';
     vi.stubGlobal('fetch', async (url: string | URL) => {
@@ -172,7 +169,7 @@ describe('decisions about who answers', () => {
   });
 
   it('uses the model that OpenAI made for decisions', async () => {
-    const { settings, organizationId, say, ownerId } = await team({ on: false });
+    const { settings, organizationId, say, ownerId } = await team();
     settings.upsertProviders(organizationId, { openai: 'test-key' });
     vi.stubGlobal('fetch', async (url: string | URL, init: RequestInit) => {
       expect(String(url)).toBe('https://api.openai.com/v1/decisions');
@@ -186,14 +183,14 @@ describe('decisions about who answers', () => {
   });
 
   it('says when the provider is not connected', async () => {
-    const { settings, organizationId } = await team({ on: false });
+    const { settings, organizationId } = await team();
     await expect(
       settings.updatePolicies({ organizationId, decider: { provider: 'xai', model: 'grok-4-fast' } }),
     ).rejects.toThrow('xAI is not connected.');
   });
 
   it('lists only models that can decide', async () => {
-    const { settings, organizationId } = await team({ on: false });
+    const { settings, organizationId } = await team();
     vi.stubGlobal('fetch', async (url: string) =>
       Response.json({
         data: String(url).endsWith('?output_modalities=decisions')
@@ -204,7 +201,8 @@ describe('decisions about who answers', () => {
           : [],
       }),
     );
-    expect(await settings.decisionModels(organizationId, 'openrouter')).toMatchObject({
+    expect(await settings.decisionModels(organizationId)).toMatchObject({
+      decider,
       models: [{ id: MODEL, name: 'TypeSafe: Jev Latest', inputPrice: 0.021 }],
     });
   });
