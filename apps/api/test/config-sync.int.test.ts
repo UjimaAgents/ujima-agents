@@ -320,6 +320,26 @@ describe('team config reconcile', () => {
     }
   });
 
+  it('gives the first provider of a team to the agents that have none', () => {
+    const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+    const teamStore = createTeamStore();
+    const { organization } = new ConfigSyncService(repo, teamStore).reconcileTeamConfig({ team: loadAgentTeam(teamConfig()) });
+    const settings = new SettingsService(repo, teamStore);
+    const model = (id: string) => {
+      const { llm, model } = repo.getMember(organization.id, id)!;
+      return [llm, model];
+    };
+    const own = model('frontend-alice');
+
+    settings.upsertProviders(organization.id, {}, {}, { anthropic: 'https://example.test' });
+    expect(model('pm')).toEqual([undefined, undefined]);
+    settings.upsertProviders(organization.id, { anthropic: 'k' });
+    settings.upsertProviders(organization.id, { mistral: 'k' });
+
+    expect(model('pm')).toEqual(['anthropic', 'claude-sonnet-4-6']);
+    expect(model('frontend-alice')).toEqual(own);
+  });
+
   it('takes the context length of a model from the list of its provider, and asks for that list once', async () => {
     const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
     const teamStore = createTeamStore();

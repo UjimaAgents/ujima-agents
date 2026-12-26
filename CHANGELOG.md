@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After the upgrade, a message that names nobody no longer wakes every agent in the channel. The newest messages of the channel go to the provider of the model that decides. To hear from an agent for certain, mention it.
 - The model that decides now also gets text from direct messages, the tasks of heartbeats, and the messages that an agent looks through for things to remember. [Concepts](docs/concepts.md) lists what it gets.
 - The setup shows five providers first. **More** opens the others.
+- When you connect the first provider, agents that have none start with it. You no longer choose it for each agent.
 - Settings has 6 pages instead of 15: General, Team, Providers, Tools, Policies, and Automation. The earlier pages are views at the top of these. Links to them still work.
 
 ### Fixed

@@ -26,7 +26,7 @@ import {
 } from '@ujima/shared';
 import { AgentTeam, createAgent, defineRole, loadAgentTeam, normalizeProviderKey, type Decider, type RoleConfig } from '@ujima/framework';
 import type { ProviderKind } from '@ujima/llm';
-import type { DiscoveredModel, ProviderAuthMode } from '@ujima/shared';
+import { defaultModelForProvider, type DiscoveredModel, type ProviderAuthMode } from '@ujima/shared';
 import { automaticDecider, currentDecider, decisionModels } from './decision-models.js';
 import { askDecisions, decideAnswers } from './decisions.js';
 import type { ApiRepository } from './repository-reader.js';
@@ -351,7 +351,22 @@ export class SettingsService {
       this.repo.saveProviderCredential(organizationId, providerName, apiKey);
     }
 
-    return this.listProviders(organizationId);
+    const providers = this.listProviders(organizationId);
+    const connected = providers.find(({ name, hasKey }) => hasKey && (name in normalizedProviderKeys || name in normalizedProviderAuthModes));
+    if (connected) this.giveProviderToAgentsWithout(organizationId, connected.name);
+    return providers;
+  }
+
+  /** A team can be there before its first provider. Its agents then start with the one that comes, without more steps. */
+  private giveProviderToAgentsWithout(organizationId: string, provider: string): void {
+    const team = this.loadTeamForOrganization(organizationId);
+    const config = team.providers[provider];
+    const model = config?.defaultModel ?? defaultModelForProvider(config?.kind ?? provider);
+    if (!model) return;
+    for (const member of this.repo.listMembers(organizationId)) {
+      if (member.kind !== AGENT_KIND || member.retiredAt || member.llm || team.getRole(member.roleName)?.provider) continue;
+      this.repo.saveMember({ ...member, llm: provider, model: member.model ?? model });
+    }
   }
 
   deleteProvider(organizationId: string, providerName: string): ProviderStatus[] {
