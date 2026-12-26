@@ -174,7 +174,7 @@ describe('runAgentWithRetry', () => {
     ['is still broken after two retries', { parts: partialText, error: new TypeError('terminated') }, 3],
     ['already called a tool', { parts: [listCall], error: new TypeError('terminated') }, 1],
     ['failed for a lasting reason', { parts: partialText, error: new Error('invalid schema') }, 1],
-    ['ran its tools in the provider', { parts: partialText, error: new TypeError('terminated'), provider: 'anthropic.claude-code' }, 1],
+    ['comes from Claude Code, which repeats requests by itself', { parts: partialText, error: new TypeError('terminated'), provider: 'anthropic.claude-code' }, 1],
   ])('fails a step that %s', async (_name, { parts, error, provider }: { parts: LanguageModelV3StreamPart[]; error: Error; provider?: string }, calls) => {
     const model = new MockLanguageModelV3({
       provider,

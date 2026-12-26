@@ -45,7 +45,6 @@ describe('stepTerminatesRun', () => {
     { status: 'completed', result: { ok: false, status: 'attachments_rejected', message_sent: false, error: 'x' } },
     { status: 'completed', result: { status: 'rejected', error: 'You were mentioned.' } },
     { status: 'blocked', reason: 'Tool blocked by policy' },
-    [{ type: 'text', text: '{"error":"Message not found"}' }],
   ])('keeps the run going when the reply failed: %j', (output) => {
     expect(stepTerminatesRun(reply(output))).toBe(false);
   });

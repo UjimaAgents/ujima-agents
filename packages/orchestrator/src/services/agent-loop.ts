@@ -65,11 +65,11 @@ export function runAgentWithRetry(
 ): ReturnType<typeof runAgentLoop> {
   return runAgentLoop({
     ...config,
-    ...toLoopModel(config.model, config),
+    ...toLoopModel(config.model, config.temperature),
     onContextLengthExceeded: hooks.onContextLengthExceeded,
     onFailedStep: async (error) => {
       const model = await hooks.onFailedStep?.(error);
-      return model ? toLoopModel(model, config) : null;
+      return model ? toLoopModel(model, config.temperature) : null;
     },
   });
 }

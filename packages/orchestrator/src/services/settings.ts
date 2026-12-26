@@ -56,9 +56,8 @@ import type { ApprovalResolveInput } from './approval.js';
 import { resolveAgentMemberId } from './member-id.js';
 import { collectCursorPages } from '../utils/cursor-pages.js';
 import { hasCodexAccessToken } from '../utils/codex-auth.js';
-import { hasClaudeCodeLogin } from '../utils/claude-code-auth.js';
 import { publicModels } from './model-releases.js';
-import { publicRouterModels, probeProviderConnection } from './provider-probe.js';
+import { publicRouterModels, probeProviderConnection, testClaudeCode } from './provider-probe.js';
 
 function activeMembers(repo: ApiRepository, organizationId: string): Member[] {
   return repo.listMembers(organizationId).filter((member) => !member.retiredAt);
@@ -393,11 +392,7 @@ export class SettingsService {
     }
 
     if (authMode === 'claude-code') {
-      return {
-        provider: providerKey,
-        ok: hasClaudeCodeLogin(),
-        message: hasClaudeCodeLogin() ? 'Claude Code login configured' : 'Claude Code login needed',
-      };
+      return { provider: providerKey, ...(await testClaudeCode()) };
     }
 
     const provider = team.providers[providerKey];

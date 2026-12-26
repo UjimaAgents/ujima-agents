@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A question that an agent waits on now reaches Telegram, WhatsApp, and webhooks. Only approvals did before.
 - The reasoning setting of an agent now works with GPT-6 models. It was left out of the request before.
+- Agents that use a Claude subscription now work like all others. They see pictures and documents, wait for approvals and answers, hear new messages before their next step, follow the full description of each tool, and show their thinking. The reasoning setting **None** works too.
+- A Claude subscription is no longer replaced by an `ANTHROPIC_API_KEY` from the environment of Ujima, which would cost money.
+- **Test** under **Settings → Providers** asks Claude for an answer. Before, it only looked for a login, so an expired one passed.
 
 ## [0.1.0] - 2026-12-26
 

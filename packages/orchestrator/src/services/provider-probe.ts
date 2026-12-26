@@ -1,7 +1,9 @@
+import { generateText } from 'ai';
 import { releaseDay, withReleases } from './model-releases.js';
 import { normalizeProviderKey } from '@ujima/framework';
 import {
   PROVIDER_KINDS,
+  createClaudeCodeModel,
   getDefaultOpenAiCompatBaseUrl,
   isNetworkError,
   providerDisplayName,
@@ -9,7 +11,7 @@ import {
   type ProviderKind,
 } from '@ujima/llm';
 import { isKeylessProviderKind, isRouterKind, ROUTERS, type DiscoveredModel, type RouterKind } from '@ujima/shared';
-import { friendlyProviderErrorMessage } from '../utils/error-message.js';
+import { describeRunFailure, friendlyProviderErrorMessage } from '../utils/error-message.js';
 import { hasCodexAccessToken } from '../utils/codex-auth.js';
 import { hasClaudeCodeLogin } from '../utils/claude-code-auth.js';
 
@@ -53,6 +55,22 @@ const KEY_CHECKS: Partial<Record<ProviderKind, (send: SendRequest, baseUrl: stri
     return answer.status === 400 || answer.status === 422 ? new Response() : answer;
   },
 };
+
+/** Only an answer shows that the login still works, so this asks the smallest model for one word. */
+export async function testClaudeCode(): Promise<{ ok: boolean; message: string }> {
+  if (!hasClaudeCodeLogin()) return { ok: false, message: 'Claude Code login needed' };
+  try {
+    await generateText({
+      model: createClaudeCodeModel({ modelId: 'haiku', reasoningEffort: 'none' }),
+      prompt: 'Answer with OK.',
+      maxRetries: 0,
+      abortSignal: AbortSignal.timeout(60_000),
+    });
+    return { ok: true, message: 'Claude answered' };
+  } catch (error) {
+    return { ok: false, message: describeRunFailure(error, { providerKind: 'anthropic-claude-code' }).message };
+  }
+}
 
 /** Sends a GET, or a POST when there is a body. */
 type SendRequest = (url: string, body?: string) => Promise<Response>;

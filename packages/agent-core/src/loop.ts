@@ -188,7 +188,6 @@ const FAILED_TOOL_STATUSES = new Set(['rejected', 'blocked', 'error']);
 
 /** True when a tool returned a report that it did not do what was asked. */
 export function toolOutputFailed(output: unknown): boolean {
-  if (Array.isArray(output)) return output.some((part) => toolOutputFailed(mcpTextPayload(part)));
   if (!output || typeof output !== 'object') return false;
   const record = output as Record<string, unknown>;
   return (
@@ -198,17 +197,6 @@ export function toolOutputFailed(output: unknown): boolean {
     FAILED_TOOL_STATUSES.has(String(record.status)) ||
     toolOutputFailed(record.result)
   );
-}
-
-/** Claude Code returns our tool outputs as JSON inside MCP text parts. */
-function mcpTextPayload(part: unknown): unknown {
-  const text = (part as { text?: unknown } | null)?.text;
-  if (typeof text !== 'string') return undefined;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
 }
 
 /**
@@ -278,6 +266,8 @@ export interface LoopModel {
   temperature?: number;
   /** True for a failure that can go away by itself, such as a lost connection. */
   isTransientError?: (error: unknown) => boolean;
+  /** Called when the loop does not need the model any more. */
+  close?: () => void;
 }
 
 export async function runAgentLoop(input: LoopModel & {
@@ -421,24 +411,29 @@ export async function runAgentLoop(input: LoopModel & {
       if (stepHasOutput || current !== input) return null;
       const next = await input.onFailedStep?.(error);
       if (!next) return null;
+      current.close?.();
       current = next;
       stepRetries = 0;
     }
     return withInterrupts([...messages, ...responseMessages], interrupts);
   };
 
-  for (;;) {
-    try {
-      return await execute();
-    } catch (error) {
-      const next = await recover(error);
-      if (!next) rethrowClassified(error);
-      if (stepIsOpen) await onChunk?.({ kind: 'text', delta: '', restart: true });
-      messages = sanitizeModelMessages(next);
-      responseMessages = [];
-      interrupts = [];
-      stepIsOpen = false;
+  try {
+    for (;;) {
+      try {
+        return await execute();
+      } catch (error) {
+        const next = await recover(error);
+        if (!next) rethrowClassified(error);
+        if (stepIsOpen) await onChunk?.({ kind: 'text', delta: '', restart: true });
+        messages = sanitizeModelMessages(next);
+        responseMessages = [];
+        interrupts = [];
+        stepIsOpen = false;
+      }
     }
+  } finally {
+    current.close?.();
   }
 }
 
