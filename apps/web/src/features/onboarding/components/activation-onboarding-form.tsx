@@ -19,7 +19,6 @@ import {
   resolveAuthMode,
 } from "@/features/providers/catalog";
 import {
-  defaultModelForProvider,
   type OnboardingDraft,
   type OnboardingStep,
   type OnboardingStepId,
@@ -124,7 +123,7 @@ export function ActivationOnboardingForm(props: Props) {
     onChange({
       ...draft,
       providers: [{ id: current.id, name, apiKey: "", ...(providerUsesServerUrl(name) ? { baseUrl: DEFAULT_OLLAMA_BASE_URL } : {}) }],
-      roles: draft.roles.map((item) => ({ ...item, llm: name, model: defaultModelForProvider(name) })),
+      roles: draft.roles.map((item) => ({ ...item, llm: name, model: "" })),
     });
   };
 

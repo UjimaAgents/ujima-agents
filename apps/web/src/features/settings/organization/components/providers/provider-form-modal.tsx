@@ -62,7 +62,7 @@ function ProviderFormModalActive({
   const isUpdate = mode === "update";
 
   const internalToken = resolveInternalProviderToken(uiProvider, authMode);
-  const liveModels = useProviderModels(isUpdate ? orgId : undefined, [internalToken]);
+  const liveModels = useProviderModels(orgId, [internalToken]);
   const isCodexMode = internalToken === "openai-codex";
   const isClaudeCodeMode = internalToken === "anthropic-claude-code";
   const canSave = Boolean(
@@ -152,6 +152,7 @@ function ProviderFormModalActive({
               onCodexConnectionChange={setCodexConnected}
               onClaudeCodeConnectionChange={setClaudeCodeConnected}
             />
+            {uiProvider === "openrouter" && <a className="ml-1 mt-2 inline-block text-sub font-bold text-accent-ink" href="https://openrouter.ai/settings/keys" rel="noopener noreferrer" target="_blank">Get an OpenRouter key ↗</a>}
           </div>
         ) : null}
 
@@ -180,7 +181,7 @@ function ProviderFormModalActive({
               provider={internalToken}
               value={fallbackModel}
               onChange={setFallbackModel}
-              live={isUpdate ? liveModels[internalToken] : []}
+              live={orgId ? liveModels[internalToken]?.models : []}
               placeholder={defaultModelForProvider(internalToken)}
             />
           </FieldShell>

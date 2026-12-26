@@ -13,7 +13,7 @@ import { ChannelPicker, type ChannelPickerOption } from "@/features/team/channel
 import type { CreateAgentHandler } from "@/features/team/agent-mutations";
 import { loadPresetInstructions } from "@/features/team/role-instructions";
 import { getSuggestedAgentName } from "../../../onboarding/agent-name-suggestions";
-import { defaultModelForProvider, RolePresetTemplate } from "../../../onboarding/types";
+import { RolePresetTemplate } from "../../../onboarding/types";
 import { useWorkspaceStore } from "../../workspace-store";
 import type { SelectedConversation } from "../../types";
 import { roleFromTemplate, customRole } from "../workspace-sidebar";
@@ -63,7 +63,7 @@ function CreateAgentModalActive({
   const [customRoleInstructions, setCustomRoleInstructions] = useState("");
   const [customAgentName, setCustomAgentName] = useState(getSuggestedAgentName);
   const [selectedLlm, setSelectedLlm] = useState(initialProvider);
-  const [selectedModel, setSelectedModel] = useState(defaultModelForProvider(initialProvider));
+  const [selectedModel, setSelectedModel] = useState("");
   const [selectedChannelIds, setSelectedChannelIds] = useState<string[]>(() =>
     defaultChannelIds(channels, primaryChannelId),
   );
@@ -109,6 +109,7 @@ function CreateAgentModalActive({
   };
 
   const incomplete =
+    !selectedModel.trim() ||
     !customAgentName.trim() ||
     selectedChannelIds.length === 0 ||
     (isCustomRole ? !customRoleTitle.trim() || !customRoleInstructions.trim() : !selectedTemplate);
@@ -224,7 +225,7 @@ function CreateAgentModalActive({
             model={selectedModel}
             onProviderChange={(provider) => {
               setSelectedLlm(provider);
-              setSelectedModel(defaultModelForProvider(provider));
+              setSelectedModel("");
             }}
             onModelChange={setSelectedModel}
             orgId={orgId}

@@ -53,7 +53,8 @@ import { resolveAgentMemberId } from './member-id.js';
 import { collectCursorPages } from '../utils/cursor-pages.js';
 import { hasCodexAccessToken } from '../utils/codex-auth.js';
 import { hasClaudeCodeLogin } from '../utils/claude-code-auth.js';
-import { probeProviderConnection } from './provider-probe.js';
+import { publicModels } from './model-releases.js';
+import { publicRouterModels, probeProviderConnection } from './provider-probe.js';
 
 function activeMembers(repo: ApiRepository, organizationId: string): Member[] {
   return repo.listMembers(organizationId).filter((member) => !member.retiredAt);
@@ -405,6 +406,16 @@ export class SettingsService {
     return { provider: providerKey, ...result };
   }
 
+  async modelPicker(organizationId: string, providerName: string) {
+    const name = normalizeProviderKey(providerName);
+    requireOrganization(this.repo, organizationId);
+    const provider = this.loadTeamForOrganization(organizationId).providers[name];
+    if (provider) return { models: await this.discoverModels(organizationId, name) };
+    if (!(PROVIDER_KINDS as readonly string[]).includes(name)) throw new Error('Unknown provider');
+    const listed = name === 'openrouter' ? await publicRouterModels() : [];
+    return { models: listed.length ? listed : await publicModels(name), needsConnection: true };
+  }
+
   /** The models that a configured provider lists. Empty when the provider has no list. */
   async discoverModels(organizationId: string, providerName: string): Promise<DiscoveredModel[]> {
     const team = this.loadTeamForOrganization(organizationId);
@@ -415,6 +426,7 @@ export class SettingsService {
       throw new Error(`No API key configured for ${providerName}. Models from static catalog shown.`);
     }
     const result = await probeProviderConnection({
+      includeReleaseDates: true,
       provider: provider.kind,
       apiKey: this.repo.getProviderCredential(organizationId, name) ?? undefined,
       baseUrl: provider.baseUrl,

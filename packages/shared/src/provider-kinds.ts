@@ -29,6 +29,7 @@ export const AGENT_KIND = 'agent' as const;
 
 /** A model from a provider's own model list. Providers other than OpenRouter give little more than the id. */
 export interface DiscoveredModel {
+  releasedAt?: string;
   id: string;
   name?: string;
   /** Tokens. */

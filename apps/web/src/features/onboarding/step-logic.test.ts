@@ -96,13 +96,14 @@ describe("resolveResumeStep", () => {
 });
 
 describe("applyTestedModels", () => {
-  it("preselects the first served model that can use tools when the current one is not available", () => {
+  it("preselects a recent model that can use tools", () => {
     const draft = completeDraft({ providers: [{ id: "p", name: "ollama", apiKey: "", baseUrl: "http://127.0.0.1:11434/v1" }] });
     const next = applyTestedModels(draft, providerSignature(draft.providers[0]), [
-      { id: "no-tools", tools: false },
-      { id: "qwen3:8b" },
+      { id: "no-tools", tools: false, releasedAt: new Date().toISOString().slice(0, 10) },
+      { id: "undated" },
+      { id: "recent", releasedAt: new Date().toISOString().slice(0, 10) },
     ]);
-    expect(next.roles[0].model).toBe("qwen3:8b");
+    expect(next.roles[0].model).toBe("recent");
   });
 
   it("keeps the current model when the provider serves it", () => {

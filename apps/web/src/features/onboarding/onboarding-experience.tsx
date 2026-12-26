@@ -27,8 +27,6 @@ import {
 import {
   INITIAL_DRAFT,
   ONBOARDING_STEPS,
-  defaultModelForProvider,
-  getModelOptionsForProvider,
   type OnboardingDraft,
   type OnboardingStepId,
   type RolePresetTemplate,
@@ -66,12 +64,6 @@ function normalizeDraft(raw: unknown, baseline: OnboardingDraft): OnboardingDraf
           const rawLlm = typeof (item as { llm?: unknown }).llm === "string" ? (item as { llm: string }).llm : "";
           const llm = (rawLlm.trim() ? normalizeProviderName(rawLlm) : null) ?? fallbackRole?.llm ?? "";
           const model = typeof (item as { model?: unknown }).model === "string" ? (item as { model: string }).model : fallbackRole?.model ?? "";
-          const modelOptions = getModelOptionsForProvider(llm);
-          // Local providers serve whatever tags the user pulled, so keep them as-is.
-          const repairedModel = (providerUsesServerUrl(llm) && model.trim()) || modelOptions.some((option) => option.value === model)
-            ? model
-            : defaultModelForProvider(llm);
-
           return {
             id,
             name:
@@ -91,7 +83,7 @@ function normalizeDraft(raw: unknown, baseline: OnboardingDraft): OnboardingDraf
                 ? (item as { instructions: string }).instructions
                 : fallbackRole?.instructions ?? "",
             llm,
-            model: repairedModel,
+            model: model.trim(),
             channelIds: Array.isArray((item as { channelIds?: unknown }).channelIds)
               ? ((item as { channelIds: unknown[] }).channelIds.filter((channelId): channelId is string => typeof channelId === "string"))
               : fallbackRole?.channelIds ?? [],
@@ -100,9 +92,7 @@ function normalizeDraft(raw: unknown, baseline: OnboardingDraft): OnboardingDraf
       : baseline.roles.map((role) => ({
           ...role,
           llm: normalizeProviderName(role.llm) ?? role.llm,
-          model: getModelOptionsForProvider(role.llm).some((option) => option.value === role.model)
-            ? role.model
-            : defaultModelForProvider(role.llm),
+          model: role.model,
         })),
     channels: Array.isArray(source.channels)
       ? source.channels.map((channel, index) => {
@@ -170,7 +160,9 @@ function normalizeDraft(raw: unknown, baseline: OnboardingDraft): OnboardingDraf
 
 
 function getDefaultSession(baseline: OnboardingDraft = INITIAL_DRAFT): PersistedOnboardingState {
-  return { activeStep: "owner", draft: baseline };
+  // Only a tested provider can suggest a model. Restored drafts keep explicit choices.
+  const roles = baseline.roles.map((role, index) => index === 0 ? { ...role, model: "" } : role);
+  return { activeStep: "owner", draft: { ...baseline, roles } };
 }
 
 interface RestoredSession {

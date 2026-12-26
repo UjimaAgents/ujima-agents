@@ -302,9 +302,8 @@ export function registerSettingsRoutes(
       notFound: 'Organization not found',
       fallback: 503,
     },
-    handler: async (req, { organizationId }) => ({
-      models: await settings.discoverModels(organizationId, req.params.providerName),
-    }),
+    handler: async (req, { organizationId }) =>
+      settings.modelPicker(organizationId, req.params.providerName),
   });
 
   register({

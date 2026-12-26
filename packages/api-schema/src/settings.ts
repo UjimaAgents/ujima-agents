@@ -104,6 +104,7 @@ export const ProviderSecretsUpsertResponseSchema = z.object({
 export type ProviderSecretsUpsertResponse = z.infer<typeof ProviderSecretsUpsertResponseSchema>;
 
 export const DiscoveredModelSchema = z.object({
+  releasedAt: z.string().optional(),
   id: z.string(),
   name: z.string().optional(),
   contextLength: z.number().optional(),
@@ -113,6 +114,7 @@ export const DiscoveredModelSchema = z.object({
 }) satisfies z.ZodType<DiscoveredModel>;
 
 export const DiscoverModelsResponseSchema = z.object({
+  needsConnection: z.boolean().optional(),
   models: z.array(DiscoveredModelSchema),
 });
 export type DiscoverModelsResponse = z.infer<typeof DiscoverModelsResponseSchema>;

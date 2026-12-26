@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -12,7 +13,7 @@ import type { ProviderSecretsUpsertResponse, ProviderStatus } from "@ujima/api-s
 import { settingsFetch } from "@/features/settings/shared/settings-api";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
 import { useSettingsPage } from "@/features/settings/shared/settings-workspace-context";
-import { normalizeProviderKey, providerLabelFromToken } from "@/features/providers/catalog";
+import { PROVIDER_OPTIONS, normalizeProviderKey, providerLabelFromToken } from "@/features/providers/catalog";
 import { credentialStatusLabel } from "@/features/providers/provider-status-copy";
 import { ProviderFormModal } from "./providers/provider-form-modal";
 
@@ -25,8 +26,12 @@ export const ProvidersTab = memo(function ProvidersTab({
   providers: ProviderStatus[];
   onProvidersChange: (providers: ProviderStatus[]) => void;
 }) {
-  const [showAdd, setShowAdd] = useState(false);
-  const [editTarget, setEditTarget] = useState<ProviderStatus | null>(null);
+  const requested = useSearchParams().get("provider");
+  const initial = PROVIDER_OPTIONS.find(option => option.token === requested)?.token;
+  const existing = providers.find(item => item.hasKey && normalizeProviderKey(item.name) === initial);
+  const [showAdd, setShowAdd] = useState(Boolean(initial && !existing));
+  const [initialName,setInitialName] = useState(initial);
+  const [editTarget, setEditTarget] = useState<ProviderStatus | null>(existing ?? null);
   const [testingName, setTestingName] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{ name: string; ok: boolean; message: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
@@ -185,7 +190,9 @@ export const ProvidersTab = memo(function ProvidersTab({
 
       <ProviderFormModal
         isOpen={showAdd}
-        onClose={() => setShowAdd(false)}
+        orgId={orgId}
+        initialName={initialName}
+        onClose={() => {setShowAdd(false); setInitialName(undefined);}}
         usedProviderNames={usedNames}
         onSave={saveProvider}
         mode="add"

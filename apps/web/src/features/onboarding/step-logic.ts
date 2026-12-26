@@ -1,5 +1,6 @@
 import { isKeylessProviderKind, type DiscoveredModel } from "@ujima/shared/browser";
 import { isSubscriptionProvider } from "@/features/providers/catalog";
+import { isSuggested } from "@/features/providers/model-choices";
 import { ONBOARDING_STEPS, type OnboardingDraft, type OnboardingStepId, type TeamProviderDraft } from "./types";
 
 export const DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1";
@@ -100,8 +101,8 @@ export function applyTestedModels(draft: OnboardingDraft, signature: string, mod
   if (!models?.length || providerSignature(draft.providers[0]) !== signature) return draft;
   const [role, ...rest] = draft.roles;
   if (!role || models.some((model) => model.id === role.model)) return draft;
-  const usable = models.find((model) => model.tools !== false) ?? models[0];
-  return { ...draft, roles: [{ ...role, model: usable.id }, ...rest] };
+  const usable = models.filter((model) => isSuggested(model)).sort((a,b) => b.releasedAt!.localeCompare(a.releasedAt!))[0];
+  return { ...draft, roles: [{ ...role, model: usable?.id ?? "" }, ...rest] };
 }
 
 /** Fill in the instructions of a role picked from the preset list, which carries none. */

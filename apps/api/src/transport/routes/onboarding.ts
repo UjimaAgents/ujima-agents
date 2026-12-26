@@ -84,7 +84,7 @@ export function registerOnboardingRoutes(
     if (repo.listOrganizations().length > 0) {
       return apiError(reply, 409, ORGANIZATION_EXISTS_MESSAGE);
     }
-    const result = await probeProviderConnection(req.body);
+    const result = await probeProviderConnection({ ...req.body, includeReleaseDates: true });
     return result.ok
       ? { ok: true as const, ...(result.models ? { models: result.models } : {}) }
       : { ok: false as const, code: result.code, message: result.message };

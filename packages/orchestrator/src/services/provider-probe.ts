@@ -1,3 +1,4 @@
+import { releaseDay, withReleases } from './model-releases.js';
 import { normalizeProviderKey } from '@ujima/framework';
 import {
   PROVIDER_KINDS,
@@ -26,6 +27,7 @@ export interface ProviderProbeInput {
   baseUrl?: string;
   /** When given and the provider lists models, verify this one exists. */
   model?: string;
+  includeReleaseDates?: boolean;
   /** Test seam. */
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -55,12 +57,12 @@ export async function probeProviderConnection(input: ProviderProbeInput): Promis
 
   if (kind === 'openai-codex') {
     return hasCodexAccessToken()
-      ? { ok: true, message: 'Codex login configured' }
+      ? { ok: true, message: 'Codex login configured', ...(input.includeReleaseDates ? { models: await withReleases(kind, []) } : {}) }
       : failure('auth', 'Codex login needed');
   }
   if (kind === 'anthropic-claude-code') {
     return hasClaudeCodeLogin()
-      ? { ok: true, message: 'Claude Code login configured' }
+      ? { ok: true, message: 'Claude Code login configured', ...(input.includeReleaseDates ? { models: await withReleases(kind, []) } : {}) }
       : failure('auth', 'Claude Code login needed');
   }
 
@@ -106,7 +108,8 @@ export async function probeProviderConnection(input: ProviderProbeInput): Promis
           `${label} rejected the request (HTTP ${response.status}).`,
       );
     }
-    const models = parseModels(await response.json().catch(() => null));
+    const listed = parseModels(await response.json().catch(() => null), kind);
+    const models = input.includeReleaseDates ? await withReleases(kind, listed) : listed;
     const wanted = input.model?.trim();
     if (wanted && models.length > 0 && !models.some(({ id }) => id === wanted || id === `${wanted}:latest`)) {
       return failure('model_not_found', friendlyProviderErrorMessage('model_not_found', { ...context, model: wanted }) ?? `Model "${wanted}" isn't available on ${label}.`);
@@ -123,7 +126,7 @@ export async function probeProviderConnection(input: ProviderProbeInput): Promis
 }
 
 /** Models from an OpenAI-style `{data:[{id}]}` or Gemini-style `{models:[{name}]}` listing. */
-function parseModels(body: unknown): DiscoveredModel[] {
+function parseModels(body: unknown, kind: string): DiscoveredModel[] {
   const { data, models } = (body ?? {}) as { data?: unknown; models?: unknown };
   return [data, models].flatMap((list) => (Array.isArray(list) ? list : [])).flatMap((entry: ListedModel | null) => {
     const id = entry?.id ?? entry?.name ?? entry?.model;
@@ -134,6 +137,8 @@ function parseModels(body: unknown): DiscoveredModel[] {
       entry.context_length ?? entry.max_input_tokens ?? entry.max_context_length ?? entry.inputTokenLimit;
     return [{
       id: id.replace(/^models\//, ''),
+      // Local servers often report the pull or build timestamp as created.
+      releasedAt: releaseDay(entry.release_date) ?? (kind === 'ollama' ? undefined : releaseDay(entry.created_at ?? entry.created)),
       name: entry.display_name ?? entry.displayName ?? (entry.id ? entry.name : undefined),
       contextLength: contextLength || undefined,
       inputPrice: pricePerMillion(entry.pricing?.prompt),
@@ -145,6 +150,9 @@ function parseModels(body: unknown): DiscoveredModel[] {
 
 /** The fields read from OpenRouter, Anthropic (`max_input_tokens`), Mistral (`max_context_length`) and Google. */
 interface ListedModel {
+  created?: number;
+  created_at?: string;
+  release_date?: string;
   id?: string;
   name?: string;
   model?: string;
@@ -163,4 +171,23 @@ interface ListedModel {
 function pricePerMillion(perToken: string | undefined): number | undefined {
   const price = Number(perToken ?? NaN) * 1_000_000;
   return price >= 0 ? Number(price.toPrecision(6)) : undefined;
+}
+
+let routerIndex: Promise<DiscoveredModel[]> | undefined;
+let validUntil = 0;
+
+export function publicRouterModels(): Promise<DiscoveredModel[]> {
+  if (routerIndex && Date.now() < validUntil) return routerIndex;
+  validUntil = Date.now() + 15 * 60_000;
+  routerIndex = fetch('https://openrouter.ai/api/v1/models', {
+    headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000),
+  }).then(async response => {
+    if (!response.ok) throw new Error('Public models unavailable');
+    const models = parseModels(await response.json(), 'openrouter');
+    return withReleases('openrouter', models);
+  }).catch(() => {
+    validUntil = Date.now() + 60_000;
+    return [];
+  });
+  return routerIndex;
 }

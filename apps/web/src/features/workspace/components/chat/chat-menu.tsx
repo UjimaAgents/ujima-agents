@@ -201,7 +201,7 @@ function ChatMenuItems({
             />
             <ModelList
               choices={providerNames.flatMap((name) => {
-                const live = liveModels[normalizeProviderKey(name)];
+                const live = liveModels[normalizeProviderKey(name)]?.models;
                 return modelsForProvider(name, typeof live === "string" ? undefined : live).map((model) => ({
                   ...modelChoice(model),
                   value: configuredProviderModelValue(name, model.id),

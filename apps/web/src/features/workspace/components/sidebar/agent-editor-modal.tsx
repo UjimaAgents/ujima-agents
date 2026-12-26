@@ -17,7 +17,7 @@ import { roleTitle } from "@/features/team/role-title";
 import type { BootstrapResponse } from "@ujima/api-schema";
 import { listCustomRoleToolIds } from "@ujima/shared";
 import type { RolePresetTemplate } from "../../../onboarding/types";
-import { defaultModelForProvider } from "../../../onboarding/types";
+
 import { useFaceState } from "../../hooks/use-face-state";
 import { useWorkspaceStore } from "../../workspace-store";
 import type { SelectedConversation } from "../../types";
@@ -260,7 +260,7 @@ export function AgentEditorModal({
           <Button kind="soft" onClick={requestClose}>
             Cancel
           </Button>
-          <Button busy={saving} disabled={draft.instructions === null} onClick={() => void save()}>
+          <Button busy={saving} disabled={draft.instructions === null || !draft.model.trim()} onClick={() => void save()}>
             Save
           </Button>
         </>
@@ -369,7 +369,7 @@ export function AgentEditorModal({
             <ProviderModelFields
               provider={draft.llm}
               model={draft.model}
-              onProviderChange={(provider) => patchDraft({ llm: provider, model: defaultModelForProvider(provider) })}
+              onProviderChange={(provider) => patchDraft({ llm: provider, model: "" })}
               onModelChange={(model) => patchDraft({ model })}
               providerId="agentEditProvider"
               modelId="agentEditModel"
