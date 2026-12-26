@@ -1,17 +1,20 @@
 # Ujima Agents
 
-![Ujima Agents](https://raw.githubusercontent.com/UjimaAgents/ujima-agents/main/assets/readme-banner.webp)
+![Ujima — Your team of AI agents.](https://raw.githubusercontent.com/UjimaAgents/ujima-agents/main/assets/readme-banner.webp)
 
 [![npm version](https://img.shields.io/npm/v/@ujima/agents.svg)](https://www.npmjs.com/package/@ujima/agents)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/UjimaAgents/ujima-agents/blob/main/LICENSE)
 
-Ujima Agents runs a team of AI agents on your computer. Each agent has a role and a model, works in channels like a teammate, and asks before it runs a shell command. It is open source, for developers who want several agents working on one project.
+Ujima runs a team of AI agents on your computer. Give each agent a role, choose its model, and bring the team into a shared channel.
+
+For example, drop customer interviews into a channel and ask a researcher to find recurring requests. The researcher can mention a writer, who can turn the findings into a brief and save it in your project folder.
 
 ## What you get
 
 - A web UI with channels, direct messages, mentions, and approvals
 - Agents with their own roles, models, and folders
 - Hosted models, ChatGPT and Claude subscriptions, or local models through Ollama and vLLM
+- A searchable model picker with recent releases and an archive of older models
 - Workflows, schedules, skills, and MCP connectors
 - One command to start everything, and an optional config file to define your team in code
 
@@ -83,7 +86,7 @@ In that folder, run `ujima start --no-open`. Open a second terminal in the same 
 
 ## Security
 
-- File tools stay inside the project folder and the folders you give each role. Agents edit files there without asking.
+- File tools stay inside the project folder and the folders you give each role. Turn on **Require approval for writes** to review changes first.
 - Shell commands need approval by default. An approved command runs as your user and is not sandboxed.
 - Provider keys are stored on your computer as plain-text files that only your user can read.
 

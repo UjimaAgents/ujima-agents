@@ -1,129 +1,54 @@
 <!doctype html>
-<!-- Source of readme-banner.webp: five threads woven into the Ujima mark, ray-marched in WebGL.
-     Rebuild: open in Chrome at 2560x800 (?mode=1 gives a light backdrop), save a screenshot,
-     then run: cwebp -q 92 -m 6 -sharp_yuv banner.png -o readme-banner.webp -->
-<meta charset="utf-8">
-<title>banner</title>
-<style>
-@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;700&display=swap");
-body{margin:0}
-.banner{position:relative;width:2560px;height:800px;overflow:hidden;font-family:"Plus Jakarta Sans";color:#fff}
-canvas{position:absolute;inset:0}
-.text{position:absolute;left:168px;top:50%;transform:translateY(-52%)}
-h1{margin:0;font-weight:700;font-size:212px;line-height:.98;letter-spacing:-.045em}
-p{margin:58px 0 0 8px;font-weight:500;font-size:64px;line-height:1.3;letter-spacing:-.018em;color:#b7b3d9}
-</style>
-<div class="banner"><canvas id="c"></canvas><div class="text"><h1>Ujima<br>Agents</h1><p>AI agents, organized like a team.</p></div></div>
-<script>
-const q=new URLSearchParams(location.search);const W=+(q.get('w')||2560),H=+(q.get('h')||800),AA=+(q.get('aa')||4),MODE=+(q.get('mode')||0);
-const c=document.getElementById('c');c.width=W;c.height=H;const gl=c.getContext('webgl2',{preserveDrawingBuffer:true,antialias:false});
-const vs=`#version 300 es
-in vec2 p;void main(){gl_Position=vec4(p,0,1);}`;
-const fs=`#version 300 es
-precision highp float;out vec4 o;uniform vec2 R;uniform float AA;uniform int MODE;uniform vec2 J;
-const float a=0.62, r=0.62;           // half inner square, loop radius
-const float N=5.0, RAD=0.0445, GAP=0.0925; // threads per cord
-const float LIFT=0.098;
-mat3 rx(float t){float s=sin(t),c=cos(t);return mat3(1,0,0,0,c,s,0,-s,c);}
-mat3 ry(float t){float s=sin(t),c=cos(t);return mat3(c,0,-s,0,1,0,s,0,c);}
-mat3 rz(float t){float s=sin(t),c=cos(t);return mat3(c,s,0,-s,c,0,0,0,1);}
-// one quarter: straight run then loop; other quarters by rotation. returns (dist, threadId, along)
-vec3 seg(vec3 p){
-  // straight: y=a, x from -(a+r) to (a+r), travelling +x. crosses x=-a (over) and x=a (under)
-  vec3 best=vec3(1e5,0,0);
-  float x=clamp(p.x,-(a+r),a+r);
-  float z=-LIFT*sin(1.5707963*x/a);     // over, then under
-  float s=p.y-a;                      // lateral, left of travel positive
-  float k=clamp(floor(s/GAP+0.5),-(N-1.)/2.,(N-1.)/2.);
-  vec3 d=vec3(p.x-x,s-k*GAP,p.z-z);
-  float D=length(d)-(abs(p.x)>a+r?RAD*.9:RAD); best=vec3(D,k,(x+a+r)/(2.*(a+r)+4.712*r));
-  // loop: centre (a+r,a+r), from (a+r,a) counter-clockwise 270deg to (a,a+r)
-  vec2 q=p.xy-vec2(a+r,a+r); float L=length(q);
-  float an=atan(q.y,q.x)+1.5707963; if(an<0.) an+=6.2831853; // 0 at bottom
-  float s2=r-L;                        // left of travel (towards centre) positive
-  float k2=clamp(floor(s2/GAP+0.5),-(N-1.)/2.,(N-1.)/2.);
-  float D2;
-  if(an<=4.712389){ D2=length(vec2(s2-k2*GAP,p.z-.75*(r-k2*GAP)*LIFT*1.5707963/a*sin(1.3333333*an)))-RAD; } // same slope as the runs at both ends
-  else D2=1e5;
-  if(D2<best.x) best=vec3(D2,k2,(2.*(a+r)+an*r)/(2.*(a+r)+4.712*r));
-  return best;
-}
-vec3 map(vec3 p){
-  vec3 b=vec3(1e5,0,0);
-  for(int i=0;i<4;i++){
-    vec3 h=seg(p); if(h.x<b.x){b=h;b.z+=float(i);}
-    p.xy=vec2(p.y,-p.x);               // rotate -90
-  }
-  return b;
-}
-float scene(vec3 p){return min(map(p).x,1e4);}
-vec3 nor(vec3 p){vec2 e=vec2(.0012,0);return normalize(vec3(scene(p+e.xyy)-scene(p-e.xyy),scene(p+e.yxy)-scene(p-e.yxy),scene(p+e.yyx)-scene(p-e.yyx)));}
-float shadow(vec3 p,vec3 l,float k){float t=.02,s=1.;for(int i=0;i<60;i++){float h=scene(p+l*t);s=min(s,k*h/t);t+=clamp(h*.7,.008,.12);if(s<.002||t>4.)break;}s=clamp(s,0.,1.);return s*s*(3.-2.*s);}
-float ao(vec3 p,vec3 n){float o=0.,w=1.;for(int i=1;i<=6;i++){float h=.028*float(i);o+=(h-scene(p+n*h))*w;w*=.78;}return clamp(1.-3.1*o,0.,1.);}
-vec3 lin(vec3 c){return pow(c,vec3(2.2));}
-vec3 hex(int h){return lin(vec3(float((h>>16)&255),float((h>>8)&255),float(h&255))/255.);}
-vec3 thread(float k){
-  int i=int(k+2.5);
-  if(i==0)return hex(0x5B4BFF);
-  if(i==1)return hex(0x8B5CF6);
-  if(i==2)return hex(0xC4B5FD);
-  if(i==3)return hex(0x38BDF8);
-  return hex(0xFF9D5C);
-}
-vec3 bgc(vec2 uv){
-  if(MODE==1){vec3 b=hex(0xF7F5F2);return b;}
-  vec3 b=hex(0x06070F);
-  b+=hex(0x2B2190)*.62*exp(-dot((uv-vec2(.84,.04)),(uv-vec2(.84,.04)))*2.6);
-  b+=hex(0x141E4A)*.30*exp(-dot(uv-vec2(-1.2,.7),uv-vec2(-1.2,.7))*1.2);
-  return b;
-}
-uniform vec3 CAM; uniform vec4 ROT; uniform vec2 OFF;
-vec3 render(vec2 f){
-  vec2 uv=(f-.5*R)/R.y;
-  vec3 col=bgc(uv);
-  vec2 s=uv-OFF;
-  mat3 M=rz(ROT.z)*rx(ROT.x)*ry(ROT.y);
-  mat3 Mi=transpose(M);
-  vec3 ro=vec3(0,0,CAM.x), rd=normalize(vec3(s,-CAM.y));
-  ro=Mi*ro; rd=Mi*rd;
-  vec3 key=normalize(Mi*vec3(-.55,.75,.75)), rim=normalize(Mi*vec3(.8,-.25,-.35)), fill=normalize(Mi*vec3(.7,.2,.6));
-  float t=CAM.x-2.6; if(t<0.)t=0.; vec3 h; bool hit=false;
-  for(int i=0;i<190;i++){h=map(ro+rd*t);if(h.x<.0006){hit=true;break;}t+=h.x*.72;if(t>CAM.x+3.2)break;}
-  if(hit){
-    vec3 p=ro+rd*t,n=nor(p),v=-rd;
-        vec3 base=thread(h.y);
-    float A=ao(p,n), sh=shadow(p+n*.006,key,3.4);
-    float dif=max(dot(n,key),0.), wrap=max((dot(n,key)+.45)/1.45,0.);
-    float f2=max(dot(n,fill),0.);
-    float fr=pow(1.-max(dot(n,v),0.),3.2);
-    vec3 hv=normalize(key+v); float sp=pow(max(dot(n,hv),0.),58.), sb=pow(max(dot(n,hv),0.),9.);
-    vec3 amb=MODE==1?vec3(.62,.6,.62):vec3(.16,.16,.27);
-    vec3 cL=base*(amb*A + vec3(1.35,1.28,1.2)*mix(wrap*.35,dif,.8)*mix(.12,1.,sh) + vec3(.30,.36,.75)*f2*.35*A);
-    cL+=base*base*.25*wrap*A;
-    cL+=vec3(1.)*(sp*.42+sb*.05)*sh;
-    cL+=mix(vec3(.45,.42,1.),base,.4)*fr*(.30+.9*max(dot(n,rim),0.))*A;
-    col=cL;
-  }else{
-    // soft contact shadow on the plane behind
-    float g=(-0.62-ro.z)/rd.z; if(g>0.){vec3 p=ro+rd*g; float sh=shadow(p,key,3.2); float dk=MODE==1?.80:.35; col*=mix(dk,1.,sh);}
-  }
-  return col;
-}
-void main(){
-  vec3 c=vec3(0);float n=0.;
-  for(float i=0.;i<AA;i++)for(float j=0.;j<AA;j++){c+=min(render(gl_FragCoord.xy+J+(vec2(i,j)+.5)/AA-.5),vec3(4.));n++;}
-  c/=n;
-  c=c*(1.+c*.12)/(1.+c*.30);                 // gentle shoulder
-  c=pow(max(c,0.),vec3(1./2.2));
-  float d=fract(52.9829189*fract(dot(gl_FragCoord.xy+J,vec2(.06711056,.00583715))));
-  o=vec4(c+(d-.5)/255.*1.5,1);
-}`;
-function sh(t,s){const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))document.title='ERR '+gl.getShaderInfoLog(x);return x;}
-const P=gl.createProgram();gl.attachShader(P,sh(gl.VERTEX_SHADER,vs));gl.attachShader(P,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(P);gl.useProgram(P);
-const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.bindAttribLocation(P,0,'p');gl.vertexAttribPointer(gl.getAttribLocation(P,'p'),2,gl.FLOAT,false,0,0);
-const U=n=>gl.getUniformLocation(P,n);const nums=(k,d)=>(q.get(k)||d).split(',').map(Number);
-gl.uniform2f(U('R'),W,H);gl.uniform1f(U('AA'),AA);gl.uniform1i(U('MODE'),MODE);gl.uniform2f(U('J'),0,0);
-gl.uniform3f(U('CAM'),...nums('cam','5.6,1.2,0'));gl.uniform4f(U('ROT'),...nums('rot','-0.62,0.34,0.44,0'));gl.uniform2f(U('OFF'),...nums('off','0.82,0.122'));
-gl.viewport(0,0,W,H);gl.enable(gl.SCISSOR_TEST);const T=160;for(let y=0;y<H;y+=T)for(let x=0;x<W;x+=T){gl.scissor(x,y,T,T);gl.drawArrays(gl.TRIANGLES,0,3);gl.finish();}
-document.title=document.title.startsWith('ERR')?document.title:'DONE';
-</script>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Ujima — Your team of AI agents</title>
+    <!-- After installing workspace dependencies, take a 2560 × 800 screenshot at 1×.
+         cwebp -q 94 -m 6 -sharp_yuv banner.png -o readme-banner.webp -->
+    <style>
+      @font-face {
+        font-family: Nunito;
+        src: url("../apps/web/node_modules/@fontsource-variable/nunito/files/nunito-latin-wght-normal.woff2");
+        font-weight: 200 1000;
+      }
+
+      body {
+        margin: 0;
+        width: 2560px;
+        height: 800px;
+        display: grid;
+        align-items: center;
+        background: #f7f2f2 url("readme/team.webp") center / cover no-repeat;
+        color: #18181b;
+        font-family: Nunito, sans-serif;
+      }
+
+      main { margin-left: 122px; width: max-content; }
+      h1 {
+        display: flex;
+        align-items: center;
+        gap: 24px;
+        margin: 0 0 0 -22px;
+        font-size: 243px;
+        line-height: 1;
+        letter-spacing: -0.055em;
+        font-weight: 870;
+      }
+      img { filter: drop-shadow(0 10px 7px #29127520); }
+      p {
+        margin: 14px 0 0;
+        font-size: 82px;
+        font-weight: 725;
+        line-height: 1.25;
+        letter-spacing: -0.034em;
+      }
+      strong { color: #7722ee; font-weight: 810; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1><img src="readme/weave.webp" width="276" height="276" alt="">Ujima</h1>
+      <p>Your team of <strong>AI agents.</strong></p>
+    </main>
+  </body>
+</html>

@@ -175,9 +175,12 @@ function copyLicense(): void {
   cpSync(LICENSE_PATH, join(DIST_PKG_DIR, "LICENSE"));
 }
 
-/** npm shows the README in packages/distribution, so publish a copy of the root one. */
+/** GitHub resolves local links on each branch. npm needs absolute links. */
 function copyReadme(): void {
-  cpSync(README_PATH, join(DIST_PKG_DIR, "README.md"));
+  const readme = readFileSync(README_PATH, "utf8")
+    .replaceAll("](./assets/", "](https://raw.githubusercontent.com/UjimaAgents/ujima-agents/main/assets/")
+    .replaceAll("](./", "](https://github.com/UjimaAgents/ujima-agents/blob/main/");
+  writeFileSync(join(DIST_PKG_DIR, "README.md"), readme);
 }
 
 /** Remove stray source maps from the publishable tree (Next chunks, tooling, etc.). */
