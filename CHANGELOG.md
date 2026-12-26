@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-26
+
 ### Before you upgrade
 
 - The database is upgraded on first start and cannot go back to an earlier version. Copy `~/.ujima` first.
@@ -18,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Agents can acknowledge a message with an emoji reaction.
+- The model picker suggests tool-compatible models released in the last six months. Older and undated models remain selectable under Archived.
+- The picker links directly to provider settings when credentials need attention.
+
 - Message search across the conversations you can read.
 - Desktop alerts when an agent needs an approval or an answer.
 - One list of all pending approvals, and token use per agent and per day.
@@ -27,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Search in a provider's full model list, with context size and price, wherever you choose a model.
 
 ### Changed
+
+- The redesigned workspace brings chat, tasks, files, approvals and tool calls together. Agent faces show when an agent is working or waiting for you.
 
 - A message that mentions agents wakes only those agents.
 - Agents stop after 30 turns within a day in a conversation without a message from a person, and one turn stops after 50 steps.
