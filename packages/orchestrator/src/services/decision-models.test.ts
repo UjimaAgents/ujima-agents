@@ -16,7 +16,7 @@ const effort = { reasoning_options: [{ type: 'effort', values: ['none', 'low', '
 const CATALOGUE = {
   openai: {
     models: {
-      'gpt-7-pico': model(0.01, 0.05),
+      'gpt-7-pico': model(0.01, 0.05, effort),
       'gpt-6-luna-healthcare': model(0.1, 0.5, effort),
       'gpt-6-luna': model(0.1, 0.5, effort),
       'gpt-6.2-sol': model(2, 10, effort),
@@ -26,8 +26,9 @@ const CATALOGUE = {
   mistral: {
     models: {
       'mistral-large-3': model(2, 6),
-      'mistral-small-latest': model(0.15, 0.6),
-      'mistral-old': model(0.05, 0.1, { status: 'deprecated' }),
+      'ministral-3b': model(0.04, 0.04),
+      'mistral-small-latest': model(0.15, 0.6, effort),
+      'mistral-old': model(0.05, 0.1, { status: 'deprecated', ...effort }),
       'mistral-embed': model(0.1, 0, { tool_call: false }),
       'mistral-free': model(0, 0),
     },
@@ -37,7 +38,7 @@ const CATALOGUE = {
 describe('the model that decides', () => {
   const codexHome = mkdtempSync(join(tmpdir(), 'ujima-codex-'));
   let asked: Record<string, unknown>[] = [];
-  let refusal: Response | undefined;
+  let reply: Response | undefined;
 
   beforeAll(() => {
     mkdirSync(home, { recursive: true });
@@ -50,7 +51,7 @@ describe('the model that decides', () => {
     vi.stubGlobal('fetch', async (url: string | URL, init?: RequestInit) => {
       if (String(url).startsWith('https://models.dev/')) return Response.json(CATALOGUE);
       asked.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-      if (refusal) return refusal;
+      if (reply) return reply;
       const events = [
         { type: 'response.created', response: { id: 'r', created_at: 1, model: 'gpt-6-luna' } },
         { type: 'response.output_text.delta', item_id: 'm', delta: '[0.2, 0.9]' },
@@ -91,7 +92,7 @@ describe('the model that decides', () => {
     expect(await chosenFor(['mistral', 'openrouter'])).toEqual({ provider: 'openrouter', model: '~typesafe/jev-latest' });
   });
 
-  it('is the cheapest current model anywhere else', async () => {
+  it('is the cheapest current model that can think a little anywhere else', async () => {
     expect(await chosenFor(['mistral'])).toEqual({ provider: 'mistral', model: 'mistral-small-latest' });
     expect(await chosenFor(['anthropic'])).toEqual({ provider: 'anthropic', model: 'claude-haiku-5-5' });
   });
@@ -105,9 +106,19 @@ describe('the model that decides', () => {
     const local = setup(['openai-codex'], { baseUrl: 'http://127.0.0.1:9' }).team;
     expect(await askDecisions(repo, local, 'org', decider!, {}, ['Ana?', 'Ben?'])).toEqual([0.2, 0.9]);
     expect(asked).toMatchObject([{ model: 'gpt-6-luna', reasoning: { effort: 'low' } }]);
-    refusal = Response.json({ error: { message: 'The usage limit has been reached' } }, { status: 429 });
+    reply = Response.json({ error: { message: 'The usage limit has been reached' } }, { status: 429 });
     await expect(askDecisions(repo, local, 'org', decider!, {}, ['Ana?'])).rejects.toThrow(/limit/);
     expect(asked).toHaveLength(2);
+  });
+
+  it('thinks little at a provider with the address of OpenAI too', async () => {
+    const { team, repo } = setup(['mistral']);
+    asked = [];
+    reply = Response.json({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '[1]' } }] });
+    const withKey = Object.assign(repo, { getProviderCredential: () => 'test-key' });
+    const decider = { provider: 'mistral', model: 'mistral-small-latest' };
+    expect(await askDecisions(withKey, team, 'org', decider, {}, ['Ana?'])).toEqual([1]);
+    expect(asked).toMatchObject([{ model: 'mistral-small-latest', reasoning_effort: 'low' }]);
   });
 
   it('comes from a provider with a key before a subscription', async () => {

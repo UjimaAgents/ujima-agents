@@ -32,7 +32,7 @@ A channel's **Members** tab sets how each agent behaves there:
 
 Write without naming anyone, and a small model picks the agents that should answer. The others stay asleep. The line under each message shows who takes it. Open that line to ask another agent too.
 
-Ujima picks this model for you: one made for decisions if a provider you connected has one, or else the cheapest model there. With only a ChatGPT or Claude subscription, the cheapest model of the subscription decides and thinks as little as it can. Those decisions take longer. To choose another model, open **Settings → Providers** and select **Change** in the row that says who decides.
+Ujima picks this model for you: one made for decisions if a provider you connected has one, or else the cheapest one there that can think a little. With only a ChatGPT or Claude subscription, the cheapest model of the subscription decides and thinks as little as it can. Those decisions take longer. To choose another model, open **Settings → Providers** and select **Change** in the row that says who decides.
 
 Each decision sends the new message, up to six earlier messages, and the names and roles of the agents to the provider of that model. Direct messages and mentions never need a decision, and neither does a channel with one agent.
 

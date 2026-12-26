@@ -126,21 +126,25 @@ async function entriesNow(kind: string): Promise<Record<string, CatalogEntry>> {
   return catalog[sources[kind] ?? kind]?.models ?? {};
 }
 
-/** The cheapest current model of a provider that writes text. Undefined while no prices are known. */
+/**
+ * The cheapest current model of a provider that can think a little: smaller ones judge badly, and one that
+ * always thinks long is slow. Without such a model it is the cheapest one. Undefined while no prices are known.
+ */
 export async function cheapestModel(kind: string): Promise<string | undefined> {
   const [entries, ofLogin] = await Promise.all([entriesNow(kind), kind === "openai-codex" ? codexModels() : []]);
   const price = (id: string) => [entries[id]?.cost?.input ?? 0, entries[id]?.cost?.output ?? 0] as const;
-  return Object.entries(entries)
+  const models = Object.entries(entries)
     .filter(([id, { tool_call, status, modalities }]) =>
       price(id)[0] > 0 && tool_call && !status && modalities?.output?.join() === "text" &&
       (!ofLogin.length || ofLogin.some((model) => model.id === id)))
     .map(([id]) => id)
     // A model for one profession costs the same as the plain one and has a longer name.
-    .sort((a, b) => price(a)[0] - price(b)[0] || price(a)[1] - price(b)[1] || a.length - b.length)[0];
+    .sort((a, b) => price(a)[0] - price(b)[0] || price(a)[1] - price(b)[1] || a.length - b.length);
+  return models.find((id) => thinksLittle(entries[id])) ?? models[0];
 }
 
+const thinksLittle = (entry?: CatalogEntry) =>
+  Boolean(entry?.reasoning_options?.some(({ type, values }) => type === "effort" && values?.includes("low")));
+
 /** Whether a model can be told to think little. Some models refuse a request that sets how much they think. */
-export async function canThinkLittle(kind: string, modelId: string): Promise<boolean> {
-  const { reasoning_options: options = [] } = (await entriesNow(kind))[modelId] ?? {};
-  return options.some(({ type, values }) => type === "effort" && values?.includes("low"));
-}
+export const canThinkLittle = async (kind: string, modelId: string) => thinksLittle((await entriesNow(kind))[modelId]);

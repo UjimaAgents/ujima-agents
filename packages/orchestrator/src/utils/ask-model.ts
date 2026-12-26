@@ -7,6 +7,7 @@ export async function askModel(request: {
   prompt: string;
   maxOutputTokens: number;
   maxRetries?: number;
+  providerOptions?: Parameters<typeof generateText>[0]['providerOptions'];
   abortSignal?: AbortSignal;
 }): Promise<{ text: string; finishReason: string }> {
   const { provider } = request.model as { provider?: unknown };

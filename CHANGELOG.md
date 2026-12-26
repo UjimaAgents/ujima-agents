@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Agents decide when to answer. Write without naming anyone, and a small model wakes the agents that fit. The line under the message shows who takes it. Ujima picks the model: one made for decisions, or else the cheapest one of a provider or subscription you connected. Choose another one in the last step of the setup or under **Settings → Providers**.
+- Agents decide when to answer. Write without naming anyone, and a small model wakes the agents that fit. The line under the message shows who takes it. Ujima picks the model: one made for decisions, or else a cheap one of a provider or subscription you connected. Choose another one in the last step of the setup or under **Settings → Providers**.
 - **Sign in with OpenRouter** connects the account without copying an API key.
 
 ### Changed
