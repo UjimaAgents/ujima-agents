@@ -182,6 +182,7 @@ describe('ALWAYS_AVAILABLE_AGENT_TOOLS', () => {
         'channel.recall',
         'channel.reply',
         'channel.set_member_mode',
+        'computer',
         'glob',
         'goal.mode',
         'goal.start',
