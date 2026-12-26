@@ -36,8 +36,8 @@ Both versions ran the same script on the same computer: the daemon with eight ag
 | Role presets loaded with the workspace page | 2,279,966 bytes | 74,695 bytes | 30 times less |
 | Loading a page of channel history (50,000 messages) | 5.6 ms | 0.2 ms | 28 times faster |
 | Loading a page of thread history (50,000 messages) | 0.25 ms | 0.23 ms | no real change |
-| Production lines | 146,404 | 113,430 | 32,974 fewer (23%) |
-| Test lines | 37,478 | 39,213 | 1,735 more |
+| Production lines | 146,404 | 113,201 | 33,203 fewer (23%) |
+| Test lines | 37,478 | 39,109 | 1,631 more |
 
 A single model reply is not faster, as expected. The audit's figure for history (6.40 ms) holds for channels, not for threads.
 
@@ -50,7 +50,7 @@ About 19,200 of the removed production lines come from the owner decisions O4, O
 | At least 50% fewer input tokens at full price per turn | Yes by calculation: about 85% fewer over 5 steps on Claude |
 | Under 200 KB of role data per workspace page | Yes, 75 KB |
 | At least 8,500 production lines fewer before owner decisions | Yes, about 13,800 |
-| Unit, integration, lint and type checks pass | Yes: 1,587 tests pass, 6 are skipped because `rg` and `fd` are not installed here |
+| Unit, integration, lint and type checks pass | Yes: 1,582 tests pass, 6 are skipped because `rg` and `fd` are not installed here |
 
 ### Known limits
 
