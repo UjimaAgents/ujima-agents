@@ -76,6 +76,7 @@ export {
   canReadThread,
   answerDecider,
   publicDecisionModels,
+  CallService,
   ConversationService,
   threadReaders,
   OnboardingService,

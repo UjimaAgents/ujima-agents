@@ -311,6 +311,25 @@ export const MessageTakenBySchema = z.object({
 });
 export type MessageTakenBy = z.infer<typeof MessageTakenBySchema>;
 
+/** What was said on a call, by whom, in order. */
+export const CallLineSchema = z.object({ memberId: IdSchema, text: z.string() });
+export type CallLine = z.infer<typeof CallLineSchema>;
+
+/** A call that ended. One message in the chat carries it. */
+export const CallRecordSchema = z.object({
+  id: IdSchema,
+  /** The agent, or nothing for a call with a channel. */
+  agentId: IdSchema.optional(),
+  personId: IdSchema,
+  seconds: z.number().nonnegative(),
+  /** What the voice cost in US cents, when known. */
+  cents: z.number().nonnegative().optional(),
+  /** Why it ended, when nobody ended it. */
+  problem: z.string().optional(),
+  lines: z.array(CallLineSchema),
+});
+export type CallRecord = z.infer<typeof CallRecordSchema>;
+
 export const MessageMetadataSchema = z
   .object({
     goalMode: z.boolean().optional(),
@@ -399,6 +418,9 @@ export const MessageMetadataSchema = z
     reactions: z.array(MessageReactionSchema).optional(),
     /** The agents that a decision model picked to answer this message. */
     takenBy: MessageTakenBySchema.optional(),
+    /** The person said this on a call, and the answer is read aloud. */
+    onCall: z.boolean().optional(),
+    call: CallRecordSchema.optional(),
     taskNudge: z
       .object({
         taskId: IdSchema,

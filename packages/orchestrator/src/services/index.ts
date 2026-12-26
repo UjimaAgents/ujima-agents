@@ -20,6 +20,7 @@ import type { ApiServiceContext } from './context.js';
 import { onComputerStop } from './computer.js';
 import { answerDecider, createDecisions } from './decisions.js';
 import { interjectionDecider, isStopRequest } from './interjections.js';
+import { CallService } from './calls.js';
 import { ConversationService, type ConversationServiceOptions } from './conversation.js';
 import { WorkflowEngineService } from './workflow-engine.js';
 import { LiveWorkflowEffects } from './workflow-effects-live.js';
@@ -109,6 +110,7 @@ export {
 } from './config-sync.js';
 export { answerDecider } from './decisions.js';
 export { publicDecisionModels } from './decision-models.js';
+export { CallService } from './calls.js';
 export { ConversationService } from './conversation.js';
 export { canReadThread, threadReaders } from './thread-readers.js';
 export {
@@ -250,6 +252,7 @@ export interface ApiServices {
   ai: AiService;
   tools: ToolService;
   conversations: ConversationService;
+  calls: CallService;
   runs: SpiritService;
   approvals: ApprovalService;
   auth: AuthService;
@@ -964,7 +967,18 @@ export async function runAgentDelegateTurn(input: {
   return result;
 }
 
-export function createApiServices(context: ApiServicesContext): ApiServices {
+export function createApiServices(input: ApiServicesContext): ApiServices {
+  const { realtime } = input;
+  const context: ApiServicesContext = {
+    ...input,
+    // A call says aloud what happens in its chat, so it hears every event.
+    realtime: {
+      emit: (event, payload) => {
+        realtime.emit(event, payload);
+        calls.hear(event, payload);
+      },
+    },
+  };
   const wakeMemberPort = new WirePort<
     Parameters<WakeMember>,
     ReturnType<WakeMember>
@@ -1004,6 +1018,14 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
         discovered: (provider, model) => settings.discoveredContextLength(organizationId, provider, model),
       });
     },
+  });
+
+  const calls = new CallService({
+    repo: context.repo,
+    teamStore: context.teamStore,
+    realtime,
+    conversations,
+    decide: answerDecider(context.repo, context.teamStore),
   });
 
   const delegateAgentTurn = async (input: {
@@ -1767,6 +1789,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     ai,
     tools,
     conversations,
+    calls,
     runs,
     approvals: approvalsImpl,
     auth,

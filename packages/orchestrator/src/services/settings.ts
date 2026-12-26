@@ -139,6 +139,9 @@ export interface UpdatePoliciesInput {
   shellApprovalMode?: ShellApprovalMode;
   /** Null turns decisions off. */
   decider?: Decider | null;
+  voiceModel?: Decider;
+  /** Adds to the voices that are saved. */
+  voices?: Record<string, string>;
 }
 
 export interface UpdateChannelInput {
@@ -751,6 +754,9 @@ export class SettingsService {
       const same = provider === automatic?.provider && model === automatic?.model;
       team.config.policies.decider = same ? undefined : (input.decider ?? undefined);
     }
+    const { policies } = team.config;
+    if (input.voiceModel) policies.voiceModel = input.voiceModel;
+    if (input.voices) policies.voices = { ...policies.voices, ...input.voices };
     if (input.requireApprovalForWrites !== undefined) {
       team.config.policies.requireApprovalForWrites = input.requireApprovalForWrites;
     }

@@ -47,6 +47,14 @@ const DAEMON_ROUTES: readonly [methods: string, path: string, options?: DaemonRo
   ["GET", "runs/{runId}/jobs/{jobId}"],
   ["POST", "runs/{runId}/jobs/{jobId}/terminate"],
 
+  ["POST", "calls"],
+  ["GET", "calls/settings"],
+  ["GET", "calls/sample"],
+  ["GET", "calls/{callId}"],
+  ["POST", "calls/{callId}/end"],
+  ["POST", "calls/{callId}/ask"],
+  ["GET", "calls/{callId}/speech/{speechId}"],
+
   ["GET", "goals"],
   ["GET", "goals/{goalId}"],
   ["POST", "goals/{goalId}/implement"],

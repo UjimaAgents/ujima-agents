@@ -45,6 +45,11 @@ export async function proxyToDaemon(method: string, request: Request): Promise<N
       { timeoutMs: route.timeoutMs },
     );
     if (response.status === 204) return new NextResponse(null, { status: 204 });
+    const type = response.headers.get("content-type") ?? "";
+    // The voice of an agent. It plays while the rest still arrives.
+    if (response.ok && type.startsWith("audio/")) {
+      return new NextResponse(response.body, { headers: { "content-type": type, "cache-control": "no-store" } });
+    }
     const payload: unknown = await response.json().catch(() => null);
     // The daemon explains its errors, and the UI reads more than the message:
     // workflow issues, MCP test results. Fill in only for an empty answer.

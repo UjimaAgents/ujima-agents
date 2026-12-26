@@ -463,6 +463,14 @@ export class ConversationService {
     });
   }
 
+  /** Wakes these agents for a message that was saved without waking anybody. */
+  async askAgents(message: Message, memberIds: string[]): Promise<void> {
+    if (memberIds.length === 0) return;
+    this.saveTakenBy(message, { memberIds });
+    const channel = message.channelId ? this.requireActiveChannel(message.organizationId, message.channelId) : null;
+    await Promise.all(memberIds.map((id) => this.wakeDispatcher.alertMember(message, id, channel, 'mention')));
+  }
+
   /** Shows under a message which agents answer it. */
   private saveTakenBy({ organizationId, id: messageId }: Message, takenBy: MessageTakenBy): void {
     const message = this.repo.getMessage(organizationId, messageId);

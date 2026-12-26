@@ -228,7 +228,13 @@ export const answerDecider =
       : null;
   };
 
-const shouldAnswer = (name: string, role: string) =>
+/** A microphone also hears words for other people in the room. */
+const ON_CALL =
+  '`newest_message` was heard on a call with this team. No for everyone when it is not for the team, ' +
+  'such as words to another person in the room, to oneself, or half a sentence. ';
+
+const shouldAnswer = (name: string, role: string, onCall?: boolean) =>
+  (onCall ? ON_CALL : '') +
   `\`newest_message\` was just written in the chat of a team. Should ${name} (${role}) answer it or act on it? ` +
   'Yes when it asks for something that fits this role best, or when it speaks to the whole team. ' +
   'No when it fits another member of `team` better, when it asks a person, or when it only informs or thanks. ' +
@@ -255,11 +261,11 @@ export async function decideAnswers(
 
   const chances = await ask(
     { ...messageState(repo, message, before), team: agents },
-    agents.map(({ name, role }) => shouldAnswer(name, role)),
+    agents.map(({ name, role }) => shouldAnswer(name, role, message.metadata?.onCall)),
   );
   if (!chances) return null;
   const ranked = agentIds.map((id, index) => ({ id, chance: chances[index] ?? 0 })).sort((a, b) => b.chance - a.chance);
   const yes = ranked.filter(({ chance }) => chance >= 0.5);
-  // A person always gets an answer, so the best agent stays when no agent says yes.
-  return (yes.length || message.senderKind !== 'human' ? yes : ranked.slice(0, 1)).map(({ id }) => id);
+  // A person who writes always gets an answer, so the best agent stays when no agent says yes.
+  return (yes.length || message.senderKind !== 'human' || message.metadata?.onCall ? yes : ranked.slice(0, 1)).map(({ id }) => id);
 }

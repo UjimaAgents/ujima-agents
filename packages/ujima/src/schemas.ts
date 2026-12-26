@@ -43,6 +43,10 @@ const PolicySchemaBase = z.object({
   shellApprovalMode: ShellApprovalModeSchema.optional(),
   /** The model for small yes or no decisions, such as which agents answer a message. Without one Ujima chooses. */
   decider: ProviderModelSchema.optional(),
+  /** The voice model for calls. Without one Ujima chooses. */
+  voiceModel: ProviderModelSchema.optional(),
+  /** The voice of an agent by its member id. The others get one by themselves. */
+  voices: z.record(z.string(), z.string().min(1)).optional(),
   workspaceBoundaryMode: z.enum(['hard']).default('hard'),
 });
 

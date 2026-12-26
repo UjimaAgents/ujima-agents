@@ -493,6 +493,8 @@ export function registerSettingsRoutes(
         requireApprovalForShell: req.body.requireApprovalForShell,
         shellApprovalMode: req.body.shellApprovalMode,
         decider: req.body.decider,
+        voiceModel: req.body.voiceModel,
+        voices: req.body.voices,
       }),
   });
 

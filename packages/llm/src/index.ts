@@ -26,3 +26,14 @@ export {
   type ClaudeCodeModelOptions,
   type ClaudeCodeToolExecutor,
 } from './claude-code-sdk.js';
+export {
+  VOICES,
+  VOICE_MODELS,
+  readAloud,
+  speechCents,
+  startListening,
+  startVoiceCall,
+  type VoiceAccount,
+  type VoiceCall,
+  type VoiceEvents,
+} from './voice.js';

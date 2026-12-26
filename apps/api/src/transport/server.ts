@@ -9,6 +9,7 @@ import type {
   ApprovalService,
   AuthService,
   BootstrapService,
+  CallService,
   ConversationService,
   GoalSystemService,
   McpRegistryService,
@@ -54,6 +55,7 @@ import {registerCultureRoutes} from "./routes/culture.js";
 import {registerWorkspaceRoutes} from "./routes/workspaces.js";
 import {registerChannelMemberModeRoutes} from "./routes/channel-member-modes.js";
 import {registerOauthRoutes} from "./routes/oauth.js";
+import {registerCallRoutes} from "./routes/calls.js";
 import {registerScheduleRoutes} from "./routes/schedules.js";
 import {registerHeartbeatRoutes} from "./routes/heartbeats.js";
 import {registerSelfImprovementRoutes} from "./routes/self-improvement.js";
@@ -83,6 +85,7 @@ export interface TransportOptions {
     repo: Repository;
     buildServices: (realtime: RealtimeService) => {
       conversations: ConversationService;
+      calls: CallService;
       runs: SpiritService;
       approvals: ApprovalService;
       auth: AuthService;
@@ -313,6 +316,11 @@ export function createTransport(opts: TransportOptions): Transport {
           conversations: services.conversations,
           auth: services.auth,
         });
+        registerCallRoutes(api, {
+          repo: opts.apiServices.repo,
+          calls: services.calls,
+          auth: services.auth,
+        });
         registerRunRoutes(api, {
           repo: opts.apiServices.repo,
           runs: services.runs,
@@ -420,6 +428,7 @@ export function createTransport(opts: TransportOptions): Transport {
       }
     },
     async close() {
+      services?.calls.endAll();
       scheduler?.stop();
       notifications?.stopPolling();
       io.disconnectSockets(true);

@@ -1,0 +1,89 @@
+import { createServer, type IncomingMessage } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { WebSocketServer, type WebSocket } from 'ws';
+
+interface ProviderRequest {
+  path: string;
+  authorization?: string;
+  body: string;
+}
+
+const read = async (request: IncomingMessage) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString();
+};
+
+/** Agents also decide who goes on after another agent. Here nobody does. */
+export const fromAgent = (body: string) => /newest_message[^}]*\(agent\)/.test(body);
+
+/** Stands in for the voice services of OpenAI on this computer, so no test leaves it. */
+export async function startVoiceProvider() {
+  const requests: ProviderRequest[] = [];
+  const events: Record<string, unknown>[] = [];
+  let line: WebSocket | undefined;
+  let count = 0;
+  const provider = {
+    baseUrl: '',
+    requests,
+    /** What the daemon sent on its own connection to the call. */
+    events,
+    /** The chance for each agent by name when a decision is asked for, or a failure. */
+    chances: {} as Record<string, number> | number,
+    /** Refuses the next call with this status. */
+    refuse: 0,
+    connected: () => line?.readyState === 1,
+    send: (event: Record<string, unknown>) => line!.send(JSON.stringify({ event_id: `event_${++count}`, ...event })),
+    sent: (type: string) => events.filter((event) => event.type === type),
+    drop: () => line!.terminate(),
+    stop: () => {
+      line?.terminate();
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+  const server = createServer((request, response) => {
+    void (async () => {
+      const path = request.url!;
+      const body = await read(request);
+      requests.push({ path, authorization: request.headers.authorization, body });
+      const json = (status: number, value: unknown) =>
+        response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+      if (path.endsWith('/hangup')) {
+        response.writeHead(200).end();
+        line?.close();
+      } else if (provider.refuse) {
+        json(provider.refuse, { error: { message: 'refused' } });
+      } else if (path === '/v1/live/sessions') {
+        json(201, { session: { id: 'live_1' }, transport: { type: 'webrtc', sdp: 'live answer' } });
+      } else if (path === '/v1/realtime/calls') {
+        response.writeHead(201, { 'content-type': 'application/sdp', location: '/v1/realtime/calls/rtc_1' }).end('realtime answer');
+      } else if (path === '/v1/audio/speech') {
+        response.writeHead(200, { 'content-type': 'audio/mpeg' }).end('sound');
+      } else if (path === '/v1/chat/completions') {
+        const { chances } = provider;
+        if (typeof chances === 'number') return json(chances, { error: { message: 'refused' } });
+        const content = JSON.stringify(
+          [...body.matchAll(/Should (\w+) \(/g)].map(([, name]) => (fromAgent(body) ? 0 : (chances[name!] ?? 0))),
+        );
+        json(200, { id: 'x', object: 'chat.completion', created: 1, model: 'x', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] });
+      } else {
+        json(404, { error: { message: `no stand-in for ${path}` } });
+      }
+    })();
+  });
+  new WebSocketServer({ server }).on('connection', (socket, request) => {
+    requests.push({ path: request.url!, authorization: request.headers.authorization, body: '' });
+    line = socket;
+    socket.on('message', (data) => {
+      const event = JSON.parse((data as Buffer).toString()) as Record<string, unknown>;
+      events.push(event);
+      if (event.type !== 'session.close') return;
+      provider.send({ type: 'session.closed', reason: 'close_requested', usage: { seconds: 240 } });
+      socket.close();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  provider.baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+  return provider;
+}

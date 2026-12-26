@@ -30,6 +30,9 @@ import { askModel } from './ask-model.js';
 import { resolveOpenAIAccessToken } from './codex-auth.js';
 import { resolveAnthropicAccessToken } from './claude-code-auth.js';
 
+/** The end of a long call says how it came out. */
+const CALL_CHARACTERS = 6_000;
+
 export function toModelMessages(
   messages: Message[],
   selfId?: string,
@@ -39,7 +42,8 @@ export function toModelMessages(
     .filter(
       (message) =>
         (message.kind !== 'system'
-          || isCompactionSummarySystemMessage(message)),
+          || isCompactionSummarySystemMessage(message)
+          || message.metadata?.call?.agentId),
     )
     .flatMap((message) => messageToModelMessages(message, selfId, options.speakerNames)));
 }
@@ -57,6 +61,12 @@ function messageToModelMessages(
   selfId: string | undefined,
   speakerNames: ReadonlyMap<string, string> | undefined,
 ): ModelMessage[] {
+  const call = message.metadata?.call;
+  if (call) {
+    // The voice said this in the name of the agent, so the agent has to know it.
+    const said = call.lines.map(({ memberId, text }) => `${speakerNames?.get(memberId) ?? memberId}: ${text}`).join('\n');
+    return [{ role: 'user', content: `<voice-call>\nWhat was said on a call that is over:\n${said.slice(-CALL_CHARACTERS)}\n</voice-call>` }];
+  }
   if (message.kind === 'system') {
     return [
       {

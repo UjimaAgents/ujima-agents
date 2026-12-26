@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   ApprovalRequestSchema,
+  CallRecordSchema,
   ChannelSchema,
   IdSchema,
   MessageReactionSchema,
@@ -32,6 +33,7 @@ export const SocketEventNames = Object.freeze({
   dmMessage: 'dm:message',
   messageReaction: 'message:reaction',
   messageTaken: 'message:taken',
+  callUpdated: 'call:updated',
   approvalRequested: 'approval:requested',
   approvalResolved: 'approval:resolved',
   runStarted: 'run:started',
@@ -128,6 +130,40 @@ export const MessageTakenEventSchema = z.object({
   takenBy: MessageTakenBySchema,
 });
 export type MessageTakenEvent = z.infer<typeof MessageTakenEventSchema>;
+
+/** A call that goes on. Each event has the whole state, so a lost event does no harm. */
+export const CallSchema = z.object({
+  id: IdSchema,
+  threadId: IdSchema,
+  /** The agent, or nothing for a call with a channel. */
+  agentId: IdSchema.optional(),
+  personId: IdSchema,
+  startedAt: TimestampSchema,
+  /** The last words of the person. */
+  heard: z.string(),
+  /** The last words of an agent. */
+  said: z.object({ memberId: IdSchema, text: z.string() }).optional(),
+  /** Who speaks now or spoke last. */
+  turn: z.enum(['person', 'agent']),
+  /** The agents that work on an answer. */
+  working: z.array(IdSchema),
+  /** Text to read aloud, in order. Empty while the voice model speaks by itself. */
+  speech: z.array(z.object({ id: IdSchema, memberId: IdSchema, text: z.string() })),
+  /** The agent that gets the next words, because the person pressed its face. */
+  askNext: IdSchema.optional(),
+  /** Why nobody answers the last words: they were for somebody else, or no decision was made. */
+  unanswered: z.object({ problem: z.string().optional(), undecided: z.boolean() }).optional(),
+  /** Set when the call is over. */
+  ended: CallRecordSchema.omit({ lines: true }).optional(),
+});
+export type Call = z.infer<typeof CallSchema>;
+
+export const CallUpdatedEventSchema = z.object({
+  organizationId: IdSchema,
+  threadId: IdSchema,
+  call: CallSchema,
+});
+export type CallUpdatedEvent = z.infer<typeof CallUpdatedEventSchema>;
 
 export const ApprovalRequestedEventSchema = z.object({
   organizationId: IdSchema,
@@ -315,6 +351,7 @@ export const SocketEventSchemas = Object.freeze({
   [SocketEventNames.dmMessage]: DMMessageEventSchema,
   [SocketEventNames.messageReaction]: MessageReactionEventSchema,
   [SocketEventNames.messageTaken]: MessageTakenEventSchema,
+  [SocketEventNames.callUpdated]: CallUpdatedEventSchema,
   [SocketEventNames.approvalRequested]: ApprovalRequestedEventSchema,
   [SocketEventNames.approvalResolved]: ApprovalResolvedEventSchema,
   [SocketEventNames.runStarted]: RunEventSchema,

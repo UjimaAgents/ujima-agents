@@ -151,6 +151,9 @@ export const PoliciesUpdateSchema = z.object({
   shellApprovalMode: ShellApprovalModeSchema.optional(),
   /** Null turns decisions off. */
   decider: DeciderSchema.nullable().optional(),
+  voiceModel: DeciderSchema.optional(),
+  /** Adds to the voices that are saved. */
+  voices: z.record(IdSchema, z.string().min(1).max(40)).optional(),
 });
 
 /** Asks a model who would answer the last message of a person. */

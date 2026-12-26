@@ -6,6 +6,7 @@ import {
 } from '@ujima/shared';
 
 export * from './conversations.js';
+export * from './calls.js';
 export * from './auth.js';
 export {
   BootstrapResponseSchema,

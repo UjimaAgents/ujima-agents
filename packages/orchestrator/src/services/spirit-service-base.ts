@@ -32,6 +32,10 @@ import type {
   SpiritServiceOptions,
 } from './spirit-types.js';
 
+const ON_CALL_PROMPT =
+  'The person says this on a voice call, and your answer is read aloud. Give the result first, in at most three short ' +
+  'sentences, without lists, tables or links. The words were heard by a machine, so a name can be spelled wrong.';
+
 /** Bounds the cost of a run that does not end by itself. Coding work often needs dozens of steps. */
 const DEFAULT_MAX_ITERATIONS_PER_RUN = 50;
 
@@ -414,7 +418,7 @@ export class SpiritServiceBase {
     );
 
     return composeSystemPromptSuffix({
-      extraSuffix: pendingTaskSuffix || undefined,
+      extraSuffix: [pendingTaskSuffix, latestHumanMessage?.metadata?.onCall && ON_CALL_PROMPT].filter(Boolean).join('\n\n') || undefined,
       messageContent: latestHumanMessage?.content,
       goalMode,
       scheduleMode: scheduleModeEnabledFromMessage(latestHumanMessage),
