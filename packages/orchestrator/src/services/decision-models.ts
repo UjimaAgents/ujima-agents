@@ -66,6 +66,8 @@ const connectedProviders = (repo: Pick<ApiRepository, 'listProviderCredentials'>
  */
 export async function automaticDecider(repo: Store, team: AgentTeamHandle, organizationId: string): Promise<Decider | undefined> {
   const inUse = makeProviderModelsInUseLookup(repo, organizationId);
+  // An agent without a model of its own uses the one of its role.
+  const roles = repo.listMembers(organizationId).map(({ roleName }) => team.getRole(roleName));
   const providers = connectedProviders(repo, team, organizationId)
     .flatMap(({ name }) => {
       const config = providerConfigOf(team, name);
@@ -75,7 +77,7 @@ export async function automaticDecider(repo: Store, team: AgentTeamHandle, organ
     })
     .sort((a, b) => a.rank - b.rank);
   for (const { name, config } of providers) {
-    const [used] = inUse(name);
+    const used = inUse(name)[0] ?? roles.find((role) => role?.provider === name)?.model ?? config.defaultModel;
     // Nobody knows the models on this computer or behind another address, except those that an agent uses.
     const known = config.kind !== 'ollama' && !config.baseUrl;
     const best = known ? await bestModel(config.kind) : undefined;

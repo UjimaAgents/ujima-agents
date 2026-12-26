@@ -71,17 +71,18 @@ describe('the model that decides', () => {
   });
 
   /** `keys` are the providers with a saved key, `agent` is the model that an agent uses. */
-  function setup(kinds: string[], options: { decider?: Decider; agent?: { llm: string; model: string }; baseUrl?: string } = {}) {
+  function setup(kinds: string[], options: { decider?: Decider; agent?: { llm: string; model: string }; role?: { provider: string; model: string }; baseUrl?: string } = {}) {
     const providers = Object.fromEntries(kinds.map((kind) => [kind, { kind, models: [], baseUrl: options.baseUrl }]));
     const team = {
       providers,
       getProvider: (name: string) => providers[name],
+      getRole: (name: string) => (name === 'support' ? options.role : undefined),
       config: { policies: { decider: options.decider } },
       workspace: { root: tmpdir() },
     } as unknown as AgentTeamHandle;
     const repo = {
       listProviderCredentials: () => Object.fromEntries(kinds.map((kind) => [kind, true])),
-      listMembers: () => (options.agent ? [{ kind: 'agent', ...options.agent }] : []),
+      listMembers: () => (options.agent || options.role ? [{ kind: 'agent', roleName: 'support', ...options.agent }] : []),
       getProviderCredential: () => null,
     } as never;
     return { team, repo };
@@ -131,6 +132,7 @@ describe('the model that decides', () => {
   it('is that of an agent when nobody knows the models of the server', async () => {
     const agent = { llm: 'ollama', model: 'qwen4' };
     expect(await chosenFor(['ollama'], { agent })).toEqual({ provider: 'ollama', model: 'qwen4' });
+    expect(await chosenFor(['ollama'], { role: { provider: 'ollama', model: 'qwen4' } })).toEqual({ provider: 'ollama', model: 'qwen4' });
     expect(await chosenFor(['ollama'])).toBeUndefined();
     const proxied = { agent: { llm: 'openai', model: 'house-model' }, baseUrl: 'https://proxy.test/v1' };
     expect(await chosenFor(['openai'], proxied)).toEqual({ provider: 'openai', model: 'house-model' });
