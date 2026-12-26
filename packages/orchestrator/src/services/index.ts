@@ -15,7 +15,7 @@ import { ApprovalService } from './approval.js';
 import { createAuthDomain } from './auth-domain.js';
 import { createNotificationsDomain } from './notifications-domain.js';
 import type { ApiServiceContext } from './context.js';
-import { answerDecider } from './decisions.js';
+import { answerDecider, createDecisions } from './decisions.js';
 import { ConversationService, type ConversationServiceOptions } from './conversation.js';
 import { WorkflowEngineService } from './workflow-engine.js';
 import { LiveWorkflowEffects } from './workflow-effects-live.js';
@@ -967,6 +967,8 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     ReturnType<NonNullable<ConversationServiceOptions['summarizeConversation']>>
   >('summarizeConversation');
 
+  const decisions = createDecisions(context.repo, context.teamStore);
+
   // eslint-disable-next-line prefer-const
   let handleMessagePublished: ((msg: Message) => void) | undefined;
   const conversations = new ConversationService(context.repo, context.realtime, {
@@ -975,7 +977,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     },
     onMessagePublished: (msg) => handleMessagePublished?.(msg),
     summarizeConversation: (...args) => summarizeConversationPort.call(...args),
-    decide: answerDecider(context.repo, context.teamStore),
+    decide: answerDecider(context.repo, context.teamStore, decisions),
     autoCompactConversations: true,
     contextWindowTokens: (organizationId, threadId) => {
       const thread = threadId ? context.repo.getThread(organizationId, threadId) : null;
@@ -1359,7 +1361,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     getOrganizationIdsForSweep,
   });
   const { memoryReview, scheduler, trajectory } = schedulerDomain;
-  const { notifications } = createNotificationsDomain({ repo: context.repo });
+  const { notifications } = createNotificationsDomain({ repo: context.repo, decisions });
   handleMessagePublished = (msg) => {
     // `@workflow <name> <input>` from a human starts a workflow run in this
     // thread. Gated to real human messages so the engine's own system prompts
@@ -1420,10 +1422,9 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
         if (ch?.name) channelName = ch.name;
       }
       void notifications.notifyMessage({
-        organizationId: msg.organizationId,
+        message: msg,
         channelName,
         senderName: context.repo.getMember(msg.organizationId, msg.senderId)?.name ?? msg.senderId,
-        content: msg.content ?? '',
       });
     }
   };
@@ -1669,6 +1670,13 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
   // decisions), drain-pending-member-alert, memory-review's turn
   // counter, and the trajectory writer.
   spirits.setRunCompletedHook(async (run) => {
+    if (run.status === 'waiting_for_input') {
+      const { organizationId, id, agentId } = run;
+      const questions = context.repo.listInteractiveQuestionsByRunId(organizationId, id);
+      const question = questions.filter(({ status }) => status === 'pending').at(-1)?.questionText;
+      const askerName = context.repo.getMember(organizationId, agentId)?.name ?? agentId;
+      if (question) void notifications.notifyQuestion({ organizationId, askerName, question });
+    }
     // If this run backs a workflow node, the engine captures its envelope +
     // advances the graph. It ignores non-workflow runs and non-terminal
     // statuses itself (a run paused for tool approval / input re-fires this

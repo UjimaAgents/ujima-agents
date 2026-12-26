@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { ApprovalRequest } from '@ujima/shared';
+import type { ApprovalRequest, Message } from '@ujima/shared';
 import type { ApiRepository } from './repository-reader.js';
 
 interface NotificationChannel {
@@ -13,11 +13,9 @@ interface NotificationChannel {
 }
 
 interface NotifyMessageInput {
-  organizationId: string;
+  message: Message;
   channelName: string;
   senderName: string;
-  content: string;
-  threadId?: string;
 }
 
 export interface NotifyApprovalInput {
@@ -38,7 +36,10 @@ export class NotificationService {
   private pollInFlight = false;
   private pollAbort?: AbortController;
 
-  constructor(private readonly repo: ApiRepository) {}
+  constructor(
+    private readonly repo: ApiRepository,
+    private readonly needsPerson: (message: Message) => Promise<boolean> = async () => true,
+  ) {}
 
   setApprovalResolver(resolver: ApprovalResolver | undefined): void {
     this.approvalResolver = resolver;
@@ -155,17 +156,35 @@ export class NotificationService {
     }
   }
 
-  async notifyMessage(input: NotifyMessageInput): Promise<void> {
-    const channels = this.repo.listNotificationChannels(input.organizationId);
+  async notifyMessage({ message, channelName, senderName }: NotifyMessageInput): Promise<void> {
+    const channels = this.repo.listNotificationChannels(message.organizationId);
     const active = channels.filter((c) => c.enabled && c.notifyMessages);
     if (active.length === 0) {
-      if (this.logErrors) console.error('[notify] no active message channels for', input.organizationId);
+      if (this.logErrors) console.error('[notify] no active message channels for', message.organizationId);
       return;
     }
     if (this.logErrors) console.error(`[notify] found ${active.length} channel(s) for message`);
 
-    const text = `💬 ${input.senderName} in #${input.channelName}:\n${input.content.slice(0, 500)}`;
-    for (const channel of active) {
+    // A program reads a webhook, so it gets every message.
+    const webhooks = active.filter((c) => c.provider === 'webhook');
+    const phones = active.filter((c) => c.provider !== 'webhook');
+    const needed = phones.length > 0 && this.needsPerson(message);
+    const text = `💬 ${senderName} in #${channelName}:\n${message.content.slice(0, 500)}`;
+    await this.sendAll(webhooks, text);
+    if (await needed) await this.sendAll(phones, text);
+  }
+
+  /** A run waits for the answer, so this goes where approvals go. */
+  async notifyQuestion(input: { organizationId: string; askerName: string; question: string }): Promise<void> {
+    const channels = this.repo.listNotificationChannels(input.organizationId);
+    await this.sendAll(
+      channels.filter((c) => c.enabled && c.notifyApprovals),
+      `❓ ${input.askerName} asks: ${input.question.slice(0, 500)}`,
+    );
+  }
+
+  private async sendAll(channels: NotificationChannel[], text: string): Promise<void> {
+    for (const channel of channels) {
       try {
         await this.send(channel, text);
       } catch (err) {
