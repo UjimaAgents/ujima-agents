@@ -355,7 +355,8 @@ export class CallService {
     const pressed = state.askNext;
     state.askNext = undefined;
     state.unanswered = undefined;
-    const named = agents.find(({ name }) => new RegExp(`(?<![\\p{L}\\p{N}])${escape(name)}(?![\\p{L}\\p{N}])`, 'iu').test(text));
+    const nameIn = (name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${escape(name)}(?![\\p{L}\\p{N}])`, 'iu');
+    const named = agents.find(({ name }) => nameIn(name).test(text));
     const known = pressed ?? named?.id;
     const message = this.deps.conversations.publishMessage(
       buildMessage({
@@ -373,7 +374,7 @@ export class CallService {
       { wakePolicy: 'never' },
     );
     // "Kofi, stop" stops Kofi, and "Stop" stops everybody. Nobody answers that.
-    const order = { ...message, content: named ? text.replace(named.name, '') : text, mentions: known ? [known] : [] };
+    const order = { ...message, content: named ? text.replace(nameIn(named.name), '') : text, mentions: named ? [named.id] : [] };
     if (isStopRequest(this.deps.repo, order)) {
       this.deps.stopWork(order);
       return;

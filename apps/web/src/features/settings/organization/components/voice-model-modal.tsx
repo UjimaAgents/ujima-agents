@@ -72,14 +72,17 @@ export function VoiceModelModal({
             <div key={model} className="flex items-center gap-3 px-4 py-2.5 hover:bg-fill has-checked:bg-tint">
               <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
                 <input type="radio" name="voice-model" checked={model === picked} onChange={() => setPicked(model)} className="size-5 shrink-0 accent-accent" />
-                <span className="min-w-0 flex-1 leading-[21px]">
-                  <span className="block font-bold">{name}</span>
-                  <span className="block text-small text-mute">
-                    {maker}, {perMinute(centsPerMinute)}
+                {/* On a phone the chip goes under the name. */}
+                <span className="flex min-w-0 flex-1 gap-x-3 gap-y-1 max-md:flex-col max-md:items-start md:items-center">
+                  <span className="min-w-0 flex-1 leading-[21px]">
+                    <span className="block font-bold">{name}</span>
+                    <span className="block text-small text-mute">
+                      {maker}, {perMinute(centsPerMinute)}
+                    </span>
                   </span>
+                  {index === 0 ? <Chip tone="you">Recommended</Chip> : null}
                 </span>
               </label>
-              {index === 0 ? <Chip tone="you">Recommended</Chip> : null}
               {agent ? (
                 <Button
                   kind="soft"

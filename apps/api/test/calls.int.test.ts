@@ -318,7 +318,7 @@ describe('calls', () => {
       say('Kofi, put it live.');
       await vi.waitFor(() => expect(repo.listPendingApprovals(organizationId)).toHaveLength(1), 5_000);
       const before = spoken();
-      say('Kofi, stop.');
+      say('kofi, stop.');
       await vi.waitFor(() => expect(repo.listActiveRuns(organizationId)).toEqual([]), 5_000);
       await vi.waitFor(() => expect(shown().working).toEqual([]), 5_000);
       expect(spoken()).toEqual(before);

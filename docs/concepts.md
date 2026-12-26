@@ -60,6 +60,7 @@ Press **Call** in a chat with an agent and talk. The agent answers in its own vo
 Press **Call** in a channel to talk with the whole team. Every agent listens, and the same model that decides who answers a message decides who answers you. Nobody answers when you speak to somebody else in the room. Say a name or press a face to choose the agent yourself.
 
 - A spoken yes never approves a step. The question shows in the call, and you press a button.
+- In a channel, say "Stop" to end all work there, or "Kofi, stop" to stop only Kofi.
 - A call goes on when you open another page. After the call, one card in the chat shows its length, its cost, and what was said.
 - In a channel, every sentence that you say during the call is also a message there.
 - Calls need an OpenAI API key. A ChatGPT subscription does not include them. Ujima asks for the key at the first call, and the key never goes to the browser. Your voice goes from the browser straight to OpenAI.
