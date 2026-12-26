@@ -1367,6 +1367,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
     wakeMember: (alert) => wakeMemberPort.call(alert),
     tools,
     ai,
+    decisions,
     goals,
     workflowEngine,
     attachmentStoreRoot,

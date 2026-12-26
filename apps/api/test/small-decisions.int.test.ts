@@ -1,5 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createScheduledJobRecord } from '@ujima/orchestrator';
+import { MessageSchema } from '@ujima/shared';
 import { makeScriptedModel, textParts, toolCallParts, untilAborted } from './helpers/mock-language-models.js';
 import { createServiceStack, type AgentModels } from './helpers/service-stack.js';
 
@@ -184,6 +186,66 @@ describe('small decisions on the production service graph', () => {
         ]),
       );
       expect(bob.prompts).toEqual([]);
+      expect(asked).toEqual([]);
+    });
+  });
+
+  describe('a job on a timer', () => {
+    const HOUR = 3_600_000;
+
+    /** Alice has looked at this chat an hour ago, and her next job is due. */
+    async function due(type: 'heartbeat' | 'schedule', newMessage = false) {
+      const { model, prompts } = makeScriptedModel([textParts('Looked.')]);
+      const stack = await start({ [ALICE]: model });
+      const { repo, organizationId, ownerId } = stack;
+      const channelId = repo.getChannel(organizationId, 'general')!.id;
+      if (newMessage) {
+        stack.services.conversations.publishMessage(
+          MessageSchema.parse({
+            id: 'news', organizationId, threadId: channelId, channelId, senderId: ownerId, content: 'The site is slow',
+            senderKind: 'human', kind: 'human', createdAt: new Date().toISOString(),
+          }),
+          [], undefined, { wakePolicy: 'never' },
+        );
+      }
+      const job = createScheduledJobRecord({
+        organizationId, memberId: ALICE, channelId, type,
+        name: 'Look around', cronExpression: '0 * * * *', prompt: 'Answer open questions in this chat',
+      });
+      const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
+      repo.saveScheduledJob({ ...job, lastRunAt: ago(1), nextRunAt: ago(0.1) });
+      const run = async () => {
+        stack.services.scheduler.start();
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        stack.services.scheduler.stop();
+        return prompts.length;
+      };
+      return { run };
+    }
+
+    it.each([
+      ['wakes the agent when there can be something to do', YES, 1],
+      ['lets the agent sleep when clearly nothing is open', NO, 0],
+      ['wakes the agent, as before, when the model fails', FAILS, 1],
+    ])('a heartbeat %s', async (_case, reply, wakes) => {
+      const { run } = await due('heartbeat');
+      chance = reply;
+      expect(await run()).toBe(wakes);
+      expect(asked).toHaveLength(1);
+      expect(asked[0]!.state).toMatchObject({ task: 'Look around: Answer open questions in this chat', messages: [] });
+    });
+
+    it('wakes the agent for a new message without asking a model', async () => {
+      const { run } = await due('heartbeat', true);
+      chance = NO;
+      expect(await run()).toBe(1);
+      expect(asked).toEqual([]);
+    });
+
+    it('always runs a schedule', async () => {
+      const { run } = await due('schedule');
+      chance = NO;
+      expect(await run()).toBe(1);
       expect(asked).toEqual([]);
     });
   });
