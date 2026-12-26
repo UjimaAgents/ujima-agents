@@ -5,7 +5,7 @@ import {
   materializePackableVendorPackages,
   materializeTopLevelNodeModules,
 } from './repair-standalone-node-modules.ts';
-import { REPO_ROOT, WEB_VENDOR_DIR } from './paths.ts';
+import { REPO_ROOT } from './paths.ts';
 import { formatPruneStats, pruneWebRuntimeNodeModules } from './prune-web-runtime.ts';
 
 /**
@@ -39,7 +39,7 @@ export async function prepareTracedStandaloneNodeModules(
     console.log(`[release:dist] Materialized ${materialized} top-level node_modules package(s).`);
   }
 
-  const vendored = materializePackableVendorPackages(nodeModulesDir, WEB_VENDOR_DIR);
+  const vendored = materializePackableVendorPackages(nodeModulesDir, join(webRuntimeDir, 'vendor'));
   if (vendored > 0) {
     console.log(`[release:dist] Vendored ${vendored} web runtime package(s).`);
   }

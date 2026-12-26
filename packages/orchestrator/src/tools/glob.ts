@@ -30,6 +30,8 @@ export const globTool: OrchestratorTool<typeof GlobSchema> = {
     },
   }),
   execute: async ({ invocation, team }) => {
+    // Search results use real paths, including /private/var for macOS temporary folders.
+    const workspaceRoot = assertWorkspaceBoundary(team.workspace.root, '.');
     const searchRoot = assertWorkspaceBoundary(
       team.workspace.root,
       typeof invocation.resourcePath === 'string' ? invocation.resourcePath : '.',
@@ -39,9 +41,9 @@ export const globTool: OrchestratorTool<typeof GlobSchema> = {
     const limit = readWindowValue(invocation.input?.limit, GLOB_LIMIT);
 
     if (!resource.isDirectory()) {
-      const rel = relative(team.workspace.root, searchRoot) || basename(searchRoot);
+      const rel = relative(workspaceRoot, searchRoot) || basename(searchRoot);
       const matches = matchGlobPattern(pattern, rel) ? [searchRoot] : [];
-      return formatGlobResult(searchRoot, pattern, matches, team.workspace.root, limit);
+      return formatGlobResult(searchRoot, pattern, matches, workspaceRoot, limit);
     }
 
     const bin = resolveBinaryPath(FD_BINARY, 'FD_BIN_PATH');
@@ -78,7 +80,7 @@ export const globTool: OrchestratorTool<typeof GlobSchema> = {
       if (matches.length >= limit) break;
     }
 
-    return formatGlobResult(searchRoot, pattern, matches, team.workspace.root, limit);
+    return formatGlobResult(searchRoot, pattern, matches, workspaceRoot, limit);
   },
 };
 
