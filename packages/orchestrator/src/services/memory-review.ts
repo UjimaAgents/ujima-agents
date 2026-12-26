@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { normalizeToDottedToolName } from '@ujima/agent-core';
+import { latestMessages, quote, type Decisions } from './decisions.js';
 import type { ApiRepository } from './repository-reader.js';
 import type { TeamStore } from './team-store.js';
 import type { ToolService } from './tool-service.js';
@@ -42,10 +43,17 @@ export interface MemoryReviewServiceOptions {
   nudgeInterval?: number;
   /** Max recent thread messages to include in the review context. */
   reviewContextSize?: number;
+  /** Skips a review after a turn when there is clearly nothing to save. */
+  decisions?: Decisions;
 }
 
 const DEFAULT_NUDGE_INTERVAL = 5;
 const DEFAULT_REVIEW_CONTEXT_SIZE = 10;
+
+const WORTH_SAVING =
+  'Could `messages` hold anything worth remembering for later work? Yes for a lasting fact about a person, the team or ' +
+  'the project, for a preference or a correction, and for a way of working that helped. ' +
+  'No when there is only small talk, thanks, or the state of tasks of today.';
 
 const MEMORY_REVIEW_PROMPT = [
   'You are running a brief, BACKGROUND memory-review pass on the conversation above.',
@@ -75,6 +83,7 @@ export class MemoryReviewService {
   private readonly counters = new Map<string, number>();
   private readonly nudgeInterval: number;
   private readonly reviewContextSize: number;
+  private readonly decisions?: Decisions;
 
   constructor(
     private readonly teamStore: TeamStore,
@@ -85,6 +94,7 @@ export class MemoryReviewService {
   ) {
     this.nudgeInterval = options.nudgeInterval ?? DEFAULT_NUDGE_INTERVAL;
     this.reviewContextSize = options.reviewContextSize ?? DEFAULT_REVIEW_CONTEXT_SIZE;
+    this.decisions = options.decisions;
   }
 
   /**
@@ -101,17 +111,20 @@ export class MemoryReviewService {
       this.counters.set(key, 0);
       // Fire and forget — the review runs against an aux model and
       // can't post in the channel (palette is locked down).
-      void this.spawnReview({
-        organizationId: input.organizationId,
-        memberId: input.memberId,
-        channelId,
-        runId: input.runId,
-      }).catch(() => {
+      void this.reviewTurn({ ...input, channelId }).catch(() => {
         // best-effort
       });
     } else {
       this.counters.set(key, next);
     }
+  }
+
+  private async reviewTurn(input: { organizationId: string; memberId: string; channelId: string; runId: string }) {
+    const { organizationId, channelId, runId } = input;
+    const recent = latestMessages(this.repo, organizationId, channelId).slice(-this.reviewContextSize);
+    const state = { messages: quote(this.repo, recent, 4_000) };
+    if (await this.decisions?.isClearlyNo(organizationId, `memory:${runId}`, state, WORTH_SAVING)) return;
+    await this.spawnReview(input);
   }
 
   async runManual(input: {
