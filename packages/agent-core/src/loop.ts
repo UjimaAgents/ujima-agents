@@ -167,12 +167,15 @@ function throwHumanPause(pause: HumanPause): never {
 /** The step's messages with each interrupt at the place where it arrived. */
 function withInterrupts(
   messages: readonly ModelMessage[],
-  interrupts: readonly { after: number; messages: ModelMessage[] }[],
+  interrupts: ReadonlyMap<number, ModelMessage[]>,
 ): ModelMessage[] {
-  return messages.flatMap((message, index) => [
-    message,
-    ...interrupts.filter((item) => item.after === index + 1).flatMap((item) => item.messages),
-  ]);
+  const merged: ModelMessage[] = [];
+  for (const [index, message] of messages.entries()) {
+    merged.push(message);
+    const arrived = interrupts.get(index + 1);
+    if (arrived) merged.push(...arrived);
+  }
+  return merged;
 }
 
 const TERMINATOR_BY_STATUS: Record<string, string> = {
@@ -232,18 +235,18 @@ export function toolNameOf(item: {
  */
 export function succeededToolNames(step: AgentLoopStep): Set<string> {
   const content = step.content ?? [];
-  const results = normalizedToolResults(step);
-  const failedIds = new Set(
-    [
-      ...results.filter((item) => toolOutputFailed(toolResultPayload(item))),
-      ...content.filter((part) => part.type === 'tool-error'),
-    ].map((item) => item.toolCallId),
-  );
+  const failedIds = new Set(content.filter((part) => part.type === 'tool-error').map((part) => part.toolCallId));
+  // MCP text results can contain large JSON documents. Classify each result just once.
+  const successful = normalizedToolResults(step).filter((item) => {
+    if (!toolOutputFailed(toolResultPayload(item))) return true;
+    failedIds.add(item.toolCallId);
+    return false;
+  });
   const names = new Set<string>();
   for (const item of [
     ...normalizedToolCalls(step),
     ...content.filter((part) => part.type === 'tool-call'),
-    ...results.filter((result) => !toolOutputFailed(toolResultPayload(result))),
+    ...successful,
   ]) {
     if (item.toolCallId && failedIds.has(item.toolCallId)) continue;
     const name = toolNameOf(item);
@@ -314,12 +317,17 @@ export async function runAgentLoop(input: LoopModel & {
   const userStopWhen = input.stopWhen;
   const onChunk = input.onChunk;
   // The SDK builds the messages again at each step and leaves out what an earlier step added.
-  let interrupts: { after: number; messages: ModelMessage[] }[] = [];
+  const interrupts = new Map<number, ModelMessage[]>();
 
+  // A finished step never changes. Keep this cursor across retries, just like steps.
+  let checkedSteps = 0;
   const stopWhen: NonNullable<Parameters<typeof streamText>[0]['stopWhen']> = async (info) => {
-    if (humanPauseFromSteps(steps)) return true;
     if (input.detectExternalPause?.()) return true;
-    if (steps.some(stepTerminatesRun)) return true;
+    while (checkedSteps < steps.length) {
+      const step = steps[checkedSteps];
+      if (step && (stepPausesRun(step) || stepTerminatesRun(step))) return true;
+      checkedSteps++;
+    }
     if (typeof userStopWhen === 'function') {
       try {
         // `info` leaves out the steps from before a retry.
@@ -356,8 +364,12 @@ export async function runAgentLoop(input: LoopModel & {
         const pause = input.detectExternalPause?.();
         if (pause) throwHumanPause(pause);
         const arrived = sanitizeModelMessages(await input.loadInterruptMessages?.() ?? []);
-        if (arrived.length) interrupts.push({ after: nextMessages.length, messages: arrived });
-        if (!interrupts.length) return undefined;
+        if (arrived.length) {
+          const previous = interrupts.get(nextMessages.length);
+          if (previous) previous.push(...arrived);
+          else interrupts.set(nextMessages.length, arrived);
+        }
+        if (!interrupts.size) return undefined;
         return { messages: sanitizeModelMessages(withInterrupts(nextMessages, interrupts)) };
       },
       onError: () => {
@@ -436,7 +448,7 @@ export async function runAgentLoop(input: LoopModel & {
       if (stepIsOpen) await onChunk?.({ kind: 'text', delta: '', restart: true });
       messages = sanitizeModelMessages(next);
       responseMessages = [];
-      interrupts = [];
+      interrupts.clear();
       stepIsOpen = false;
     }
   }

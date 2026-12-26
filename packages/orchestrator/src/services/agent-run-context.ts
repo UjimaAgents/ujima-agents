@@ -20,7 +20,6 @@ import {
 import { buildThreadStateBlock } from '../utils/thread-state.js';
 import { selectPromptContextMessages } from '../utils/prompt-context.js';
 import { shortenToolOutput } from '../utils/run-transcript.js';
-import { speakerNames } from '../utils/to-model-messages.js';
 import { buildPromptMessages } from '../utils/prompt-assembly.js';
 import { isMirrorFragileModel } from './mirror-guard.js';
 
@@ -43,6 +42,7 @@ export interface RunContextInput {
 }
 
 export interface RunContext {
+  hasPriorSteps: boolean;
   system: string;
   messages: ModelMessage[];
   debugLogger: AgentLoopLogger;
@@ -80,12 +80,10 @@ export function visibleHistoryRunSteps(input: {
     .slice(0, 3);
   for (const run of recoverableRuns) runIds.add(run.id);
 
-  for (const runId of runIds) {
-    for (const step of input.repo.listRunSteps(input.organizationId, runId)) {
-      if (seen.has(step.toolCallId)) continue;
-      seen.add(step.toolCallId);
-      steps.push(shortened.has(runId) ? { ...step, output: shortenToolOutput(step.output) } : step);
-    }
+  for (const step of input.repo.listHistoryRunSteps(input.organizationId, [...runIds])) {
+    if (seen.has(step.toolCallId)) continue;
+    seen.add(step.toolCallId);
+    steps.push(shortened.has(step.runId) ? { ...step, output: shortenToolOutput(step.output) } : step);
   }
   return steps;
 }
@@ -102,11 +100,13 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
   const availableToolIds = Object.keys(toolDefs);
   const isDelegateTurn = isDelegateMessage(sourceMessage);
 
+  const members = repo.listMembers(organizationId);
+  const byId = new Map(members.map((member) => [member.id, member]));
   const wakeReplyPolicy = resolveWakeReplyPolicy({
     threadId,
     dmPeerIsAgent: !isDelegateTurn && isAgentOnlyDmThread(
       threadId,
-      (memberId) => repo.getMember(organizationId, memberId)?.kind === AGENT_KIND,
+      (memberId) => byId.get(memberId)?.kind === AGENT_KIND,
     ),
   });
 
@@ -128,11 +128,8 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
     availableToolIds,
   });
 
-  const promptHistoryMessages = selectPromptContextMessages(
-    sourceMessage
-      ? threadMessages.filter((m) => m.id !== sourceMessage.id)
-      : threadMessages,
-  );
+  const history = sourceMessage ? threadMessages.filter((m) => m.id !== sourceMessage.id) : threadMessages;
+  const promptHistoryMessages = selectPromptContextMessages(history);
 
   const contextMessages: ModelMessage[] = [
     ...(systemPromptSuffix ? [{ role: 'user' as const, content: systemPromptSuffix }] : []),
@@ -142,11 +139,11 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
 
   const threadStateBlock = buildThreadStateBlock({
     // A summary can already have replaced the source message of a run that waited.
-    messages: sourceMessage ? [sourceMessage, ...threadMessages.filter((m) => m.id !== sourceMessage.id)] : threadMessages,
-    currentMember: { id: agentId, name: repo.getMember(organizationId, agentId)?.name },
+    messages: sourceMessage ? [sourceMessage, ...history] : threadMessages,
+    currentMember: { id: agentId, name: byId.get(agentId)?.name },
     sourceMessageId: sourceMessage?.id,
     threadId,
-    members: repo.listMembers(organizationId),
+    members,
     wakeReason: wakeReason ?? null,
     channelName: chan?.name,
   });
@@ -165,6 +162,7 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
     contextMessages.push(...buildDelegateTurnContextMessages(getDelegateKind(sourceMessage)));
   }
 
+  const currentSteps = repo.listRunSteps(organizationId, runId);
   const runSteps = [
     ...visibleHistoryRunSteps({
       repo,
@@ -174,13 +172,13 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
       historyMessages: promptHistoryMessages,
       currentRunId: runId,
     }),
-    ...repo.listRunSteps(organizationId, runId),
+    ...currentSteps,
   ];
   const messages = buildPromptMessages({
     historyMessages: promptHistoryMessages,
     currentMemberId: agentId,
     currentRunId: runId,
-    speakerNames: speakerNames(repo, organizationId),
+    speakerNames: new Map(members.map((member) => [member.id, member.name])),
     runSteps,
     contextMessages,
     currentRequestMessage: sourceMessage,
@@ -202,6 +200,7 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
   });
 
   return {
+    hasPriorSteps: currentSteps.length > 0,
     system,
     messages,
     debugLogger,

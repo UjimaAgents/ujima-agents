@@ -15,6 +15,7 @@ export type RunStore = Pick<
   | 'listActiveRuns'
   | 'listThreadRuns'
   | 'saveRunStep'
+  | 'listHistoryRunSteps'
   | 'listRunSteps'
   | 'findActiveRunForMemberThread'
 >;
@@ -89,6 +90,7 @@ export type ConversationStore = Pick<
   | 'getThread'
   | 'linkAttachmentsToMessage'
   | 'listAllChannels'
+  | 'listThreadsByIds'
   | 'listChannelMessages'
   | 'listChannels'
   | 'listMembers'

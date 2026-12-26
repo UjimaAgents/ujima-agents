@@ -1922,6 +1922,29 @@ const MIGRATIONS: Migration[] = [
     id: "070_message_react_tool",
     up: migrateStoredTeamConfigTools,
   },
+  {
+    id: "071_run_lookup_indexes",
+    up: (db) => {
+      if (!hasTable(db, "runs")) return;
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_runs_thread_history
+          ON runs(organization_id, thread_id, started_at, id);
+        CREATE INDEX IF NOT EXISTS idx_runs_active
+          ON runs(organization_id, started_at, id)
+          WHERE status IN ('queued', 'running', 'waiting_for_approval', 'waiting_for_input');
+        CREATE INDEX IF NOT EXISTS idx_runs_active_thread
+          ON runs(organization_id, thread_id, agent_id, started_at)
+          WHERE status IN ('queued', 'running', 'waiting_for_approval', 'waiting_for_input');
+      `);
+      if (!hasTable(db, "run_steps")) return;
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_run_steps_call
+          ON run_steps(organization_id, run_id, tool_call_id);
+        CREATE INDEX IF NOT EXISTS idx_run_steps_tool
+          ON run_steps(organization_id, run_id, tool_id);
+      `);
+    },
+  },
 ];
 
 export interface DbOptions {

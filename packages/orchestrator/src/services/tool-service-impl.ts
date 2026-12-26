@@ -554,8 +554,7 @@ export class ToolServiceImpl implements ToolService {
     output: unknown,
   ): void {
     const existing = this.repo
-      .listRunSteps(invocation.organizationId, invocation.runId)
-      .find((step) => step.toolCallId === invocation.toolCallId);
+      .listRunSteps(invocation.organizationId, invocation.runId, { toolCallId: invocation.toolCallId })[0];
 
     this.repo.saveRunStep({
       id: existing?.id ?? randomUUID(),

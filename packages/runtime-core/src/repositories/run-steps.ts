@@ -40,16 +40,47 @@ export function listRunSteps(
   db: DbHandle,
   organizationId: string,
   runId: string,
+  filter?: { toolCallId: string } | { toolIds: readonly string[] },
 ): RunStep[] {
-  const rows = db
-    .prepare(
-      `SELECT * FROM run_steps
-       WHERE organization_id = ? AND run_id = ?
-       ORDER BY created_at ASC, id ASC`,
-    )
-    .all(organizationId, runId) as Row[];
-
+  const params = [organizationId, runId];
+  let where = 'organization_id = ? AND run_id = ?';
+  if (filter) {
+    // Select matching ids before sorting, otherwise SQLite walks the whole
+    // run in creation order, including unrelated tools with large outputs.
+    const byCall = 'toolCallId' in filter;
+    const ids = byCall ? [filter.toolCallId] : filter.toolIds;
+    if (!ids.length) return [];
+    const column = byCall ? 'tool_call_id' : 'tool_id';
+    where = `rowid IN (
+      SELECT rowid FROM run_steps WHERE ${where} AND ${column} IN (${ids.map(() => '?').join(', ')})
+    )`;
+    params.push(...ids);
+  }
+  const rows = db.prepare(`SELECT * FROM run_steps WHERE ${where} ORDER BY created_at, id`)
+    .all(...params) as Row[];
   return rows.map(rowToRunStep);
+}
+
+/** Replay needs every step, in the caller's run order, including runs longer than the UI page limit. */
+export function listHistoryRunSteps(
+  db: DbHandle,
+  organizationId: string,
+  runIds: readonly string[],
+): RunStep[] {
+  if (!runIds.length) return [];
+  const rows = db.prepare(
+    `SELECT * FROM run_steps
+     WHERE organization_id = ? AND run_id IN (SELECT value FROM json_each(?))
+     ORDER BY run_id, created_at, id`,
+  ).all(organizationId, JSON.stringify(runIds)) as Row[];
+  const byRun = new Map<string, RunStep[]>();
+  for (const row of rows) {
+    const step = rowToRunStep(row);
+    const steps = byRun.get(step.runId);
+    if (steps) steps.push(step);
+    else byRun.set(step.runId, [step]);
+  }
+  return runIds.flatMap((id) => byRun.get(id) ?? []);
 }
 
 export function listRunStepsByRunIds(

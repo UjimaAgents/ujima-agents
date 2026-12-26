@@ -40,6 +40,7 @@ const runContextFor = (threadId: string, sourceMessage: Message, threadMessages 
       getChannel: () => ({ name: 'general' }),
       listThreadRuns: () => ({ data: [], hasMore: false }),
       listRunSteps: () => [],
+      listHistoryRunSteps: () => [],
     } as unknown as ApiRepository,
     baseSystemPrompt: 'base',
     sourceMessage,
@@ -76,7 +77,7 @@ describe('visibleHistoryRunSteps', () => {
         ],
         hasMore: false,
       }),
-      listRunSteps: (_org: string, runId: string) => [step(runId, runId === 'crashed' ? 'call-1' : 'call-2')],
+      listHistoryRunSteps: (_org: string, ids: string[]) => ids.map((id) => step(id, id === 'crashed' ? 'call-1' : 'call-2')),
     } as unknown as ApiRepository;
 
     expect(visibleHistoryRunSteps({

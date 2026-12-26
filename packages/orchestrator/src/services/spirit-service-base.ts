@@ -85,8 +85,8 @@ export class SpiritServiceBase {
   protected listStepsAwaitingApprovedReplay(organizationId: string, runId: string) {
     const pendingApprovalToolCallIds = new Set(
       this.repo
-        .listPendingApprovals(organizationId)
-        .filter((approval) => approval.runId === runId && approval.toolCallId)
+        .listPendingApprovals(organizationId, runId)
+        .filter((approval) => approval.toolCallId)
         .map((approval) => approval.toolCallId as string),
     );
     return this.repo.listRunSteps(organizationId, runId).filter((step) => {
@@ -213,8 +213,7 @@ export class SpiritServiceBase {
     replayError: unknown,
   ): void {
     const current = this.repo
-      .listRunSteps(invocation.organizationId, invocation.runId)
-      .find((item) => item.toolCallId === invocation.toolCallId);
+      .listRunSteps(invocation.organizationId, invocation.runId, { toolCallId: invocation.toolCallId })[0];
     if (current?.output !== undefined && !isPendingToolResult(current.output)) return;
 
     this.repo.saveRunStep({
@@ -229,20 +228,7 @@ export class SpiritServiceBase {
   }
 
   protected detectRunPauseForHuman(organizationId: string, runId: string): HumanPause | null {
-    const pendingApproval = this.repo
-      .listPendingApprovals(organizationId)
-      .find((approval) => approval.runId === runId);
-    if (pendingApproval) {
-      return { kind: 'approval', id: pendingApproval.id };
-    }
-
-    const pendingQuestion = this.repo
-      .listInteractiveQuestionsByRunId?.(organizationId, runId)
-      .find((question) => question.status === 'pending');
-    if (pendingQuestion) {
-      return { kind: 'input', id: pendingQuestion.id };
-    }
-    return null;
+    return this.repo.getPendingRunPause(organizationId, runId);
   }
 
   setRunCompletedHook(hook: ((run: RunState) => Promise<void> | void) | undefined): void {
