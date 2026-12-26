@@ -53,6 +53,20 @@ All of this goes to the provider of the model that decides, which can be another
 
 Write only "Stop" to end the work in a chat at once, the same as with the **Stop** button. No model reads that first. Mention an agent to stop only that one.
 
+## Calls
+
+Press **Call** in a chat with an agent and talk. The agent answers in its own voice. When you ask for work, your words go into the chat as a normal message, the agent does the work, and the voice tells you the result. You can speak at any time, and the agent stops talking.
+
+Press **Call** in a channel to talk with the whole team. Every agent listens, and the same model that decides who answers a message decides who answers you. Nobody answers when you speak to somebody else in the room. Say a name or press a face to choose the agent yourself.
+
+- A spoken yes never approves a step. The question shows in the call, and you press a button.
+- A call goes on when you open another page. After the call, one card in the chat shows its length, its cost, and what was said.
+- In a channel, every sentence that you say during the call is also a message there.
+- Calls need an OpenAI API key. A ChatGPT subscription does not include them. Ujima asks for the key at the first call, and the key never goes to the browser. Your voice goes from the browser straight to OpenAI.
+- Your browser gives the microphone only to `localhost` or to a page with https.
+
+Every agent has a different voice. To choose another voice or another voice model, open **Settings → Providers → Voice**.
+
 ## Limits on agent work
 
 - One turn stops after 50 steps. Ask the agent to continue, and it goes on from there.

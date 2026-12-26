@@ -771,7 +771,10 @@ export function ChannelView({
       >
         {onCall ? (
           <>
-            <MiniCall onOpen={() => setChatOnCall(false)} className="mx-2 md:hidden" />
+            <div className="flex items-center gap-1 px-2 md:hidden">
+              <HistoryButtons />
+              <MiniCall onOpen={() => setChatOnCall(false)} className="min-w-0 flex-1" />
+            </div>
             <h2 className="flex h-15 shrink-0 items-center px-6 text-xl font-black max-md:hidden">Chat</h2>
           </>
         ) : null}

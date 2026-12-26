@@ -13,16 +13,11 @@ import { hangUp, startCall, toggleMute, useCall } from "./call-store";
 import { clock } from "./words";
 
 export function CallButton({ target }: { target: CallTarget }) {
-  const [busy, setBusy] = useState(false);
   return (
     <Button
       kind="soft"
       aria-label={`Call ${target.name}`}
-      disabled={busy}
-      onClick={() => {
-        setBusy(true);
-        void startCall(target).finally(() => setBusy(false));
-      }}
+      onClick={() => void startCall(target)}
       className="max-md:px-3"
     >
       <Phone aria-hidden="true" />
@@ -90,7 +85,8 @@ export function MiniCall({ onOpen, team, className = "" }: { onOpen?: () => void
   const { target, call, muted, speaker } = useCall(useShallow(({ target, call, muted, speaker }) => ({ target, call, muted, speaker })));
   const loaded = useWorkspaceStore((state) => state.members);
   const members = team ?? loaded;
-  if (!target || !call) return null;
+  // A trial shows only in its dialog, which brings the team.
+  if (!target || !call || (target.tryModel && !team)) return null;
   const shown = members.find(({ id }) => id === (speaker?.memberId ?? target.agentId));
   const face = shown ? (
     <CallFace name={shown.name} index={agentIndex(members, shown.id)} state={speaker ? "speaks" : call.working.length ? "thinks" : "listens"} className="size-10.5" />

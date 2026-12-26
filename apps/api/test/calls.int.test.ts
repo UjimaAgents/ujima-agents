@@ -146,6 +146,7 @@ describe('calls', () => {
     expect(record(body.call.threadId)).toMatchObject({
       agentId: id('Ines'),
       personId: id('Mara'),
+      cents: expect.any(Number),
       lines: [{ memberId: id('Mara'), text: 'Hello Ines.' }, { memberId: id('Ines'), text: 'Hi Mara.' }],
     });
     expect(record(body.call.threadId)?.problem).toBeUndefined();

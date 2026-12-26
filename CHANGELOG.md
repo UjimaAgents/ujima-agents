@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An agent at work leaves a separate request for later and answers it in a turn of its own. Corrections and questions about the work still reach it before its next step.
 - Write "Stop" to end the work in a chat at once, or mention an agent to stop only that one.
 - Agents skip heartbeats and memory reviews when there is clearly nothing to do. Schedules always run.
+- **Call an agent.** Press **Call** in a chat and talk. The agent answers in its own voice, does the work in the chat, and tells you the result. Press **Call** in a channel to talk with the whole team: everybody listens, and the right agent answers. Calls need an OpenAI API key. Choose other voices under **Settings → Providers → Voice**.
 - **Sign in with OpenRouter** connects the account without copying an API key.
 - **Meta** is a provider, with its Muse models.
 - Five more services with one account for the models of many makers: Vercel AI Gateway, Requesty, Kilo, Poe, and Eden AI. See [Model providers](docs/providers.md#one-account-for-many-makers).

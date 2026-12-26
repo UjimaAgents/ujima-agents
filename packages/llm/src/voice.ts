@@ -186,17 +186,18 @@ async function startLive({ account, model, voice, instructions, opening, history
     },
   });
   const { session, transport } = (await response.json()) as { session: { id: string }; transport: { sdp: string } };
-  const cost = (event: ServerEvent) => {
-    const seconds = (event.usage as { seconds?: number } | undefined)?.seconds;
+  const started = Date.now();
+  const cost = (seconds: number | undefined) => {
     if (seconds !== undefined) events.cost((seconds / 60) * VOICE_MODELS[0].centsPerMinute);
   };
+  const usage = (event: ServerEvent) => cost((event.usage as { seconds?: number } | undefined)?.seconds);
   const line = attach(account, `/live/sessions/${encodeURIComponent(session.id)}/attach`, (event) => {
     if (event.type === 'session.input_transcript.delta') events.heard(String(event.delta), false);
     else if (event.type === 'session.output_transcript.delta') events.said(String(event.delta));
     else if (event.type === 'session.delegation.created') events.task((event.delegation as { id: string }).id);
-    else if (event.type === 'session.usage.updated') cost(event);
+    else if (event.type === 'session.usage.updated') usage(event);
     else if (event.type === 'session.closed') {
-      cost(event);
+      usage(event);
       line.finish();
     } else if (event.type === 'error') console.warn('voice: the provider refused an event', event.error);
   }, events);
@@ -204,7 +205,11 @@ async function startLive({ account, model, voice, instructions, opening, history
     answer: transport.sdp,
     tell: (text, taskId) =>
       line.send({ type: 'session.commentary.append', delegation_id: taskId ?? null, content: text }),
-    close: () => line.close(() => line.send({ type: 'session.close' })),
+    close: () => {
+      // The provider counts the last seconds too late for the card in the chat.
+      cost((Date.now() - started) / 1_000);
+      line.close(() => line.send({ type: 'session.close' }));
+    },
   };
 }
 

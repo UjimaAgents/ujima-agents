@@ -401,7 +401,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         {signOutItem}
       </Menu>
 
-      {callTarget && !callTarget.tryModel && !callIsOpen ? (
+      {callTarget && !callIsOpen ? (
         <MiniCall onOpen={() => onSelect(callConversation(callTarget))} />
       ) : null}
 

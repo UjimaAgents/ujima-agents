@@ -60,4 +60,5 @@ const WORKSPACE_EVENTS = [
   SocketEventNames.runUpdated,
   SocketEventNames.runCompleted,
   SocketEventNames.workflowRunUpdated,
+  SocketEventNames.callUpdated,
 ] satisfies readonly SocketEventName[];

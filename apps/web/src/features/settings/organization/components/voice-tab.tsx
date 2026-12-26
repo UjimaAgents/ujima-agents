@@ -10,7 +10,7 @@ import { Notice } from "@/components/ui/notice";
 import { Group, Loading, Row } from "@/components/ui/parts";
 import { Select } from "@/components/ui/select";
 import { getCallSettings, sampleUrl } from "@/features/calls/api";
-import { VoiceOffers } from "@/features/calls/voice-offers";
+import { VoiceOffers, noVoice } from "@/features/calls/voice-offers";
 import { perMinute } from "@/features/calls/words";
 import { settingsFetchVoid } from "@/features/settings/shared/settings-api";
 import { jsonRequest } from "@/lib/json-request";
@@ -69,7 +69,7 @@ export function VoiceTab({ orgId, members }: { orgId: string; members: Member[] 
   if (!current) {
     return (
       <>
-        <p>Your provider has no voice for calls. Connect {offers.length === 1 ? "this one" : "one of these"} once, and all your agents can talk.</p>
+        <p>{noVoice(offers)}</p>
         <VoiceOffers organizationId={orgId} offers={offers} onConnected={() => void load()} />
       </>
     );

@@ -13,6 +13,9 @@ import { connectVoiceProvider } from "./api";
 import { startCall, useCall } from "./call-store";
 import { perMinute } from "./words";
 
+export const noVoice = (offers: VoiceModel[]) =>
+  `Your provider has no voice for calls. Connect ${offers.length === 1 ? offers[0]?.maker : "one of these"} once, and all your agents can talk.`;
+
 /** The providers with a voice, for a person who has none of them. */
 export function VoiceOffers({ organizationId, offers, onConnected }: { organizationId: string; offers: VoiceModel[]; onConnected: () => void }) {
   const [chosen, setChosen] = useState(offers.length === 1 ? offers[0]?.provider : undefined);
@@ -101,9 +104,7 @@ export function CallSignIn() {
       <div className="flex flex-col gap-5">
         <div className="flex items-center gap-4.5">
           {agent ? <CallFace name={agent.name} index={agentIndex(members, agent.id)} state="listens" className="size-21" /> : null}
-          <p className="flex-1 leading-[25px]">
-            Your provider has no voice for calls. Connect {offers.length === 1 ? "this one" : "one of these"} once, and all your agents can talk.
-          </p>
+          <p className="flex-1 leading-[25px]">{noVoice(offers)}</p>
         </div>
         <VoiceOffers
           organizationId={target.organizationId}

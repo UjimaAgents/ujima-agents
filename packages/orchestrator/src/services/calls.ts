@@ -171,6 +171,7 @@ export class CallService {
       console.error('call: could not start', error);
       throw new CallError(code ? message : `${providerDisplayName(provider)} could not start the call. Try again.`);
     }
+    if (call.state.ended) throw new CallError('The call ended before it started. Try again.');
     this.calls.set(call.state.id, call);
     return { call: call.state, answer: call.voice.answer };
   }

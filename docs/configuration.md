@@ -79,6 +79,8 @@ Choose the provider your roles use when `ujima init` asks. The menu takes one of
 | `policies.shellApprovalMode` | No | `always_review` (default), `auto_review`, or `allow_all`. See [Shell commands](security.md#shell-commands). |
 | `policies.requireApprovalForWrites` | No | `true` asks before an agent changes a file. Default `false`. |
 | `policies.decider` | No | `provider` and `model` that pick which agents answer a message. `provider` is an entry in `providers`. Ujima chooses a model when absent. See [Mentions and wakes](concepts.md#mentions-and-wakes). |
+| `policies.voiceModel` | No | `provider` and `model` of the voice on a call. Ujima chooses one when absent. See [Calls](concepts.md#calls). |
+| `policies.voices` | No | Maps the ID of an agent to the name of its voice. Every agent has a voice when absent. |
 
 API keys do not go in this file. Enter them with `ujima init` or in the web UI.
 

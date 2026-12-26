@@ -64,8 +64,8 @@ export function CallRoom({
   const stuck = phase === "blocked" || phase === "failed";
   const faceState = (id: string): CallFaceState =>
     stuck ? "sleeps" : speaker?.memberId === id ? "speaks" : call?.working.includes(id) ? "thinks" : "listens";
-  const face = (agent: Agent, className: string) => (
-    <CallFace name={agent.name} index={agentIndex(members, agent.id)} state={faceState(agent.id)} className={className} />
+  const face = (agent: Agent, className: string, state = faceState(agent.id)) => (
+    <CallFace name={agent.name} index={agentIndex(members, agent.id)} state={state} className={className} />
   );
   const nameOf = (id?: string) => agents.find((agent) => agent.id === id)?.name;
 
@@ -92,7 +92,7 @@ export function CallRoom({
         small: "I cannot tell who you mean right now.",
         big: "Say a name, and that agent answers.",
         hint: why ? (
-          <span className="flex flex-wrap items-center justify-center gap-3 rounded-[24px] bg-card py-2 pr-2 pl-5 text-sub text-ink">
+          <span className="flex flex-wrap items-center justify-center gap-3 rounded-[24px] bg-card px-5 py-2 text-sub text-ink has-[a]:pr-2">
             <span className="py-1.5">
               <strong>{why}</strong> The call goes on.
             </span>
@@ -137,7 +137,7 @@ export function CallRoom({
       <div className="flex w-full flex-1 flex-col items-center justify-center gap-3.5 py-4">
         {asked ? (
           <OnTint className="w-full max-w-215">
-            {question(face(agents.find(({ id }) => call?.working.includes(id)) ?? agent, "size-18 md:size-29.5"))}
+            {question(face(agents.find(({ id }) => call?.working.includes(id)) ?? agent, "size-18 md:size-29.5", "listens"))}
             <p className="mt-3 text-right text-sub text-mute">
               Please press a button. {direct ? target.name : "An agent"} does not take a spoken yes.
             </p>

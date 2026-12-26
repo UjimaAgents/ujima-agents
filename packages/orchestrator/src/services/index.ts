@@ -989,6 +989,7 @@ export function createApiServices(input: ApiServicesContext): ApiServices {
   >('summarizeConversation');
 
   const decisions = createDecisions(context.repo, context.teamStore);
+  const decide = answerDecider(context.repo, context.teamStore, decisions);
 
   // eslint-disable-next-line prefer-const
   let handleMessagePublished: ((msg: Message) => void) | undefined;
@@ -1007,7 +1008,7 @@ export function createApiServices(input: ApiServicesContext): ApiServices {
       return runs.length > 0;
     },
     summarizeConversation: (...args) => summarizeConversationPort.call(...args),
-    decide: answerDecider(context.repo, context.teamStore, decisions),
+    decide,
     autoCompactConversations: true,
     contextWindowTokens: (organizationId, threadId) => {
       const thread = threadId ? context.repo.getThread(organizationId, threadId) : null;
@@ -1025,7 +1026,7 @@ export function createApiServices(input: ApiServicesContext): ApiServices {
     teamStore: context.teamStore,
     realtime,
     conversations,
-    decide: answerDecider(context.repo, context.teamStore),
+    decide,
   });
 
   const delegateAgentTurn = async (input: {
