@@ -356,12 +356,12 @@ export function buildConnectorMetaTools(
             "No cached tool inventory for this server. Common causes:\n" +
             "(1) The connector requires credentials (PAT, env vars, OAuth) " +
             "that haven't been set yet — ask the operator to provide them via " +
-            "Settings → MCPs → <connector> → Edit.\n" +
+            "Settings → Tools → <connector> → Edit.\n" +
             "(2) The connector requires config args (file paths, dataset ids, " +
             "etc.) that need real values — ask the operator to fill them in via " +
-            "Settings → MCPs → <connector> → Edit.\n" +
+            "Settings → Tools → <connector> → Edit.\n" +
             "(3) The connector is reachable but hasn't been tested yet — ask " +
-            "the operator to click Test in Settings → MCPs.\n" +
+            "the operator to click Test in Settings → Tools.\n" +
             "Pick the most likely cause based on the connector name and " +
             "tell the operator specifically what they need to do.",
         };

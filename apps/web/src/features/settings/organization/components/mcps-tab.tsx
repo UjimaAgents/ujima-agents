@@ -258,7 +258,9 @@ export const McpsTab = memo(function McpsTab({
         {addButton}
       </SettingsTabActions>
 
-      <Segmented label="Connector views" value={subtab} options={SUBTABS} onChange={setSubtab} className="self-start" />
+      {servers.length > 0 ? (
+        <Segmented label="Connector views" value={subtab} options={SUBTABS} onChange={setSubtab} className="self-start" />
+      ) : null}
 
       {error || catalog.error ? <Notice kind="bad" title={error ?? catalog.error ?? ""} /> : null}
       {recoveryNotice ? <Notice title={recoveryNotice} onDismiss={() => setRecoveryNotice(null)} /> : null}

@@ -4,7 +4,7 @@ Connect a hosted provider, a subscription, or your own server. [All docs](README
 
 You connect the first provider during setup. To add more, open **Settings → Providers**, select **Add**, enter the details, and save. **Test** checks the connection.
 
-Each agent has its own provider and model, so one team can mix them. Set them when you create an agent, or edit the agent under **Settings → Agents & Roles**. In an agent's chat, the **•••** menu changes them too.
+Each agent has its own provider and model, so one team can mix them. Set them when you create an agent, or edit the agent under **Settings → Team**. In an agent's chat, the **•••** menu changes them too.
 
 ## Choose a model
 

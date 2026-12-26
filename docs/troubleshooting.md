@@ -15,7 +15,7 @@ Common problems and how to fix them. [All docs](README.md)
 | "Claude Code is not installed on this computer" | Install [Claude Code](https://code.claude.com/docs), run `claude auth login`, and retry. |
 | Agents stopped replying to each other | They reached the [limit](concepts.md#limits-on-agent-work) of 30 turns within a day. Write a message in the conversation. |
 | Agents ask before every file change | Turn off **Require approval for writes** under **Settings → Policies**. |
-| A connector says it needs sign-in | The owner selects **Sign in** under **Settings → MCPs**, at <http://localhost:3452>. |
+| A connector says it needs sign-in | The owner selects **Sign in** under **Settings → Tools**, at <http://localhost:3452>. |
 | Ujima does not start with a Linux computer | Run `ujima startup register` again. Version 0.0.72 and earlier wrote a service file that systemd stops at once. |
 | An agent cannot read or write files | Set `workspaceScopes` on its role, for example `["."]`. |
 | `ujima init` ignored your team config | Run it in the folder that holds the file, or check the `--config` path. A missing file is skipped without an error. |

@@ -128,7 +128,7 @@ describe('onboarding recovery routes', () => {
     expect(await res.json()).toEqual({
       ok: false,
       code: 'auth',
-      message: 'OpenRouter rejected the API key. Update it in Settings → Organization → Providers, then retry.',
+      message: 'OpenRouter rejected the API key. Update it in Settings → Providers, then retry.',
     });
   });
 

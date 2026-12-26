@@ -30,7 +30,7 @@ describe('describeRunFailure', () => {
     });
     expect(failure).toMatchObject({
       code: 'auth',
-      message: 'Anthropic rejected the API key. Update it in Settings → Organization → Providers, then retry.',
+      message: 'Anthropic rejected the API key. Update it in Settings → Providers, then retry.',
     });
     expect(failure.detail).toContain('bad key');
   });
@@ -74,7 +74,7 @@ describe('describeRunFailure', () => {
     });
     expect(failure).toMatchObject({
       code: 'not_configured',
-      message: 'No model provider is connected for Senior Engineer. Add one in Settings → Organization → Providers.',
+      message: 'No model provider is connected for Senior Engineer. Add one in Settings → Providers.',
     });
   });
 

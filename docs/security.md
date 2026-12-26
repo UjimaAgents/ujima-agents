@@ -15,7 +15,7 @@ Ujima runs on your computer as your user. The API and web UI listen only on `127
 | Read or write outside the role's scopes or the project folder | Blocked |
 | Run a shell command, or type into one that is still running | Needs approval |
 | Fetch a web page or search the web | Runs |
-| Call a connector (MCP) tool | Needs approval, unless you set another rule in **Settings → MCPs** |
+| Call a connector (MCP) tool | Needs approval, unless you set another rule in **Settings → Tools** |
 
 If your team config imports other files, an agent can change those without asking, and Ujima runs them when it loads the config. Keep the config in one file, or turn on approval for writes.
 

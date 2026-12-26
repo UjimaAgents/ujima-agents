@@ -1543,7 +1543,7 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
               .test(input.organizationId, created.id)
               .catch((err) => {
                 console.warn(
-                  `[attachment-approval] auto-test failed for instantiated MCP "${entry.name}" — operator must complete setup via Settings → MCPs`,
+                  `[attachment-approval] auto-test failed for instantiated MCP "${entry.name}" — operator must complete setup via Settings → Tools`,
                   err,
                 );
               });

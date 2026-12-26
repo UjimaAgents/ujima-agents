@@ -66,7 +66,7 @@ export interface RunFailure {
   detail: string;
 }
 
-const PROVIDERS_SETTINGS_PATH = 'Settings → Organization → Providers';
+const PROVIDERS_SETTINGS_PATH = 'Settings → Providers';
 
 /** Providers that use a sign-in on this computer, with the command that renews it. */
 const SIGN_IN_COMMANDS: Record<string, string> = {
