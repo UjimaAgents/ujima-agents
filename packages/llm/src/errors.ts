@@ -153,6 +153,7 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   anthropic: 'Anthropic',
   openai: 'OpenAI',
   google: 'Google Gemini',
+  meta: 'Meta',
   ollama: 'Ollama',
   deepseek: 'DeepSeek',
   xai: 'xAI',

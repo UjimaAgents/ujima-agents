@@ -6,6 +6,8 @@ const PROVIDER_REASONING_EFFORTS: Record<string, readonly ReasoningEffort[]> = {
   'openai-codex': ['none', 'low', 'medium', 'high', 'extra_high'],
   'anthropic-claude-code': ['none', 'low', 'medium', 'high', 'extra_high'],
   google: ['none', 'low', 'medium', 'high'],
+  // Its models always think.
+  meta: ['low', 'medium', 'high', 'extra_high'],
 };
 
 function normalizeProviderToken(value: string) {
@@ -34,7 +36,8 @@ export function clampReasoningEffortForProvider(
   modelId?: string,
 ): ReasoningEffort {
   const options = getReasoningEffortsForProvider(provider, modelId);
-  if (!effort) return options[0] ?? 'none';
+  // Without a choice, `none` leaves it to the model.
+  if (!effort) return 'none';
   if (options.includes(effort)) return effort;
-  return options[options.length - 1] ?? 'none';
+  return options.at(effort === 'none' ? 0 : -1) ?? 'none';
 }

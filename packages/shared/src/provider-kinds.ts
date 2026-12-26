@@ -2,6 +2,7 @@ export const PROVIDER_KINDS = [
   "anthropic",
   "openai",
   "google",
+  "meta",
   "openrouter",
   "vercel",
   "requesty",

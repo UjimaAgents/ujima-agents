@@ -15,13 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Write "Stop" to end the work in a chat at once, or mention an agent to stop only that one.
 - Agents skip heartbeats and memory reviews when there is clearly nothing to do. Schedules always run.
 - **Sign in with OpenRouter** connects the account without copying an API key.
+- **Meta** is a provider, with its Muse models.
 - Five more services with one account for the models of many makers: Vercel AI Gateway, Requesty, Kilo, Poe, and Eden AI. See [Model providers](docs/providers.md#one-account-for-many-makers).
 
 ### Changed
 
 - After the upgrade, a message that names nobody no longer wakes every agent in the channel. The newest messages of the channel go to the provider of the model that decides. To hear from an agent for certain, mention it.
 - The model that decides now also gets text from direct messages, the tasks of heartbeats, and the messages that an agent looks through for things to remember. [Concepts](docs/concepts.md) lists what it gets.
-- The setup shows four providers first. **More** opens the others.
+- The setup shows five providers first. **More** opens the others.
 - Settings has 6 pages instead of 15: General, Team, Providers, Tools, Policies, and Automation. The earlier pages are views at the top of these. Links to them still work.
 
 ### Fixed

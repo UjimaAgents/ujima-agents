@@ -117,7 +117,7 @@ describe('helpers', () => {
   it('parses provider menu choices with skip as default', () => {
     expect(parseProviderChoice('')?.provider).toBeNull();
     expect(parseProviderChoice('1')?.provider).toBe('anthropic');
-    expect(parseProviderChoice('4')?.provider).toBe('ollama');
+    expect(parseProviderChoice('5')?.provider).toBe('ollama');
     expect(parseProviderChoice('9')).toBeNull();
     expect(parseProviderChoice('abc')).toBeNull();
   });
@@ -169,7 +169,7 @@ describe('completeInitArgsInteractively', () => {
   });
 
   it('adds no provider key when the user skips', async () => {
-    const io = scriptedIO(['5']);
+    const io = scriptedIO(['6']);
     const result = await completeInitArgsInteractively(
       {
         organizationName: 'Acme',

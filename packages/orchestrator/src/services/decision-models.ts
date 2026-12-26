@@ -20,7 +20,7 @@ export const DECISION_SERVICES: Partial<Record<string, { url: string; model: str
 
 /** Models with these words cannot chat, and the lists of some providers do not say so. */
 const CANNOT_CHAT = /embed|image|audio|tts|speech|voice|realtime|live|transcri|whisper|moderation|rerank|ocr|dall-e|sora|veo/i;
-const SMALL = /\b(mini|nano|haiku|flash|lite|small|ministral|air|fast|luna)\b/i;
+const SMALL = /\b(mini|nano|haiku|flash|lite|small|ministral|air|fast|luna|ember)\b/i;
 
 /** The model for decisions at a provider: made for them, or else its cheapest one. */
 const bestModel = async (kind: string) => DECISION_SERVICES[kind]?.model ?? (await cheapestModel(kind));

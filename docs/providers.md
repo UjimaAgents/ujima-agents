@@ -14,7 +14,9 @@ You can also type a model ID that is not in the list. If the provider cannot be 
 
 ## Hosted providers
 
-Anthropic, OpenAI, Google, Mistral, DeepSeek, xAI, Kimi, and z.ai connect with an API key.
+Anthropic, OpenAI, Google, Meta, Mistral, DeepSeek, xAI, Kimi, and z.ai connect with an API key.
+
+The Muse models of Meta always think. The lowest effort is **Low**. Create the key at [dev.meta.ai](https://dev.meta.ai). A Muse Code subscription works only in Muse Code, not here.
 
 Keys go to the local API and are saved on your computer. Ujima does not read `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` from the environment. See [Where secrets are stored](security.md#where-secrets-are-stored).
 

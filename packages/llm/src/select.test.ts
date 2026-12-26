@@ -1,5 +1,5 @@
 import { ROUTERS, type RouterKind } from '@ujima/shared';
-import { generateText, jsonSchema, tool } from 'ai';
+import { generateText, jsonSchema, stepCountIs, tool } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { selectLanguageModel } from './select.js';
 import { PROVIDER_KINDS, type ProviderKind } from './types.js';
@@ -42,6 +42,7 @@ describe('selectLanguageModel', () => {
   it.each<[ProviderKind, string]>([
     ['anthropic', 'https://api.anthropic.com/v1/messages'],
     ['openai', 'https://api.openai.com/v1/responses'],
+    ['meta', 'https://api.meta.ai/v1/responses'],
     ['openrouter', 'https://openrouter.ai/api/v1/chat/completions'],
     ['vercel', 'https://ai-gateway.vercel.sh/v1/chat/completions'],
     ['requesty', 'https://router.requesty.ai/v1/chat/completions'],
@@ -83,6 +84,40 @@ describe('selectLanguageModel', () => {
       expect(Object.keys(body).sort()).toEqual([...Object.keys(plain.body), 'tools', 'tool_choice', ...Object.keys(extra)].sort());
       // Room to think before a short answer, as for a direct Claude model.
       expect(body).toMatchObject({ ...extra, max_tokens: 16_512 });
+    });
+  });
+
+  describe('Meta', () => {
+    const input = { kind: 'meta', modelId: 'muse-spark-1.3', apiKey: 'k' } as const;
+
+    it.each([['high', 'high'], ['extra_high', 'xhigh'], ['none', 'low']] as const)('turns the effort %s into %s', async (reasoningEffort, effort) => {
+      const { body } = await requestSentBy({ ...input, reasoningEffort }, { temperature: 0.2, maxOutputTokens: 512 });
+      expect(body).toMatchObject({ reasoning: { effort }, store: false, max_output_tokens: 16_512 });
+      expect(body.temperature).toBeUndefined();
+    });
+
+    it('leaves the effort to the model without a choice', async () => {
+      expect((await requestSentBy(input)).body.reasoning).toBeUndefined();
+    });
+
+    it('sends the thinking back with the next step', async () => {
+      const output = [
+        { type: 'reasoning', id: 'r1', encrypted_content: 'sealed', summary: [] },
+        { type: 'function_call', id: 'f1', call_id: 'c1', name: 'look', arguments: '{}' },
+      ];
+      const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
+        Response.json({ id: 'x', created_at: 1, model: input.modelId, output, usage: { input_tokens: 1, output_tokens: 1 } }));
+      vi.stubGlobal('fetch', fetchMock);
+      const look = tool({ inputSchema: jsonSchema({ type: 'object' }), execute: async () => 'seen' });
+      await generateText({ model: selectLanguageModel(input), prompt: 'hi', tools: { look }, stopWhen: stepCountIs(2) });
+      const [first, second] = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init.body)) as Record<string, unknown>);
+      expect(first!.include).toEqual(['reasoning.encrypted_content']);
+      expect(second!.input).toMatchObject([
+        { role: 'user' },
+        { type: 'reasoning', encrypted_content: 'sealed', summary: [] },
+        { type: 'function_call', call_id: 'c1' },
+        { type: 'function_call_output', call_id: 'c1' },
+      ]);
     });
   });
 

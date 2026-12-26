@@ -12,6 +12,7 @@ export const COMMON_PROVIDERS: readonly ProviderCatalogOption[] = [
   { label: "Anthropic", token: "anthropic" },
   { label: "OpenAI", token: "openai" },
   { label: "Google", token: "google" },
+  { label: "Meta", token: "meta" },
   OPENROUTER,
 ];
 

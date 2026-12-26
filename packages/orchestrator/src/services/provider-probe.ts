@@ -191,6 +191,7 @@ function canDo(job: ModelJob, kind: string, entry: ListedModel): boolean {
   // The ids with "-batch" answer only batch jobs.
   if (kind === 'vercel') return type === (job === 'chat' ? 'language' : 'evaluation') && !id?.endsWith('-batch');
   if (job === 'decisions') return true;
+  if (kind === 'meta') return !/voice|image|video|^sam/.test(id ?? '');
   // Poe says of image and video bots too that they write text. All its chat models can use tools.
   if (kind === 'poe') return entry.supported_features?.includes('tools') ?? false;
   // Requesty calls some models for decisions chat models too. Those answer questions and cannot use tools.

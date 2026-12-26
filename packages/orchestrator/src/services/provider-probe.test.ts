@@ -56,6 +56,13 @@ describe('probeProviderConnection', () => {
     });
   });
 
+  it('lists only the models of Meta that chat', async () => {
+    const ids = ['muse-spark-1.3', 'muse-realtime-voice-1.0', 'muse-voice-transcribe-1.0', 'muse-image-1.0', 'muse-video-2', 'sam-4', 'muse-ember-1.1'];
+    const fetchImpl = provider({ 'https://api.meta.ai/v1/models': { data: ids.map((id) => ({ id })) } });
+    const { models } = await probeProviderConnection({ provider: 'meta', apiKey: 'good', fetchImpl });
+    expect(models?.map(({ id }) => id)).toEqual(['muse-spark-1.3', 'muse-ember-1.1']);
+  });
+
   it('reads the context size that Anthropic and Google give', async () => {
     const anthropic = provider({
       'https://api.anthropic.com/v1/models?limit=1000': {

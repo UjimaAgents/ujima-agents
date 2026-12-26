@@ -58,6 +58,7 @@ export const MODEL_OPTIONS_BY_PROVIDER: Record<string, readonly ProviderModelOpt
     { value: "gemini-3.1-flash-lite", label: "gemini-3.1-flash-lite" },
     { value: "gemini-3-flash", label: "gemini-3-flash" },
   ],
+  meta: sameLabel("muse-spark-1.3", "muse-wonder-1.0", "muse-ember-1.1", "muse-spark-1.2"),
   mistral: [
     { value: "mistral-large-latest", label: "mistral-large-latest" },
     { value: "mistral-small-4", label: "mistral-small-4" },
@@ -168,6 +169,7 @@ const DEFAULT_MODEL_BY_PROVIDER: Record<string, string> = {
   anthropic: "claude-sonnet-4-6",
   openai: "gpt-5.4",
   google: "gemini-3.1-pro",
+  meta: "muse-spark-1.3",
   mistral: "mistral-large-latest",
   deepseek: "deepseek-v4-flash",
   xai: "grok-4.3",
@@ -194,6 +196,7 @@ const BACKGROUND_MODEL_BY_PROVIDER: Record<string, string> = {
   anthropic: "claude-haiku-4-5",
   openai: "gpt-5.4-mini",
   google: "gemini-3.1-flash-lite",
+  meta: "muse-ember-1.1",
   mistral: "mistral-small-4",
   deepseek: "deepseek-v4-flash",
   poe: "claude-haiku-5.5",
@@ -205,7 +208,7 @@ export function backgroundModelFor(
   mainModel: string,
 ): string {
   const cheap = BACKGROUND_MODEL_BY_PROVIDER[normalizeProviderToken(provider.kind)];
-  const alreadySmall = /-(mini|nano|haiku|flash|lite|small)\b/.test(mainModel);
+  const alreadySmall = /-(mini|nano|haiku|flash|lite|small|ember)\b/.test(mainModel);
   // An empty list means the operator set no limit. A custom endpoint may not serve the catalogue.
   const unavailable = provider.baseUrl || (provider.models?.length && !provider.models.includes(cheap ?? ""));
   return !cheap || alreadySmall || unavailable ? mainModel : cheap;

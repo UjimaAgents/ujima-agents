@@ -22,6 +22,7 @@ export function getDefaultOpenAiCompatBaseUrl(kind: ProviderKind): string | unde
   if (isRouterKind(kind)) return ROUTERS[kind].baseUrl;
   switch (kind) {
     case 'openai': return 'https://api.openai.com/v1';
+    case 'meta': return 'https://api.meta.ai/v1';
     case 'ollama': return DEFAULT_OLLAMA_BASE_URL;
     case 'deepseek': return DEEPSEEK_BASE_URL;
     case 'xai': return 'https://api.x.ai/v1';
@@ -104,11 +105,12 @@ function withReasoning(
 }
 
 /**
- * Claude 5 and later reject sampling settings, and their thinking counts
- * towards `max_tokens`. The installed Anthropic adapter does not know these
- * ids: it would send the temperature and stop every reply at 4,096 tokens.
+ * For models that always think, which counts towards their limit of tokens.
+ * Claude 5 and later also reject sampling settings, and Meta advises against
+ * them. The installed Anthropic adapter does not know the new Claude ids: it
+ * would send the temperature and stop every reply at 4,096 tokens.
  */
-const claude5Limits: LanguageModelMiddleware = {
+const roomToThink: LanguageModelMiddleware = {
   specificationVersion: 'v3',
   transformParams: async ({ params }) => ({
     ...params,
@@ -177,6 +179,11 @@ const plainChat: LanguageModelMiddleware = {
     },
   }),
 };
+
+/** The adapter does not know these models. Meta keeps no copy, so each step sends the thinking of the earlier ones back. */
+const META_SETTINGS = defaultSettingsMiddleware({
+  settings: { providerOptions: { openai: { forceReasoning: true, store: false } } },
+});
 
 /** What to add to a request, so that the service caches the prompt of a Claude model. The others need nothing for it. */
 const CACHE_CLAUDE: Partial<Record<ProviderKind, object>> = {
@@ -265,12 +272,19 @@ export function selectLanguageModel(input: SelectLanguageModelInput): LanguageMo
       return reasoning(
         wrapLanguageModel({
           model: createAnthropic({ apiKey }).messages(input.modelId),
-          middleware: isClaude5OrLater(input.modelId) ? [cacheAgentPrompt, claude5Limits] : cacheAgentPrompt,
+          middleware: isClaude5OrLater(input.modelId) ? [cacheAgentPrompt, roomToThink] : cacheAgentPrompt,
         }),
       );
     }
     case 'openai':
       return reasoning(createOpenAI({ apiKey }).responses(input.modelId));
+    case 'meta':
+      return reasoning(
+        wrapLanguageModel({
+          model: createOpenAI({ apiKey, baseURL }).responses(input.modelId),
+          middleware: [META_SETTINGS, roomToThink],
+        }),
+      );
     case 'google':
       return reasoning(createGoogleGenerativeAI({ apiKey }).languageModel(input.modelId));
     case 'deepseek':
@@ -293,7 +307,7 @@ export function selectLanguageModel(input: SelectLanguageModelInput): LanguageMo
     case 'edenai':
       return wrapLanguageModel({
         model: createOpenAI({ apiKey, baseURL, fetch: fetchWithClaudeCache(input.kind, input.modelId) }).chat(input.modelId),
-        middleware: isClaude5OrLater(input.modelId) ? [plainChat, claude5Limits] : plainChat,
+        middleware: isClaude5OrLater(input.modelId) ? [plainChat, roomToThink] : plainChat,
       });
   }
 

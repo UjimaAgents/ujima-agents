@@ -131,6 +131,7 @@ export interface ProviderChoice {
 export const PROVIDER_CHOICES: readonly ProviderChoice[] = [
   { label: 'Anthropic', provider: 'anthropic', needsKey: true },
   { label: 'OpenAI', provider: 'openai', needsKey: true },
+  { label: 'Meta', provider: 'meta', needsKey: true },
   { label: 'DeepSeek', provider: 'deepseek', needsKey: true },
   { label: 'Ollama (local)', provider: 'ollama', needsKey: false },
   { label: 'Skip for now', provider: null, needsKey: false },
