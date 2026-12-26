@@ -491,7 +491,7 @@ export function registerSettingsRoutes(
         requireApprovalForWrites: req.body.requireApprovalForWrites,
         requireApprovalForShell: req.body.requireApprovalForShell,
         shellApprovalMode: req.body.shellApprovalMode,
-        decisionModel: req.body.decisionModel,
+        decider: req.body.decider,
       }),
   });
 
@@ -500,13 +500,13 @@ export function registerSettingsRoutes(
     path: '/settings/decision-models',
     auth: { kind: 'org-session', organizationId: orgQuery },
     schema: {
-      description: 'List the models that can decide which agents answer a message',
+      description: 'List the models of a provider that can decide which agents answer a message',
       tags: ['Settings'],
-      querystring: OrganizationQuerySchema,
+      querystring: OrganizationQuerySchema.extend({ provider: z.string().min(1) }),
       response: { 200: DiscoverModelsResponseSchema, 401: ApiErrorSchema, 403: ApiErrorSchema, 404: ApiErrorSchema },
     },
     error: { notFound: 'Organization not found' },
-    handler: async (_req, { organizationId }) => settings.decisionModels(organizationId),
+    handler: async (req, { organizationId }) => settings.decisionModels(organizationId, req.query.provider),
   });
 
   register({
@@ -526,7 +526,7 @@ export function registerSettingsRoutes(
       },
     },
     error: { notFound: 'Organization not found' },
-    handler: async (req, { organizationId }) => settings.tryDecisionModel(organizationId, req.body.model),
+    handler: async (req, { organizationId }) => settings.tryDecider(organizationId, req.body.decider),
   });
 
   register({

@@ -39,7 +39,7 @@ export const ProvidersTab = memo(function ProvidersTab({
   const [error, setError] = useState<string | null>(null);
 
   const { members, teamSettings } = useSettingsPage();
-  /** The agents that run on a provider: their own choice, or that of their role. */
+  /** The agents that run on a provider, by their own choice or that of their role, and whether it decides who answers. */
   const usedBy = (name: string) => {
     const names = members
       .filter((member) => member.kind === "agent" && !member.retiredAt)
@@ -48,7 +48,9 @@ export const ProvidersTab = memo(function ProvidersTab({
         return llm && normalizeProviderKey(llm) === normalizeProviderKey(name);
       })
       .map((member) => member.name);
-    return names.length ? `Used by ${new Intl.ListFormat("en-GB").format(names)}` : "Not used by an agent";
+    const decides = teamSettings?.policies.decider?.provider === name;
+    if (names.length === 0) return decides ? "Decides who answers" : "Not used by an agent";
+    return `Used by ${new Intl.ListFormat("en-GB").format(names)}${decides ? ". Also decides who answers" : ""}`;
   };
 
   const configured = useMemo(() => providers.filter((p) => p.hasKey), [providers]);

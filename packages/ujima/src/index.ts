@@ -28,6 +28,7 @@ export {
 export type {
   ProviderConfig,
   ProviderKind,
+  Decider,
   FallbackProvider,
   PolicyConfig,
   PersonalityPreset,

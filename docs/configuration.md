@@ -78,7 +78,7 @@ Choose the provider your roles use when `ujima init` asks. The menu takes one of
 | `channels[].name`, `kind` | Yes | `kind` is `general` for `#general` and `group` for other channels. |
 | `policies.shellApprovalMode` | No | `always_review` (default), `auto_review`, or `allow_all`. See [Shell commands](security.md#shell-commands). |
 | `policies.requireApprovalForWrites` | No | `true` asks before an agent changes a file. Default `false`. |
-| `policies.decisionModel` | No | An OpenRouter decision model, such as `~typesafe/jev-latest`, that picks which agents answer a message. Off when absent. See [Mentions and wakes](concepts.md#mentions-and-wakes). |
+| `policies.decider` | No | `provider` and `model` that pick which agents answer a message. `provider` is an entry in `providers`. Off when absent. See [Mentions and wakes](concepts.md#mentions-and-wakes). |
 
 API keys do not go in this file. Enter them with `ujima init` or in the web UI.
 

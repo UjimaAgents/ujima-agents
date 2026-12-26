@@ -6,7 +6,7 @@ import { Button, IconButton } from "@/components/ui/button";
 import { FieldShell, TextInput } from "@/components/ui/form-fields";
 import { Modal } from "@/components/ui/modal";
 import { Notice } from "@/components/ui/notice";
-import { DEFAULT_DECISION_MODEL } from "@ujima/shared/browser";
+import { defaultDecisionModel } from "@ujima/shared/browser";
 import { Group, Row, SearchField, Toggle } from "@/components/ui/parts";
 import { ModelField } from "@/components/ui/provider-model-fields";
 import { Select } from "@/components/ui/select";
@@ -148,6 +148,7 @@ export function ActivationOnboardingForm(props: Props) {
   const signature = providerSignature(provider);
   const isSubscription = providerName === "openai-codex" || providerName === "anthropic-claude-code";
   const providerTested = providerTest.status === "success";
+  const liveModels = (providerTest.status === "success" && providerTest.models) || [];
   const providerLabel = providerLabelFromToken(resolveUiProviderToken(providerName));
   // On the provider step, "Test connection" is the next action until it passes.
   const continueBlocked = step.id === "provider" && !providerTested;
@@ -364,7 +365,7 @@ export function ActivationOnboardingForm(props: Props) {
               provider={providerName}
               value={role.model}
               onChange={(model) => onChange({ ...draft, roles: [{ ...role, model }, ...draft.roles.slice(1)] })}
-              live={(providerTest.status === "success" && providerTest.models) || []}
+              live={liveModels}
             />
           </FieldShell>
 
@@ -442,7 +443,7 @@ export function ActivationOnboardingForm(props: Props) {
         </>
       ) : null}
 
-      {step.id === "review" && providerName === "openrouter" ? (
+      {step.id === "review" && providerName ? (
         <div className="flex items-center gap-4 rounded-3xl bg-tint-strong px-5 py-4">
           <div className="min-w-0 flex-1">
             <h2 className="font-bold">Agents decide when to answer</h2>
@@ -450,8 +451,13 @@ export function ActivationOnboardingForm(props: Props) {
           </div>
           <Toggle
             label="Agents decide when to answer"
-            checked={Boolean(draft.policies.decisionModel)}
-            onChange={(on) => update("policies", { ...draft.policies, decisionModel: on ? DEFAULT_DECISION_MODEL : undefined })}
+            checked={draft.policies.decider?.provider === providerName}
+            onChange={(on) =>
+              update("policies", {
+                ...draft.policies,
+                decider: on ? { provider: providerName, model: defaultDecisionModel(providerName, liveModels) } : undefined,
+              })
+            }
           />
         </div>
       ) : null}

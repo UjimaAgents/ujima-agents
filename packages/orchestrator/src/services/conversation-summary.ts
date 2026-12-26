@@ -11,6 +11,7 @@ import {
   type Message,
   type RunStep,
 } from "@ujima/shared";
+import {askModel} from "../utils/ask-model.js";
 import {compactValue, completedRunSteps, extractToolCallIdsFromMessages} from "../utils/run-transcript.js";
 
 export {
@@ -304,33 +305,11 @@ async function extractSummary(
   abortSignal?: AbortSignal,
 ) {
   try {
-    const { generateText, streamText } = await import("ai");
     const system = buildSummarySystemPrompt();
     const prompt = `Summarize this conversation transcript. Each array must have at most ${maxBullets} items.\n\n${transcript}`;
-    let text: string;
-    let finishReason: string | undefined;
-    if (isCodexResponsesModel(model)) {
-      const result = streamText({
-        model,
-        system,
-        prompt,
-        maxOutputTokens: SUMMARY_MAX_OUTPUT_TOKENS,
-        abortSignal,
-      });
-      [text, finishReason] = await Promise.all([result.text, result.finishReason]);
-    } else {
-      const result = await generateText({
-        model,
-        system,
-        prompt,
-        maxOutputTokens: SUMMARY_MAX_OUTPUT_TOKENS,
-        abortSignal,
-      });
-      text = result.text;
-      finishReason = result.finishReason;
-    }
-    text = text.trim();
-    if (finishReason === "length") {
+    const reply = await askModel({ model, system, prompt, maxOutputTokens: SUMMARY_MAX_OUTPUT_TOKENS, abortSignal });
+    const text = reply.text.trim();
+    if (reply.finishReason === "length") {
       throw new SummaryOutputTruncatedError(`Model stopped at the ${SUMMARY_MAX_OUTPUT_TOKENS}-token summary limit.`);
     }
     const jsonStart = text.indexOf("{");
@@ -363,11 +342,6 @@ async function extractSummary(
       { cause: error },
     );
   }
-}
-
-function isCodexResponsesModel(model: LanguageModel): boolean {
-  const meta = model as {provider?: unknown};
-  return meta.provider === "openai.responses";
 }
 
 function asStringArray(value: unknown): string[] {

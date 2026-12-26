@@ -11,7 +11,7 @@ import {
 } from '@ujima/shared';
 import { z } from 'zod';
 import { SessionAuthStateSchema } from './auth.js';
-import { DiscoveredModelSchema } from './settings.js';
+import { DeciderSchema, DiscoveredModelSchema } from './settings.js';
 
 const WorkspaceRootSchema = z.string().trim().min(1);
 
@@ -28,7 +28,7 @@ const InlineTeamConfigSchema = z.object({
       requireApprovalForWrites: z.boolean(),
       requireApprovalForShell: z.boolean().optional(),
       shellApprovalMode: z.enum(['always_review', 'auto_review', 'allow_all']).optional(),
-      decisionModel: z.string().min(1).optional(),
+      decider: DeciderSchema.optional(),
       workspaceBoundaryMode: z.literal('hard'),
     })
     .optional(),

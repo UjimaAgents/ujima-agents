@@ -42,11 +42,15 @@ const TeamSettingsChannelSchema = ChannelSchema.extend({
   id: z.string().min(1).optional(),
 });
 
+/** A model of a connected provider that makes small yes or no decisions. */
+export const DeciderSchema = z.object({ provider: z.string().min(1), model: z.string().min(1) });
+export type Decider = z.infer<typeof DeciderSchema>;
+
 const TeamSettingsPolicySchema = z.object({
   requireApprovalForWrites: z.boolean(),
   requireApprovalForShell: z.boolean().optional(),
   shellApprovalMode: ShellApprovalModeSchema,
-  decisionModel: z.string().optional(),
+  decider: DeciderSchema.optional(),
   workspaceBoundaryMode: z.string(),
 });
 
@@ -146,13 +150,13 @@ export const PoliciesUpdateSchema = z.object({
   requireApprovalForShell: z.boolean().optional(),
   shellApprovalMode: ShellApprovalModeSchema.optional(),
   /** Null turns decisions off. */
-  decisionModel: z.string().min(1).nullable().optional(),
+  decider: DeciderSchema.nullable().optional(),
 });
 
-/** Asks a decision model who would answer the last message of a person. */
+/** Asks a model who would answer the last message of a person. */
 export const DecisionModelTryRequestSchema = z.object({
   organizationId: IdSchema,
-  model: z.string().min(1),
+  decider: DeciderSchema,
 });
 export const DecisionModelTryResponseSchema = z.object({
   memberIds: z.array(IdSchema),

@@ -22,9 +22,9 @@ import {
   type ToolPolicyState,
   resolveChannelMemberIds,
 } from '@ujima/shared';
-import { AgentTeam, createAgent, defineRole, loadAgentTeam, normalizeProviderKey, type RoleConfig } from '@ujima/framework';
+import { AgentTeam, createAgent, defineRole, loadAgentTeam, normalizeProviderKey, type Decider, type RoleConfig } from '@ujima/framework';
 import type { ProviderKind } from '@ujima/llm';
-import type { DiscoveredModel, ProviderAuthMode } from '@ujima/shared';
+import { decisionModels, getModelOptionsForProvider, type DiscoveredModel, type ProviderAuthMode } from '@ujima/shared';
 import { decideAnswers } from './decisions.js';
 import type { ApiRepository } from './repository-reader.js';
 import type { TeamStore } from './team-store.js';
@@ -135,7 +135,7 @@ export interface UpdatePoliciesInput {
   requireApprovalForShell?: boolean;
   shellApprovalMode?: ShellApprovalMode;
   /** Null turns decisions off. */
-  decisionModel?: string | null;
+  decider?: Decider | null;
 }
 
 export interface UpdateChannelInput {
@@ -409,17 +409,17 @@ export class SettingsService {
     return { provider: providerKey, ...result };
   }
 
-  /** Decision models at OpenRouter. The list is public, a decision needs an account. */
-  async decisionModels(organizationId: string) {
-    requireOrganization(this.repo, organizationId);
-    return {
-      models: await publicRouterModels('decisions'),
-      needsConnection: !this.repo.getProviderCredential(organizationId, 'openrouter'),
-    };
+  /** The models of a connected provider that can decide, the best choice first. */
+  async decisionModels(organizationId: string, providerName: string) {
+    const listed = await (normalizeProviderKey(providerName) === 'openrouter'
+      ? publicRouterModels('decisions')
+      : this.discoverModels(organizationId, providerName));
+    const known = getModelOptionsForProvider(providerName).map(({ value, label }) => ({ id: value, name: label }));
+    return { models: decisionModels(providerName, listed.length ? listed : known) };
   }
 
   /** Asks the model who would answer the last message of a person. Fails when the model cannot decide. */
-  async tryDecisionModel(organizationId: string, model: string): Promise<{ memberIds: string[]; text: string }> {
+  async tryDecider(organizationId: string, decider: Decider): Promise<{ memberIds: string[]; text: string }> {
     requireOrganization(this.repo, organizationId);
     const team = this.loadTeamForOrganization(organizationId);
     const agentIds = this.repo
@@ -434,7 +434,7 @@ export class SettingsService {
       id: 'decision-model-try', organizationId, threadId, senderId: 'owner', senderKind: 'human' as const, kind: 'human' as const,
       content: 'Hello team. What should we do first?', mentions: [], toolCalls: [], attachments: [], createdAt: new Date().toISOString(),
     };
-    return { memberIds: await decideAnswers(this.repo, team, model, message, agentIds), text: message.content };
+    return { memberIds: await decideAnswers(this.repo, team, decider, message, agentIds), text: message.content };
   }
 
   async modelPicker(organizationId: string, providerName: string) {
@@ -724,13 +724,13 @@ export class SettingsService {
   async updatePolicies(input: UpdatePoliciesInput): Promise<OrganizationSettingsResponse> {
     requireOrganization(this.repo, input.organizationId);
     // Turns on only when the model really decides, so the first message does not find out.
-    if (input.decisionModel) await this.tryDecisionModel(input.organizationId, input.decisionModel);
+    if (input.decider) await this.tryDecider(input.organizationId, input.decider);
     const team = this.loadTeamForOrganization(input.organizationId);
     const previousRequireApprovalForWrites = team.config.policies.requireApprovalForWrites;
     const previousRequireApprovalForShell = team.config.policies.requireApprovalForShell;
     const previousShellApprovalMode = team.config.policies.shellApprovalMode;
 
-    if (input.decisionModel !== undefined) team.config.policies.decisionModel = input.decisionModel ?? undefined;
+    if (input.decider !== undefined) team.config.policies.decider = input.decider ?? undefined;
     if (input.requireApprovalForWrites !== undefined) {
       team.config.policies.requireApprovalForWrites = input.requireApprovalForWrites;
     }

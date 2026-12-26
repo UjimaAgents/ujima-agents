@@ -26,20 +26,23 @@ export const ProviderConfigSchema = z.object({
 });
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
 
-/** Takes over a run whose own provider is down or limits requests. */
-export const FallbackProviderSchema = z.object({
+const ProviderModelSchema = z.object({
   /** Name of an entry in `providers`. */
   provider: z.string().min(1),
   model: z.string().min(1),
 });
+
+/** Takes over a run whose own provider is down or limits requests. */
+export const FallbackProviderSchema = ProviderModelSchema;
 export type FallbackProvider = z.infer<typeof FallbackProviderSchema>;
+export type Decider = z.infer<typeof ProviderModelSchema>;
 
 const PolicySchemaBase = z.object({
   requireApprovalForWrites: z.boolean().default(false),
   requireApprovalForShell: z.boolean().optional(),
   shellApprovalMode: ShellApprovalModeSchema.optional(),
-  /** The OpenRouter model for small yes or no decisions, such as which agents answer a message. Absent means off. */
-  decisionModel: z.string().min(1).optional(),
+  /** The model for small yes or no decisions, such as which agents answer a message. Absent means off. */
+  decider: ProviderModelSchema.optional(),
   workspaceBoundaryMode: z.enum(['hard']).default('hard'),
 });
 

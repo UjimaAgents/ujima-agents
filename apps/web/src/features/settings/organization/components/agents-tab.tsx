@@ -39,7 +39,6 @@ export function AgentsTab({
   providers,
   rolePresets,
   onTeamSettingsChange,
-  onProvidersChange,
   onMemberUpdated,
   onMemberCreated,
 }: {
@@ -50,7 +49,6 @@ export function AgentsTab({
   providers: ProviderStatus[];
   rolePresets: RolePresetTemplate[];
   onTeamSettingsChange: (settings: TeamSettingsSummary) => void;
-  onProvidersChange: (providers: ProviderStatus[]) => void;
   onMemberUpdated: (member: Member) => void;
   onMemberCreated: (member: Member) => void;
 }) {
@@ -176,15 +174,13 @@ export function AgentsTab({
       {agentMembers.length === 0 ? <EmptyState icon={Bot} title="No agents" action={addButton} /> : null}
 
       {/* One agent answers everything, so there is nothing to decide. */}
-      {teamSettings && (activeAgents.length > 1 || teamSettings.policies.decisionModel) ? (
+      {teamSettings && (activeAgents.length > 1 || teamSettings.policies.decider) ? (
         <DecisionsCard
           orgId={orgId}
           agents={activeAgents.map(({ id, name }) => ({ id, name, face: agentIndex(members, id) }))}
-          decisionModel={teamSettings.policies.decisionModel}
-          onChange={(decisionModel) =>
-            onTeamSettingsChange({ ...teamSettings, policies: { ...teamSettings.policies, decisionModel } })
-          }
-          onProvidersChange={onProvidersChange}
+          providers={providers}
+          decider={teamSettings.policies.decider}
+          onChange={(decider) => onTeamSettingsChange({ ...teamSettings, policies: { ...teamSettings.policies, decider } })}
         />
       ) : null}
 

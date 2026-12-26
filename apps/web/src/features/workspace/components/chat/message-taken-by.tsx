@@ -3,7 +3,7 @@ import type { MessageTakenBy as TakenBy } from "@ujima/shared/browser";
 import { AgentFace, agentIndex } from "@/components/ui/agent-face";
 import { Button } from "@/components/ui/button";
 import { Menu, MenuItem } from "@/components/ui/menu";
-import { ADD_CREDIT_URL, isOutOfCredit } from "@/features/decisions/decision-model";
+import { creditUrl } from "@/features/decisions/decision-model";
 
 const PILL = "flex max-w-full flex-wrap items-center gap-2 rounded-2xl bg-fill py-1 pr-3 pl-1.5 text-small";
 
@@ -35,8 +35,8 @@ export function MessageTakenBy({
         <span>
           <strong>Everyone answers this one.</strong> {problem}
         </span>
-        <Button kind="card" size="xs" href={isOutOfCredit(problem) ? ADD_CREDIT_URL : "/settings/organization?tab=agents"}>
-          {isOutOfCredit(problem) ? "Add credit" : "Settings"}
+        <Button kind="card" size="xs" href={creditUrl(problem) ?? "/settings/organization?tab=agents"}>
+          {creditUrl(problem) ? "Add credit" : "Settings"}
         </Button>
       </div>
     );

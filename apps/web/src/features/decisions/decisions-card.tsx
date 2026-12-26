@@ -1,135 +1,119 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { DEFAULT_DECISION_MODEL } from "@ujima/shared/browser";
-import type { DiscoverModelsResponse, ProviderSecretsUpsertResponse, ProviderStatus } from "@ujima/api-schema";
+import { useState } from "react";
+import { defaultDecisionModel } from "@ujima/shared/browser";
+import type { Decider, ProviderStatus } from "@ujima/api-schema";
 import { AgentFace } from "@/components/ui/agent-face";
 import { Button } from "@/components/ui/button";
-import { Modal } from "@/components/ui/modal";
 import { Notice } from "@/components/ui/notice";
 import { Toggle } from "@/components/ui/parts";
-import { ProviderCredentialField } from "@/features/providers/provider-credential-field";
-import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
+import { settingsFetchVoid } from "@/features/settings/shared/settings-api";
+import { PROVIDER_SETTINGS_HREF } from "@/features/workspace/run-failure";
 import { jsonRequest } from "@/lib/json-request";
-import { ADD_CREDIT_URL, isOutOfCredit, modelTitle, pricePerThousandMessages, type DecidedAgent } from "./decision-model";
+import { creditUrl, modelTitle, pricePerThousandMessages, type DecidedAgent } from "./decision-model";
 import { DecisionModelModal } from "./decision-model-modal";
+import { useDecisionModels } from "./use-decision-models";
 
 /** One switch: a small model decides who answers, so that nobody has to name an agent. */
 export function DecisionsCard({
   orgId,
   agents,
-  decisionModel,
+  providers,
+  decider,
   onChange,
-  onProvidersChange,
 }: {
   orgId: string;
   agents: DecidedAgent[];
+  providers: ProviderStatus[];
   /** Absent while decisions are off. */
-  decisionModel: string | undefined;
-  onChange: (decisionModel: string | undefined) => void;
-  onProvidersChange: (providers: ProviderStatus[]) => void;
+  decider: Decider | undefined;
+  onChange: (decider: Decider | undefined) => void;
 }) {
-  const [listing, setListing] = useState<DiscoverModelsResponse | null>(null);
-  const [dialog, setDialog] = useState<"sign-in" | "model" | null>(null);
-  const [apiKey, setApiKey] = useState("");
+  const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const on = Boolean(decisionModel);
 
-  useEffect(() => {
-    settingsFetch<DiscoverModelsResponse>(
-      `/api/settings/decision-models?organizationId=${encodeURIComponent(orgId)}`,
-      undefined,
-      "Unable to read the list of models.",
-    ).then(setListing, () => setListing({ models: [] }));
-  }, [orgId]);
+  const connected = providers.filter(({ hasKey }) => hasKey).map(({ name }) => name);
+  // OpenRouter has models made for this. A local server counts as connected even while it is off.
+  const provider =
+    decider?.provider ??
+    ["openrouter", ...connected.filter((name) => name !== "ollama"), "ollama"].find((name) => connected.includes(name));
+  const models = useDecisionModels(orgId, provider);
 
   /** The daemon asks the model one question first, so a model that cannot decide is never saved. */
-  const save = async (model: string | null) => {
+  const save = async (next: Decider | null) => {
     setBusy(true);
     setError(null);
     try {
       await settingsFetchVoid(
         `/api/orgs/${encodeURIComponent(orgId)}/policies`,
-        jsonRequest("PATCH", { organizationId: orgId, decisionModel: model }),
+        jsonRequest("PATCH", { organizationId: orgId, decider: next }),
         "Unable to change this.",
       );
-      onChange(model ?? undefined);
-      setDialog(null);
+      onChange(next ?? undefined);
+      setChoosing(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to change this.");
-      setDialog((open) => (open === "sign-in" ? null : open));
     } finally {
       setBusy(false);
     }
   };
 
-  const connect = async (key: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const { providers } = await settingsFetch<ProviderSecretsUpsertResponse>(
-        "/api/settings/providers",
-        jsonRequest("POST", { organizationId: orgId, providerKeys: { openrouter: key } }),
-        "Unable to save the sign-in.",
-      );
-      onProvidersChange(providers);
-      setListing((current) => current && { ...current, needsConnection: false });
-      await save(DEFAULT_DECISION_MODEL);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to save the sign-in.");
-      setBusy(false);
-    }
-  };
-
-  const chosen = listing?.models.find((model) => model.id === decisionModel) ?? { id: decisionModel ?? "" };
+  const chosen = models?.find(({ id }) => id === decider?.model) ?? { id: decider?.model ?? "" };
   const price = pricePerThousandMessages(chosen);
+  const addCredit = error && creditUrl(error);
 
   return (
     <>
-      <section className={`mb-4 rounded-panel p-5.5 ${on ? "bg-tint-strong" : "bg-fill"}`} aria-label="Decisions">
+      <section className={`mb-4 rounded-panel p-5.5 ${decider ? "bg-tint-strong" : "bg-fill"}`} aria-label="Decisions">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-4">
           <div className="flex gap-1.5 max-md:hidden" aria-hidden="true">
             {agents.slice(0, 4).map((agent, index) => (
-              <AgentFace key={agent.id} name={agent.name} index={agent.face} size={44} state={on && index === 0 ? "waiting" : "idle"} />
+              <AgentFace key={agent.id} name={agent.name} index={agent.face} size={44} state={decider && index === 0 ? "waiting" : "idle"} />
             ))}
           </div>
           <div className="min-w-0 flex-[1_1_220px]">
             <h2 className="text-section">Agents decide when to answer</h2>
             <p className="text-sub text-mute">Write without naming anyone. The right agent wakes up, the others sleep.</p>
           </div>
-          <Toggle
-            label="Agents decide when to answer"
-            checked={on}
-            disabled={busy || !listing}
-            onChange={(next) => (next && listing?.needsConnection ? setDialog("sign-in") : void save(next ? DEFAULT_DECISION_MODEL : null))}
-          />
+          {provider ? (
+            <Toggle
+              label="Agents decide when to answer"
+              checked={Boolean(decider)}
+              disabled={busy || !models}
+              onChange={(on) => void save(on ? { provider, model: defaultDecisionModel(provider, models ?? []) } : null)}
+            />
+          ) : (
+            <Button kind="card" href={PROVIDER_SETTINGS_HREF}>
+              Connect a provider
+            </Button>
+          )}
         </div>
-        {on ? (
+        {decider ? (
           <div className="mt-4 flex items-center justify-between gap-2 border-t border-accent/20 pt-3 text-sub">
             <p>
               {modelTitle(chosen).title} decides{price ? `, for about ${price.toLowerCase()} per 1,000 messages` : ""}
             </p>
-            <Button kind="ghost" size="sm" onClick={() => setDialog("model")}>
+            <Button kind="ghost" size="sm" onClick={() => setChoosing(true)}>
               <span className="font-bold text-accent-ink">Change</span>
             </Button>
           </div>
         ) : null}
       </section>
 
-      {error && dialog === null ? (
+      {error && !choosing ? (
         <Notice
           kind="bad"
           className="mb-4"
           title={error}
           actions={
             <>
-              {isOutOfCredit(error) ? (
-                <Button kind="card" size="sm" href={ADD_CREDIT_URL}>
+              {addCredit ? (
+                <Button kind="card" size="sm" href={addCredit}>
                   Add credit
                 </Button>
               ) : null}
-              <Button kind="card" size="sm" onClick={() => setDialog("model")}>
+              <Button kind="card" size="sm" onClick={() => setChoosing(true)}>
                 Choose another model
               </Button>
             </>
@@ -138,39 +122,17 @@ export function DecisionsCard({
         />
       ) : null}
 
-      <Modal
-        isOpen={dialog === "sign-in"}
-        onClose={() => setDialog(null)}
-        title="Sign in once"
-        footer={
-          apiKey ? (
-            <Button busy={busy} onClick={() => void connect(apiKey)}>
-              Turn on
-            </Button>
-          ) : null
-        }
-      >
-        <div className="flex flex-col gap-4">
-          <p>
-            A small model decides who answers. It runs at OpenRouter, one account for the models of many makers. OpenRouter then reads the
-            newest messages of your channels.
-          </p>
-          <ProviderCredentialField provider="openrouter" apiKey={apiKey} onApiKeyChange={setApiKey} onSignedIn={(key) => void connect(key)} />
-          {error ? <Notice kind="bad" title={error} /> : null}
-        </div>
-      </Modal>
-
-      {dialog === "model" && listing ? (
+      {choosing && provider ? (
         <DecisionModelModal
           orgId={orgId}
           agents={agents}
-          models={listing.models}
-          current={decisionModel ?? DEFAULT_DECISION_MODEL}
+          connected={connected}
+          current={decider ?? { provider, model: defaultDecisionModel(provider, models ?? []) }}
           saving={busy}
           error={error}
-          onSave={(model) => void save(model)}
+          onSave={(next) => void save(next)}
           onClose={() => {
-            setDialog(null);
+            setChoosing(false);
             setError(null);
           }}
         />

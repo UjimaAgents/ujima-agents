@@ -1,4 +1,5 @@
-import { generateText, streamText, type LanguageModel } from 'ai';
+import type { LanguageModel } from 'ai';
+import { askModel } from '../utils/ask-model.js';
 import type { NormalizedShellScope } from './shell-scope.js';
 
 export interface ShellAutoReviewInput {
@@ -30,7 +31,7 @@ export class ShellAutoReviewService {
     const command = formatShellCommand(input.scope);
     try {
       const text = await input.onModel(async (model) => {
-        const request = {
+        const { text } = await askModel({
           model,
           system: REVIEW_INSTRUCTIONS,
           prompt: [
@@ -44,8 +45,8 @@ export class ShellAutoReviewService {
             .join('\n'),
           maxOutputTokens: 512,
           abortSignal: AbortSignal.timeout(REVIEW_TIMEOUT_MS),
-        };
-        return isCodexResponsesModel(model) ? await streamText(request).text : (await generateText(request)).text;
+        });
+        return text;
       });
       return parseReviewerJson(text) ?? { decision: 'escalate', rationale: 'Reviewer returned unparseable JSON' };
     } catch (error) {
@@ -102,11 +103,6 @@ function formatShellCommand(scope: NormalizedShellScope): string {
   }
   const parts = [scope.command, ...(scope.args ?? [])].filter(Boolean);
   return parts.join(' ').trim() || '(empty command)';
-}
-
-function isCodexResponsesModel(model: LanguageModel): boolean {
-  const meta = model as { provider?: unknown };
-  return meta.provider === 'openai.responses';
 }
 
 function parseReviewerJson(

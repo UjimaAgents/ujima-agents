@@ -6,6 +6,7 @@ import { MessageSchema } from '@ujima/shared';
 import { createOnboardedFixture } from './helpers/create-onboarded-fixture.js';
 
 const MODEL = '~typesafe/jev-latest';
+const decider = { provider: 'openrouter', model: MODEL };
 
 type Question = { instructions: string };
 type Decision = { model: string; state: { newest_message: { text: string } }; questions: Record<string, Question> };
@@ -52,7 +53,7 @@ describe('decisions about who answers', () => {
     );
     if (options.on !== false) {
       reply = { Ana: 1 };
-      await settings.updatePolicies({ organizationId, decisionModel: MODEL });
+      await settings.updatePolicies({ organizationId, decider });
       asked.length = 0;
     }
     const say = async (senderId: string, content: string) => {
@@ -115,7 +116,7 @@ describe('decisions about who answers', () => {
 
   it.each([
     ['no credit', () => new Response('', { status: 402 }), 'OpenRouter has no credit left.'],
-    ['no reply', () => Promise.reject(new DOMException('late', 'TimeoutError')), 'OpenRouter did not reply.'],
+    ['no reply', () => Promise.reject(new DOMException('late', 'TimeoutError')), 'OpenRouter did not reply in time.'],
     [
       'a refusal',
       () => Response.json({ answers: { q0: { type: 'refusal' } } }),
@@ -143,15 +144,38 @@ describe('decisions about who answers', () => {
 
   it('turns on only when the model decides, and off again', async () => {
     const { settings, organizationId, teamStore } = await team({ on: false });
-    const model = () => teamStore.getTeam(organizationId)?.config.policies.decisionModel;
+    const model = () => teamStore.getTeam(organizationId)?.config.policies.decider;
     reply = () => new Response('', { status: 402 });
-    await expect(settings.updatePolicies({ organizationId, decisionModel: MODEL })).rejects.toThrow('no credit left');
+    await expect(settings.updatePolicies({ organizationId, decider })).rejects.toThrow('no credit left');
     expect(model()).toBeUndefined();
     reply = { Ben: 1 };
-    await settings.updatePolicies({ organizationId, decisionModel: MODEL });
-    expect(model()).toBe(MODEL);
-    await settings.updatePolicies({ organizationId, decisionModel: null });
+    await settings.updatePolicies({ organizationId, decider });
+    expect(model()).toEqual(decider);
+    await settings.updatePolicies({ organizationId, decider: null });
     expect(model()).toBeUndefined();
+  });
+
+  it('lets a chat model of any other provider decide', async () => {
+    const { settings, organizationId, say, ownerId } = await team({ on: false });
+    settings.upsertProviders(organizationId, { mistral: 'test-key' });
+    let text = 'I think about it. [0.1, 0.9, 0.2]';
+    vi.stubGlobal('fetch', async (url: string | URL) => {
+      expect(String(url)).toBe('https://api.mistral.ai/v1/chat/completions');
+      return Response.json({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: text } }] });
+    });
+    await settings.updatePolicies({ organizationId, decider: { provider: 'mistral', model: 'mistral-small-4' } });
+    expect(await say(ownerId, 'The header is broken')).toEqual({ woken: ['Ben'], takenBy: { memberIds: ['Ben'] } });
+    text = 'Ben should do it.';
+    expect((await say(ownerId, 'The footer is broken')).takenBy?.problem).toBe(
+      'The model that decides gave no answer. Choose another one.',
+    );
+  });
+
+  it('says when the provider is not connected', async () => {
+    const { settings, organizationId } = await team({ on: false });
+    await expect(
+      settings.updatePolicies({ organizationId, decider: { provider: 'xai', model: 'grok-4-fast' } }),
+    ).rejects.toThrow('xAI is not connected.');
   });
 
   it('lists only models that can decide', async () => {
@@ -166,8 +190,7 @@ describe('decisions about who answers', () => {
           : [],
       }),
     );
-    expect(await settings.decisionModels(organizationId)).toMatchObject({
-      needsConnection: false,
+    expect(await settings.decisionModels(organizationId, 'openrouter')).toMatchObject({
       models: [{ id: MODEL, name: 'TypeSafe: Jev Latest', inputPrice: 0.021 }],
     });
   });

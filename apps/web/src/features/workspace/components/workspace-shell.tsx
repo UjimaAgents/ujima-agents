@@ -87,7 +87,7 @@ type WorkspaceTeamSettings = {
     requireApprovalForWrites: boolean;
     shellApprovalMode: ShellApprovalMode;
     workspaceBoundaryMode: string;
-    decisionModel?: string;
+    decider?: unknown;
   };
 } | null;
 
@@ -645,7 +645,7 @@ export function WorkspaceShell(props: {
                 roles={teamSettings?.roles}
                 live={!liveProblem}
                 orgShellApprovalMode={orgShellApprovalMode}
-                agentsDecide={Boolean(teamSettings?.policies?.decisionModel)}
+                agentsDecide={Boolean(teamSettings?.policies?.decider)}
                 goalMode={goalMode}
                 onGoalModeChange={setGoalMode}
                 onSelectConversation={handleSelect}

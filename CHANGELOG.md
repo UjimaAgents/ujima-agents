@@ -9,8 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Agents can decide when to answer. Turn it on under **Settings → Agents** or in the last step of the setup, and write without naming anyone. A decision model from OpenRouter wakes the agents that fit, and the line under the message shows who takes it. It is off by default.
+- Agents can decide when to answer. Turn it on under **Settings → Team** or in the last step of the setup, and write without naming anyone. A small model of any provider you connected wakes the agents that fit, and the line under the message shows who takes it. It is off by default.
 - **Sign in with OpenRouter** connects the account without copying an API key.
+
+### Changed
+
+- Settings has 6 pages instead of 15: General, Team, Providers, Tools, Policies, and Automation. The earlier pages are views at the top of these. Links to them still work.
 
 ## [0.1.0] - 2026-12-26
 

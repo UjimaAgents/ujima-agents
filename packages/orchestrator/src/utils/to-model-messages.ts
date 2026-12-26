@@ -5,7 +5,7 @@ import { isKeylessProviderKind, type Message, type ReasoningEffort } from "@ujim
 import { normalizeToDottedToolName, RUN_TERMINATING_TOOL_NAMES } from '@ujima/agent-core';
 import { LLMError, selectLanguageModel } from '@ujima/llm';
 import { DEFAULT_TOOL_CATALOG, normalizeProviderKey, type AgentTeamHandle, type ProviderConfig } from '@ujima/framework';
-import { generateText, streamText, tool } from 'ai';
+import { tool } from 'ai';
 import type {
   FilePart,
   ImagePart,
@@ -26,6 +26,7 @@ import { toModelToolName } from '../tools/names.js';
 import { toModelToolErrorOutput, toModelToolOutput } from '../services/tool-loop-result.js';
 import { isCompactionSummarySystemMessage } from '../services/conversation-summary.js';
 import { isPendingToolResult, messageToolCallsToModelMessages, sanitizeModelMessages } from './run-transcript.js';
+import { askModel } from './ask-model.js';
 import { resolveOpenAIAccessToken } from './codex-auth.js';
 import { resolveAnthropicAccessToken } from './claude-code-auth.js';
 
@@ -236,21 +237,12 @@ export async function probeModelReachable(input: {
 
   let ok = false;
   try {
-    if (isCodexResponsesModel(input.model)) {
-      await streamText({
-        model: input.model,
-        prompt: 'ping',
-        maxOutputTokens: 1,
-        abortSignal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-      }).text;
-    } else {
-      await generateText({
-        model: input.model,
-        prompt: 'ping',
-        maxOutputTokens: 1,
-        abortSignal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-      });
-    }
+    await askModel({
+      model: input.model,
+      prompt: 'ping',
+      maxOutputTokens: 1,
+      abortSignal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
     ok = true;
   } catch {
     ok = false;
@@ -262,9 +254,42 @@ export async function probeModelReachable(input: {
   return ok;
 }
 
-function isCodexResponsesModel(model: LanguageModel): boolean {
-  const meta = model as { provider?: unknown };
-  return meta.provider === 'openai.responses';
+/** The dashboard offers every provider. One that needs no key works without being added first. */
+export function providerConfigOf(team: AgentTeamHandle, name: string): ProviderConfig | undefined {
+  return (
+    team.getProvider(name) ??
+    (isKeylessProviderKind(name) ? { kind: name as ProviderConfig['kind'], models: [] } : undefined)
+  );
+}
+
+/** A model of one provider. Null when the provider is not set up or has no usable key. */
+export function providerModel(params: {
+  organizationId: string;
+  team: AgentTeamHandle;
+  providerName: string;
+  modelId: string;
+  getProviderCredential: (orgId: string, key: string) => string | null;
+  reasoningEffort?: ReasoningEffort;
+}): LanguageModel | null {
+  const { providerName } = params;
+  const provider = providerConfigOf(params.team, providerName);
+  if (!provider) return null;
+  const resolveAccessToken =
+    providerName === 'anthropic-claude-code' ? resolveAnthropicAccessToken : resolveOpenAIAccessToken;
+  const apiKey = resolveAccessToken({
+    providerName,
+    authMode: provider.authMode,
+    storedCredential: params.getProviderCredential(params.organizationId, providerName),
+  });
+  if (!apiKey && !isKeylessProviderKind(provider.kind)) return null;
+  return selectLanguageModel({
+    kind: provider.kind,
+    modelId: params.modelId,
+    cwd: params.team.workspace.root,
+    apiKey: apiKey ?? undefined,
+    baseUrl: provider.baseUrl,
+    reasoningEffort: params.reasoningEffort,
+  });
 }
 
 // Fix #7: Shared model-resolution ladder.
@@ -334,12 +359,6 @@ export async function resolveSpiritModel(params: {
     throw new LLMError('not_configured', `Provider not resolved for member "${params.memberId}"`);
   }
 
-  // The dashboard offers every provider for an agent. One that needs no key
-  // works without being added first.
-  const providerConfig = (name: string): ProviderConfig | undefined =>
-    params.team.getProvider(name) ??
-    (isKeylessProviderKind(name) ? { kind: name as ProviderConfig['kind'], models: [] } : undefined);
-
   // Build a (model, modelId) for one provider, or null if it isn't
   // configured / has no usable key / can't resolve a model id. A
   // fallback uses the provider's own default model — the member/role
@@ -349,20 +368,8 @@ export async function resolveSpiritModel(params: {
     providerName: string,
     isFallback: boolean,
   ): { model: LanguageModel; modelId: string } | null => {
-    const provider = providerConfig(providerName);
+    const provider = providerConfigOf(params.team, providerName);
     if (!provider) return null;
-    const resolveAccessToken = providerName === 'anthropic-claude-code'
-      ? resolveAnthropicAccessToken
-      : resolveOpenAIAccessToken;
-    const apiKey = resolveAccessToken({
-      providerName,
-      authMode: provider.authMode,
-      storedCredential: params.getProviderCredential(
-        params.organizationId,
-        providerName,
-      ),
-    });
-    if (!apiKey && !isKeylessProviderKind(provider.kind)) return null;
     let modelId = params.resolveModelId(
       { model: isFallback ? undefined : teamRole.model },
       provider,
@@ -380,17 +387,8 @@ export async function resolveSpiritModel(params: {
         params.listProviderModelsInUse?.(providerName)?.[0];
     }
     if (!modelId) return null;
-    return {
-      modelId,
-      model: selectLanguageModel({
-        kind: provider.kind,
-        modelId,
-        cwd: params.team.workspace.root,
-        apiKey: apiKey ?? undefined,
-        baseUrl: provider.baseUrl,
-        reasoningEffort: params.reasoningEffort,
-      }),
-    };
+    const model = providerModel({ ...params, providerName, modelId });
+    return model && { modelId, model };
   };
 
   // 1. Preferred provider (member → role) on its configured model. Used
@@ -465,7 +463,7 @@ export async function resolveSpiritModel(params: {
     triedButUnhealthy.length > 0
       ? ` Tried but unreachable: ${triedButUnhealthy.join(', ')}.`
       : '';
-  const missing = isKeylessProviderKind(providerConfig(preferredProviderName)?.kind ?? '') ? 'model' : 'API key';
+  const missing = isKeylessProviderKind(providerConfigOf(params.team, preferredProviderName)?.kind ?? '') ? 'model' : 'API key';
   throw new LLMError(
     missing === 'model' ? 'model_not_found' : 'not_configured',
     `No usable provider for member "${params.memberId}": preferred "${preferredProviderName}" ` +

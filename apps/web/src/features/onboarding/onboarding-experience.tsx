@@ -154,7 +154,7 @@ function normalizeDraft(raw: unknown, baseline: OnboardingDraft): OnboardingDraf
           })
         : baseline.policies.shellApprovalMode,
       workspaceBoundaryMode: "hard",
-      ...(typeof source.policies?.decisionModel === "string" ? { decisionModel: source.policies.decisionModel } : {}),
+      ...(source.policies?.decider?.model ? { decider: source.policies.decider } : {}),
     },
   };
 }

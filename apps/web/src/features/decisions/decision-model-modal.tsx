@@ -1,23 +1,30 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { DEFAULT_DECISION_MODEL, type DiscoveredModel } from "@ujima/shared/browser";
-import type { DecisionModelTryResponse } from "@ujima/api-schema";
+import Link from "next/link";
+import { defaultDecisionModel } from "@ujima/shared/browser";
+import type { Decider, DecisionModelTryResponse } from "@ujima/api-schema";
 import { AgentFace } from "@/components/ui/agent-face";
 import { Button } from "@/components/ui/button";
+import { FieldShell } from "@/components/ui/form-fields";
 import { Modal } from "@/components/ui/modal";
 import { Notice } from "@/components/ui/notice";
 import { Chip, SearchField } from "@/components/ui/parts";
+import { Select } from "@/components/ui/select";
+import { providerLabelFromToken } from "@/features/providers/catalog";
 import { settingsFetch } from "@/features/settings/shared/settings-api";
+import { PROVIDER_SETTINGS_HREF } from "@/features/workspace/run-failure";
+import { jsonRequest } from "@/lib/json-request";
 import { modelTitle, pricePerThousandMessages, type DecidedAgent } from "./decision-model";
+import { useDecisionModels } from "./use-decision-models";
 
-type Trial = { model: string; result?: DecisionModelTryResponse; error?: string };
+type Trial = { decider: Decider; result?: DecisionModelTryResponse; error?: string };
 
-/** Every decision model that OpenRouter lists today, and what the chosen one would do. */
+/** Every model of a connected provider that can decide, and what the chosen one would do. */
 export function DecisionModelModal({
   orgId,
   agents,
-  models,
+  connected,
   current,
   saving,
   error,
@@ -26,47 +33,50 @@ export function DecisionModelModal({
 }: {
   orgId: string;
   agents: DecidedAgent[];
-  models: DiscoveredModel[];
-  current: string;
+  /** Names of the providers to choose from. */
+  connected: string[];
+  current: Decider;
   saving: boolean;
   error: string | null;
-  onSave: (model: string) => void;
+  onSave: (decider: Decider) => void;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState(current);
+  const [provider, setProvider] = useState(current.provider);
+  /** Empty until the person chooses one at this provider. */
+  const [picked, setPicked] = useState(current.model);
+  const models = useDecisionModels(orgId, provider);
+  const recommended = defaultDecisionModel(provider, models ?? []);
+  const model = picked || (models ? recommended : "");
   const [trial, setTrial] = useState<Trial | null>(null);
 
   useEffect(() => {
+    if (!model) return;
+    const decider = { provider, model };
     const controller = new AbortController();
     const timer = setTimeout(() => {
       settingsFetch<DecisionModelTryResponse>(
         "/api/settings/decision-models/try",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ organizationId: orgId, model: selected }),
-          signal: controller.signal,
-        },
+        { ...jsonRequest("POST", { organizationId: orgId, decider }), signal: controller.signal },
         "Unable to try this model.",
       ).then(
-        (result) => setTrial({ model: selected, result }),
+        (result) => setTrial({ decider, result }),
         (cause: unknown) =>
           controller.signal.aborted ||
-          setTrial({ model: selected, error: cause instanceof Error ? cause.message : "Unable to try this model." }),
+          setTrial({ decider, error: cause instanceof Error ? cause.message : "Unable to try this model." }),
       );
     }, 300);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [orgId, selected]);
+  }, [orgId, provider, model]);
 
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const rows = models
-    .filter(({ id, name }) => words.every((word) => `${id} ${name ?? ""}`.toLowerCase().includes(word)))
-    .sort((a, b) => Number(b.id === DEFAULT_DECISION_MODEL) - Number(a.id === DEFAULT_DECISION_MODEL));
-  const tried = trial?.model === selected ? trial : null;
+  const rows = (models ?? []).filter(({ id, name }) =>
+    words.every((word) => `${id} ${name ?? ""}`.toLowerCase().includes(word)),
+  );
+  const tried = trial?.decider.provider === provider && trial.decider.model === model ? trial : null;
   const answering = agents.filter(({ id }) => tried?.result?.memberIds.includes(id));
 
   return (
@@ -79,38 +89,59 @@ export function DecisionModelModal({
           <Button kind="soft" onClick={onClose}>
             Cancel
           </Button>
-          <Button busy={saving} disabled={!tried?.result} onClick={() => onSave(selected)}>
+          <Button busy={saving} disabled={!tried?.result} onClick={() => onSave({ provider, model })}>
             Save
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-3">
-        <SearchField value={query} onChange={setQuery} placeholder={`Search ${models.length} models`} />
+        <FieldShell label="Provider" htmlFor="decider-provider">
+          <Select
+            id="decider-provider"
+            ariaLabel="Provider"
+            value={provider}
+            options={connected.map((name) => ({ value: name, label: providerLabelFromToken(name) }))}
+            onChange={(event) => {
+              setProvider(event.target.value);
+              setPicked("");
+              setQuery("");
+            }}
+          />
+          <Link href={PROVIDER_SETTINGS_HREF} className="mt-1.5 ml-1 inline-block text-sub font-bold text-accent-ink">
+            Connect another provider
+          </Link>
+        </FieldShell>
+        {models && models.length > 8 ? (
+          <SearchField value={query} onChange={setQuery} placeholder={`Search ${models.length} models`} />
+        ) : null}
         <div role="radiogroup" aria-label="Model" className="max-h-76 divide-y divide-line overflow-y-auto rounded-group border border-line">
-          {rows.map((model) => {
-            const { maker, title } = modelTitle(model);
+          {rows.map((row) => {
+            const { maker, title } = modelTitle(row);
             return (
-              <label key={model.id} title={model.id} className="flex cursor-pointer items-center gap-3 px-4 py-2.5 hover:bg-fill has-checked:bg-tint">
+              <label key={row.id} title={row.id} className="flex cursor-pointer items-center gap-3 px-4 py-2.5 hover:bg-fill has-checked:bg-tint">
                 <input
                   type="radio"
                   name="decision-model"
-                  checked={model.id === selected}
-                  onChange={() => setSelected(model.id)}
+                  checked={row.id === model}
+                  onChange={() => setPicked(row.id)}
                   className="size-5 shrink-0 accent-accent"
                 />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-bold">{title}</span>
                   {maker ? <span className="block text-small text-mute">{maker}</span> : null}
                 </span>
-                {model.id === DEFAULT_DECISION_MODEL ? <Chip tone="you">Recommended</Chip> : null}
-                <span className="text-sub tabular-nums">{pricePerThousandMessages(model)}</span>
+                {row.id === recommended ? <Chip tone="you">Recommended</Chip> : null}
+                <span className="text-sub tabular-nums">{pricePerThousandMessages(row)}</span>
               </label>
             );
           })}
-          {rows.length === 0 ? <p className="px-4 py-3 text-mute">{models.length ? "No matches." : "OpenRouter did not send its list."}</p> : null}
+          {rows.length === 0 ? <p className="px-4 py-3 text-mute">{!models ? "Loading…" : models.length ? "No matches." : `${providerLabelFromToken(provider)} did not send its list.`}</p> : null}
         </div>
-        <p className="mx-1 text-small text-mute">Prices are per 1,000 messages. OpenRouter keeps this list up to date.</p>
+        <p className="mx-1 text-small text-mute">
+          {providerLabelFromToken(provider)} reads the newest messages of your channels.
+          {rows.some(({ inputPrice }) => inputPrice !== undefined) ? " Prices are for 1,000 messages." : ""}
+        </p>
 
         {error || tried?.error ? (
           <Notice kind="bad" title={error ?? tried?.error} />

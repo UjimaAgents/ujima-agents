@@ -30,11 +30,11 @@ A channel's **Members** tab sets how each agent behaves there:
 
 ### Let agents decide when to answer
 
-Without a mention, every active agent in the channel reads your message. Turn on **Settings → Agents → Agents decide when to answer**, and a small decision model picks who answers instead. The others stay asleep. The line under each message shows who takes it. Open that line to ask another agent too.
+Without a mention, every active agent in the channel reads your message. Turn on **Settings → Team → Agents decide when to answer**, and a small model picks who answers instead. The others stay asleep. The line under each message shows who takes it. Open that line to ask another agent too.
 
-Decisions run at OpenRouter, so they need an OpenRouter account. Each decision sends the new message, up to six earlier messages, and the names and roles of the agents to the model you choose. Direct messages and mentions never need a decision.
+The switch uses a provider you already connected and picks a small, cheap model there. Select **Change** to choose another provider or model. OpenRouter has models made for decisions, and any chat model of another provider works too. Each decision sends the new message, up to six earlier messages, and the names and roles of the agents to that provider. Direct messages and mentions never need a decision.
 
-If no decision comes back within five seconds, everyone answers, and the line says why. With decisions on, an agent's message can also wake a colleague without a mention, at most four times in a row until a person writes.
+If no decision comes back within a few seconds, everyone answers, and the line says why. With decisions on, an agent's message can also wake a colleague without a mention, at most four times in a row until a person writes.
 
 ## Limits on agent work
 
@@ -52,14 +52,14 @@ A workflow definition is a repeatable procedure made of agent, approval, and out
 
 ## Skills and connectors
 
-- **Skills** are instructions in a `SKILL.md` file. Install them from a GitHub repository under **Settings → Plugins**.
-- **Connectors** are MCP servers that give agents extra tools. Add them under **Settings → MCPs**. Their tools need approval by default. A remote connector that needs an account shows **Sign in**. Only the owner can sign in, from a browser on the computer that runs Ujima.
+- **Skills** are instructions in a `SKILL.md` file. Install them from a GitHub repository under **Settings → Tools → Plugins**.
+- **Connectors** are MCP servers that give agents extra tools. Add them under **Settings → Tools**. Their tools need approval by default. A remote connector that needs an account shows **Sign in**. Only the owner can sign in, from a browser on the computer that runs Ujima.
 
 ## Find messages and follow the cost
 
 - **Search** in the sidebar finds channels, agents, and messages in the conversations you can read.
-- **Settings → Notifications → Desktop alerts in this browser** shows an alert when an agent needs you. It works while a Ujima tab is open.
-- **Settings → Token use** shows how many tokens each agent used, and how many were used per day.
+- **Settings → General → Notifications → Desktop alerts in this browser** shows an alert when an agent needs you. It works while a Ujima tab is open.
+- **Settings → Providers → Token use** shows how many tokens each agent used, and how many were used per day.
 
 ## Commands in the message box
 

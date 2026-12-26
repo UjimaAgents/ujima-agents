@@ -3,8 +3,9 @@ import type { DiscoveredModel } from "@ujima/shared/browser";
 /** `face` is from `agentIndex`. */
 export type DecidedAgent = { id: string; name: string; face: number };
 
-export const ADD_CREDIT_URL = "https://openrouter.ai/settings/credits";
-export const isOutOfCredit = (problem: string) => problem.includes("no credit left");
+/** Where to add credit, when a problem says that there is none. */
+export const creditUrl = (problem: string) =>
+  problem.startsWith("OpenRouter has no credit") ? "https://openrouter.ai/settings/credits" : undefined;
 
 /** "TypeSafe: Jev Latest" is the model Jev of TypeSafe. */
 export function modelTitle({ id, name = id }: Pick<DiscoveredModel, "id" | "name">) {

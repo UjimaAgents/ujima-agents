@@ -134,7 +134,6 @@ function OrganizationSettingsContent({
             providers={providers}
             rolePresets={rolePresets}
             onTeamSettingsChange={setTeamSettings}
-            onProvidersChange={setProviders}
             onMemberUpdated={(member) => {
               setMembers((prev) =>
                 prev.map((m) => (m.id === member.id ? { ...m, ...member } : m)),

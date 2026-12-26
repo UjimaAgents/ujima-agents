@@ -1,3 +1,4 @@
+import type { DiscoveredModel } from "./provider-kinds.js";
 export interface ProviderModelOption {
   value: string;
   label: string;
@@ -140,9 +141,6 @@ const DEFAULT_MODEL_BY_PROVIDER: Record<string, string> = {
   ollama: "llama3.1",
 };
 
-/** For small yes or no decisions. OpenRouter points this id at the newest Jev. */
-export const DEFAULT_DECISION_MODEL = '~typesafe/jev-latest';
-
 export function defaultModelForProvider(provider: string): string {
   const normalized = normalizeProviderToken(provider);
   return DEFAULT_MODEL_BY_PROVIDER[normalized] ?? "";
@@ -156,6 +154,30 @@ const BACKGROUND_MODEL_BY_PROVIDER: Record<string, string> = {
   mistral: "mistral-small-4",
   deepseek: "deepseek-v4-flash",
 };
+
+/** Models with these words cannot chat, and the lists of some providers do not say so. */
+const CANNOT_CHAT = /embed|image|audio|tts|speech|voice|realtime|live|transcri|whisper|moderation|rerank|ocr|dall-e|sora|veo/i;
+
+/** OpenRouter points this id at the newest Jev, a model made for decisions. */
+const NEWEST_JEV = "~typesafe/jev-latest";
+
+/** Which models can make small yes or no decisions, the best choice first. OpenRouter only lists models made for it. */
+export function decisionModels(provider: string, listed: readonly DiscoveredModel[]): DiscoveredModel[] {
+  const kind = normalizeProviderToken(provider);
+  const best = kind === "openrouter" ? NEWEST_JEV : BACKGROUND_MODEL_BY_PROVIDER[kind];
+  const isSmall = ({ id }: DiscoveredModel) => /\b(mini|nano|haiku|flash|lite|small|ministral|air|fast|luna)\b/i.test(id);
+  const rank = (model: DiscoveredModel) => (model.id === best ? 0 : isSmall(model) ? 1 : 2);
+  return listed
+    .filter(({ id }) => !CANNOT_CHAT.test(id))
+    .sort((a, b) => rank(a) - rank(b) || (b.releasedAt ?? "").localeCompare(a.releasedAt ?? ""));
+}
+
+/** The model that decides until the person chooses one. `listed` can be empty or hold only chat models. */
+export function defaultDecisionModel(provider: string, listed: readonly DiscoveredModel[]): string {
+  const kind = normalizeProviderToken(provider);
+  if (kind === "openrouter") return NEWEST_JEV;
+  return decisionModels(kind, listed)[0]?.id ?? BACKGROUND_MODEL_BY_PROVIDER[kind] ?? defaultModelForProvider(kind);
+}
 
 /** The model for background work: a cheap one from the same provider, or `mainModel` when there is none. */
 export function backgroundModelFor(

@@ -51,7 +51,7 @@ export interface TeamPoliciesDraft {
   shellApprovalMode: ShellApprovalMode;
   workspaceBoundaryMode: "hard";
   /** Absent while decisions are off. */
-  decisionModel?: string;
+  decider?: { provider: string; model: string };
 }
 
 export interface TeamProviderDraft {

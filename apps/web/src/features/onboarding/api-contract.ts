@@ -143,7 +143,11 @@ export function buildOnboardingRequest(draft: OnboardingDraft, attemptId?: strin
         ]),
       ),
       organizationChart: { reportsTo },
-      policies: draft.policies,
+      policies: {
+        ...draft.policies,
+        // The person can go back and choose another provider after this switch.
+        decider: providerEntries.some(({ name }) => name === draft.policies.decider?.provider) ? draft.policies.decider : undefined,
+      },
     },
   };
 }
