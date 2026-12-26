@@ -54,11 +54,21 @@ export function openAIResponsesErrorMessage(value: unknown): string | undefined 
   if (typeof value === 'string') return value.trim() || undefined;
   if (!value || typeof value !== 'object') return undefined;
   const record = value as Record<string, unknown>;
-  const text = ['error', 'response', 'message', 'detail', 'title']
+  const reason = ['error', 'response', 'message', 'detail', 'title']
     .map((key) => openAIResponsesErrorMessage(record[key]))
     .find(Boolean);
+  const reset = resetText(record);
+  const text = reset ? [reason?.replace(/\.$/, ''), reset].filter(Boolean).join('. ') : reason;
   if (typeof record.code !== 'string') return text;
   return text ? `${record.code}: ${text}` : record.code;
+}
+
+/** When a used up plan works again, in the time of this computer. */
+function resetText({ resets_at: at, resets_in_seconds: seconds }: Record<string, unknown>): string | undefined {
+  const resetsAt = typeof at === 'number' ? at * 1000 : typeof seconds === 'number' ? Date.now() + seconds * 1000 : NaN;
+  if (Number.isNaN(resetsAt)) return undefined;
+  const time = new Date(resetsAt).toLocaleString('en', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return `It resets on ${time}`;
 }
 
 function safeParseOpenAIResponsesBody(body: string): OpenAIResponsesRequestBody | null {
