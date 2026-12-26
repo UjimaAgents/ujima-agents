@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { ROUTERS, type RouterKind } from '@ujima/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { probeProviderConnection, publicRouterModels } from './provider-probe.js';
+import type { ApiRepository } from './repository-reader.js';
+import { SettingsService } from './settings.js';
+import type { TeamStore } from './team-store.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -296,6 +299,20 @@ describe('the test of Codex', () => {
       throw new TypeError('fetch failed');
     };
     expect(await test()).toMatchObject({ ok: false, code: 'unreachable' });
+  });
+
+  it('says in Settings what is wrong, and lists the known models without a connection', async () => {
+    const repo = { getOrganization: () => ({}), getProviderCredential: () => null } as unknown as ApiRepository;
+    const settings = new SettingsService(repo, {} as TeamStore);
+    const team = { providers: { 'openai-codex': { kind: 'openai-codex' } }, getProvider: () => undefined };
+    vi.spyOn(settings as unknown as { loadTeamForOrganization(): unknown }, 'loadTeamForOrganization').mockReturnValue(team);
+    codex = () => {
+      throw new TypeError('fetch failed');
+    };
+    expect(await settings.testProvider('org', 'openai-codex')).toMatchObject({ ok: false, code: 'unreachable' });
+    await expect(settings.discoverModels('org', 'openai-codex')).rejects.toThrow('Discovery failed');
+    save('models_cache.json', { models: [{ slug: 'saved' }] });
+    expect(await settings.discoverModels('org', 'openai-codex')).toEqual([{ id: 'saved' }]);
   });
 
   it('checks the API key of a login without an account at OpenAI', async () => {

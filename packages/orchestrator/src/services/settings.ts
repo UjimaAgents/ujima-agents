@@ -56,7 +56,7 @@ import type { ApprovalResolveInput } from './approval.js';
 import { resolveAgentMemberId } from './member-id.js';
 import { collectCursorPages } from '../utils/cursor-pages.js';
 import { hasClaudeCodeLogin } from '../utils/claude-code-auth.js';
-import { publicModels } from './model-releases.js';
+import { publicModels, withReleases } from './model-releases.js';
 import { publicRouterModels, probeProviderConnection } from './provider-probe.js';
 
 function activeMembers(repo: ApiRepository, organizationId: string): Member[] {
@@ -476,8 +476,10 @@ export class SettingsService {
       apiKey: this.repo.getProviderCredential(organizationId, name) ?? undefined,
       baseUrl: provider.baseUrl,
     });
-    if (!result.ok) throw new Error(`Discovery failed: ${result.message}`);
-    const models = result.models ?? [];
+    // Without a connection, the list that Codex sent last still helps.
+    const known = !result.ok && result.code === 'unreachable' && provider.kind === 'openai-codex';
+    const models = (result.ok ? result.models : known ? await withReleases(provider.kind, []) : undefined) ?? [];
+    if (!result.ok && !models.length) throw new Error(`Discovery failed: ${result.message}`);
     this.contextLengths.set(
       `${organizationId}:${name}`,
       new Map(models.flatMap(({ id, contextLength }) => (contextLength ? [[id, contextLength]] : []))),
