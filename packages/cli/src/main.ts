@@ -874,6 +874,7 @@ function printUsage(): void {
   printCommandRow('update', 'Check for and install CLI updates');
   printCommandRow('startup', 'Manage automatic startup on boot');
   printCommandRow('help', 'Display help for a command');
+  printCommandRow('--version', 'Print the installed Ujima version');
   printInfoRow('More:', 'ujima help <command>  |  ujima <command> --help', { dim: true });
   console.info(`   ${chalk.gray('↳')} ${chalk.white('Environment:')}`);
   printInfoRow('UJIMA_HOME', '~/.ujima', { dim: true });
@@ -1232,6 +1233,11 @@ export { cmdStartup };
 
 export async function main(): Promise<void> {
   const [, , command, ...rest] = process.argv;
+
+  if (command === '--version' || command === '-v') {
+    console.log(getLocalVersion());
+    return;
+  }
 
   // Handle global help
   if (!command || command === 'help' || command === '--help' || command === '-h') {

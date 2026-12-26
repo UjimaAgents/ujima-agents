@@ -6,6 +6,7 @@ Every `ujima` command, flag, and environment variable. [All docs](README.md)
 
 | Command | What it does |
 |---------|--------------|
+| `ujima --version` or `ujima -v` | Print the installed Ujima version |
 | [`ujima start`](#ujima-start) | Start the API and web UI |
 | `ujima stop` | Stop Ujima, whether it runs in the foreground or background |
 | [`ujima init`](#ujima-init) | Set up an organization from the terminal |
