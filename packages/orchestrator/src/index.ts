@@ -195,5 +195,11 @@ export type {
   UpdateOrganizationInput,
 } from './services/index.js';
 
-export { hasCodexAccessToken, readCodexAccessToken } from './utils/codex-auth.js';
+export {
+  CODEX_CLIENT_ID,
+  OPENAI_AUTH_ISSUER,
+  hasCodexLogin,
+  saveCodexTokens,
+  type CodexTokens,
+} from './utils/codex-auth.js';
 export { hasClaudeCodeLogin } from './utils/claude-code-auth.js';

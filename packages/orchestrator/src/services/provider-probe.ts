@@ -1,7 +1,10 @@
-import { releaseDay, withReleases } from './model-releases.js';
+import { keepCodexModels, releaseDay, savedCodexModels, withReleases } from './model-releases.js';
 import { normalizeProviderKey } from '@ujima/framework';
 import {
+  CODEX_BASE_URL,
   PROVIDER_KINDS,
+  classifyProviderError,
+  codexFetch,
   getDefaultOpenAiCompatBaseUrl,
   isNetworkError,
   providerDisplayName,
@@ -10,7 +13,7 @@ import {
 } from '@ujima/llm';
 import { isKeylessProviderKind, isRouterKind, ROUTERS, type DiscoveredModel, type RouterKind } from '@ujima/shared';
 import { friendlyProviderErrorMessage } from '../utils/error-message.js';
-import { hasCodexAccessToken } from '../utils/codex-auth.js';
+import { codexAccessToken, readCodexLogin } from '../utils/codex-auth.js';
 import { hasClaudeCodeLogin } from '../utils/claude-code-auth.js';
 
 /** Codes a connection probe can fail with. */
@@ -72,9 +75,9 @@ export async function probeProviderConnection(input: ProviderProbeInput): Promis
   const label = providerDisplayName(kind);
 
   if (kind === 'openai-codex') {
-    return hasCodexAccessToken()
-      ? { ok: true, message: 'Codex login configured', ...(input.includeReleaseDates ? { models: await withReleases(kind, []) } : {}) }
-      : failure('auth', 'Codex login needed');
+    const login = readCodexLogin();
+    if (login?.apiKey) return probeProviderConnection({ ...input, provider: 'openai', apiKey: login.apiKey, baseUrl: undefined });
+    return login ? checkCodex(input) : failure('auth', 'Codex login needed');
   }
   if (kind === 'anthropic-claude-code') {
     return hasClaudeCodeLogin()
@@ -142,6 +145,30 @@ export async function probeProviderConnection(input: ProviderProbeInput): Promis
     return failure('unknown', `${label} connection failed. Check the endpoint and network.`);
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+const CODEX_SIGN_IN_ENDED = 'Your ChatGPT sign-in has ended. Sign in again.';
+/** The version of the Codex program whose models Ujima asks for when none is installed. */
+const CODEX_VERSION = '0.179.0';
+
+/** Asks Codex for its models, which costs nothing, and keeps the list. */
+async function checkCodex({ baseUrl, timeoutMs = 15_000, includeReleaseDates }: ProviderProbeInput): Promise<ProviderProbeResult> {
+  const { client_version: version = CODEX_VERSION } = await savedCodexModels();
+  const url = `${baseUrl?.trim().replace(/\/+$/, '') || CODEX_BASE_URL}/models?client_version=${encodeURIComponent(version)}`;
+  try {
+    const response = await codexFetch(codexAccessToken)(url, { signal: AbortSignal.timeout(timeoutMs) });
+    if (response.status === 401) return failure('auth', CODEX_SIGN_IN_ENDED);
+    keepCodexModels(response.ok ? await response.json().catch(() => null) : null);
+    return {
+      ok: true,
+      // The list is not a public service, so without a refusal the login counts.
+      message: response.ok ? 'Codex login works' : `Codex login found, but Codex answered with HTTP ${response.status}`,
+      ...(includeReleaseDates ? { models: await withReleases('openai-codex', []) } : {}),
+    };
+  } catch (error) {
+    if (classifyProviderError(error).code === 'auth') return failure('auth', CODEX_SIGN_IN_ENDED);
+    return failure('unreachable', "Can't reach Codex. Check your internet connection, then retry.");
   }
 }
 

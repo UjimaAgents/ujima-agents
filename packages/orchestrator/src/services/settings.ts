@@ -55,7 +55,6 @@ import { visiblePublicChannels } from './channel-visibility.js';
 import type { ApprovalResolveInput } from './approval.js';
 import { resolveAgentMemberId } from './member-id.js';
 import { collectCursorPages } from '../utils/cursor-pages.js';
-import { hasCodexAccessToken } from '../utils/codex-auth.js';
 import { hasClaudeCodeLogin } from '../utils/claude-code-auth.js';
 import { publicModels } from './model-releases.js';
 import { publicRouterModels, probeProviderConnection } from './provider-probe.js';
@@ -385,11 +384,9 @@ export class SettingsService {
     }
 
     if (authMode === 'chatgpt') {
-      return {
-        provider: providerKey,
-        ok: hasCodexAccessToken(),
-        message: hasCodexAccessToken() ? 'Codex login configured' : 'Codex login needed',
-      };
+      const { kind, baseUrl } = team.providers[providerKey];
+      const address = kind === 'openai-codex' ? baseUrl : undefined;
+      return { provider: providerKey, ...(await testProviderEndpoint('openai-codex', address, '')) };
     }
 
     if (authMode === 'claude-code') {

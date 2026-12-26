@@ -1,6 +1,6 @@
 import { normalizeProviderKey, type AgentTeamHandle } from '@ujima/framework';
 import { isKeylessProviderKind, type ProviderAuthMode } from '@ujima/shared';
-import { hasCodexAccessToken } from '../utils/codex-auth.js';
+import { hasCodexLogin } from '../utils/codex-auth.js';
 import { hasClaudeCodeLogin } from '../utils/claude-code-auth.js';
 
 export interface TeamSummary {
@@ -55,7 +55,7 @@ export function listProviderStatuses(
     providers.push({
       name,
       hasKey: authMode === 'chatgpt'
-        ? hasCodexAccessToken()
+        ? hasCodexLogin()
         : (authMode as string) === 'claude-code'
           ? hasClaudeCodeLogin()
           : isKeylessProvider(team, name) || normalizedCredentials.has(normalizeProviderKey(name)),
