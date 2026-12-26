@@ -381,6 +381,11 @@ export interface ComputerScope {
   seen?: string;
 }
 
+/** The question for a person, in the words of the agent. */
+export function computerQuestion({ kind, name, label }: ComputerScope): string {
+  return kind === 'app' ? `Can I use ${name}?` : `Can I press “${label}” in ${name}?`;
+}
+
 export function buildComputerScope(scope: ComputerScope): string {
   return `computer:${JSON.stringify(scope)}`;
 }

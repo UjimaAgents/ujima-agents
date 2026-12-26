@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { computerAccess, createApiServices, pauseComputer, type ApiServices } from '@ujima/orchestrator';
 import { createPermissionMiddleware } from '@ujima/permissions';
+import { MessageSchema } from '@ujima/shared';
 import { createOnboardedFixture } from './helpers/create-onboarded-fixture.js';
 import { startScriptedModel, type ToolCall } from './helpers/scripted-model.js';
 
@@ -206,12 +207,17 @@ describe('agents that use an app on this Mac', () => {
     expect(actions()).toEqual(['press Buy label']);
   });
 
-  it('stops in the middle of an action', async () => {
+  it('stops in the middle of an action when the person writes "Stop"', async () => {
     world({ slow: true });
     const { id } = await run('kofi', [open], [use('type', { n: 2, text: '1.2' })], [use('press', { n: 1 })]);
     void approve().catch(() => undefined);
     await vi.waitFor(() => expect(actions()).toEqual(['type Weight, kg 1.2']), 5000);
-    services.runs.cancelRun(organizationId(), id);
+    const thread = fixture.repo.getChannel(organizationId(), 'general')!.id;
+    services.conversations.publishMessage(MessageSchema.parse({
+      id: 'stop', organizationId: organizationId(), threadId: thread, channelId: thread, senderId: fixture.ownerId, content: 'Stop',
+      senderKind: 'human', kind: 'human', createdAt: new Date().toISOString(),
+    }));
+    expect(status(id)).toBe('cancelled');
     // The computer is free at once.
     world({ slow: false });
     const next = await run('ines', [open]);

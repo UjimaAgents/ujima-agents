@@ -4,6 +4,8 @@ import {
   SocketEventNames,
   getDirectMessageThreadId,
   isOneToOneThread,
+  parseApprovalReasonValue,
+  parseComputerScope,
   type MemberAlertFailureStage,
   type Member,
   type Message,
@@ -1457,6 +1459,9 @@ export function createApiServices(context: ApiServicesContext): ApiServices {
       action: input.action,
       resourcePath: input.resourcePath,
       approvalId: input.approvalId,
+      computer: parseComputerScope(
+        parseApprovalReasonValue(context.repo.getApproval(input.organizationId, input.approvalId)?.reason, 'scope'),
+      ),
     });
   });
   const adminDomain = createAdminDomain({

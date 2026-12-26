@@ -1,4 +1,5 @@
 import {
+  computerQuestion,
   parseApprovalDisplayScopesFromReason,
   parseApprovalReasonValue,
   parseComputerScope,
@@ -94,7 +95,7 @@ export function approvalToCard(
   if (attachmentRequestScope) {
     title = `Can I add ${attachmentRequestScope.serverDisplayName} to ${attachmentRequestScope.targetDisplayName}?`;
   } else if (computer) {
-    title = computer.kind === "app" ? `Can I use ${computer.name}?` : `Can I press “${computer.label}” in ${computer.name}?`;
+    title = computerQuestion(computer);
   } else if (shellParsed) {
     title = "Can I run this command?";
     shellScope = shellParsed;
