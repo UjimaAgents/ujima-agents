@@ -256,7 +256,12 @@ export function ReasoningTracePanel({
     }
 
     if (nextNewTraceCount === undefined) return;
-    const frame = requestAnimationFrame(() => setNewTraceCount(nextNewTraceCount));
+    const frame = requestAnimationFrame(() => {
+      const container = getTraceScrollContainer(rootRef.current);
+      // Nothing is out of sight when all steps fit.
+      const allInView = !!container && container.scrollHeight <= container.clientHeight + 1;
+      setNewTraceCount(allInView ? 0 : nextNewTraceCount);
+    });
     return () => cancelAnimationFrame(frame);
   }, [autoScroll, liveSteps]);
 

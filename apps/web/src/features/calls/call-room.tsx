@@ -121,7 +121,8 @@ export function CallRoom({
   }
 
   const [agent] = agents;
-  const asked = question && agent;
+  // Before the call, what goes wrong with it comes first. The question waits in the chat too.
+  const asked = call && question && agent;
   return (
     <section
       aria-label={`Call with ${target.name}`}
