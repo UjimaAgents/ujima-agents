@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Error messages link to the setting that fixes them. From a failed chat, add or reconnect a provider, change the agent’s model, or open the provider’s billing page.
 - Agents decide when to answer. Write without naming anyone, and a small model wakes the agents that fit. The line under the message shows who takes it. Ujima picks the model: one made for decisions, or else a cheap one of a provider or subscription you connected. Choose another one in the last step of the setup or under **Settings → Providers**.
 - Your phone gets fewer messages. A small model finds the ones that need a person now. Progress notes and chats between agents stay in the chat. Approvals and questions always arrive, and webhooks still get everything.
 - An agent at work leaves a separate request for later and answers it in a turn of its own. Corrections and questions about the work still reach it before its next step.
@@ -30,7 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- An error that names a settings page now links to it. When an agent has no provider, the chat shows **Open provider settings** and **Try again**. Both disappeared before.
+- Signing in from a chat link and returning from Settings now reopen the same conversation.
+- When an agent has no provider, the chat keeps **Add provider** and **Try again** visible.
 - **Install skills in Settings** in the workflow editor opens the plugins. It opened the connectors before.
 - A question that an agent waits on now reaches Telegram, WhatsApp, and webhooks. Only approvals did before.
 - The reasoning setting of an agent now works with GPT-6 models. It was left out of the request before.

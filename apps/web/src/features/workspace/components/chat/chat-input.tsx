@@ -1,5 +1,6 @@
 "use client";
 
+import { withSettingsLinks } from "@/features/settings/shared/settings-links";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
@@ -1529,7 +1530,7 @@ function ChatInputComponent({
           </div>
         </div>
         {error && !clearConfirmation ? (
-          <p role="alert" className="mx-3 mt-2 text-small font-semibold text-bad-ink">{error}</p>
+          <p role="alert" className="mx-3 mt-2 text-small font-semibold text-bad-ink">{withSettingsLinks(error)}</p>
         ) : null}
       </div>
     </div>

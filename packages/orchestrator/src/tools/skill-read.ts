@@ -47,14 +47,14 @@ export const skillReadTool: OrchestratorTool<typeof schema> = {
       // A person can still name a skill that is hidden here, with `@skill:<name>` in a message.
       const available = skills.filter((s) => !s.disableModelInvocation).map((s) => s.commandName).join(', ');
       return {
-        error: `Skill "${name}" not found.`,
+        error: `Skill "${name}" not found. Check installed skills in Settings → Tools → Plugins.`,
         available_skills: available || 'none',
       };
     }
 
     return (
       loadSkill(repo, skill, argumentsText) ?? {
-        error: `The file of skill "${name}" is missing: ${skill.skillPath}. A person can install the plugin again in Settings.`,
+        error: `The file of skill "${name}" is missing: ${skill.skillPath}. A person can install the plugin again in Settings → Tools → Plugins.`,
       }
     );
   },

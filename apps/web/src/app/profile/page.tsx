@@ -2,6 +2,7 @@ import { PersonFace } from "@/components/ui/agent-face";
 import { Chip, Group, Row } from "@/components/ui/parts";
 import { redirect } from "next/navigation";
 import { LogoutButton } from "@/components/logout-button";
+import { chatStorageKey } from "@/features/workspace/conversation-routing";
 import { SettingsLayout } from "@/features/settings/shared/settings-layout";
 import { DaemonUnavailablePanel } from "@/features/system/daemon-unavailable-panel";
 import { roleTitle } from "@/features/team/role-title";
@@ -31,7 +32,7 @@ export default async function ProfilePage() {
   ];
 
   return (
-    <SettingsLayout page="profile" workspaceName={organizationName} personName={member.name}>
+    <SettingsLayout chatKey={chatStorageKey(bootstrap)} page="profile" workspaceName={organizationName} personName={member.name}>
       <div className="flex w-full max-w-180 flex-col gap-5.5">
         <div className="flex flex-wrap items-center gap-5.5 rounded-panel bg-fill px-7 py-6.5 max-md:px-5">
           <PersonFace name={member.name} size={96} />

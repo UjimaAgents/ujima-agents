@@ -1,3 +1,4 @@
+import { withSettingsLinks } from "@/features/settings/shared/settings-links";
 import { ChevronDown } from "lucide-react";
 import type { MessageTakenBy as TakenBy } from "@ujima/shared/browser";
 import { AgentFace, agentIndex } from "@/components/ui/agent-face";
@@ -30,14 +31,15 @@ export function MessageTakenBy({
     </span>
   );
   if (problem) {
+    const credit = creditUrl(problem);
     return (
       <div className={PILL}>
         {faces}
         <span>
-          <strong>Everyone answers this one.</strong> {problem}
+          <strong>Everyone answers this one.</strong> {withSettingsLinks(problem)}
         </span>
-        <Button kind="card" size="xs" href={creditUrl(problem) ?? PROVIDER_SETTINGS_HREF}>
-          {creditUrl(problem) ? "Add credit" : "Settings"}
+        <Button kind="card" size="xs" href={credit ?? PROVIDER_SETTINGS_HREF}>
+          {credit ? "Add credit" : "Settings"}
         </Button>
       </div>
     );

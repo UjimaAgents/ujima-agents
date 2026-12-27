@@ -29,7 +29,7 @@ const PROVIDER_TIMEOUT_MS = 15_000;
 
 /** What a run, a Test and the settings page say about a connector that answers 401. */
 export const SIGN_IN_NEEDED =
-  'This connector needs sign-in. The owner can sign in under Settings > MCPs > Servers.';
+  'This connector needs sign-in. The owner can sign in under Settings → Tools.';
 
 /** Safe to show: never holds an answer from the provider, which could contain a token. */
 export class SignInError extends Error {}

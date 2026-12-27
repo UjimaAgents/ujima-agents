@@ -1,3 +1,4 @@
+import { withSettingsLinks } from "@/features/settings/shared/settings-links";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { memo, useState, type ReactNode } from "react";
 import Link from "next/link";
@@ -270,7 +271,7 @@ export const ApprovalCard = memo(function ApprovalCard({
       {data.approvalsNeeded > 1 ? <p className="text-small text-mute">{data.approvalsNeeded} approvals needed</p> : null}
       {showDescription ? <MarkdownInline content={data.description} className="block" /> : null}
       <ApprovalContent data={data} />
-      {data.error ? <p className="text-small font-semibold text-bad-ink">{data.error}</p> : null}
+      {data.error ? <p className="text-small font-semibold text-bad-ink">{withSettingsLinks(data.error)}</p> : null}
 
       {data.status !== "pending" ? (
         <div>
@@ -335,7 +336,7 @@ export const ApprovalCard = memo(function ApprovalCard({
               {computer ? computer.name : confirmingGrant ? <ScopedLabelText label={optionLabels[confirmingGrant]} /> : null}
             </strong>
             .{computer ? " An important press still needs your yes each time." : ""}{" "}
-            You can take this back in Settings → {computer ? "Tools" : "Policies"}.
+            You can take this back in {withSettingsLinks(computer ? "Settings → Tools" : "Settings → Policies")}.
           </>
         }
         cancelLabel="Go back"

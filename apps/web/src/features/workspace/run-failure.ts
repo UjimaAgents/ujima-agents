@@ -1,7 +1,9 @@
 import type { RunState } from "@ujima/shared/browser";
+import { creditUrl } from "../decisions/decision-model";
+import { settingsHref } from "../settings/shared/settings-pages";
 
-export const PROVIDER_SETTINGS_HREF = "/settings/organization?tab=providers";
-export const POLICY_SETTINGS_HREF = "/settings/organization?tab=policies";
+export const PROVIDER_SETTINGS_HREF = settingsHref("providers");
+export const POLICY_SETTINGS_HREF = settingsHref("policies");
 
 export const RUN_FAILURE_FALLBACK =
   "The agent stopped before finishing. Retry, or check the logs in your terminal.";
@@ -13,11 +15,26 @@ export interface RunFailureDetail {
   errorCode?: string;
 }
 
-const PROVIDER_ERROR_CODES = new Set(["auth", "not_configured", "model_not_found"]);
-
-/** True when the fix for this failure lives in provider settings. */
-export function failureNeedsProviderSettings(errorCode: string | undefined): boolean {
-  return errorCode !== undefined && PROVIDER_ERROR_CODES.has(errorCode);
+export function runFailureAction(
+  { errorCode, agentId }: RunFailureDetail,
+  provider?: string,
+  message = "",
+): { label: string; href: string } | undefined {
+  const providerQuery = provider ? `&provider=${encodeURIComponent(provider)}` : "";
+  switch (errorCode) {
+    case "not_configured":
+      return { label: "Add provider", href: `${PROVIDER_SETTINGS_HREF}&add=1${providerQuery}` };
+    case "auth":
+      return { label: "Open provider settings", href: PROVIDER_SETTINGS_HREF + providerQuery };
+    case "model_not_found": {
+      const agentQuery = agentId ? `&agent=${encodeURIComponent(agentId)}` : "";
+      return { label: "Choose another model", href: settingsHref("agents") + agentQuery };
+    }
+    case "no_credit": {
+      const href = creditUrl(message, provider);
+      return href ? { label: "Add credit", href } : { label: "Open provider settings", href: PROVIDER_SETTINGS_HREF + providerQuery };
+    }
+  }
 }
 
 export function runFailureMessage(run: Pick<RunState, "summary">): string {

@@ -1,3 +1,4 @@
+import { withSettingsLinks } from "@/features/settings/shared/settings-links";
 import { memo, useState } from "react";
 import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import type { InteractiveQuestion } from "@ujima/shared/browser";
@@ -68,7 +69,7 @@ export const QuestionCard = memo(function QuestionCard({
           </button>
         ))}
       </div>
-      {error ? <p className="text-small font-semibold text-bad-ink">{error}</p> : null}
+      {error ? <p className="text-small font-semibold text-bad-ink">{withSettingsLinks(error)}</p> : null}
       {hasMultiple && onIndexChange ? (
         <div className="flex items-center gap-1">
           <IconButton

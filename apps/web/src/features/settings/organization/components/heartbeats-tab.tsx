@@ -1,5 +1,6 @@
 "use client";
 
+import { withSettingsLinks } from "@/features/settings/shared/settings-links";
 import { AgentFace, agentIndex } from "@/components/ui/agent-face";
 import { Button, IconButton } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -186,7 +187,7 @@ export const HeartbeatsTab = memo(function HeartbeatsTab() {
                       {agent?.name ?? "No agent"}, {cronWords(heartbeat.cronExpression).replace(/^E/, "e")}
                       {channelName ? `, in #${channelName}` : null}
                     </span>
-                    {heartbeat.lastError ? <span className="block text-small text-bad-ink">Error: {heartbeat.lastError}</span> : null}
+                    {heartbeat.lastError ? <span className="block text-small text-bad-ink">Error: {withSettingsLinks(heartbeat.lastError)}</span> : null}
                   </>
                 }
                 actions={

@@ -39,8 +39,7 @@ import { CallRoom } from "@/features/calls/call-room";
 import { useCall } from "@/features/calls/call-store";
 import { EmptyChat } from "./empty-chat";
 import {
-  PROVIDER_SETTINGS_HREF,
-  failureNeedsProviderSettings,
+  runFailureAction,
   resolveRetryContent,
 } from "../run-failure";
 import { connectionNotice, sendBlockedReason } from "../connection-status";
@@ -650,9 +649,15 @@ export function ChannelView({
       setRetrying(false);
     }
   }, [prefillComposer, retryContent]);
-  const failedAgentName = feed.errorDetail?.agentId
-    ? memberById.get(feed.errorDetail.agentId)?.name
-    : undefined;
+  const failedAgent = feed.errorDetail?.agentId ? memberById.get(feed.errorDetail.agentId) : agentMember;
+  const failedAgentName = failedAgent?.name;
+  const failureAction = feed.errorDetail && runFailureAction(
+    { ...feed.errorDetail, agentId: feed.errorDetail.agentId ?? failedAgent?.id },
+    failedRun?.fallbackModel?.split("/")[0] ??
+      failedAgent?.llm ??
+      roles?.find((role) => role.name === failedAgent?.roleName)?.provider,
+    feed.error ?? "",
+  );
   const connectionCopy = connectionNotice(feed.connection);
   const composerSendBlocked = sendBlockedReason(feed.connection);
 
@@ -1024,9 +1029,9 @@ export function ChannelView({
                 body={feed.error}
                 actions={
                   <>
-                    {failureNeedsProviderSettings(feed.errorDetail?.errorCode) ? (
-                      <Button kind="card" size="sm" href={PROVIDER_SETTINGS_HREF}>
-                        Open provider settings
+                    {failureAction ? (
+                      <Button kind="card" size="sm" href={failureAction.href}>
+                        {failureAction.label}
                       </Button>
                     ) : null}
                     {retryContent && !isReadOnly ? (

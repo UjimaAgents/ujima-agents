@@ -116,7 +116,7 @@ describe('decisions about who answers', () => {
     [
       'a refusal',
       () => Response.json({ answers: { q0: { type: 'refusal' } } }),
-      'The model that decides gave no answer. Choose another one.',
+      'The model that decides gave no answer. Choose another one in Settings → Providers.',
     ],
   ])('wakes every agent for a person on %s, and says why', async (_case, failure, problem) => {
     const { say, ownerId, id } = await team();
@@ -164,7 +164,7 @@ describe('decisions about who answers', () => {
     expect(await say(ownerId, 'The header is broken')).toEqual({ woken: ['Ben'], takenBy: { memberIds: ['Ben'] } });
     text = 'Ben should do it.';
     expect((await say(ownerId, 'The footer is broken')).takenBy?.problem).toBe(
-      'The model that decides gave no answer. Choose another one.',
+      'The model that decides gave no answer. Choose another one in Settings → Providers.',
     );
   });
 

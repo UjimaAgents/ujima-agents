@@ -1,5 +1,6 @@
 "use client";
 
+import { withSettingsLinks } from "@/features/settings/shared/settings-links";
 import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -66,7 +67,7 @@ export function OpenRouterSignInButton({ onKey, className }: { onKey: (key: stri
         <ChevronRight aria-hidden="true" />
       </Button>
       {verifier ? <p role="status" className="basis-full text-sub text-mute">Approve Ujima in the new tab. This page goes on by itself.</p> : null}
-      {error ? <p role="alert" className="basis-full text-sub font-semibold text-bad-ink">{error}</p> : null}
+      {error ? <p role="alert" className="basis-full text-sub font-semibold text-bad-ink">{withSettingsLinks(error)}</p> : null}
     </>
   );
 }

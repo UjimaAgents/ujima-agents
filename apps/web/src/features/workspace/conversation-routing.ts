@@ -99,6 +99,20 @@ export function resolveSelectedConversationFromSearchParams(
 
 const LOCATION_PARAMS = ["view", "agent", "agentId", "channel", "channelId"];
 
+/** Carry only workspace navigation through sign-in, never an arbitrary return URL. */
+export function workspaceLocationSearch(search: SearchParamsLike): string {
+  const params = new URLSearchParams();
+  for (const key of LOCATION_PARAMS) {
+    const value = getParamValue(search, key);
+    if (value) params.set(key, value);
+  }
+  return params.size ? `?${params}` : "";
+}
+
+export function chatStorageKey(bootstrap: BootstrapResponse) {
+  return `ujima.chat.${bootstrap.organization?.id}.${bootstrap.auth.member?.id}`;
+}
+
 /** Query string that opens `target`, keeping parameters that do not pick a view. */
 export function workspaceSearch(
   currentSearch: string,

@@ -159,7 +159,7 @@ describe('calls', () => {
     const { body: settings } = await without.api<CallSettingsResponse>('GET', `/calls/settings?organizationId=${without.organizationId}`);
     expect(settings.current).toBeUndefined();
     expect(settings.offers.map(({ maker }) => maker)).toEqual(['OpenAI']);
-    expect((await without.tryStart({ agentId: without.id('Ines') })).body).toMatchObject({ message: 'Your provider has no voice for calls.' });
+    expect((await without.tryStart({ agentId: without.id('Ines') })).body).toMatchObject({ message: 'Your provider has no voice for calls. Connect one in Settings → Providers → Voice.' });
     expect(without.provider.requests).toEqual([]);
 
     const { provider, tryStart, id, shown } = await team();

@@ -14,7 +14,7 @@ import { providerLabelFromToken } from "@/features/providers/catalog";
 import { settingsFetch } from "@/features/settings/shared/settings-api";
 import { PROVIDER_SETTINGS_HREF } from "@/features/workspace/run-failure";
 import { jsonRequest } from "@/lib/json-request";
-import { modelTitle, pricePerThousandMessages, type DecidedAgent } from "./decision-model";
+import { creditUrl, modelTitle, pricePerThousandMessages, type DecidedAgent } from "./decision-model";
 import { useDecisionModels } from "./use-decision-models";
 
 type Trial = { decider: Decider; result?: DecisionModelTryResponse; error?: string };
@@ -76,6 +76,8 @@ export function DecisionModelModal({
     words.every((word) => `${id} ${name ?? ""}`.toLowerCase().includes(word)),
   );
   const tried = trial?.decider.provider === provider && trial.decider.model === model ? trial : null;
+  const problem = error ?? tried?.error;
+  const credit = problem && creditUrl(problem);
   const answering = agents.filter(({ id }) => tried?.result?.memberIds.includes(id));
 
   return (
@@ -142,8 +144,8 @@ export function DecisionModelModal({
           {rows.some(({ inputPrice }) => inputPrice !== undefined) ? " Prices are for 1,000 messages." : ""}
         </p>
 
-        {error || tried?.error ? (
-          <Notice kind="bad" title={error ?? tried?.error} />
+        {problem ? (
+          <Notice kind="bad" title={problem} actions={credit && <Button kind="card" size="sm" href={credit}>Add credit</Button>} />
         ) : (
           <div role="status" className="flex min-h-18 items-center gap-3 rounded-group bg-fill px-4 py-3">
             {tried?.result ? (

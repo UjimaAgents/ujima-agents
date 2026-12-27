@@ -151,7 +151,7 @@ export class ToolServiceImpl implements ToolService {
     const policy = team.getRole(member.roleName)?.withheldTools?.includes(preparedInvocation.toolId)
       // First, so that no approval, organization rule or resumed run gives the tool back.
       ? policyResult(false, false, {
-          reason: `Role "${member.roleName}" does not have the tool "${preparedInvocation.toolId}".`,
+          reason: `Role "${member.roleName}" does not have the tool "${preparedInvocation.toolId}". Change its tools in Settings → Team.`,
         })
       // Before the replay: a yes for a press does not count when the window changed since.
       : preparedInvocation.toolId === "computer"
@@ -492,12 +492,12 @@ export class ToolServiceImpl implements ToolService {
       )
     ) {
       throw new Error(
-        `MCP server "${serverId}" is not attached to member "${invocation.memberId}"`,
+        `MCP server "${serverId}" is not attached to member "${invocation.memberId}". Check its access in Settings → Tools.`,
       );
     }
     const server = this.repo.getMcpServer(invocation.organizationId, serverId);
     if (server?.status !== "active") {
-      throw new Error(`MCP server "${server?.name ?? serverId}" is turned off`);
+      throw new Error(`MCP server "${server?.name ?? serverId}" is turned off. Enable it in Settings → Tools.`);
     }
 
     const def = materializeMcpDef(this.repo, server);

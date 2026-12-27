@@ -107,6 +107,7 @@ export type OnboardingTestProviderRequest = z.infer<typeof OnboardingTestProvide
 export const ProviderTestFailureCodeSchema = z.enum([
   'auth',
   'unreachable',
+  'no_credit',
   'rate_limited',
   'model_not_found',
   'unknown',

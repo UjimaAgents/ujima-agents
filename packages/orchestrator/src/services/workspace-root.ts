@@ -64,7 +64,7 @@ export function getOrganizationWithWorkspaceRoot(
   if (!root) {
     throw new WorkspaceRootRequiredError(
       organizationId,
-      'root_path is not set - complete onboarding first',
+      'Choose a project folder in Settings → General.',
     );
   }
   return organization;
@@ -77,7 +77,7 @@ export function assertWorkspaceRootPathExists(workspaceRoot: string): string {
   }
   const resolved = resolve(trimmed);
   if (!existsSync(resolved)) {
-    throw new Error(`workspace root "${resolved}" does not exist on disk`);
+    throw new Error(`workspace root "${resolved}" does not exist on disk. Choose a project folder in Settings → General.`);
   }
   return resolved;
 }

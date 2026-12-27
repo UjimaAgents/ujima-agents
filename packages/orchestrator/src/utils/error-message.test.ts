@@ -48,7 +48,7 @@ describe('describeRunFailure', () => {
       providerKind: 'openrouter',
       baseUrl: 'http://localhost:9000/v1',
     });
-    expect(failure.message).toBe("Can't reach OpenRouter at http://localhost:9000. Check that it's running, then retry.");
+    expect(failure.message).toBe("Can't reach OpenRouter at http://localhost:9000. Check that it's running or change its address in Settings → Providers.");
   });
 
   it('maps 429 to rate-limit copy', () => {
@@ -60,7 +60,7 @@ describe('describeRunFailure', () => {
   it("shows the server's reason for providers that use a local sign-in", () => {
     const limit = Object.assign(apiCallError(429), { message: 'Codex returned 429: The usage limit has been reached' });
     expect(describeRunFailure(limit, { providerKind: 'openai-codex' }).message).toBe(
-      'OpenAI Codex is limiting your usage. (Codex returned 429: The usage limit has been reached)',
+      'OpenAI Codex is limiting your usage. Choose a fallback model in Settings → Providers. (Codex returned 429: The usage limit has been reached)',
     );
     const signedOut = Object.assign(apiCallError(401), { message: 'Codex returned 401: Unauthorized' });
     expect(describeRunFailure(signedOut, { providerKind: 'openai-codex' }).message).toBe(
@@ -85,7 +85,7 @@ describe('describeRunFailure', () => {
     );
     expect(failure).toMatchObject({
       code: 'model_not_found',
-      message: 'Model "llama3.1" isn\'t available on Ollama. Pick another model in the agent\'s settings, or run: ollama pull llama3.1',
+      message: 'Model "llama3.1" isn\'t available on Ollama. Pick another model in Settings → Team, or run: ollama pull llama3.1',
     });
   });
 
@@ -95,7 +95,7 @@ describe('describeRunFailure', () => {
         providerKind: 'openai',
         model: 'gpt-9',
       }).message,
-    ).toBe('Model "gpt-9" isn\'t available on OpenAI. Pick another model in the agent\'s settings.');
+    ).toBe('Model "gpt-9" isn\'t available on OpenAI. Pick another model in Settings → Team.');
   });
 
   it('leaves unclassified errors on the existing errorMessage path', () => {

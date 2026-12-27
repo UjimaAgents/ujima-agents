@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { DaemonUnavailablePanel } from "@/features/system/daemon-unavailable-panel";
-import { WorkspaceShell } from "@/features/workspace/components/workspace-shell";
+import { WorkspaceLoginRedirect, WorkspaceShell } from "@/features/workspace/components/workspace-shell";
 import { getServerBootstrap, getServerRolePresets, getServerTeamSettings } from "@/server/ujima-daemon";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +18,7 @@ export default async function WorkspaceLayout({ children }: { children: React.Re
   ]);
   if (!bootstrap) return <DaemonUnavailablePanel />;
   if (bootstrap.onboardingStatus === "pending" && !bootstrap.auth.authenticated) redirect("/onboarding");
-  if (!bootstrap.auth.authenticated || !bootstrap.auth.user || !bootstrap.auth.member) redirect("/login");
+  if (!bootstrap.auth.authenticated || !bootstrap.auth.user || !bootstrap.auth.member) return <WorkspaceLoginRedirect />;
 
   return (
     <WorkspaceShell bootstrap={bootstrap} rolePresets={rolePresets} teamSettings={teamSettings}>

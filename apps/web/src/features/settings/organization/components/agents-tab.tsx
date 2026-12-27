@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { AgentFace, agentIndex } from "@/components/ui/agent-face";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -54,7 +55,11 @@ export function AgentsTab({
   const agentMembers = members.filter((m) => m.kind === "agent");
   const activeAgents = agentMembers.filter((m) => !m.retiredAt);
   const retiredAgents = agentMembers.filter((m) => m.retiredAt);
-  const [editingAgent, setEditingAgent] = useState<Member | null>(null);
+  const requested = useSearchParams().get("agent");
+  const [editingAgent, setEditingAgent] = useState<{ agent: Member; startTab?: "Model" } | null>(() => {
+    const agent = activeAgents.find((member) => member.id === requested || member.name === requested);
+    return agent ? { agent, startTab: "Model" } : null;
+  });
   const [showCreate, setShowCreate] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Member | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -182,7 +187,7 @@ export function AgentsTab({
                 <p className="truncate">{roleTitle(member.roleName, titles)}</p>
                 <p className="mb-2.5 truncate text-sub text-mute">{modelName(member)}</p>
                 <div className="flex items-center justify-between gap-1.5">
-                  <Button kind="card" size="sm" aria-label={`Edit ${member.name}`} onClick={() => setEditingAgent(member)}>
+                  <Button kind="card" size="sm" aria-label={`Edit ${member.name}`} onClick={() => setEditingAgent({ agent: member })}>
                     Edit
                   </Button>
                   <MoreMenu name={member.name}>
@@ -226,7 +231,8 @@ export function AgentsTab({
 
       {editingAgent ? (
         <AgentEditorModal
-          agent={editingAgent}
+          agent={editingAgent.agent}
+          startTab={editingAgent.startTab}
           members={members}
           teamSettings={teamSettings}
           rolePresets={rolePresets}

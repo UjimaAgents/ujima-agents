@@ -1,5 +1,6 @@
 "use client";
 
+import { withSettingsLinks } from "@/features/settings/shared/settings-links";
 import { useState } from "react";
 import { Lock, Server } from "lucide-react";
 import type { VoiceModel } from "@ujima/api-schema";
@@ -66,7 +67,7 @@ export function VoiceOffers({ organizationId, offers, onConnected }: { organizat
                 </Button>
                 {error ? (
                   <p role="alert" className="w-full text-small font-semibold text-bad-ink">
-                    {error}
+                    {withSettingsLinks(error)}
                   </p>
                 ) : null}
               </form>
