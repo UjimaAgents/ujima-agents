@@ -1,12 +1,15 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { withSettingsLinks } from "@/features/settings/shared/settings-links";
+import { settingsHref } from "@/features/settings/shared/settings-pages";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
   ArrowRight,
   ArrowUp,
   BookOpen,
+  ChartColumn,
   Clock,
   Copy,
   File as FileIcon,
@@ -29,15 +32,13 @@ import {
 } from "lucide-react";
 import { AttachmentSchema, type AttachmentCategory } from "@ujima/shared/browser";
 import {
-  clampReasoningEffortForProvider,
   ASSET_REF_PATTERN,
   decodeAssetReference,
-  getReasoningEffortsForProvider,
-  type ReasoningEffort,
 } from "@ujima/shared/browser";
 import { MemberFace } from "@/components/ui/agent-face";
 import { Button, IconButton } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
+import type { ReasoningChoice } from "@/features/workspace/hooks/use-reasoning-choice";
 import { roleTitle } from "@/features/team/role-title";
 import { useFaceState } from "../../hooks/use-face-state";
 import { useWorkspaceStore } from "../../workspace-store";
@@ -99,19 +100,18 @@ interface MentionTrigger {
   query: string;
 }
 
-export type ComposerCommand = "summarize" | "clear" | "goal" | "schedule";
-type ThreadCommand = Exclude<ComposerCommand, "goal" | "schedule">;
+export type ComposerCommand = "summarize" | "clear" | "goal" | "schedule" | "usage";
+type ThreadCommand = Exclude<ComposerCommand, "goal" | "schedule" | "usage">;
 
 const SLASH_COMMANDS = [
   { command: "goal", description: "Turn messages into goals with tasks, until you turn it off", Icon: Flag },
   { command: "schedule", description: "Send the next message on a schedule", Icon: Clock },
   { command: "summarize", description: "Shorten the conversation and keep the last messages", Icon: Copy },
   { command: "clear", description: "Hide the older messages and keep one summary", Icon: Trash2 },
+  { command: "usage", description: "See the tokens that your agents used", Icon: ChartColumn },
 ] as const;
-
-function reasoningLabel(value: ReasoningEffort): string {
-  return value === "extra_high" ? "Extra high" : value.charAt(0).toUpperCase() + value.slice(1);
-}
+/** One word after a slash is a command, and never a message for the agents. */
+const LOOKS_LIKE_COMMAND = /^\/[a-z][\w-]*$/i;
 
 function getExactSlashCommandDefinition(value: string) {
   const trimmed = value.trim();
@@ -489,10 +489,7 @@ function ChatInputComponent({
   stoppableRunIds,
   onStopRuns,
   readOnly = false,
-  reasoningProvider,
-  reasoningModelValue,
-  reasoningEffort: reasoningEffortPreference,
-  onReasoningEffortChange,
+  reasoning,
 }: {
   placeholder?: string;
   organizationId?: string;
@@ -516,10 +513,7 @@ function ChatInputComponent({
   stoppableRunIds?: string[];
   onStopRuns?: () => Promise<void> | void;
   readOnly?: boolean;
-  reasoningProvider?: string;
-  reasoningModelValue?: string;
-  reasoningEffort?: ReasoningEffort;
-  onReasoningEffortChange?: (value: ReasoningEffort) => void;
+  reasoning?: ReasoningChoice;
 }) {
   const members = useWorkspaceStore((state) => state.members);
   const activeRuns = useWorkspaceStore((state) => state.globalActiveRuns);
@@ -532,8 +526,11 @@ function ChatInputComponent({
   const [isCommanding, setIsCommanding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeMentionIndex, setActiveMentionIndex] = useState(0);
+  const router = useRouter();
   const [activeSlashIndex, setActiveSlashIndex] = useState(0);
-  const [slashMenuDismissed, setSlashMenuDismissed] = useState(false);
+  /** The text for which the person closed the menu of commands or mentions. It opens again when they type on. */
+  const [menuClosedFor, setMenuClosedFor] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const [clearConfirmation, setClearConfirmation] = useState(false);
   const [selection, setSelection] = useState({ start: 0, end: 0 });
   const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);
@@ -560,22 +557,6 @@ function ChatInputComponent({
       ? "Describe the goal…"
       : placeholder;
   const composerPlaceholder = readOnly ? "You can only read this conversation" : activePlaceholder;
-  const reasoningOptions = useMemo(
-    () =>
-      getReasoningEffortsForProvider(reasoningProvider ?? "", reasoningModelValue).map((value) => ({
-        value,
-        label: reasoningLabel(value),
-      })),
-    [reasoningModelValue, reasoningProvider],
-  );
-  const defaultReasoningEffort = reasoningOptions.some((option) => option.value === "medium")
-    ? "medium"
-    : reasoningOptions[0]?.value ?? "none";
-  const selectedReasoningEffort = clampReasoningEffortForProvider(
-    reasoningProvider ?? "",
-    reasoningEffortPreference ?? defaultReasoningEffort,
-    reasoningModelValue,
-  );
 
   const [appliedPrefillNonce, setAppliedPrefillNonce] = useState(prefill?.nonce);
   if (prefill && prefill.nonce !== appliedPrefillNonce) {
@@ -697,7 +678,11 @@ function ChatInputComponent({
     uploadControllersRef.current.clear();
     for (const attachment of attachmentsRef.current) revokePreviewUrl(attachment);
   }, [revokePreviewUrl]);
-  useEffect(() => cleanupUploads, [cleanupUploads]);
+  useEffect(() => {
+    // React can run the cleanup and keep the component, for example after a code change.
+    mountedRef.current = true;
+    return cleanupUploads;
+  }, [cleanupUploads]);
   const hasAttachments = attachments.length > 0;
   const visibleAttachments = readOnly ? [] : attachments;
   const hasDraft = !readOnly && (content.trim().length > 0 || visibleAttachments.length > 0);
@@ -707,12 +692,12 @@ function ChatInputComponent({
     () => SLASH_COMMANDS.filter((option) => option.command.startsWith(slashQuery ?? "")),
     [slashQuery],
   );
-  const slashMenuOpen = slashQuery !== null && !slashMenuDismissed && slashMenuOptions.length > 0;
+  const slashMenuOpen = slashQuery !== null && menuClosedFor !== content && slashMenuOptions.length > 0;
 
   const [prevSlashQuery, setPrevSlashQuery] = useState<string | null>(slashQuery);
+  if (menuClosedFor !== null && menuClosedFor !== content) setMenuClosedFor(null);
   if (slashQuery !== prevSlashQuery) {
     setPrevSlashQuery(slashQuery);
-    setSlashMenuDismissed(false);
     setActiveSlashIndex(0);
   }
 
@@ -828,7 +813,16 @@ function ChatInputComponent({
     }
     return offsets;
   }, [mentionMenuSections]);
-  const mentionMenuOpen = mentionOpen && flatSuggestions.length > 0;
+  const mentionMenuOpen = mentionOpen && menuClosedFor !== content && flatSuggestions.length > 0;
+  const menuOpen = slashMenuOpen || mentionMenuOpen;
+  useEffect(() => {
+    if (!menuOpen) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setMenuClosedFor(content);
+    };
+    document.addEventListener("pointerdown", closeOutside, true);
+    return () => document.removeEventListener("pointerdown", closeOutside, true);
+  }, [content, menuOpen]);
   const activeReplyTo = readOnly ? null : replyTo;
   const activeSlashSelection = Math.min(activeSlashIndex, Math.max(slashMenuOptions.length - 1, 0));
 
@@ -1036,6 +1030,10 @@ function ChatInputComponent({
     if (sendBlockedReason) return;
     if (isSending || uploading || (next.length === 0 && attachments.length === 0)) return;
 
+    if (attachments.length === 0 && LOOKS_LIKE_COMMAND.test(next)) {
+      setError(`There is no command ${next}. Type / to see all commands.`);
+      return;
+    }
     voice.stopListening();
     setError(null);
     setIsSending(true);
@@ -1043,7 +1041,7 @@ function ChatInputComponent({
       await onSend(next, attachments.map((attachment) => attachment.id), {
         ...(goalMode ? { goalMode: true } : {}),
         ...(scheduleMode ? { scheduleMode: true } : {}),
-        reasoningEffort: selectedReasoningEffort,
+        reasoningEffort: reasoning?.chosen,
       });
       for (const attachment of attachments) {
         revokePreviewUrl(attachment);
@@ -1071,6 +1069,13 @@ function ChatInputComponent({
       requestAnimationFrame(() => focusEditorAt(remainder.length));
       return;
     }
+    // The command stays in the box until it is done, which can take a while. The menu must not.
+    setMenuClosedFor(content);
+    if (command.command === "usage") {
+      clearDraft();
+      router.push(settingsHref("token-usage"));
+      return;
+    }
     if (command.command === "clear") {
       setClearConfirmation(true);
       setError(null);
@@ -1085,7 +1090,7 @@ function ChatInputComponent({
       await onCommand(command.command, currentContent, {
         ...(goalMode ? { goalMode: true } : {}),
         ...(scheduleMode ? { scheduleMode: true } : {}),
-        reasoningEffort: selectedReasoningEffort,
+        reasoningEffort: reasoning?.chosen,
       });
       clearDraft();
       setClearConfirmation(false);
@@ -1136,9 +1141,9 @@ function ChatInputComponent({
     }
   };
 
-  const menuClass = "absolute bottom-full left-0 z-20 mb-2.5 max-h-80 w-full overflow-y-auto rounded-group border border-line bg-card p-2 text-ink shadow-xl";
+  const menuClass = "absolute bottom-full left-0 z-20 mb-2.5 max-h-80 w-full overflow-y-auto rounded-group border border-line bg-card p-1.5 text-ink shadow-xl";
   const rowClass = (active: boolean) =>
-    `flex w-full items-center gap-3 rounded-field px-3 py-2 text-left ${active ? "bg-tint-strong" : "hover:bg-fill"}`;
+    `flex h-8.5 w-full items-center gap-2.5 rounded-field px-2.5 text-left max-md:h-10 ${active ? "bg-tint-strong" : "hover:bg-fill"}`;
   const modeChip = (label: string, Icon: typeof Flag, offLabel: string, onOff?: () => void) => (
     <span className="inline-flex h-8.5 items-center gap-2 rounded-full bg-tint-strong pr-1 pl-3 text-sub font-bold text-accent-ink">
       <Icon className="size-4" aria-hidden="true" />
@@ -1152,6 +1157,7 @@ function ChatInputComponent({
   return (
     <div className="shrink-0 px-3 pt-1.5">
       <div
+        ref={rootRef}
         className="relative"
         onDragEnter={(event) => {
           event.preventDefault();
@@ -1184,8 +1190,8 @@ function ChatInputComponent({
         <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleAttachmentInput} />
 
         {slashMenuOpen ? (
-          <div role="group" aria-label="Commands" className={`${menuClass} max-w-115`}>
-            <p className="px-3 pt-1.5 pb-1 text-small text-faint">Commands</p>
+          <div role="group" aria-label="Commands" className={`${menuClass} max-w-105`}>
+            <p className="px-2.5 pt-1 pb-0.5 text-label text-faint">Commands</p>
             {slashMenuOptions.map((option, index) => (
               <button
                 key={option.command}
@@ -1197,20 +1203,18 @@ function ChatInputComponent({
                 onMouseEnter={() => setActiveSlashIndex(index)}
                 className={rowClass(index === activeSlashSelection)}
               >
-                <option.Icon className="size-4.5 shrink-0 text-mute" aria-hidden="true" />
-                <span className="min-w-0 flex-1">
-                  <strong className="block">/{option.command}</strong>
-                  <span className="block text-small text-mute">{option.description}</span>
-                </span>
+                <option.Icon className="size-4 shrink-0 text-mute" aria-hidden="true" />
+                <strong className="shrink-0">/{option.command}</strong>
+                <span className="min-w-0 truncate text-small text-mute">{option.description}</span>
               </button>
             ))}
           </div>
         ) : null}
         {!readOnly && mentionMenuOpen ? (
-          <div role="group" aria-label="Mentions" className={`${menuClass} max-w-95`}>
+          <div role="group" aria-label="Mentions" className={`${menuClass} max-w-80`}>
             {mentionMenuSections.map((section, sectionIndex) => (
               <div key={section.label}>
-                {mentionMenuSections.length > 1 ? <p className="px-3 pt-1.5 pb-1 text-small text-faint">{section.label}</p> : null}
+                {mentionMenuSections.length > 1 ? <p className="px-2.5 pt-1 pb-0.5 text-label text-faint">{section.label}</p> : null}
                 {section.items.map((suggestion, itemIndex) => {
                   const index = (mentionSectionOffsets[sectionIndex] ?? 0) + itemIndex;
                   const member = members.find((item) => item.id === suggestion.id);
@@ -1233,14 +1237,12 @@ function ChatInputComponent({
                       className={rowClass(index === activeMentionIndex)}
                     >
                       {Icon ? (
-                        <Icon className="size-4.5 shrink-0 text-mute" aria-hidden="true" />
+                        <Icon className="size-4 shrink-0 text-mute" aria-hidden="true" />
                       ) : member ? (
-                        <MemberFace member={member} members={members} state={faceState(member.id)} size={36} />
+                        <MemberFace member={member} members={members} state={faceState(member.id)} size={22} />
                       ) : null}
-                      <span className="min-w-0 flex-1">
-                        <strong className="block truncate">{suggestion.name}</strong>
-                        {detail ? <span className="block truncate text-small text-mute">{detail}</span> : null}
-                      </span>
+                      <strong className="max-w-2/3 shrink-0 truncate">{suggestion.name}</strong>
+                      {detail ? <span className="min-w-0 truncate text-small text-mute">{detail}</span> : null}
                     </button>
                   );
                 })}
@@ -1423,7 +1425,7 @@ function ChatInputComponent({
                   }
                   if (event.key === "Escape") {
                     event.preventDefault();
-                    setSlashMenuDismissed(true);
+                    setMenuClosedFor(content);
                     return;
                   }
                 }
@@ -1453,7 +1455,7 @@ function ChatInputComponent({
                   }
                   if (event.key === "Escape") {
                     event.preventDefault();
-                    setActiveMentionIndex(0);
+                    setMenuClosedFor(content);
                     return;
                   }
                 }
@@ -1487,12 +1489,12 @@ function ChatInputComponent({
             ) : null}
             {voice.isListening ? <VoiceInputWaves levels={voice.audioLevels} /> : null}
             <span className="flex-1" />
-            {reasoningOptions.length > 1 ? (
+            {reasoning ? (
               <Select
                 size="sm"
-                value={selectedReasoningEffort}
-                onChange={(event) => onReasoningEffortChange?.(event.target.value as ReasoningEffort)}
-                options={reasoningOptions}
+                value={reasoning.value ?? ""}
+                onChange={(event) => reasoning.onChange(event.target.value)}
+                options={reasoning.options}
                 placeholder="Reasoning"
                 ariaLabel="Reasoning effort"
                 menuPlacement="up"
@@ -1517,6 +1519,8 @@ function ChatInputComponent({
                       ? "Run summarize"
                       : exactSlashCommand?.command === "schedule"
                         ? "Enable schedule mode"
+                        : exactSlashCommand?.command === "usage"
+                          ? "Open token use"
                         : "Send message")
                 }
                 kind={canSend ? "main" : "soft"}

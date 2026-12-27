@@ -9,8 +9,8 @@ import { Tile } from "@/components/ui/parts";
 import { useWorkspaceStore } from "@/features/workspace/workspace-store";
 import type { Member } from "@ujima/shared/browser";
 import type { CallTarget } from "./api";
-import { hangUp, startCall, toggleMute, useCall } from "./call-store";
-import { clock } from "./words";
+import { agentVoice, hangUp, startCall, toggleMute, useCall } from "./call-store";
+import { clock, costWords } from "./words";
 
 export function CallButton({ target }: { target: CallTarget }) {
   return (
@@ -26,14 +26,16 @@ export function CallButton({ target }: { target: CallTarget }) {
   );
 }
 
+/** How long the call goes on, and what it cost until now. */
 export function CallTime() {
   const startedAt = useCall((state) => state.call?.startedAt);
+  const cost = useCall((state) => costWords(state.call?.cents));
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(timer);
   }, []);
-  return startedAt ? <span className="tabular-nums">{clock((now - Date.parse(startedAt)) / 1_000)}</span> : null;
+  return startedAt ? <span className="tabular-nums">{[clock((now - Date.parse(startedAt)) / 1_000), cost].filter(Boolean).join(", ")}</span> : null;
 }
 
 /** What an agent does in this call, or nothing when it is not in it. */
@@ -89,7 +91,7 @@ export function MiniCall({ onOpen, team, className = "" }: { onOpen?: () => void
   if (!target || !call || (target.tryModel && !team)) return null;
   const shown = members.find(({ id }) => id === (speaker?.memberId ?? target.agentId));
   const face = shown ? (
-    <CallFace name={shown.name} index={agentIndex(members, shown.id)} state={speaker ? "speaks" : call.working.length ? "thinks" : "listens"} className="size-10.5" />
+    <CallFace name={shown.name} index={agentIndex(members, shown.id)} state={speaker ? "speaks" : call.working.length ? "thinks" : "listens"} loudness={agentVoice} className="size-10.5" />
   ) : (
     <Tile icon={Phone} />
   );

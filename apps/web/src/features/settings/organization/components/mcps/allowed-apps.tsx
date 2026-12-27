@@ -6,8 +6,24 @@ import { MemberFace } from "@/components/ui/agent-face";
 import { Notice } from "@/components/ui/notice";
 import { Group, Row, Section } from "@/components/ui/parts";
 import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
+import { ComputerAccessRows, useComputerAccess } from "@/features/workspace/components/chat/computer-access-dialog";
 
 export const isAppRule = (rule: PolicyAllowRule) => rule.mcpId.startsWith("computer:");
+
+/** What macOS must allow before agents can use apps. Not shown where agents cannot use any. */
+export function MacAccess({ orgId }: { orgId: string }) {
+  const access = useComputerAccess(orgId);
+  if (!access?.available) return null;
+  const ready = access.granted && access.pictures;
+  return (
+    <Section
+      title="Apps on this Mac"
+      description={ready ? "Your agents can use your apps. They ask before they use a new one" : "Switch on Ujima in both lists, and your agents can use your apps"}
+    >
+      <ComputerAccessRows organizationId={orgId} access={access} />
+    </Section>
+  );
+}
 
 /** The apps that agents use without a question. There is nothing to set up, so without such an app there is nothing to see. */
 export function AllowedApps({ orgId, members }: { orgId: string; members: Member[] }) {
@@ -71,7 +87,7 @@ export function AllowedApps({ orgId, members }: { orgId: string; members: Member
       </Group>
       <p className="flex gap-3 px-1.5 text-mute">
         <Lock className="mt-1 size-4 shrink-0" aria-hidden="true" />
-        No agent can use terminals, code editors, browsers, password managers, Finder, System Settings or Ujima itself.
+        No agent can use password managers or Ujima itself.
       </p>
     </Section>
   );

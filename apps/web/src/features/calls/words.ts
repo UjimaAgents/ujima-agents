@@ -2,13 +2,17 @@ import type { CallRecord } from "@ujima/shared/browser";
 
 const count = (value: number, one: string) => `${value} ${one}${value === 1 ? "" : "s"}`;
 
-export const perMinute = (cents: number) => `about ${count(cents, "cent")} per minute`;
+/** Empty when the provider publishes no price per minute. */
+export const perMinute = (cents?: number) => (cents ? `about ${count(Math.max(1, Math.round(cents)), "cent")} per minute` : "");
+
+/** Empty when nobody knows the cost. */
+export const costWords = (cents = 0) =>
+  cents >= 100 ? `$${(cents / 100).toFixed(2)}` : cents >= 1 ? count(Math.round(cents), "cent") : cents > 0 ? "less than 1 cent" : "";
 
 /** "4 minutes, 20 cents", with only what is known. */
-export function callSummary({ seconds, cents = 0, problem }: Pick<CallRecord, "seconds" | "cents" | "problem">): string {
+export function callSummary({ seconds, cents, problem }: Pick<CallRecord, "seconds" | "cents" | "problem">): string {
   const length = seconds < 60 ? count(Math.max(seconds, 1), "second") : count(Math.round(seconds / 60), "minute");
-  const cost = cents >= 100 ? `$${(cents / 100).toFixed(2)}` : cents >= 1 ? count(Math.round(cents), "cent") : cents > 0 ? "less than 1 cent" : "";
-  return `${[length, cost].filter(Boolean).join(", ")}${problem ? `. ${problem}` : ""}`;
+  return `${[length, costWords(cents)].filter(Boolean).join(", ")}${problem ? `. ${problem}` : ""}`;
 }
 
 export function clock(seconds: number): string {
@@ -16,15 +20,9 @@ export function clock(seconds: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
-const SHOWN = 170;
-/** The end of a long answer, from the start of a sentence, so that the newest words stay in view. */
-export function lastWords(text: string): string {
-  if (text.length <= SHOWN) return text;
-  const sentences = text.match(/[^.!?]+(?:[.!?]+(?=\s|$)|[.!?]*)/g) ?? [text];
-  let shown = "";
-  for (const sentence of sentences.reverse()) {
-    if (shown && shown.length + sentence.length > SHOWN) break;
-    shown = sentence + shown;
-  }
-  return shown.trim();
+/** The start of a text up to this share of it, without half a word. */
+export function wordsUntil(text: string, from: number, share: number): number {
+  const until = Math.round(from + (text.length - from) * Math.min(1, share));
+  if (until >= text.length) return text.length;
+  return Math.max(from, text.lastIndexOf(" ", until));
 }

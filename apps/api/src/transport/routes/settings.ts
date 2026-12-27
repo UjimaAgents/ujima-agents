@@ -12,6 +12,7 @@ import {
   ChannelOperationParamsSchema,
   ChannelUpdateSchema,
   DiscoverModelsResponseSchema,
+  ReasoningModesResponseSchema,
   ListOrganizationsResponseSchema,
   OrganizationQuerySchema,
   OrganizationSettingsQuerySchema,
@@ -496,6 +497,21 @@ export function registerSettingsRoutes(
         voiceModel: req.body.voiceModel,
         voices: req.body.voices,
       }),
+  });
+
+  register({
+    method: 'get',
+    path: '/settings/reasoning-modes',
+    auth: { kind: 'org-session', organizationId: orgQuery },
+    schema: {
+      description: 'List how much a model can be told to think',
+      tags: ['Settings'],
+      querystring: OrganizationQuerySchema.extend({ provider: z.string().min(1), model: z.string().min(1) }),
+      response: { 200: ReasoningModesResponseSchema, 401: ApiErrorSchema, 403: ApiErrorSchema, 404: ApiErrorSchema },
+    },
+    error: { notFound: 'Organization not found' },
+    handler: async (req, { organizationId }) =>
+      settings.reasoningModes(organizationId, req.query.provider, req.query.model),
   });
 
   register({

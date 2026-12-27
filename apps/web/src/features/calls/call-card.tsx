@@ -10,14 +10,14 @@ import { Tile } from "@/components/ui/parts";
 import { useWorkspaceStore } from "@/features/workspace/workspace-store";
 import { callSummary } from "./words";
 
-/** What stays in the chat after a call. */
+/** What stays in the chat after a call, on the side of the person who called. */
 export function CallCard({ call, called, selfId }: { call: CallRecord; /** The name of the agent or channel. */ called: string; selfId?: string }) {
   const [reading, setReading] = useState(false);
   const members = useWorkspaceStore((state) => state.members);
   const caller = call.personId === selfId ? "You" : (members.find(({ id }) => id === call.personId)?.name ?? "Somebody");
   const title = `${caller} called ${called}`;
   return (
-    <div className="mx-auto flex w-full max-w-115 items-center gap-3 rounded-group bg-fill px-4 py-3 [&>span:first-child]:bg-card">
+    <div className={`${call.personId === selfId ? "ml-auto" : "mr-auto"} flex w-full max-w-115 items-center gap-3 rounded-group bg-fill px-4 py-3 [&>span:first-child]:bg-card`}>
       <Tile icon={Phone} />
       <p className="min-w-0 flex-1 leading-[21px]">
         <strong className="block truncate font-extrabold">{title}</strong>

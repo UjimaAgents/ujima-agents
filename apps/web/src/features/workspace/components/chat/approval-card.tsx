@@ -133,7 +133,7 @@ function ApprovalContent({ data }: { data: ApprovalCardData }) {
     return (
       <ul className="flex flex-col gap-1.5">
         {[
-          { icon: AppWindow, text: "I see and use only this app." },
+          { icon: AppWindow, text: "I see and use only this app. With “Always allow”, I ask nothing more in it." },
           { icon: MousePointer2, text: "You can go on working. Only a menu that I open takes your keyboard, for half a second." },
           { icon: Server, text: `What the window shows goes to ${computerScope.model ?? "the model that I use"}.` },
         ].map(({ icon: Icon, text }) => (

@@ -6,8 +6,9 @@ import { CallFace, FaceShape, agentIndex, type CallFaceState } from "@/component
 import { Button } from "@/components/ui/button";
 import { creditUrl } from "@/features/decisions/decision-model";
 import { CallBar, CallTime } from "./call-controls";
-import { askAgent, hangUp, startCall, useCall, yourVoice } from "./call-store";
-import { lastWords, perMinute } from "./words";
+import { agentVoice, askAgent, hangUp, startCall, useCall, yourVoice } from "./call-store";
+import { Captions } from "./captions";
+import { perMinute } from "./words";
 
 type Agent = { id: string; name: string; kind: string };
 
@@ -40,7 +41,7 @@ const OnTint = ({ children, className = "" }: { children: ReactNode; className?:
   </div>
 );
 
-/** The call fills the place of the chat. The faces are the screen, and one big line says what you or the agent says. */
+/** The call fills the place of the chat. The faces are the screen, and below them stands what you and the agents say. */
 export function CallRoom({
   agents,
   members,
@@ -66,51 +67,51 @@ export function CallRoom({
   const faceState = (id: string): CallFaceState =>
     stuck ? "sleeps" : speaker?.memberId === id ? "speaks" : call?.working.includes(id) ? "thinks" : "listens";
   const face = (agent: Agent, className: string, state = faceState(agent.id)) => (
-    <CallFace name={agent.name} index={agentIndex(members, agent.id)} state={state} className={className} />
+    <CallFace name={agent.name} index={agentIndex(members, agent.id)} state={state} loudness={agentVoice} className={className} />
   );
   const nameOf = (id?: string) => agents.find((agent) => agent.id === id)?.name;
 
-  const { small, big, hint } = wordsOf();
-  function wordsOf(): { small?: string; big: string; hint?: ReactNode } {
+  // In a channel, the words of the next agent are there while another one still speaks. They wait for their turn.
+  const lines = (call?.lines ?? []).filter(({ text }, index, all) => text || index === all.length - 1);
+  const speaking = direct ? -1 : lines.findLastIndex(({ memberId }) => memberId === speaker?.memberId);
+  const said = speaking < 0 ? lines : lines.filter(({ memberId }, index) => index <= speaking || memberId === call?.personId);
+
+  const { big, hint } = wordsOf();
+  function wordsOf(): { big: string; hint?: ReactNode } {
     if (stuck) return { big: phase === "blocked" ? "I cannot hear you." : "I cannot pick up.", hint: withSettingsLinks(problem) };
-    if (phase === "permission") return { small: "Your browser asks once.", big: `Press Allow, and ${direct ? "I" : "we"} can hear you.` };
+    if (phase === "permission") return { big: `Press Allow, and ${direct ? "I" : "we"} can hear you.`, hint: "Your browser asks once." };
     if (!call) return { big: "One moment, I pick up." };
-    const you = call.heard ? "You" : undefined;
-    if (direct) {
-      // The voice says "one moment" while the agent works, and its words stay until the person speaks.
-      if (call.turn === "agent" && call.said) {
-        return { small: speaker ? `Speak at any time, and ${target?.name} stops.` : undefined, big: lastWords(call.said.text) };
-      }
-      return { small: you, big: call.heard || "I am listening." };
-    }
-    if (speaker?.text) {
-      return { small: call.heard ? `You: ${call.heard}` : undefined, big: speaker.text, hint: "Press another face to ask somebody else." };
-    }
+    const words = direct ? "I am listening." : "We are listening.";
+    if (direct) return { big: words };
+    if (speaker) return { big: words, hint: "Press another face to ask somebody else." };
     if (call.unanswered?.undecided) {
       const { problem: why } = call.unanswered;
       const credit = why && creditUrl(why);
       return {
-        small: "I cannot tell who you mean right now.",
-        big: "Say a name, and that agent answers.",
-        hint: why ? (
-          <span className="flex flex-wrap items-center justify-center gap-3 rounded-[24px] bg-card px-5 py-2 text-sub text-ink has-[a]:pr-2">
-            <span className="py-1.5">
-              <strong>{withSettingsLinks(why)}</strong> The call goes on.
-            </span>
-            {credit ? (
-              <Button kind="soft" size="sm" href={credit}>
-                Add credit
-              </Button>
+        big: words,
+        hint: (
+          <span className="flex flex-col items-center gap-2">
+            I cannot tell who you mean. Say a name, and that agent answers.
+            {why ? (
+              <span className="flex flex-wrap items-center justify-center gap-3 rounded-[24px] bg-card px-5 py-2 text-sub text-ink has-[a]:pr-2">
+                <span className="py-1.5">
+                  <strong>{withSettingsLinks(why)}</strong> The call goes on.
+                </span>
+                {credit ? (
+                  <Button kind="soft" size="sm" href={credit}>
+                    Add credit
+                  </Button>
+                ) : null}
+              </span>
             ) : null}
           </span>
-        ) : undefined,
+        ),
       };
     }
     const next = nameOf(call.askNext);
     const busy = call.working.map(nameOf).filter((name) => name !== undefined);
     return {
-      small: you,
-      big: call.heard || "We are listening.",
+      big: words,
       hint: call.unanswered
         ? "You said this to somebody else, so nobody answers."
         : next
@@ -127,7 +128,7 @@ export function CallRoom({
   return (
     <section
       aria-label={`Call with ${target.name}`}
-      className={`flex min-w-0 flex-1 flex-col items-center overflow-y-auto bg-tint-strong px-5 pt-4.5 pb-8 md:rounded-panel md:px-6.5 md:pb-6.5 ${chatOpen ? "max-md:hidden" : ""}`}
+      className={`flex min-w-0 flex-1 flex-col items-center gap-3 overflow-hidden bg-tint-strong px-5 pt-4.5 pb-8 md:rounded-panel md:px-6.5 md:pb-6.5 ${chatOpen ? "max-md:hidden" : ""}`}
     >
       <header className="flex min-h-11 w-full items-center gap-3 max-md:flex-col max-md:gap-0">
         <h1 className="truncate text-title">{target.name}</h1>
@@ -136,7 +137,8 @@ export function CallRoom({
         </p>
       </header>
 
-      <div className="flex w-full flex-1 flex-col items-center justify-center gap-3.5 py-4">
+      {/* Only this part scrolls, so the button that ends the call is always there. */}
+      <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-3.5 overflow-y-auto py-2 *:shrink-0 before:mt-auto after:mb-auto">
         {asked ? (
           <OnTint className="w-full max-w-215">
             {question(face(agents.find(({ id }) => call?.working.includes(id)) ?? agent, "size-18 md:size-29.5", "listens"))}
@@ -145,15 +147,15 @@ export function CallRoom({
             </p>
           </OnTint>
         ) : direct && agent ? (
-          <div className={`relative m-8.5 ${chatOpen ? "size-42.5" : "size-47.5 md:size-57.5"}`}>
+          <div className={`relative ${said.length ? "m-5 size-32" : "m-8.5 size-47.5 md:size-57.5"} transition-[width,height] motion-reduce:transition-none`}>
             {phase === "live" && faceState(agent.id) === "listens" ? <VoiceRings index={agentIndex(members, agent.id)} /> : null}
             {face(agent, "size-full")}
           </div>
         ) : (
-          <ul className="flex min-h-72 flex-wrap items-center justify-center gap-x-8.5 gap-y-5">
+          <ul className={`flex flex-wrap items-center justify-center gap-y-3 ${chatOpen || said.length ? `gap-x-2 text-sub ${chatOpen ? "min-h-36" : "min-h-46"}` : "min-h-60 gap-x-6"}`}>
             {agents.map((item) => {
               const speaks = speaker?.memberId === item.id;
-              const small = !!speaker || agents.length > 4 || chatOpen;
+              const small = !!speaker || said.length > 0 || agents.length > 4 || chatOpen;
               return (
                 <li key={item.id}>
                   <button
@@ -162,9 +164,9 @@ export function CallRoom({
                     aria-pressed={call?.askNext === item.id}
                     disabled={!call}
                     onClick={() => askAgent(item.id)}
-                    className={`flex flex-col items-center gap-3 rounded-group p-1.5 aria-pressed:bg-card ${speaks ? "text-section" : small ? "font-semibold text-mute" : "font-semibold"}`}
+                    className={`flex flex-col items-center rounded-group p-1.5 ${chatOpen ? "gap-1.5" : "gap-3"} aria-pressed:bg-card ${speaks ? "text-section" : small ? "font-semibold text-mute" : "font-semibold"}`}
                   >
-                    {face(item, `transition-[width,height] motion-reduce:transition-none ${speaks ? "size-35 md:size-52.5" : small ? "size-18 md:size-26" : "size-25 md:size-37.5"}`)}
+                    {face(item, `transition-[width,height] motion-reduce:transition-none ${speaks ? (chatOpen ? "size-24" : "size-28 md:size-32") : chatOpen ? "size-14" : small ? "size-16 md:size-20" : "size-25 md:size-37.5"}`)}
                     {item.name}
                   </button>
                 </li>
@@ -172,11 +174,12 @@ export function CallRoom({
             })}
           </ul>
         )}
-        {asked ? null : (
-          <div aria-live="polite" className={`flex max-w-190 flex-col gap-2 text-center ${stuck ? "" : "min-h-29"}`}>
-            {small ? <p className="line-clamp-2 text-[17px] leading-[25px] text-mute">{small}</p> : null}
-            <p className="line-clamp-5 text-[24px] leading-[33px] font-bold text-balance md:text-[27px] md:leading-[37px]">{big}</p>
-          </div>
+        {asked ? null : call && said.length ? (
+          <Captions lines={said} personId={call.personId} nameOf={(id) => nameOf(id) ?? "Somebody"} />
+        ) : (
+          <p aria-live="polite" className="text-center text-title text-balance">
+            {big}
+          </p>
         )}
         {!asked && hint ? <div className="max-w-115 text-center leading-[25px] text-mute">{hint}</div> : null}
         {!asked && direct && steps && !speaker ? <OnTint className="max-w-full [&>button]:rounded-bubble!">{steps}</OnTint> : null}

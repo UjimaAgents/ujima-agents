@@ -6,6 +6,8 @@ import { sortByCreatedAt } from './message-sort.js';
 import { toModelMessages } from './to-model-messages.js';
 import { completedRunSteps, extractToolCallIdsFromMessages, runStepsToModelMessages } from './run-transcript.js';
 
+const KEPT_PICTURES = 3;
+
 export function buildPromptMessages(input: {
   historyMessages: readonly Message[];
   currentMemberId: string;
@@ -16,9 +18,15 @@ export function buildPromptMessages(input: {
   speakerNames?: ReadonlyMap<string, string>;
   /** The run that answers the request. What it already did comes after the request, not before. */
   currentRunId?: string;
+  /** The picture in the output of a step, as a message. */
+  picturesOf?: (output: unknown) => ModelMessage[];
 }): ModelMessage[] {
   const { currentMemberId, speakerNames } = input;
   const knownToolCallIds = extractToolCallIdsFromMessages(input.historyMessages);
+  // Pictures are large, and an old one shows what is not there any more.
+  const recent = new Set(
+    (input.runSteps ?? []).filter((step) => step.runId === input.currentRunId && (step.output as { picture?: unknown } | null | undefined)?.picture).slice(-KEPT_PICTURES),
+  );
   const timeline = [
     ...input.historyMessages.map((message) => ({
       // A summary covers what came before every message that is still here.
@@ -34,7 +42,7 @@ export function buildPromptMessages(input: {
           createdAt: step.createdAt,
           id: step.id,
           own: step.runId === input.currentRunId,
-          messages: runStepsToModelMessages([step]),
+          messages: [...runStepsToModelMessages([step]), ...(recent.has(step) ? (input.picturesOf?.(step.output) ?? []) : [])],
         })),
     ),
   ].sort((left, right) => {

@@ -4,7 +4,6 @@ import type { McpServerSummary } from './spirit-mcp-helpers.js';
 import {
   SocketEventNames,
   type Message,
-  type ReasoningEffort,
   type RunState,
   type WakeReason,
 } from '@ujima/shared';
@@ -20,11 +19,13 @@ import {
 import { isComputerAvailable } from './computer.js';
 import type { ApiRepository } from './repository-reader.js';
 import { takeInterruptMessages } from '../utils/interrupt-loader.js';
+import { pictureMessages } from '../utils/pictures.js';
 import { buildAgentMessage, buildSystemMessage } from './message-factory.js';
 import type { ModelResolverInput } from './spirit-types.js';
 import { SpiritServiceBase } from './spirit-service-base.js';
 import type { AgentLoopLogger } from '../debug/agent-loop-logger.js';
 import { buildRunContext } from './agent-run-context.js';
+import { hasTokenUsage, normalizeTokenUsage } from './token-usage.js';
 import { ToolPaletteBuilder } from './tool-palette-builder.js';
 import { AgentTurn, type RunReply, type RunReplyInput } from './agent-turn.js';
 
@@ -206,9 +207,12 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     rebuildMessages: () => Promise<ModelMessage[]>;
     onFailedStep: (error: unknown) => Promise<LanguageModel | null>;
     debugLogger: AgentLoopLogger;
+    maxSteps: number;
   }): Promise<RunReply> {
-    const { debugLogger } = params;
+    const { debugLogger, maxSteps } = params;
     const { organizationId, agentId, threadId, runId, abortSignal, onChunk, onStepFinish } = params.input;
+
+    let pictures: ModelMessage[] = [];
 
     const result = await runAgentWithRetry({
       model: params.model,
@@ -216,7 +220,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       messages: params.messages,
       tools: params.toolDefs,
       attachedMcpServers: params.attachedMcpServers,
-      stopWhen: stepCountIs(this.maxIterationsPerRun),
+      stopWhen: stepCountIs(maxSteps),
       maxOutputTokens: this.maxOutputTokens,
       temperature: this.temperature,
       // Only the Codex model reads this, so no other provider gets it.
@@ -231,10 +235,13 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
         onChunk(chunk);
       },
       onStepFinish: async (step, currentSteps) => {
+        const usage = normalizeTokenUsage(step.usage);
+        if (hasTokenUsage(usage)) this.repo.addRunTokens(organizationId, runId, usage);
+        pictures = (step.toolResults ?? []).flatMap(({ output, result }) => pictureMessages(this.repo, organizationId, output ?? result));
         await debugLogger.handleStepFinish(step);
         await onStepFinish(step, currentSteps);
       },
-      loadInterruptMessages: params.takeArrivedMessages,
+      loadInterruptMessages: () => [...pictures.splice(0), ...params.takeArrivedMessages()],
       logLabel: 'spirit-agent-run',
       memberLabel: agentId,
     }, {
@@ -253,7 +260,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     const { steps, usage } = result;
     // The SDK reports "tool-calls" when it stopped between a tool result and the next step.
     if (
-      steps.length >= this.maxIterationsPerRun &&
+      steps.length >= maxSteps &&
       result.finishReason === 'tool-calls' &&
       !steps.some(stepTerminatesRun) &&
       !abortSignal.aborted
@@ -284,7 +291,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
     const runRow = this.repo.getRun?.(input.organizationId, input.runId);
     const sourceMessageId = (runRow?.sourceMessageId ?? undefined) as string | undefined;
     const sourceMessage = sourceMessageId ? this.repo.getMessage(input.organizationId, sourceMessageId) : null;
-    const reasoningEffort = sourceMessage?.metadata?.reasoningEffort as ReasoningEffort | undefined;
+    const reasoningEffort = sourceMessage?.metadata?.reasoningEffort;
 
     const modelInput = {
       organizationId: input.organizationId,
@@ -375,6 +382,7 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       rebuildMessages: async () => (await buildContext()).messages,
       onFailedStep: (error) => this.takeFallbackModel(input, modelInput, error),
       debugLogger: runCtx.debugLogger,
+      maxSteps: this.maxIterationsPerRun * (reasoningEffort === 'persistent' ? 10 : 1),
     });
   }
 

@@ -9,6 +9,8 @@ import {
   createClaudeCodeModel,
   getDefaultOpenAiCompatBaseUrl,
   isNetworkError,
+  isVoiceModel,
+  openRouterRealtimeUrl,
   providerDisplayName,
   providerErrorCodeFromStatus,
   type ProviderKind,
@@ -32,6 +34,8 @@ export interface ProviderProbeInput {
   baseUrl?: string;
   /** When given and the provider lists models, verify this one exists. */
   model?: string;
+  /** Lists the models for this job. Default: chat. */
+  job?: 'chat' | 'calls';
   includeReleaseDates?: boolean;
   onboarding?: boolean;
   /** Test seam. */
@@ -121,7 +125,8 @@ export async function probeProviderConnection(input: ProviderProbeInput): Promis
     url = `${configuredBaseUrl ?? 'https://generativelanguage.googleapis.com/v1beta'}/models?pageSize=1000`;
     headers['x-goog-api-key'] = apiKey;
   } else if (baseUrl) {
-    url = `${baseUrl}/models`;
+    // OpenRouter lists the models for calls at another address.
+    url = `${kind === 'openrouter' && input.job === 'calls' ? openRouterRealtimeUrl(baseUrl) : baseUrl}/models`;
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   }
   if (!url) return failure('unknown', `No test endpoint is available for ${label}.`);
@@ -136,7 +141,8 @@ export async function probeProviderConnection(input: ProviderProbeInput): Promis
         headers: body ? { ...headers, 'Content-Type': 'application/json' } : headers,
         signal: controller.signal,
       });
-    const keyCheck = baseUrl && !configuredBaseUrl ? await KEY_CHECKS[kind]?.(send, baseUrl) : undefined;
+    // The list of models for calls refuses a wrong key itself.
+    const keyCheck = baseUrl && !configuredBaseUrl && input.job !== 'calls' ? await KEY_CHECKS[kind]?.(send, baseUrl) : undefined;
     const response = keyCheck && !keyCheck.ok ? keyCheck : await send(url);
     if (!response.ok) {
       const body = await response.text().catch(() => '');
@@ -150,7 +156,7 @@ export async function probeProviderConnection(input: ProviderProbeInput): Promis
           `${label} rejected the request (HTTP ${response.status}).`,
       );
     }
-    const listed = parseModels(await response.json().catch(() => null), kind);
+    const listed = parseModels(await response.json().catch(() => null), kind, input.job);
     const models = input.includeReleaseDates ? await withReleases(kind, listed) : listed;
     const wanted = input.model?.trim();
     if (wanted && models.length > 0 && !models.some(({ id }) => id === wanted || id === `${wanted}:latest`)) {
@@ -198,8 +204,11 @@ async function checkCodex({ baseUrl, timeoutMs = 15_000, includeReleaseDates }: 
   }
 }
 
-/** What a model is for. `decisions`: it answers questions with a probability and cannot chat. */
-export type ModelJob = 'chat' | 'decisions';
+/**
+ * What a model is for. `decisions`: it answers questions with a probability and cannot chat.
+ * `calls`: it listens and speaks live.
+ */
+export type ModelJob = 'chat' | 'decisions' | 'calls';
 
 /** Models from an OpenAI-style `{data:[{id}]}` or Gemini-style `{models:[{name}]}` listing. */
 function parseModels(body: unknown, kind: string, job: ModelJob = 'chat'): DiscoveredModel[] {
@@ -225,7 +234,8 @@ function parseModels(body: unknown, kind: string, job: ModelJob = 'chat'): Disco
         pricing?.completion ?? (isOwnServer ? undefined : (entry.output_price ?? pricing?.output ?? pricing?.output_cost_per_token)),
       ),
       tools:
-        (entry.supported_parameters ?? entry.supported_features)?.includes('tools') ??
+        // Some lists of OpenRouter have an object here.
+        [entry.supported_parameters, entry.supported_features].find(Array.isArray)?.includes('tools') ??
         entry.supports_tool_calling ??
         entry.capabilities?.supports_function_calling,
     }];
@@ -238,6 +248,20 @@ const CREATED_IS_NO_RELEASE = ['vercel', 'edenai'];
 /** Leaves out the models of a list that cannot do the job. */
 function canDo(job: ModelJob, kind: string, entry: ListedModel): boolean {
   const { id, type, mode = 'chat', endpoints } = entry;
+  if (job === 'calls') {
+    const model = (id ?? entry.name ?? '').replace(/^models\//, '');
+    if (!isVoiceModel(kind, model)) return false;
+    // Vercel and Google say which models are live. The others show it only in the name.
+    if (kind === 'vercel') return type === 'realtime';
+    if (kind === 'openrouter') {
+      const { input_modalities: hears, output_modalities: says } = entry;
+      // https://openrouter.ai/docs/guides/overview/multimodal/realtime: each host names the protocol of its events.
+      const protocols = (endpoints ?? []).flatMap((endpoint) => (endpoint as { event_schema?: string } | null)?.event_schema ?? []);
+      if (protocols.length && !protocols.includes('openai_realtime') && !/^openai\/gpt-live/.test(model)) return false;
+      return !hears || !says || [hears, says].every((list) => list.some((item) => (typeof item === 'string' ? item : item.type) === 'audio'));
+    }
+    return kind !== 'google' || (entry.supportedGenerationMethods?.includes('bidiGenerateContent') ?? /live/.test(model));
+  }
   const path = job === 'chat' ? '/chat/completions' : '/decisions';
   // OpenRouter also lists models that only batch jobs can call. The endpoints of Eden AI are objects or an empty list.
   if (endpoints?.length && endpoints.every((endpoint) => typeof endpoint === 'string' && !endpoint.endsWith(path))) return false;
@@ -272,9 +296,12 @@ interface ListedModel {
   max_input_tokens?: number | null;
   max_context_length?: number;
   inputTokenLimit?: number;
+  supportedGenerationMethods?: string[];
   context_window?: unknown;
   endpoints?: unknown[];
-  supported_parameters?: string[] | null;
+  input_modalities?: (string | { type?: string })[];
+  output_modalities?: (string | { type?: string })[];
+  supported_parameters?: string[] | Record<string, unknown> | null;
   supported_features?: string[];
   supports_tool_calling?: boolean;
   supports_output_questions?: boolean;

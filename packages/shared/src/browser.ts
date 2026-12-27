@@ -27,11 +27,6 @@ export {
 } from "./model-catalog.js";
 export type {ProviderModelOption} from "./model-catalog.js";
 export type {ProviderAuthMode} from "./provider-kinds.js";
-export {
-  clampReasoningEffortForProvider,
-  getReasoningEffortsForProvider,
-  resolveReasoningProviderForModel,
-} from "./reasoning-catalog.js";
 export * from "./socket-events.js";
 export * from "./cursor.js";
 export * from "./conversations.js";

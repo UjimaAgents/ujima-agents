@@ -21,6 +21,7 @@ import {
   normalizeProjectFolderPath,
   upsertWorkspaceMemberScopes,
 } from './workspace-root.js';
+import { COMPUTER_SKILL_URL, isSkillUsable } from './built-in-skills.js';
 import { reclaimOrphanOrganizationsAtPath } from './workspace-path-claim.js';
 import { persistTeamConfig } from './config-sync.js';
 import { visibleChannelsFromRepo } from './settings.js';
@@ -28,11 +29,12 @@ import { visiblePublicChannels } from './channel-visibility.js';
 import type { PluginRegistryService } from './plugin-registry.js';
 
 /**
- * Skill repos to install automatically for every new organisation.
+ * Skills to install automatically for every new organisation.
  * These are best-effort: a network error or invalid URL is logged and
  * skipped rather than failing the onboarding request.
  */
 const DEFAULT_SKILL_URLS: readonly string[] = [
+  COMPUTER_SKILL_URL,
   'https://github.com/openai/skills/tree/main/skills/.curated/define-goal',
   'https://github.com/Vincent-presh/whats-next',
 ];
@@ -430,7 +432,7 @@ export class OnboardingService {
     createdBy: string,
   ): Promise<void> {
     if (!this.pluginRegistry) return;
-    for (const url of DEFAULT_SKILL_URLS) {
+    for (const url of DEFAULT_SKILL_URLS.filter(isSkillUsable)) {
       try {
         // Read inside the try: the daemon can stop, and close the database, during a download.
         const seeded = JSON.parse(this.repo.getWorkspaceSetting(organizationId, SEEDED_SKILLS_KEY) ?? '[]') as string[];

@@ -371,20 +371,34 @@ export interface TokenUsageRow {
   outputTokens: number;
 }
 
-/** Tokens recorded on messages since `since`, per member and day, newest day first. */
+/**
+ * Tokens of the runs since `since`, per member and day, newest day first.
+ * Older runs have no tokens of their own, so theirs come from their messages.
+ */
 export function listTokenUsage(db: DbHandle, organizationId: string, since: string): TokenUsageRow[] {
   return db.prepare(
-    `SELECT sender_id AS memberId,
-            substr(created_at, 1, 10) AS day,
+    `WITH used AS (
+       SELECT agent_id AS member_id, started_at AS at, input_tokens, output_tokens
+         FROM runs
+        WHERE organization_id = ? AND started_at >= ? AND output_tokens IS NOT NULL
+       UNION ALL
+       SELECT sender_id, created_at, input_tokens, output_tokens
+         FROM messages
+        WHERE organization_id = ? AND created_at >= ?
+          AND COALESCE(input_tokens, output_tokens) IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM runs
+             WHERE runs.id = json_extract(messages.metadata, '$.runId') AND runs.output_tokens IS NOT NULL
+          )
+     )
+     SELECT member_id AS memberId,
+            substr(at, 1, 10) AS day,
             SUM(COALESCE(input_tokens, 0)) AS inputTokens,
             SUM(COALESCE(output_tokens, 0)) AS outputTokens
-       FROM messages
-      WHERE organization_id = ?
-        AND created_at >= ?
-        AND COALESCE(input_tokens, output_tokens) IS NOT NULL
-      GROUP BY day, sender_id
-      ORDER BY day DESC, sender_id`,
-  ).all(organizationId, since) as TokenUsageRow[];
+       FROM used
+      GROUP BY day, member_id
+      ORDER BY day DESC, member_id`,
+  ).all(organizationId, since, organizationId, since) as TokenUsageRow[];
 }
 
 /** Size of the messages that no summary has replaced, with the tool work of their runs. */

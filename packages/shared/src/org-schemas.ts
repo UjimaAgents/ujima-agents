@@ -282,13 +282,8 @@ export const HandoffMetadataSchema = z.object({
 });
 export type HandoffMetadata = z.infer<typeof HandoffMetadataSchema>;
 
-export const ReasoningEffortSchema = z.enum([
-  "none",
-  "low",
-  "medium",
-  "high",
-  "extra_high",
-]);
+/** The name that the provider gives a level, such as "xhigh". Each model has its own, and new ones come. */
+export const ReasoningEffortSchema = z.string().regex(/^[a-z_-]{1,32}$/);
 export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
 
 export const WorkflowRunMarkerSchema = z.object({

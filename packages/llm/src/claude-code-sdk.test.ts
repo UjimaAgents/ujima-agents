@@ -247,6 +247,21 @@ describe('Claude Code SDK model', () => {
     ]);
   });
 
+  it('reports the tokens of a step that ends with a tool call', async () => {
+    const model = streamModel(async function* () {
+      const [call, stop] = stepOf({ id: 'call-1', name: 'ping', input: {} });
+      yield partial({ type: 'message_start', message: { id: 'msg_1', usage: { input_tokens: 3, cache_read_input_tokens: 100, output_tokens: 1 } } });
+      yield call!;
+      yield partial({ type: 'message_delta', usage: { output_tokens: 20 } });
+      yield stop!;
+    });
+
+    const { finishReason, usage } = await model.doGenerate(callOptions);
+
+    expect(finishReason).toBe('tool-calls');
+    expect(usage).toMatchObject({ inputTokens: 103, outputTokens: 20 });
+  });
+
   it.each([
     ['the run is stopped', (stop: AbortController) => stop.abort()],
     ['the reader goes away', (_stop: AbortController, reader: ReadableStreamDefaultReader) => void reader.cancel()],
@@ -290,6 +305,7 @@ describe('Claude Code SDK model', () => {
       // Compare only these: the options also hold the environment, which a failure would print.
       expect([options?.settingSources, options?.persistSession]).toEqual([[], false]);
       expect('ANTHROPIC_API_KEY' in options!.env!).toBe(false);
+      expect(options!.env!.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe('1');
       expect(options?.thinking).toEqual({ type: 'disabled' });
     } finally {
       vi.unstubAllEnvs();

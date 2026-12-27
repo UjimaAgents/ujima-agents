@@ -14,6 +14,7 @@ class FakeSocket extends EventEmitter {
   timeout() {
     return { emit: (_event: string, _body: unknown, answer: Answer) => (this.answer = answer) };
   }
+  connect = vi.fn();
   disconnect() {}
 }
 
@@ -42,6 +43,19 @@ describe("createSocketEventStream", () => {
     confirmed.socket.emit("connect");
     confirmed.socket.answer?.(null, { ok: true });
     expect(await confirmed.read()).toEqual([{ type: "ready" }]);
+  });
+
+  it("connects again and is ready again after the daemon restarted", async () => {
+    const { socket, read } = open();
+    socket.emit("connect");
+    socket.answer?.(null, { ok: true });
+    socket.emit("disconnect", "transport close");
+    expect(socket.connect).not.toHaveBeenCalled();
+    socket.emit("disconnect", "io server disconnect");
+    expect(socket.connect).toHaveBeenCalledOnce();
+    socket.emit("connect");
+    socket.answer?.(null, { ok: true });
+    expect(await read()).toEqual([{ type: "ready" }, { type: "ready" }]);
   });
 
   it("reports a refused or unanswered subscription", async () => {

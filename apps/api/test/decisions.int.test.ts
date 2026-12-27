@@ -104,6 +104,35 @@ describe('decisions about who answers', () => {
     expect((await say(ownerId, 'Hm')).woken).toEqual(['Ben']);
   });
 
+  it('gives the message to who spoke last, or else to the lead, when every agent is a clear no', async () => {
+    const { say, ownerId, id, repo, organizationId } = await team();
+    const organization = repo.getOrganization(organizationId)!;
+    repo.saveOrganization({ ...organization, organizationChart: { reportsTo: { [id('Ana')]: id('Cleo'), [id('Ben')]: id('Cleo') } } });
+    reply = { Ana: 0.05 };
+    expect((await say(ownerId, 'heyy')).woken).toEqual(['Cleo']);
+    expect(asked[0]?.state).toMatchObject({ lead: 'Cleo' });
+    await say(id('Ben'), 'Morning!');
+    expect((await say(ownerId, 'I see')).woken).toEqual(['Ben']);
+  });
+
+  it('sends a nudge to the agents that stayed silent, and a repeated request to all that were asked', async () => {
+    const { say, ownerId, id } = await team();
+    await say(ownerId, 'everyone should laugh at my message');
+    reply = {};
+    await say(id('Ben'), 'Haha');
+    asked.length = 0;
+    expect((await say(ownerId, '????')).woken).toEqual(['Ana', 'Cleo']);
+    expect((await say(ownerId, 'hmmmm laugh again?')).woken).toEqual(['Ana', 'Ben', 'Cleo']);
+    expect(asked).toHaveLength(0);
+    reply = { Ben: 0.9 };
+    for (const other of ['do not laugh again', 'sing again']) expect((await say(ownerId, other)).woken).toEqual(['Ben']);
+    expect(asked[0]?.state).toMatchObject({
+      earlier_messages: expect.arrayContaining([
+        expect.objectContaining({ text: 'everyone should laugh at my message', asked: ['Ana', 'Ben', 'Cleo'], no_answer_yet: ['Ana', 'Cleo'] }),
+      ]),
+    });
+  });
+
   it('keeps a direct follow-up with the agent the person just called', async () => {
     const { say, ownerId, id, repo, organizationId } = await team();
     reply = { Ana: 0.9 };

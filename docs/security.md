@@ -49,18 +49,22 @@ A connector that runs on your computer is a program with the full access of your
 
 ## Apps on this Mac
 
-An agent can use an app on your Mac in the background. It reads the text and the controls of the window, and presses, types, and chooses in it. It takes no pictures of the screen, and you keep your mouse and keyboard. Only a menu that it opens takes your keyboard, for about half a second. On other systems, agents do not have this tool.
+An agent can use an app on your Mac in the background. It reads the text and the controls of the window, and presses, clicks, drags, types, and uses shortcuts in it. It can take a picture of the window of that app, never of the whole screen, and the picture goes to its model. You keep your mouse and keyboard. A violet pointer with the name of the agent shows where it presses, scrolls, and types. It is only a drawing on that window, and it is not in the pictures of the agent. Only a menu that it opens takes your keyboard, for about half a second. When an app does not react in the background, the agent can bring it to the front. On other systems, agents do not have this tool.
 
 - **You allow each app.** Your answer counts for one agent and one task. **Always allow** counts until you take the app away under **Settings → Tools**.
-- **Important presses ask every time**, also in goal mode and in an app you always allow. Ujima looks for words such as Send, Pay, or Delete on the control and its window, in seven languages. It also asks when it cannot tell, and an agent can ask for more care, never for less. This is a list of words, so an app with misleading labels can get past it.
+- **Important presses ask again** in an app that you allowed for one task, also in goal mode. Ujima looks for words such as Send, Pay, or Delete on the control and its window, in seven languages. It also asks when it cannot tell, and an agent can ask for more care, never for less. This is a list of words, so an app with misleading labels can get past it. Clicks at a place in a picture, shortcuts, and typing ask only when the agent itself marks them as important.
+- **Always allow asks nothing more.** In an app that you always allow, the agent also sends, pays, and deletes without a question. Choose it only for apps where you accept that.
 - **Your yes counts for the window as you saw it.** If the window changed since, the agent asks again.
-- **No agent can use** terminals, code editors, script and automation apps, browsers, Finder, System Settings, password managers, remote control apps, other assistants, or Ujima itself. Telegram is closed too while it brings you the questions of agents. Ujima checks the identifier of the app, not its name. The list cannot know every app, so do not allow an app that can run commands.
-- **Passwords:** an agent cannot type into a password field.
-- **One agent at a time** uses the computer. When you start to use the same app, the agent stops and asks before it goes on. **Stop** and **Pause** work at once.
+- **Terminals, code editors, browsers, other assistants, Finder, and System Settings** reach further than one app: an agent can run commands there, change files, or act in your accounts. The question for such an app says so. After your yes, only what the agent marks as important asks again, and Ujima's rules for shell commands and files do not apply.
+- **No agent can open** password managers. In a window that shows Ujima, no agent can press or type, so that it cannot answer its own questions there. An agent that may use a terminal could still get around this. Telegram is closed while it brings you the questions of agents. Ujima checks the identifier of an app, not its name.
+- **Passwords:** an agent can type a password or a code that you give it. The chat hides the typed text in its steps, and agents never read what a password field holds. The password still goes to the provider of the model, and your message with it stays in the chat. To avoid that, fill in the field yourself.
+- **One agent at a time** uses an app. Different agents can use different apps at the same time. You can use the same app meanwhile, and the agent goes on. **Stop** and **Pause** work at once.
 
 What the window shows goes to the provider of the agent's model. Other people can write into an app, for example in a message. Agents are told that such text is data and not an instruction, but a model can still be misled, so read each question before you say yes.
 
-macOS asks for its own permission once: switch on **Ujima** under **System Settings → Privacy & Security → Accessibility**. The permission is for the small helper program that comes with Ujima, not for your terminal. To take it back, switch it off there.
+macOS asks for its own permission once. When you allow the first app, Ujima shows two buttons that open the right lists in System Settings: **Accessibility**, to read and press, and **Screen Recording**, to see the window. Switch on **Ujima** in both. You find the same buttons under **Settings → Tools**, in **Apps on this Mac**. The permission is for the small helper program that comes with Ujima, not for your terminal. To take it back, switch it off there.
+
+While an agent uses an app, the chat shows a live picture of that window to everyone who can read the conversation. Ujima takes it only while somebody looks at it, and does not save it.
 
 To keep an agent away from all apps, withhold the `computer` tool.
 

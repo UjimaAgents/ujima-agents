@@ -20,6 +20,7 @@ import {
 import { buildThreadStateBlock } from '../utils/thread-state.js';
 import { selectPromptContextMessages } from '../utils/prompt-context.js';
 import { shortenToolOutput } from '../utils/run-transcript.js';
+import { pictureMessages } from '../utils/pictures.js';
 import { buildPromptMessages } from '../utils/prompt-assembly.js';
 import { isMirrorFragileModel } from './mirror-guard.js';
 
@@ -180,6 +181,7 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
     currentRunId: runId,
     speakerNames: new Map(members.map((member) => [member.id, member.name])),
     runSteps,
+    picturesOf: (output) => pictureMessages(repo, organizationId, output),
     contextMessages,
     currentRequestMessage: sourceMessage,
     currentRequest: sourceMessage

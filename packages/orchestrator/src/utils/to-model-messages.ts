@@ -19,6 +19,7 @@ import { z } from 'zod';
 import type { ToolService } from '../services/tool-service.js';
 import type { OrchestratorTool } from '../tools/types.js';
 import type { ApiRepository } from '../services/repository-reader.js';
+import { effortToSend } from '../services/model-releases.js';
 import { ORCHESTRATOR_TOOLS } from '../tools/index.js';
 import { mcpTool } from '../tools/mcp.js';
 import { filterVisibleMessages } from './message-visibility.js';
@@ -185,7 +186,7 @@ function buildUserContent(message: Message, text: string): UserContent {
   return parts;
 }
 
-function readAttachmentFile(storagePath: string): Buffer {
+export function readAttachmentFile(storagePath: string): Buffer {
   return readFileSync(join(resolveHomeDir(), 'attachments', storagePath));
 }
 
@@ -273,14 +274,14 @@ export function providerConfigOf(team: AgentTeamHandle, name: string): ProviderC
 }
 
 /** A model of one provider. Null when the provider is not set up or has no usable key. */
-export function providerModel(params: {
+export async function providerModel(params: {
   organizationId: string;
   team: AgentTeamHandle;
   providerName: string;
   modelId: string;
   getProviderCredential: (orgId: string, key: string) => string | null;
   reasoningEffort?: ReasoningEffort;
-}): LanguageModel | null {
+}): Promise<LanguageModel | null> {
   const { providerName } = params;
   const provider = providerConfigOf(params.team, providerName);
   if (!provider) return null;
@@ -303,7 +304,7 @@ export function providerModel(params: {
     codexToken: credential?.codexToken,
     // An address belongs to the kind of provider it was entered for.
     baseUrl: kind === provider.kind ? provider.baseUrl : undefined,
-    reasoningEffort: params.reasoningEffort,
+    reasoningEffort: await effortToSend(kind, params.modelId, params.reasoningEffort),
   });
 }
 
@@ -379,10 +380,10 @@ export async function resolveSpiritModel(params: {
   // fallback uses the provider's own default model — the member/role
   // model id won't exist cross-provider — so memberModel/roleModel are
   // dropped when `isFallback` is set.
-  const buildForProvider = (
+  const buildForProvider = async (
     providerName: string,
     isFallback: boolean,
-  ): { model: LanguageModel; modelId: string } | null => {
+  ): Promise<{ model: LanguageModel; modelId: string } | null> => {
     const provider = providerConfigOf(params.team, providerName);
     if (!provider) return null;
     let modelId = params.resolveModelId(
@@ -402,19 +403,19 @@ export async function resolveSpiritModel(params: {
         params.listProviderModelsInUse?.(providerName)?.[0];
     }
     if (!modelId) return null;
-    const model = providerModel({ ...params, providerName, modelId });
+    const model = await providerModel({ ...params, providerName, modelId });
     return model && { modelId, model };
   };
 
   // 1. Preferred provider (member → role) on its configured model. Used
   //    as-is without a probe — it's the operator's explicit choice and
   //    the hot path stays fast.
-  const preferred = buildForProvider(preferredProviderName, false);
+  const preferred = await buildForProvider(preferredProviderName, false);
   if (preferred) return preferred.model;
 
   const preferredKey = normalizeProviderKey(preferredProviderName);
   if (preferredKey === 'openai' && params.team.getProvider('openai-codex')) {
-    const codex = buildForProvider('openai-codex', false);
+    const codex = await buildForProvider('openai-codex', false);
     if (codex) {
       console.warn(
         `[model-resolver] member "${params.memberId}" preferred "openai" has no API key; ` +
@@ -425,7 +426,7 @@ export async function resolveSpiritModel(params: {
   }
 
   if (preferredKey === 'anthropic' && params.team.getProvider('anthropic-claude-code')) {
-    const claudeCode = buildForProvider('anthropic-claude-code', false);
+    const claudeCode = await buildForProvider('anthropic-claude-code', false);
     if (claudeCode) {
       console.warn(
         `[model-resolver] member "${params.memberId}" preferred "anthropic" has no API key; ` +
@@ -455,7 +456,7 @@ export async function resolveSpiritModel(params: {
   const probe = params.probeFallbackModel ?? probeModelReachable;
   const triedButUnhealthy: string[] = [];
   for (const candidate of candidates) {
-    const built = buildForProvider(candidate, true);
+    const built = await buildForProvider(candidate, true);
     if (!built) continue;
     const healthy = await probe({
       organizationId: params.organizationId,

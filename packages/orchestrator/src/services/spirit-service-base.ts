@@ -36,6 +36,16 @@ const ON_CALL_PROMPT =
   'The person says this on a voice call, and your answer is read aloud. Give the result first, in at most three short ' +
   'sentences, without lists, tables or links. The words were heard by a machine, so a name can be spelled wrong.';
 
+/** Two modes of Codex are more than an effort: they also change how the agent works. */
+const MODE_PROMPTS: Record<string, string> = {
+  ultra:
+    'The person chose the mode Ultra. Split the work, and give parts that do not depend on each other to your teammates ' +
+    'without being asked, when that gets a better or faster result. Check what they hand back before you use it.',
+  persistent:
+    'The person chose the mode Persistent. Keep working until the goal is fully reached: check your result, improve it, ' +
+    'and do the useful next steps without being asked. Do not end your turn to ask whether to go on.',
+};
+
 /** Bounds the cost of a run that does not end by itself. Coding work often needs dozens of steps. */
 const DEFAULT_MAX_ITERATIONS_PER_RUN = 50;
 
@@ -404,7 +414,11 @@ export class SpiritServiceBase {
     );
 
     return composeSystemPromptSuffix({
-      extraSuffix: [pendingTaskSuffix, latestHumanMessage?.metadata?.onCall && ON_CALL_PROMPT].filter(Boolean).join('\n\n') || undefined,
+      extraSuffix: [
+        pendingTaskSuffix,
+        latestHumanMessage?.metadata?.onCall && ON_CALL_PROMPT,
+        MODE_PROMPTS[latestHumanMessage?.metadata?.reasoningEffort ?? ''],
+      ].filter(Boolean).join('\n\n') || undefined,
       messageContent: latestHumanMessage?.content,
       goalMode,
       scheduleMode: scheduleModeEnabledFromMessage(latestHumanMessage),

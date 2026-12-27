@@ -1945,6 +1945,15 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    // A run that ends with a tool, such as a reaction, has no message that could hold its tokens.
+    id: "072_run_token_counts",
+    up: (db) => {
+      if (!hasTable(db, "runs")) return;
+      db.exec("ALTER TABLE runs ADD COLUMN input_tokens INTEGER");
+      db.exec("ALTER TABLE runs ADD COLUMN output_tokens INTEGER");
+    },
+  },
 ];
 
 export interface DbOptions {

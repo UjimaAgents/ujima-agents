@@ -172,28 +172,9 @@ body {
 
 /* The face of an agent on a call. */
 @media (prefers-reduced-motion: no-preference) {
-  .call-mouth {
-    animation: call-mouth 0.9s ease-in-out infinite;
-  }
   .call-eyes {
     animation: call-eyes 5s infinite;
     transform-origin: 20px 18px;
-  }
-}
-
-@keyframes call-mouth {
-  0%,
-  100% {
-    ry: 1.6px;
-  }
-  25% {
-    ry: 4.4px;
-  }
-  55% {
-    ry: 2.6px;
-  }
-  78% {
-    ry: 5px;
   }
 }
 

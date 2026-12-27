@@ -96,6 +96,13 @@ export const DEFAULT_SPIRIT_TEMPERATURE = 0.2;
 
 export const AGENT_KIND = 'agent' as const;
 
+/** How much a model can be told to think, from light to heavy. Empty when it cannot be told. */
+export interface ReasoningModes {
+  modes: { id: string; description?: string }[];
+  /** The mode that the model takes without a choice, when that is known. */
+  standard?: string;
+}
+
 /** A model from a provider's own model list. Many providers give little more than the id. */
 export interface DiscoveredModel {
   releasedAt?: string;

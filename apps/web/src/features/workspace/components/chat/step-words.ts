@@ -46,13 +46,19 @@ const SUMMARY: Record<OpType, [string, string]> = {
   computer: ["used an app", "used an app, # steps"],
 };
 
-/** One step in an app on this Mac. */
+/** One call for an app on this Mac: its first step, and how many came after it. */
 export function computerTitle(op: AggregatedOperation): string {
-  const { action, app = "an app", target, text, path, direction = "down" } = (op.toolInput ?? {}) as {
+  const more = Array.isArray(op.toolInput?.then) ? op.toolInput.then.length : 0;
+  return `${firstStep(op)}${more ? `, then ${more} more ${more === 1 ? "step" : "steps"}` : ""}`;
+}
+
+function firstStep(op: AggregatedOperation): string {
+  const { action, app = "an app", target, text, secret, path, direction = "down" } = (op.toolInput ?? {}) as {
     action?: string;
     app?: string;
     target?: { name?: string };
     text?: string;
+    secret?: boolean;
     path?: string[];
     direction?: string;
   };
@@ -61,18 +67,28 @@ export function computerTitle(op: AggregatedOperation): string {
   const { questionId, selectedOption } = (op.toolResult ?? {}) as { questionId?: string; selectedOption?: string };
   if (questionId || selectedOption) return `Paused in ${app}`;
   const name = target?.name ? `“${target.name}”` : "an element";
-  const typed = text && text.length > 60 ? `${text.slice(0, 59)}…` : text;
+  const typed = secret ? "hidden text" : text && text.length > 60 ? `${text.slice(0, 59)}…` : text;
   switch (action) {
     case "apps":
       return now ? "Looks for an app" : "Looked for an app";
     case "open":
-      return `${now ? "Opens" : "Opened"} ${app}`;
+      return `${now ? "Opens" : "Opened"} ${typed ? `${typed} in ${app}` : app}`;
+    case "wait":
+      return `${now ? "Waits" : "Waited"} for ${app}`;
+    case "screenshot":
+      return `${now ? "Takes" : "Took"} a picture of ${app}`;
     case "press":
       return `${now ? "Presses" : "Pressed"} ${name}`;
+    case "click":
+      return `${now ? "Clicks" : "Clicked"} ${target ? name : `in ${app}`}`;
+    case "drag":
+      return `${now ? "Drags" : "Dragged"} ${target ? name : "something"} in ${app}`;
     case "type":
-      return `${now ? "Types" : "Typed"} ${typed || "nothing"} in ${name}`;
+      return `${now ? "Types" : "Typed"} ${typed || "nothing"} in ${target ? name : app}`;
     case "choose":
       return `${now ? "Chooses" : "Chose"} ${typed} in ${name}`;
+    case "key":
+      return `${now ? "Presses" : "Pressed"} ${text}`;
     case "menu":
       return `${now ? "Chooses" : "Chose"} ${path?.join(", ") ?? "a menu item"} in the menu`;
     case "scroll":

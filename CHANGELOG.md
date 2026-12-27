@@ -9,7 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Direct calls by name and clear follow-ups can start immediately. The decision model now sees who replied to whom, when, and who reacted.
+- Direct calls by name and clear follow-ups can start immediately. The decision model now sees who replied to whom, when, who reacted, and who was asked but stayed silent.
+- "????" goes to the agents that have not answered yet, and "laugh again" to the agents that were asked to laugh. Neither waits for a model.
+- `/usage` opens the token use of your agents. An unknown command shows a hint and no longer goes to the agents.
+- The log says who was picked for each message, by which model, with which scores, and how long it took.
 - Connect ChatGPT from setup or Settings with an existing login or a browser sign-in. Remote sessions can use a code.
 - Chat keeps reactions visible without listing who will answer. You can review and save approval rules directly in the chat.
 
@@ -19,22 +22,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An agent at work leaves a separate request for later and answers it in a turn of its own. Corrections and questions about the work still reach it before its next step.
 - Write "Stop" to end the work in a chat at once, or mention an agent to stop only that one.
 - Agents skip heartbeats and memory reviews when there is clearly nothing to do. Schedules always run.
-- **Call an agent.** Press **Call** in a chat and talk. The agent answers in its own voice, does the work in the chat, and tells you the result. Press **Call** in a channel to talk with the whole team: everybody listens, and the right agent answers. Calls need an OpenAI API key. Choose other voices under **Settings → Providers → Voice**.
+- **Call an agent.** Press **Call** in a chat and talk. The agent answers in its own voice, does the work in the chat, and tells you the result. Press **Call** in a channel to talk with the whole team: everybody listens, and the right agent answers at once in its own live voice. The words appear as they are spoken. Calls work with the live models of OpenAI, Google Gemini, Meta, xAI, Zhipu AI, OpenRouter and Vercel AI Gateway. The first call asks which model your agents speak with, shows its price, and lets you search. The call shows what both sides say while they say it, moves the mouth of the agent that speaks, and shows the cost. Choose another model or other voices under **Settings → Providers → Voice**.
 - **Sign in with OpenRouter** connects the account without copying an API key.
 - **Meta** is a provider, with its Muse models.
 - Five more services with one account for the models of many makers: Vercel AI Gateway, Requesty, Kilo, Poe, and Eden AI. See [Model providers](docs/providers.md#one-account-for-many-makers).
-- Agents can use an app on your Mac in the background, while you keep your mouse and keyboard. An agent asks once for each app, and again before every press that may send, pay, delete, install, or sign in. Terminals, browsers, password managers, and system apps stay closed. Take an app away under **Settings → Tools**.
+- `@computer` is a new default skill on a Mac. It tells an agent to do the work in one of your apps.
+- Agents can use an app on your Mac in the background, while you keep your mouse and keyboard. An agent asks once for each app. If you allow it for one task, it asks again before a press that may send, pay, delete, install, or sign in. If you choose **Always allow**, it asks nothing more in that app. Say "open T3 Code and screenshot it": a part of the name is enough, and the picture arrives in the chat. Terminals, code editors, and browsers work too, and the question for them says what an agent can do there. Agents see the pictures that they take, click at any place, drag, and use every shortcut. They do a whole sequence of steps in one go, and they go on while you use the same app. Password managers stay closed. macOS must allow it once: Ujima shows the two switches when you allow the first app, and under **Settings → Tools**. After an update that changes the helper, press **Switch on** there once more. Take an app away on the same page.
+- Watch an agent work: while it uses an app, the chat shows a live picture of that window with the agent's pointer in it, also when the window is covered. Click the picture to see it large. Nothing of it is saved.
+- Using apps is much faster. An agent goes on as soon as a page or window is ready instead of waiting a fixed time, and works in several apps at the same time. Different agents can use different apps at once.
+- In Chrome and similar browsers, agents now read the page itself, so they press links and buttons by name instead of guessing a place in a picture. If the window is covered when the agent starts, it comes to the front once. They also go on in the tab that shows a site already instead of opening a new one each time.
+- See where an agent works in an app: a violet pointer with its name glides to every place where it presses, drags, scrolls, or types. Your own pointer stays yours, and the agent works as fast as before.
 
 ### Changed
 
+- Everything on a Claude subscription starts about 1.5 seconds sooner. Claude Code no longer waits before each run, and no longer asks for a title that nobody sees.
+- When no agent clearly fits a message, the one that spoke last answers, or else the lead of the team. Before, it was the first agent in the list.
 - After the upgrade, a message that names nobody no longer wakes every agent in the channel. The newest messages of the channel go to the provider of the model that decides. To hear from an agent for certain, mention it.
 - The model that decides now also gets text from direct messages, the tasks of heartbeats, and the messages that an agent looks through for things to remember. [Concepts](docs/concepts.md) lists what it gets.
 - The setup shows five providers first. **More** opens the others.
 - When you connect the first provider, agents that have none start with it. You no longer choose it for each agent.
+- **Reasoning** in a chat shows exactly the modes of the agent's model, with the names that Codex uses. A ChatGPT subscription offers what Codex offers, up to **Max**, **Ultra**, and **Persistent**. Claude offers **Low** to **Max**, as in Claude Code. Without a choice the model uses its own default, where Ujima sent **Medium** before.
 - Settings has 6 pages instead of 15: General, Team, Providers, Tools, Policies, and Automation. The earlier pages are views at the top of these. Links to them still work.
 
 ### Fixed
 
+- **Voice model** lists the models for calls that OpenRouter offers now. It could fall back to a short fixed list without a word before.
+- On a call, the voice knows what the agent does right now and says it, such as "opening Google Chrome". It says nothing of what the agent typed or got back.
+- An open chat goes on showing new messages after Ujima restarted. Before, it stayed quiet until you reloaded the page.
+- A click outside closes every open menu in the chat. The menus for `/` and `@` are smaller and show more at once.
+- **Settings → Providers → Token use** now counts answers sent with the reply tool, and reactions. They were left out before, so the page often stayed empty. Those from before the upgrade cannot be added.
 - Signing in from a chat link and returning from Settings now reopen the same conversation.
 - When an agent has no provider, the chat keeps **Add provider** and **Try again** visible.
 - **Install skills in Settings** in the workflow editor opens the plugins. It opened the connectors before.

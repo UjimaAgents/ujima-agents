@@ -466,19 +466,21 @@ export const ChatMessage = memo(function ChatMessage({
         }
       >
         {cards || reply || showBody || attachments ? (
-          <div
-            className={`flex max-w-180 flex-col gap-3 rounded-bubble rounded-bl-lg bg-fill px-5 py-3.5 ${
-              hasCards ? "w-full" : "w-fit"
-            }`}
-          >
-            {reply}
-            {cards}
-            {showBody ? (
-              <div className="chat-message-content">
-                <Markdown content={message.content} mentionNames={message.mentionNames} />
-              </div>
-            ) : null}
-            {attachments}
+          <div className="max-w-180">
+            <div
+              className={`flex max-w-full flex-col gap-3 rounded-bubble rounded-bl-lg bg-fill px-5 py-3.5 ${
+                hasCards ? "w-full" : "w-fit"
+              }`}
+            >
+              {reply}
+              {cards}
+              {showBody ? (
+                <div className="chat-message-content">
+                  <Markdown content={message.content} mentionNames={message.mentionNames} />
+                </div>
+              ) : null}
+              {attachments}
+            </div>
           </div>
         ) : null}
         {reactions}

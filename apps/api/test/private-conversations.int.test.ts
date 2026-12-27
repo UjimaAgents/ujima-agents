@@ -193,6 +193,8 @@ describe('private conversations in a workspace with two people', () => {
     expect((await call('anna', run)).status).toBe(200);
     expect((await call('ben', run)).status).toBe(404);
     expect((await call('ben', `${run}/jobs`)).status).toBe(404);
+    expect(await call('anna', `${run}/screens`)).toEqual({ status: 200, body: { screens: [] } });
+    expect((await call('ben', `${run}/screens`)).status).toBe(404);
     expect((await call('ben', `${run}/cancel`, {})).status).toBe(404);
     expect(
       (await call('ben', `/approvals/${encodeURIComponent(`approval-${annaDm}`)}/resolve`, { resolution: 'allow_once' })).status,

@@ -364,6 +364,7 @@ describe('workspace-root REST gating', () => {
       ['GET', `/threads/ready-thread/traces?${query}`],
       ['GET', `/approvals?${query}`],
       ['POST', '/runs/ready-run/cancel', inOrg],
+      ['GET', `/runs/ready-run/screens?${query}`],
       ['GET', `/runs/ready-run/jobs?${query}`],
       ['GET', `/runs/ready-run/jobs/job-1?${query}`],
       ['POST', '/runs/ready-run/jobs/job-1/terminate', inOrg],

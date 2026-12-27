@@ -67,6 +67,12 @@ export function createSocketEventStream(
           );
       });
 
+      // A daemon that stops ends its connections itself, and socket.io then does not
+      // connect again. Without this the page stays open but gets nothing more.
+      socket.on("disconnect", (reason) => {
+        if (reason === "io server disconnect" && !closed) socket?.connect();
+      });
+
       for (const eventName of options.events ?? ALL_SOCKET_EVENTS) {
         socket.on(eventName, (payload: unknown) => {
           const parsed = SocketEventSchemas[eventName].safeParse(payload);

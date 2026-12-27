@@ -21,7 +21,8 @@ import { LLMError, type LLMErrorCode } from './types.js';
 export interface ClaudeCodeModelOptions {
   modelId: string;
   cwd?: string;
-  reasoningEffort?: 'none' | 'low' | 'medium' | 'high' | 'extra_high';
+  /** `none` turns the thinking off. */
+  reasoningEffort?: string;
   queryImpl?: typeof query;
 }
 
@@ -302,13 +303,18 @@ function messageParts(message: RawMessage, state: StreamState): LanguageModelV2S
 function claudeEnvironment(): Record<string, string | undefined> {
   const { ANTHROPIC_API_KEY: _key, ANTHROPIC_AUTH_TOKEN: _token, ...env } = process.env;
   const configuredHome = env.CLAUDE_CODE_HOME?.trim();
-  return configuredHome ? { ...env, CLAUDE_CONFIG_DIR: configuredHome } : env;
+  return {
+    ...env,
+    // Else the program waits about 1.5 seconds before each run, and asks a model for a title that nobody sees.
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    ...(configuredHome ? { CLAUDE_CONFIG_DIR: configuredHome } : {}),
+  };
 }
 
 function thinkingOptions(effort: ClaudeCodeModelOptions['reasoningEffort']): Pick<ClaudeCodeSdkOptions, 'effort' | 'thinking'> {
   // Some models always think. For them the low effort counts.
   if (effort === 'none') return { thinking: { type: 'disabled' }, effort: 'low' };
-  return { thinking: { type: 'adaptive', display: 'summarized' }, ...(effort && { effort: effort === 'extra_high' ? 'xhigh' : effort }) };
+  return { thinking: { type: 'adaptive', display: 'summarized' }, ...(effort && { effort: effort as ClaudeCodeSdkOptions['effort'] }) };
 }
 
 /**

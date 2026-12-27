@@ -3,17 +3,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Play } from "lucide-react";
 import type { CallSettingsResponse, VoiceModel } from "@ujima/api-schema";
+import { ClientApiError } from "@/lib/client-api";
 import type { Member } from "@ujima/shared/browser";
 import { AgentFace, agentIndex } from "@/components/ui/agent-face";
 import { Button, IconButton } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { Group, Loading, Row } from "@/components/ui/parts";
 import { Select } from "@/components/ui/select";
-import { getCallSettings, sampleUrl } from "@/features/calls/api";
-import { VoiceOffers, noVoice } from "@/features/calls/voice-offers";
+import { getCallSettings, getSample, saveVoice } from "@/features/calls/api";
+import { NO_VOICE, VoiceOffers } from "@/features/calls/voice-offers";
 import { perMinute } from "@/features/calls/words";
-import { settingsFetchVoid } from "@/features/settings/shared/settings-api";
-import { jsonRequest } from "@/lib/json-request";
 import { VoiceModelModal } from "./voice-model-modal";
 
 const title = (voice: string) => voice.charAt(0).toUpperCase() + voice.slice(1);
@@ -33,43 +32,55 @@ export function VoiceTab({ orgId, members }: { orgId: string; members: Member[] 
   useEffect(() => void load(), [load]);
   useEffect(() => () => player.current?.pause(), []);
 
-  const save = async (policies: { voices?: Record<string, string>; voiceModel?: Pick<VoiceModel, "provider" | "model"> }) => {
+  const saveModel = async (voiceModel: Pick<VoiceModel, "provider" | "model">) => {
+    await saveVoice(orgId, { voiceModel });
+    await load();
+    setChoosing(false);
+  };
+  const saveVoiceOf = (agentId: string, voice: string) => {
     setError(undefined);
-    try {
-      await settingsFetchVoid(
-        `/api/orgs/${encodeURIComponent(orgId)}/policies`,
-        jsonRequest("PATCH", { organizationId: orgId, ...policies }),
-        "Unable to change this.",
-      );
-      await load();
-      return true;
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to change this.");
-      return false;
-    }
+    saveVoice(orgId, { voices: { [agentId]: voice } }).then(load, (cause: Error) => setError(cause.message));
   };
 
   const hear = (agentId: string, voice: string) => {
     player.current?.pause();
     setError(undefined);
     setPlaying(agentId);
-    const audio = new Audio(sampleUrl(orgId, agentId, voice));
+    const audio = new Audio();
     player.current = audio;
     const mine = () => player.current === audio;
-    audio.onplaying = () => mine() && setPlaying(undefined);
-    audio.play().catch(() => {
-      if (!mine() || audio.ended) return;
-      setPlaying(undefined);
-      setError("This voice could not be played. Try again.");
-    });
+    // Fetched first, because a player does not tell why there is no sound.
+    getSample(orgId, agentId, voice)
+      .then(async (sound) => {
+        if (!mine()) return;
+        audio.src = URL.createObjectURL(sound);
+        audio.onended = () => URL.revokeObjectURL(audio.src);
+        await audio.play();
+      })
+      .catch((cause: unknown) => mine() && setError(cause instanceof ClientApiError ? cause.message : "This voice could not be played. Try again."))
+      .finally(() => mine() && setPlaying(undefined));
   };
 
   if (!settings) return error ? <Notice kind="bad" title={error} /> : <Loading />;
   const { current, models, voices, agents, offers } = settings;
+  const chooser = choosing ? (
+    <VoiceModelModal orgId={orgId} members={members} models={models} offers={offers} current={current} onSave={saveModel} onClose={() => setChoosing(false)} />
+  ) : null;
+  if (!current && models.length) {
+    return (
+      <>
+        <p>Choose the model that your agents speak with. Then you can call them.</p>
+        <div>
+          <Button onClick={() => setChoosing(true)}>Choose a voice model</Button>
+        </div>
+        {chooser}
+      </>
+    );
+  }
   if (!current) {
     return (
       <>
-        <p>{noVoice(offers)}</p>
+        <p>{NO_VOICE}</p>
         <VoiceOffers organizationId={orgId} offers={offers} onConnected={() => void load()} />
       </>
     );
@@ -97,7 +108,7 @@ export function VoiceTab({ orgId, members }: { orgId: string; members: Member[] 
                     ariaLabel={`Voice of ${member.name}`}
                     value={voice}
                     options={voices.map((value) => ({ value, label: title(value) }))}
-                    onChange={({ target: { value } }) => void save({ voices: { [memberId]: value } })}
+                    onChange={({ target: { value } }) => saveVoiceOf(memberId, value)}
                   />
                 </>
               }
@@ -107,24 +118,13 @@ export function VoiceTab({ orgId, members }: { orgId: string; members: Member[] 
       </Group>
       <p className="-mt-2 flex items-center gap-2 pl-4 text-sub text-mute">
         <span className="min-w-0 flex-1">
-          Calls use {current.name}, for {perMinute(current.centsPerMinute)}
+          {[`Calls use ${current.name}`, perMinute(current.centsPerMinute)].filter(Boolean).join(", for ")}
         </span>
-        {models.length > 1 ? (
-          <Button kind="ghost" size="sm" onClick={() => setChoosing(true)}>
-            Change
-          </Button>
-        ) : null}
+        <Button kind="ghost" size="sm" onClick={() => setChoosing(true)}>
+          Change
+        </Button>
       </p>
-      {choosing ? (
-        <VoiceModelModal
-          orgId={orgId}
-          members={members}
-          models={models}
-          current={current}
-          onSave={async (voiceModel) => (await save({ voiceModel })) && setChoosing(false)}
-          onClose={() => setChoosing(false)}
-        />
-      ) : null}
+      {chooser}
     </>
   );
 }

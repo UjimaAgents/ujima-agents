@@ -1,6 +1,6 @@
 import type { CallSettingsResponse, CallStartResponse } from "@ujima/api-schema";
 import type { Call } from "@ujima/shared/browser";
-import { clientApiUrl, clientFetchJson, clientFetchVoid } from "@/lib/client-api";
+import { ClientApiError, clientApiUrl, clientFetchJson, clientFetchVoid, messageFromBody } from "@/lib/client-api";
 import { jsonRequest } from "@/lib/json-request";
 
 /** Whom to call: an agent, or everybody in a channel. */
@@ -19,10 +19,10 @@ const query = (organizationId: string, more?: Record<string, string>) => new URL
 export const getCallSettings = (organizationId: string) =>
   clientFetchJson<CallSettingsResponse>(`/api/calls/settings?${query(organizationId)}`, undefined, "Unable to start the call.");
 
-export const placeCall = ({ organizationId, agentId, channelId, tryModel }: CallTarget, offer: string) =>
+export const placeCall = ({ organizationId, agentId, channelId, tryModel }: CallTarget, offer?: string) =>
   clientFetchJson<CallStartResponse>(
     "/api/calls",
-    jsonRequest("POST", { organizationId, agentId, channelId, tryModel, offer }),
+    jsonRequest("POST", { organizationId, agentId, channelId, tryModel, offer, language: /^[a-z]{2,3}/.exec(navigator.language)?.[0] }),
     "The call could not start.",
   );
 
@@ -36,11 +36,35 @@ export const endCall = (organizationId: string, callId: string) =>
 export const askOnCall = (organizationId: string, callId: string, agentId: string) =>
   clientFetchVoid(`/api/calls/${callId}/ask`, jsonRequest("POST", { organizationId, agentId }));
 
+/** What the microphone heard since the last time. */
+export const sendSound = (organizationId: string, callId: string, sound: string, signal: AbortSignal) =>
+  clientFetchVoid(`/api/calls/${callId}/sound`, { ...jsonRequest("POST", { organizationId, sound }), signal });
+
+/** The voice, as long as the call goes on. */
+export async function listenOnCall(organizationId: string, callId: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+  const response = await fetch(clientApiUrl(`/api/calls/${callId}/sound?${query(organizationId)}`), { signal });
+  if (!response.ok || !response.body) throw new ClientApiError("The sound of the call stopped.", response.status, null);
+  return response.body;
+}
+
 export const speechUrl = (organizationId: string, callId: string, speechId: string) =>
   clientApiUrl(`/api/calls/${callId}/speech/${speechId}?${query(organizationId)}`);
 
-export const sampleUrl = (organizationId: string, agentId: string, voice: string) =>
-  clientApiUrl(`/api/calls/sample?${query(organizationId, { agentId, voice })}`);
+/** One sentence of an agent in this voice. */
+export async function getSample(organizationId: string, agentId: string, voice: string): Promise<Blob> {
+  const response = await fetch(clientApiUrl(`/api/calls/sample?${query(organizationId, { agentId, voice })}`));
+  if (response.ok) return response.blob();
+  const body: unknown = await response.json().catch(() => null);
+  throw new ClientApiError(messageFromBody(body, "This voice could not be played. Try again."), response.status, body);
+}
+
+/** Every call uses this model from now on. */
+export const saveVoice = (organizationId: string, policies: { voices?: Record<string, string>; voiceModel?: { provider: string; model: string } }) =>
+  clientFetchVoid(
+    `/api/orgs/${encodeURIComponent(organizationId)}/policies`,
+    jsonRequest("PATCH", { organizationId, ...policies }),
+    "Unable to change this.",
+  );
 
 /** Saves the key of a provider that has a voice. */
 export const connectVoiceProvider = (organizationId: string, provider: string, key: string) =>

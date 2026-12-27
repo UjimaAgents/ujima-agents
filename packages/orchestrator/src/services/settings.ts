@@ -49,13 +49,14 @@ import {
   upsertDashboardTeamOverride,
 } from './dashboard-team-overrides.js';
 import { ConfigSyncService, persistTeamConfig } from './config-sync.js';
+import { CODEX_SESSION_MARKER } from '../utils/codex-auth.js';
 import { requireTeam } from '../utils/require-team.js';
 import { requireOrganization } from '../utils/require-organization.js';
 import { visiblePublicChannels } from './channel-visibility.js';
 import type { ApprovalResolveInput } from './approval.js';
 import { resolveAgentMemberId } from './member-id.js';
 import { collectCursorPages } from '../utils/cursor-pages.js';
-import { publicModels, withReleases } from './model-releases.js';
+import { publicModels, reasoningModes, withReleases } from './model-releases.js';
 import { publicRouterModels, probeProviderConnection, testClaudeCode } from './provider-probe.js';
 
 function activeMembers(repo: ApiRepository, organizationId: string): Member[] {
@@ -459,6 +460,18 @@ export class SettingsService {
       agentIds,
     );
     return { memberIds: memberIds ?? [], text: message.content };
+  }
+
+  /** The modes of the model that an agent runs on. */
+  async reasoningModes(organizationId: string, providerName: string, modelId: string) {
+    requireOrganization(this.repo, organizationId);
+    const name = normalizeProviderKey(providerName);
+    const provider = this.loadTeamForOrganization(organizationId).providers[name];
+    const key = this.repo.getProviderCredential(organizationId, name);
+    // Without a key of their own, these two run on the subscription.
+    const login = name === 'openai' ? 'openai-codex' : name === 'anthropic' ? 'anthropic-claude-code' : undefined;
+    const onLogin = login && (!key || key === CODEX_SESSION_MARKER || provider?.authMode === 'chatgpt');
+    return reasoningModes(onLogin ? login : provider?.kind ?? name, modelId);
   }
 
   async modelPicker(organizationId: string, providerName: string) {

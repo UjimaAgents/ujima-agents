@@ -27,13 +27,19 @@ export {
   type ClaudeCodeModelOptions,
 } from './claude-code-sdk.js';
 export {
-  VOICES,
   VOICE_MODELS,
+  isDirect,
+  isVoiceModel,
+  openRouterRealtimeUrl,
+  openSpeech,
   readAloud,
-  speechCents,
   startListening,
   startVoiceCall,
+  voicePrice,
+  voicesOf,
+  type Speech,
   type VoiceAccount,
   type VoiceCall,
   type VoiceEvents,
-} from './voice.js';
+  type VoiceModel,
+} from './voice/index.js';

@@ -4,6 +4,7 @@ import { MemberFace } from "@/components/ui/agent-face";
 import { Button } from "@/components/ui/button";
 import { useFaceState } from "../hooks/use-face-state";
 import { AnimatedCharacters, formatTokens } from "./chat/chat-token-count";
+import { LiveScreens } from "./chat/live-screens";
 import { MessageSteps } from "./chat/message-steps";
 import { usedApp } from "./chat/step-words";
 import type { TraceStepData } from "./chat/trace-types";
@@ -27,6 +28,7 @@ export const TypingIndicator = memo(function TypingIndicator({
   typing,
   members,
   steps,
+  organizationId,
   onOpenDetails,
   startedAt,
   tokenUsage,
@@ -39,6 +41,8 @@ export const TypingIndicator = memo(function TypingIndicator({
   members: { id: string; kind: string }[];
   /** Of the runs that work now. */
   steps: TraceStepData[];
+  /** With it, the apps that the agents use show as live pictures. */
+  organizationId?: string;
   onOpenDetails: () => void;
   startedAt?: string;
   tokenUsage?: { inputTokens: number; outputTokens: number };
@@ -55,6 +59,8 @@ export const TypingIndicator = memo(function TypingIndicator({
   // Only while the app is what the agent works on now, and for one agent, since the line names one.
   const app = typing.length === 1 && operations.at(-1)?.type === "computer" ? usedApp(operations) : undefined;
   const runId = steps.findLast((step) => step.toolName === "computer")?.runId;
+  // The name of the agent in each run that uses apps.
+  const appRuns = new Map(steps.flatMap((step) => (step.toolName === "computer" && step.runId ? [[step.runId, step.actorName]] : [])));
 
   return (
     <div className="flex animate-in items-end gap-3.5 py-2">
@@ -85,6 +91,9 @@ export const TypingIndicator = memo(function TypingIndicator({
             ))}
           </div>
         )}
+        {organizationId
+          ? [...appRuns].map(([id, name]) => <LiveScreens key={id} runId={id} organizationId={organizationId} name={name} />)
+          : null}
         {tokenUsage || hasChanges ? (
           <div className="ml-4.5 flex flex-wrap items-center gap-2 text-label text-mute tabular-nums" aria-live="polite">
             {hasChanges ? (

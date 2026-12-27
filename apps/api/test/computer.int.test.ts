@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { computerAccess, createApiServices, pauseComputer, type ApiServices } from '@ujima/orchestrator';
+import { computerAccess, computerScreens, createApiServices, pauseComputer, type ApiServices } from '@ujima/orchestrator';
 import { createPermissionMiddleware } from '@ujima/permissions';
 import { MessageSchema } from '@ujima/shared';
 import { createOnboardedFixture } from './helpers/create-onboarded-fixture.js';
@@ -58,6 +58,7 @@ describe('agents that use an app on this Mac', () => {
     services = createApiServices({
       teamStore: fixture.teamStore,
       repo: fixture.repo,
+      archiveRoot: fixture.archiveRoot,
       workspaces: { get: () => undefined },
       realtime: { emit: () => undefined },
       permissions: createPermissionMiddleware({}),
@@ -74,7 +75,7 @@ describe('agents that use an app on this Mac', () => {
     }
     model.close();
     vi.unstubAllEnvs();
-    await rm(fixture.archiveRoot, { recursive: true, force: true });
+    await rm(fixture.archiveRoot, { recursive: true, force: true, maxRetries: 5 });
   });
 
   const organizationId = () => fixture.organizationId;
@@ -143,10 +144,71 @@ describe('agents that use an app on this Mac', () => {
   });
 
   it('never opens a refused app, whatever its name is', async () => {
-    const { id } = await run('kofi', [use('open', { app: 'Paint' })]);
+    world({ apps: [{ name: 'Paint', bundleId: 'com.apple.keychainaccess', pid: 9 }] });
+    const { id } = await run('kofi', [use('open', { app: 'Paint' })], [use('screenshot', { app: 'Paint' })]);
     expect(status(id)).toBe('completed');
-    expect(outputs(id)[0]).toContain('it can run commands');
+    expect(outputs(id)[0]).toContain('it keeps passwords');
+    expect(outputs(id)[1]).toContain('it keeps passwords');
     expect(pending()).toEqual([]);
+  });
+
+  it('does everything in a terminal after one yes, and the question says what that means', async () => {
+    world({ controls: [control(1, 'edit', 'shell'), control(2, 'button', 'Run')] });
+    const { id } = await run('kofi',
+      [use('open', { app: 'paint' })], [use('type', { text: 'ls' })], [use('key', { text: 'return' })], [use('press', { n: 2 })],
+      [use('click', { x: 40, y: 60, how: 'right' })], [use('drag', { n: 1, toX: 5, toY: 5 })], [use('press', { n: 2, important: true })]);
+    expect(decodeURIComponent(pending()[0]!.reason)).toContain('"powerful":true');
+    await approve();
+    expect(actions()).toEqual(['type ls', 'key return', 'press Run', 'click 40,60 right', 'drag shell']);
+    expect(decodeURIComponent(pending()[0]!.reason)).toContain('"label":"Run"');
+    await approve();
+    await settled(id, 'completed');
+  });
+
+  it('opens a web address or a file in an app', async () => {
+    const { id } = await run('kofi', [use('open', { app: 'Notes', text: 'example.com' })]);
+    await approve();
+    await settled(id, 'completed');
+    expect(actions()).toEqual(['open example.com']);
+  });
+
+  it('never answers its own questions: it cannot press in a window that shows Ujima', async () => {
+    world({ window: 'Ujima Agents - general - Google Chrome' });
+    const { id } = await run('kofi', [open], [use('press', { n: 1 })], [use('key', { text: 'return' })], [use('click', { x: 1, y: 1 })]);
+    await approve('allow_always');
+    await settled(id, 'completed');
+    expect(actions()).toEqual([]);
+    expect(outputs(id).filter((output) => output.includes('This window shows Ujima'))).toHaveLength(3);
+  });
+
+  it('shows the picture to the model, also after the pause for the first question', async () => {
+    vi.stubEnv('UJIMA_HOME', fixture.archiveRoot);
+    const { id } = await run('kofi', [use('screenshot', { app: 'parcel' })], [use('press', { n: 1, picture: true })], [use('read')]);
+    await approve();
+    await settled(id, 'completed');
+    const pictures = requests.map((request) => request.split('data:image/jpeg;base64,').length - 1);
+    expect(pictures).toEqual([0, 1, 2, 2]);
+    expect(requests[1]).toContain('1280 x 800');
+  });
+
+  it('finds, opens and photographs an app in one call, and gives a reference to attach', async () => {
+    const { id } = await run('kofi', [use('screenshot', { app: 'parcel' })]);
+    await approve();
+    await settled(id, 'completed');
+    const [output] = fixture.repo.listRunSteps(organizationId(), id).map((step) => step.output as { attachment_refs?: string[]; content?: string });
+    expect(output!.content).toContain('Weight, kg');
+    expect(output!.attachment_refs).toHaveLength(1);
+    expect(JSON.stringify(output)).not.toContain('iVBOR');
+    expect(existsSync(join(fixture.archiveRoot, 'attachments/agent-generated', organizationId(), id))).toBe(true);
+  });
+
+  it('says what is missing when macOS allows no pictures, and which apps there are when the name fits none', async () => {
+    world({ pictures: false });
+    const { id } = await run('kofi', [use('screenshot', { app: 'Notes' })], [use('open', { app: 'Photoshop' })]);
+    await approve();
+    await settled(id, 'completed');
+    expect(outputs(id)[0]).toContain('Screen & System Audio Recording');
+    expect(outputs(id)[1]).toContain('These are there: Notes, Paint, Parcel Desk.');
   });
 
   it('does nothing in an app that was not allowed', async () => {
@@ -155,9 +217,16 @@ describe('agents that use an app on this Mac', () => {
     expect(actions()).toEqual([]);
   });
 
-  it('asks before each important press, also when "always allow" is the answer', async () => {
-    const { id } = await run('kofi', [open], [use('press', { n: 4 })], [use('press', { n: 4 })]);
+  it('asks nothing more in an app that is always allowed', async () => {
+    const { id } = await run('kofi', [open], [use('press', { n: 4, important: true })]);
     await approve('allow_always');
+    await settled(id, 'completed');
+    expect(actions()).toEqual(['press Buy label']);
+  });
+
+  it('asks before each important press in an app that is allowed for one task', async () => {
+    const { id } = await run('kofi', [open], [use('press', { n: 4 })], [use('press', { n: 4 })]);
+    await approve();
     expect(decodeURIComponent(pending()[0]!.reason)).toMatch(/"label":"Buy label".*Total €6\.40/);
     expect(actions()).toEqual([]);
     await approve('allow_always');
@@ -166,8 +235,8 @@ describe('agents that use an app on this Mac', () => {
     await approve('allow_once');
     await settled(id, 'completed');
     expect(actions()).toEqual(['press Buy label', 'press Buy label']);
-    // Only the app is kept.
-    expect(services.settings.listAllowRules(organizationId()).map((rule) => rule.toolName)).toEqual(['Parcel Desk']);
+    // A yes to one press is never kept.
+    expect(services.settings.listAllowRules(organizationId())).toEqual([]);
   });
 
   it('asks again when the window changed while the person was deciding', async () => {
@@ -192,11 +261,13 @@ describe('agents that use an app on this Mac', () => {
     expect(outputs(id).at(-1)).toContain('is now the button');
   });
 
-  it('never types into a password field', async () => {
-    const { id } = await run('kofi', [open], [use('type', { n: 3, text: 'hunter2' })]);
+  it('types into a password field without a further question, and marks the text as secret', async () => {
+    const { id } = await run('kofi', [open], [use('type', { n: 3, text: 'hunter2' })], [use('type', { n: 2, text: '1.2' })]);
     await approve();
     await settled(id, 'completed');
-    expect(actions()).toEqual([]);
+    expect(actions()).toEqual(['type Password hunter2', 'type Weight, kg 1.2']);
+    const typed = fixture.repo.listRunSteps(organizationId(), id).map(({ input }) => input as { action?: string; secret?: boolean }).filter(({ action }) => action === 'type');
+    expect(typed.map(({ secret }) => secret)).toEqual([true, false]);
   });
 
   it('lets later calls of the same step wait for the answer', async () => {
@@ -261,7 +332,7 @@ describe('agents that use an app on this Mac', () => {
     expect(actions()).toEqual(['type Weight, kg 1.2']);
   });
 
-  it('lets only one agent at a time use the computer', async () => {
+  it('lets only one agent at a time use an app', async () => {
     world({ slow: true });
     const first = await run('kofi', [open], [use('type', { n: 2, text: '1.2' })]);
     void approve().catch(() => undefined);
@@ -273,26 +344,105 @@ describe('agents that use an app on this Mac', () => {
     expect(status((await second).id)).toBe('waiting_for_approval');
   });
 
-  for (const [who, stop] of [
-    ['the person starts to use the app', () => world({ person: true })],
-    ['the person pauses the agent', (runId: string) => expect(pauseComputer(runId)).toBe(true)],
-  ] as const) {
-    it(`asks before it goes on when ${who}`, async () => {
-      const { id } = await run('kofi', [open], [use('press', { n: 4 })], [use('press', { n: 1 })], [use('read')], [use('press', { n: 1 })]);
-      await approve();
-      stop(id);
-      await approve();
-      await settled(id, 'waiting_for_input');
-      expect(actions()).toEqual([]);
+  it('works in two apps at the same time, and shows both windows meanwhile', async () => {
+    const first = await run('kofi', [open]);
+    await approve('allow_always');
+    await settled(first.id, 'completed');
+    const second = await run('kofi', [use('open', { app: 'Notes' })]);
+    await approve('allow_always');
+    await settled(second.id, 'completed');
 
-      const [question] = fixture.repo.listInteractiveQuestionsByRunId(organizationId(), id);
-      expect(question!.questionText).toContain('Shall I go on?');
-      services.goals.answer(organizationId(), question!.id, question!.options[0]!);
-      await settled(id, 'completed');
-      // The press right after the answer is refused, since the agent did not look again first.
-      expect(actions()).toEqual(['press Save']);
-    });
-  }
+    world({ slow: 'com.example.parcel' });
+    const both = run('kofi',
+      [use('open', { app: 'parcel', then: [{ action: 'press', name: 'Save' }] }), use('open', { app: 'notes', then: [{ action: 'type', name: 'Weight', text: '2' }] })]);
+    // The first app does not answer, and the second one does not wait for it.
+    await vi.waitFor(() => expect(actions().sort()).toEqual(['press Save', 'type Weight, kg 2']), 5000);
+    const { id } = services.runs.listRuns(organizationId()).data.find((item) => item.status === 'running')!;
+    expect((await computerScreens(id)).map(({ app, pointer }) => [app, pointer?.act])).toEqual([['Parcel Desk', 'press'], ['Notes', 'press']]);
+    // Another agent may use a third app, but none of these.
+    services.runs.cancelRun(organizationId(), id);
+    await both;
+    expect(await computerScreens(id)).toEqual([]);
+  });
+
+  it('asks one question at a time when an agent opens two new apps at once', async () => {
+    const { id } = await run('kofi', [open, use('open', { app: 'Notes' })], [use('open', { app: 'Notes' })]);
+    expect(pending()).toHaveLength(1);
+    await approve();
+    await approve();
+    await settled(id, 'completed');
+    expect(outputs(id).filter((output) => output.includes('must answer your question first'))).toHaveLength(1);
+  });
+
+  it('waits for an element by its name, and for a page that still loads', async () => {
+    world({ after: { Save: { loads: { window: 'Saved', controls: [control(9, 'button', 'New label')] } } } });
+    const { id } = await run('kofi', [use('open', { app: 'parcel', then: [{ action: 'press', name: 'Save' }, { action: 'press', name: 'New label' }] })], [use('wait', { name: 'Printed', amount: 1 })]);
+    await approve();
+    await settled(id, 'completed');
+    expect(actions()).toEqual(['press Save', 'press New label']);
+    expect(outputs(id).at(-1)).toContain('there is still no \\"Printed\\"');
+  });
+
+  it('asks before it goes on when the person pauses the agent', async () => {
+    const { id } = await run('kofi', [open], [use('press', { n: 4 })], [use('press', { n: 1 })], [use('read')], [use('press', { n: 1 })]);
+    await approve();
+    expect(pauseComputer(id)).toBe(true);
+    await approve();
+    await settled(id, 'waiting_for_input');
+    expect(actions()).toEqual([]);
+
+    const [question] = fixture.repo.listInteractiveQuestionsByRunId(organizationId(), id);
+    expect(question!.questionText).toContain('Shall I go on?');
+    services.goals.answer(organizationId(), question!.id, question!.options[0]!);
+    await settled(id, 'completed');
+    // The press right after the answer is refused, since the agent did not look again first.
+    expect(actions()).toEqual(['press Save']);
+  });
+
+  it('does a whole sequence in one call, also with elements that appear on the way', async () => {
+    world({ after: { Save: { window: 'Saved', controls: [control(9, 'button', 'New label'), control(10, 'text', 'New label is ready')] } } });
+    const { id } = await run('kofi', [use('open', { app: 'parcel', then: [
+      { action: 'type', name: 'weight', text: '1.2' }, { action: 'press', name: 'Save' }, { action: 'press', name: 'new label' }, { action: 'key', text: 'return' },
+    ] })]);
+    await approve();
+    await settled(id, 'completed');
+    expect(actions()).toEqual(['type Weight, kg 1.2', 'press Save', 'press New label', 'key return']);
+    expect(requests).toHaveLength(2);
+    expect(outputs(id)[0]).toContain('New label is ready');
+  });
+
+  it('stops a sequence before a step that needs a yes, and shows how far it came', async () => {
+    const steps = [{ action: 'press', name: 'Buy label' }, { action: 'press', n: 1 }];
+    const { id } = await run('kofi', [open], [use('type', { n: 2, text: '1.2', then: steps })], [use('press', { n: 4, then: steps.slice(1) })]);
+    await approve();
+    expect(actions()).toEqual(['type Weight, kg 1.2']);
+    expect(outputs(id)[1]).toMatch(/Step 2 of 3 was not done.*must say yes.*Weight, kg/);
+    expect(decodeURIComponent(pending()[0]!.reason)).toContain('"label":"Buy label"');
+    await approve();
+    await settled(id, 'completed');
+    expect(actions()).toEqual(['type Weight, kg 1.2', 'press Buy label', 'press Save']);
+  });
+
+  it('stops a sequence at an element that is not there, and never works in Ujima or a refused way through one', async () => {
+    world({ after: { Save: { window: 'Ujima Agents - general', controls: [control(1, 'button', 'Allow')] } } });
+    const { id } = await run('kofi',
+      [use('open', { app: 'parcel', then: [{ action: 'press', name: 'Nothing like it' }, { action: 'press', n: 1 }] })],
+      [use('press', { n: 1, then: [{ action: 'press', name: 'Allow' }] })]);
+    await approve('allow_always');
+    await settled(id, 'completed');
+    expect(actions()).toEqual(['press Save']);
+    expect(outputs(id)[0]).toMatch(/Step 2 of 3 was not done.*there is no element.*Weight, kg/);
+    expect(outputs(id)[1]).toContain('This window shows Ujima');
+  });
+
+  it('shows the window together with a problem, so that the agent can go on at once', async () => {
+    world({ fail: 'type' });
+    const { id } = await run('kofi', [open], [use('type', { n: 2, text: '1.2' })], [use('press', { n: 1 })]);
+    await approve();
+    await settled(id, 'completed');
+    expect(outputs(id)[1]).toMatch(/did not take it.*app_window/);
+    expect(actions()).toEqual(['press Save']);
+  });
 
   it('goes on after the helper broke, but looks first', async () => {
     world({ crash: true });
@@ -305,7 +455,7 @@ describe('agents that use an app on this Mac', () => {
 
   it('asks again while macOS does not allow it, and says so to the agent', async () => {
     world({ trusted: false });
-    expect(await computerAccess()).toEqual({ available: true, granted: false });
+    expect(await computerAccess()).toEqual({ available: true, granted: false, pictures: true });
     const { id } = await run('kofi', [open], [open]);
     await approve('allow_always');
     expect(status(id)).toBe('waiting_for_approval');
@@ -320,6 +470,6 @@ describe('agents that use an app on this Mac', () => {
     vi.stubEnv('UJIMA_COMPUTER_BIN_PATH', '/does/not/exist');
     await run('kofi');
     expect(requests[0]).not.toContain('"computer"');
-    expect(await computerAccess()).toEqual({ available: false, granted: false });
+    expect(await computerAccess()).toEqual({ available: false, granted: false, pictures: false });
   });
 });

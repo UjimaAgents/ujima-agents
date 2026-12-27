@@ -2,33 +2,34 @@
 
 import { withSettingsLinks } from "@/features/settings/shared/settings-links";
 import { useState } from "react";
-import { Lock, Server } from "lucide-react";
+import { Lock } from "lucide-react";
 import type { VoiceModel } from "@ujima/api-schema";
 import { CallFace, agentIndex } from "@/components/ui/agent-face";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
-import { Group, Row, Tile } from "@/components/ui/parts";
+import { Group, Row } from "@/components/ui/parts";
 import { ProviderCredentialField } from "@/features/providers/provider-credential-field";
 import { useWorkspaceStore } from "@/features/workspace/workspace-store";
-import { connectVoiceProvider } from "./api";
+import { VoiceModelModal } from "@/features/settings/organization/components/voice-model-modal";
+import { connectVoiceProvider, saveVoice } from "./api";
 import { startCall, useCall } from "./call-store";
 import { perMinute } from "./words";
 
-export const noVoice = (offers: VoiceModel[]) =>
-  `Your provider has no voice for calls. Connect ${offers.length === 1 ? offers[0]?.maker : "one of these"} once, and all your agents can talk.`;
+export const NO_VOICE =
+  "The accounts you connected cannot talk yet. A Claude or ChatGPT subscription does not include calls in other apps. Connect one of these once, and all your agents can talk.";
 
 /** The providers with a voice, for a person who has none of them. */
 export function VoiceOffers({ organizationId, offers, onConnected }: { organizationId: string; offers: VoiceModel[]; onConnected: () => void }) {
-  const [chosen, setChosen] = useState(offers.length === 1 ? offers[0]?.provider : undefined);
+  const [chosen, setChosen] = useState<string>();
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
-  const connect = async (provider: string) => {
+  const connect = async (provider: string, key: string) => {
     setBusy(true);
     setError(undefined);
     try {
-      await connectVoiceProvider(organizationId, provider, key.trim());
+      await connectVoiceProvider(organizationId, provider, key);
       onConnected();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to save this key.");
@@ -42,12 +43,19 @@ export function VoiceOffers({ organizationId, offers, onConnected }: { organizat
         {offers.map(({ provider, maker, centsPerMinute }) => (
           <div key={provider}>
             <Row
-              leading={<Tile icon={Server} />}
               primary={maker}
-              secondary={<span className="block first-letter:uppercase">{perMinute(centsPerMinute)}</span>}
+              secondary={centsPerMinute ? <span className="block first-letter:uppercase">{perMinute(centsPerMinute)}</span> : undefined}
               actions={
                 chosen === provider ? undefined : (
-                  <Button size="sm" onClick={() => setChosen(provider)}>
+                  <Button
+                    size="sm"
+                    aria-label={`Connect ${maker}`}
+                    onClick={() => {
+                      setChosen(provider);
+                      setKey("");
+                      setError(undefined);
+                    }}
+                  >
                     Connect
                   </Button>
                 )
@@ -58,13 +66,27 @@ export function VoiceOffers({ organizationId, offers, onConnected }: { organizat
                 className="flex flex-wrap items-center gap-2 px-4 pb-4"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  void connect(provider);
+                  void connect(provider, key.trim());
                 }}
               >
-                <ProviderCredentialField provider={provider} apiKey={key} onApiKeyChange={setKey} authMode="apikey" />
-                <Button type="submit" busy={busy} disabled={!key.trim()}>
-                  Connect
-                </Button>
+                <div className="min-w-0 flex-1">
+                  <ProviderCredentialField
+                    provider={provider}
+                    apiKey={key}
+                    onApiKeyChange={setKey}
+                    authMode="apikey"
+                    onSignedIn={(signedIn) => {
+                      setKey(signedIn);
+                      void connect(provider, signedIn);
+                    }}
+                  />
+                </div>
+                {/* OpenRouter first shows its own button, to sign in without a key. */}
+                {key || provider !== "openrouter" ? (
+                  <Button type="submit" busy={busy} disabled={!key.trim()}>
+                    Connect
+                  </Button>
+                ) : null}
                 {error ? (
                   <p role="alert" className="w-full text-small font-semibold text-bad-ink">
                     {withSettingsLinks(error)}
@@ -83,19 +105,36 @@ export function VoiceOffers({ organizationId, offers, onConnected }: { organizat
   );
 }
 
-/** Opens when somebody presses Call and no provider has a voice yet. The call starts when one is connected. */
+/** Opens when somebody presses Call and no voice model is chosen yet. The call starts when one is. */
 export function CallSignIn() {
   const signIn = useCall((state) => state.signIn);
   const members = useWorkspaceStore((state) => state.members);
   if (!signIn) return null;
-  const { target, offers } = signIn;
+  const { target, offers, models } = signIn;
   const close = () => useCall.setState({ signIn: undefined });
   const agent = members.find(({ id }) => id === target.agentId) ?? members.find(({ kind }) => kind === "agent");
+  if (models.length) {
+    return (
+      <VoiceModelModal
+        orgId={target.organizationId}
+        members={members}
+        models={models}
+        offers={offers}
+        saveLabel="Call"
+        onSave={async (voiceModel) => {
+          await saveVoice(target.organizationId, { voiceModel });
+          close();
+          void startCall(target);
+        }}
+        onClose={close}
+      />
+    );
+  }
   return (
     <Modal
       isOpen
       onClose={close}
-      title="Where should the voice come from?"
+      title="Connect a voice"
       footer={
         <Button kind="ghost" onClick={close}>
           Not now
@@ -105,7 +144,7 @@ export function CallSignIn() {
       <div className="flex flex-col gap-5">
         <div className="flex items-center gap-4.5">
           {agent ? <CallFace name={agent.name} index={agentIndex(members, agent.id)} state="listens" className="size-21" /> : null}
-          <p className="flex-1 leading-[25px]">{noVoice(offers)}</p>
+          <p className="flex-1 leading-[25px]">{NO_VOICE}</p>
         </div>
         <VoiceOffers
           organizationId={target.organizationId}

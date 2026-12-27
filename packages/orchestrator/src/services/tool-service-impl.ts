@@ -84,7 +84,8 @@ export class ToolServiceImpl implements ToolService {
   }
 
   invoke(invocation: ToolInvocationInput): Promise<ToolInvocationResult> {
-    return invocation.toolId === "computer" ? inComputerTurn(() => this.invokeNow(invocation)) : this.invokeNow(invocation);
+    if (invocation.toolId !== "computer" || hasEnded(this.repo.getRun(invocation.organizationId, invocation.runId))) return this.invokeNow(invocation);
+    return inComputerTurn(invocation, (call) => this.invokeNow(call));
   }
 
   private async invokeNow(invocation: ToolInvocationInput): Promise<ToolInvocationResult> {

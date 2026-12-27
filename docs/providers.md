@@ -12,11 +12,19 @@ Type in the model field to search the provider's full list. OpenRouter, for exam
 
 You can also type a model ID that is not in the list. If the provider cannot be reached, Ujima shows a short built-in list.
 
+## Choose how much an agent thinks
+
+**Reasoning** in an agent's chat lists the modes that its model has, with the names that Codex uses. Without a choice, the model uses its own default. A model without modes shows no menu.
+
+- **ChatGPT subscription:** the same modes as in Codex. **Ultra** also lets the agent hand parts of the work to its teammates without being asked. **Persistent** lets it work much longer before it stops.
+- **Claude subscription or API key:** the levels that Claude Code has for that model.
+- **OpenAI, Google, and Meta with an API key:** the levels that the provider lists.
+
 ## Hosted providers
 
 Anthropic, OpenAI, Google, Meta, Mistral, DeepSeek, xAI, Kimi, and z.ai connect with an API key.
 
-The Muse models of Meta always think. The lowest effort is **Low**. Create the key at [dev.meta.ai](https://dev.meta.ai). A Muse Code subscription works only in Muse Code, not here.
+The Muse models of Meta always think. Create the key at [dev.meta.ai](https://dev.meta.ai). A Muse Code subscription works only in Muse Code, not here.
 
 Keys go to the local API and are saved on your computer. Ujima does not read `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` from the environment. See [Where secrets are stored](security.md#where-secrets-are-stored).
 
@@ -69,6 +77,24 @@ vllm serve <model> --served-model-name <short-name> --api-key <token> --host 127
 - **Base URL:** `http://127.0.0.1:8000/v1`
 
 The served model name appears in the model list if the server provides `/v1/models`. If it does not, type the name.
+
+## Voices for calls
+
+[Calls](concepts.md#calls) need a live model, which listens and speaks at the same time. These providers have one:
+
+| Provider | Price of the suggested model, if the provider publishes one |
+|----------|--------------------------------------------------------------|
+| OpenAI | [About 5 cents per minute](https://developers.openai.com/api/docs/pricing.md) |
+| Google Gemini | [About 2 cents per minute](https://aistudio.google.com/docs/pricing) |
+| Meta | [About 2 cents per minute](https://dev.meta.ai/docs/muse-realtime-voice) |
+| xAI | [About 8 cents per minute](https://docs.grok.com/developers/pricing.md) |
+| Zhipu AI | [Listed in yuan](https://docs.bigmodel.cn/cn/guide/models/sound-and-video/glm-realtime) |
+| OpenRouter | [Depends on the model](https://openrouter.ai/docs/guides/overview/multimodal/realtime) |
+| Vercel AI Gateway | [About 5 cents per minute](https://vercel.com/docs/ai-gateway/modalities/realtime/gpt-live). Only the GPT-Live models work. |
+
+The first call asks which model your agents speak with. Ujima recommends one, takes the rest from the list of the provider, and shows the price when it knows it. To choose another one, open **Settings → Providers → Voice** and select **Change**. You can search the list and talk to each model before you keep it. A trial costs the same as a call. In a channel, every agent that speaks has a connection of its own, which closes after two minutes without words. With OpenAI, the browser connects directly, and there each answer comes from a run of the agent.
+
+Calls use an API key, or the sign-in of OpenRouter. At OpenRouter, a call lasts 30 minutes at most. There a second model, ElevenLabs Scribe, writes down what you say while you talk, for about 0.4 cents per minute. GPT-Live does that itself when you call one agent. The other providers in Ujima, and servers that you run yourself, have no live model that Ujima can use.
 
 ## Fallback model
 

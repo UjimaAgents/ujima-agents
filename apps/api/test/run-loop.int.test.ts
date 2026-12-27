@@ -22,12 +22,13 @@ describe('direct run loop', () => {
     return fixture;
   }
 
-  function ask(fixture: SpiritFixture, body: string): Message {
+  function ask(fixture: SpiritFixture, body: string, metadata?: Message['metadata']): Message {
     return fixture.conversations.postToChannel({
       organizationId: fixture.organizationId,
       senderId: fixture.ownerId,
       channelId: fixture.repo.getChannel(fixture.organizationId, 'general')!.id,
       body,
+      metadata,
     });
   }
 
@@ -100,6 +101,25 @@ describe('direct run loop', () => {
     await startRun(fixture, ask(fixture, '@frontend-alice which channels exist?'));
 
     expect(reported).toEqual([10, 11]);
+  });
+
+  it.each([
+    ['replies with a tool', 'channel_reply', { body: 'Two channels.' }],
+    ['only reacts', 'message_react', { emoji: '👍' }],
+  ])('keeps the token use of a run that %s', async (_case, toolName, args) => {
+    let messageId = '';
+    const { model } = makeScriptedModel([
+      toolCallParts('list', 'channel_list', {}),
+      () => toolCallParts('end', toolName, { ...args, message_id: messageId }),
+    ]);
+    const fixture = await setup({ staticModel: model, realToolPipeline: true });
+    const source = ask(fixture, '@frontend-alice which channels exist?');
+    messageId = source.id;
+
+    expect((await startRun(fixture, source)).status).toBe('completed');
+
+    const usage = fixture.repo.listTokenUsage(fixture.organizationId, '2000-01-01');
+    expect(usage).toMatchObject([{ memberId: AGENT, inputTokens: 10, outputTokens: 10 }]);
   });
 
   it('streams nothing more once the run is stopped', async () => {
@@ -331,6 +351,24 @@ describe('direct run loop', () => {
     expect(agentMessages(fixture, source.threadId).map(({ content }) => content).filter(Boolean)).toEqual([
       'I stopped after 8 steps, before I finished. Ask me to continue and I will go on from here.',
     ]);
+  });
+
+  it('works past the step limit in the mode Persistent, and hands out work in the mode Ultra', async () => {
+    const { model, prompts } = makeScriptedModel([
+      ...Array.from({ length: 9 }, (_, index) => toolCallParts(`list-${index}`, 'channel_list', {})),
+      textParts('All channels are checked.'),
+      textParts('Done.'),
+    ]);
+    const fixture = await setup({ staticModel: model });
+
+    const run = await startRun(fixture, ask(fixture, '@frontend-alice check every channel', { reasoningEffort: 'persistent' }));
+    expect(run.status).toBe('completed');
+    expect(prompts).toHaveLength(10);
+    expect(JSON.stringify(prompts[0])).toContain('the mode Persistent');
+
+    await startRun(fixture, ask(fixture, '@frontend-alice once more', { reasoningEffort: 'ultra' }));
+    expect(JSON.stringify(prompts.at(-1))).toContain('the mode Ultra');
+    expect(JSON.stringify(prompts.at(-1))).not.toContain('the mode Persistent');
   });
 
   it('treats only the text after the last tool as the answer when the provider runs the tools', async () => {

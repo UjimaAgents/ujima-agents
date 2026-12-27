@@ -7,6 +7,7 @@ import {
   CallQuerySchema,
   CallSampleQuerySchema,
   CallSettingsResponseSchema,
+  CallSoundRequestSchema,
   CallStartRequestSchema,
   CallStartResponseSchema,
 } from '@ujima/api-schema';
@@ -45,7 +46,7 @@ export function registerCallRoutes(api: FastifyInstance, { repo, auth, calls }: 
     );
   const play = ({ reply }: RouteContext, sound: Response | undefined) => {
     if (!sound?.body) throw httpError(404, 'There is nothing to say.');
-    return reply.type('audio/mpeg').send(Readable.fromWeb(sound.body as never));
+    return reply.type(sound.headers.get('content-type') ?? 'audio/mpeg').send(Readable.fromWeb(sound.body as never));
   };
 
   register({
@@ -71,7 +72,7 @@ export function registerCallRoutes(api: FastifyInstance, { repo, auth, calls }: 
     method: 'post',
     path: '/calls',
     schema: {
-      description: 'Call an agent or a channel. Takes a WebRTC offer and returns the answer of the voice provider',
+      description: 'Call an agent or a channel. With OpenAI, takes a WebRTC offer and returns its answer',
       tags: ['Calls'],
       body: CallStartRequestSchema,
       response: { 200: CallStartResponseSchema },
@@ -116,6 +117,37 @@ export function registerCallRoutes(api: FastifyInstance, { repo, auth, calls }: 
     successStatus: 204,
     handler: (req, { organizationId, memberId }) =>
       calls.ask(organizationId, memberId, req.params.callId, req.body.agentId),
+  });
+
+  register({
+    method: 'post',
+    path: '/calls/:callId/sound',
+    schema: {
+      description: 'Send what the microphone hears, when the sound of a call goes through the daemon',
+      tags: ['Calls'],
+      params: CallParamsSchema,
+      body: CallSoundRequestSchema,
+    },
+    successStatus: 204,
+    handler: (req, { organizationId, memberId }) =>
+      calls.hearPerson(organizationId, memberId, req.params.callId, Buffer.from(req.body.sound, 'base64')),
+  });
+
+  register({
+    method: 'get',
+    path: '/calls/:callId/sound',
+    schema: {
+      description:
+        'Hear the voice, when the sound of a call goes through the daemon. Parts of PCM (16 bit, 24 kHz, mono), each after its length in 4 bytes. An empty part means: stop what still plays',
+      tags: ['Calls'],
+      params: CallParamsSchema,
+      querystring: CallQuerySchema,
+    },
+    handler: (req, { reply, organizationId, memberId }) => {
+      const sound = calls.sound(organizationId, memberId, req.params.callId);
+      if (!sound) throw httpError(404, 'This call is over.');
+      return reply.type('audio/x-ujima-call').send(sound);
+    },
   });
 
   register({

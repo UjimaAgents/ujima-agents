@@ -205,3 +205,18 @@ describe('runAgentLoop classification', () => {
     ).rejects.toBeInstanceOf(ContextLengthExceededError);
   });
 });
+
+it('goes on without the pictures when the model cannot see', async () => {
+  mockStreamText.mockReset();
+  const refused = Object.assign(new Error('No endpoints found that support image input'), { name: 'AI_APICallError', statusCode: 404 });
+  const stream = (parts: object[]) => ({ fullStream: (async function* () { yield* parts; })(), text: Promise.resolve('Done.'), totalUsage: Promise.resolve({}), finishReason: Promise.resolve('stop') });
+  mockStreamText.mockReturnValueOnce(stream([{ type: 'start-step' }, { type: 'error', error: refused }])).mockReturnValueOnce(stream([{ type: 'start-step' }]));
+  const result = await runAgentLoop({
+    model: model(), system: '', tools: {}, stopWhen: () => false,
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'Look' }, { type: 'image', image: 'aGk=' }] }],
+  });
+  expect(result.text).toBe('Done.');
+  const sent = JSON.stringify(mockStreamText.mock.calls[1]![0].messages);
+  expect(sent).toContain('You cannot see this picture');
+  expect(sent).not.toContain('aGk=');
+});

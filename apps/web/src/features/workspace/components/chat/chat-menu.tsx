@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 import {
   Activity,
+  Brain,
   ChevronLeft,
   ChevronRight,
   CircleAlert,
@@ -20,24 +21,21 @@ import {
 } from "lucide-react";
 import type { BootstrapResponse } from "@ujima/api-schema";
 import {
-  clampReasoningEffortForProvider,
   configuredProviderModelValue,
-  getReasoningEffortsForProvider,
   parseConfiguredProviderModelValue,
   resolveMemberModelSelection,
   type Member,
   type MemberShellApprovalMode,
-  type ReasoningEffort,
   type ShellApprovalMode,
 } from "@ujima/shared/browser";
 import { IconButton } from "@/components/ui/button";
 import { TextInput } from "@/components/ui/form-fields";
 import { Menu, MenuItem, MenuLine } from "@/components/ui/menu";
-import { Segmented } from "@/components/ui/parts";
 import { ModelList, moveBetweenRows, useProviderModels } from "@/components/ui/provider-model-fields";
 import { normalizeProviderKey, providerLabelFromToken } from "@/features/providers/catalog";
 import { modelChoice, modelsForProvider } from "@/features/providers/model-choices";
 import { clientFetchJson } from "@/lib/client-api";
+import type { ReasoningChoice } from "../../hooks/use-reasoning-choice";
 import { CHAT_FONT_SIZE_OPTIONS, type ChatFontSize } from "../../workspace-store";
 
 /** API key providers whose agents move to the subscription login when only that one is set up. */
@@ -50,24 +48,13 @@ const APPROVAL_OPTIONS = [
   { value: "allow_all", label: "Full access", description: "Unrestricted access to the internet and any file on your computer", Icon: CircleAlert },
 ] as const;
 
-const REASONING_LABELS: Record<ReasoningEffort, string> = {
-  none: "None",
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-  extra_high: "Extra high",
-};
-
 export interface AgentMenuSettings {
   orgId: string;
   member: Member;
   providers: BootstrapResponse["providers"];
   onMemberUpdated: (member: Member) => void;
   goalMode: boolean;
-  reasoningProvider?: string;
-  reasoningModel?: string;
-  reasoningEffort?: ReasoningEffort;
-  onReasoningEffortChange: (effort: ReasoningEffort) => void;
+  reasoning?: ReasoningChoice;
 }
 
 interface ChatMenuProps {
@@ -117,7 +104,7 @@ function ChatMenuItems({
   onSummarize,
   onClear,
 }: ChatMenuProps) {
-  const [page, setPage] = useState<"main" | "model" | "approval" | "size">("main");
+  const [page, setPage] = useState<"main" | "model" | "reasoning" | "approval" | "size">("main");
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState("");
 
@@ -157,19 +144,32 @@ function ChatMenuItems({
   const approvalValue = agent ? agent.member.shellApprovalMode ?? "inherit" : approval?.value;
   const approvalOptions = APPROVAL_OPTIONS.filter((option) => agent || option.value !== "inherit");
   const approvalLabel = APPROVAL_OPTIONS.find((option) => option.value === approvalValue)?.label;
+  const reasoningNow = agent?.reasoning?.options.find(({ value }) => value === agent.reasoning?.value)?.label;
   const sizeLabel = CHAT_FONT_SIZE_OPTIONS.find((option) => option.value === chatFontSize)?.label;
 
   if (page !== "main") {
     return (
       <>
         <MenuItem keepOpen icon={<ChevronLeft />} onClick={() => setPage("main")}>
-          {page === "model" ? "Model" : page === "approval" ? "Command approval" : "Text size"}
+          {page === "model" ? "Model" : page === "reasoning" ? "Reasoning" : page === "approval" ? "Command approval" : "Text size"}
         </MenuItem>
         <MenuLine />
         {page === "size" ? (
           CHAT_FONT_SIZE_OPTIONS.map((option) => (
             <MenuItem key={option.value} keepOpen selected={option.value === chatFontSize} onClick={() => onChatFontSizeChange(option.value)}>
               {option.label}
+            </MenuItem>
+          ))
+        ) : page === "reasoning" ? (
+          agent?.reasoning?.options.map(({ value, label, description }) => (
+            <MenuItem
+              key={value}
+              keepOpen
+              description={description}
+              selected={value === agent.reasoning?.value}
+              onClick={() => agent.reasoning?.onChange(value)}
+            >
+              {label}
             </MenuItem>
           ))
         ) : page === "approval" ? (
@@ -222,7 +222,6 @@ function ChatMenuItems({
     );
   }
 
-  const efforts = agent ? getReasoningEffortsForProvider(agent.reasoningProvider ?? "", agent.reasoningModel) : [];
   const activityItem = (
     <MenuItem icon={<Activity />} description={agent ? undefined : "Everything that happened here"} onClick={onActivity}>
       Activity
@@ -237,27 +236,15 @@ function ChatMenuItems({
   return (
     <>
       {phoneItems ? <div className="md:hidden">{phoneItems}<MenuLine /></div> : null}
-      {agent && efforts.length > 1 ? (
-        <>
-          <p className="px-3 pt-1.5 pb-1 font-semibold">Reasoning</p>
-          <Segmented
-            label="Reasoning effort"
-            className="w-full"
-            options={efforts.map((value) => ({ value, label: REASONING_LABELS[value] }))}
-            value={clampReasoningEffortForProvider(
-              agent.reasoningProvider ?? "",
-              agent.reasoningEffort ?? (efforts.includes("medium") ? "medium" : efforts[0]),
-              agent.reasoningModel,
-            )}
-            onChange={agent.onReasoningEffortChange}
-          />
-          <MenuLine />
-        </>
-      ) : null}
       {agent ? null : activityItem}
       {agent && providerNames.length > 0 ? (
         <MenuItem keepOpen icon={<Cpu />} description={modelLabel} right={<ChevronRight />} onClick={() => setPage("model")}>
           Model
+        </MenuItem>
+      ) : null}
+      {agent?.reasoning ? (
+        <MenuItem keepOpen icon={<Brain />} description={reasoningNow} right={<ChevronRight />} onClick={() => setPage("reasoning")}>
+          Reasoning
         </MenuItem>
       ) : null}
       {agent || approval ? (

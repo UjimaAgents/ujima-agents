@@ -85,6 +85,21 @@ export function saveRun(db: DbHandle, run: RunState): RunState {
   return payload;
 }
 
+/** Adds one model call to a run. Input is the size of the last call, output the sum of all calls. */
+export function addRunTokens(
+  db: DbHandle,
+  organizationId: string,
+  runId: string,
+  usage: { inputTokens: number; outputTokens: number },
+): void {
+  db.prepare(
+    `UPDATE runs
+        SET input_tokens = COALESCE(NULLIF(?, 0), input_tokens, 0),
+            output_tokens = COALESCE(output_tokens, 0) + ?
+      WHERE organization_id = ? AND id = ?`,
+  ).run(usage.inputTokens, usage.outputTokens, organizationId, runId);
+}
+
 export function getRun(
   db: DbHandle,
   organizationId: string,

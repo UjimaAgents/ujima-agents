@@ -37,7 +37,8 @@ function parseLoadedSkillBlock(raw: string): {
     return cleanText(match?.[1]);
   };
 
-  const instructions = extract("instructions");
+  // The lines at the top name and describe the skill. As Markdown they turn into one big heading.
+  const instructions = cleanText(extract("instructions")?.replace(/^---\n[\s\S]*?\n---(?:\n|$)/, ""));
   return {
     name: extract("name"),
     instructions,
@@ -70,7 +71,10 @@ export function SkillReadPane({
     >
       <ToolPane title="SKILL.md" meta={pluginName ? `from ${pluginName}` : undefined} tone={isError ? "error" : "default"}>
         {instructions ? (
-          <Markdown content={instructions} className="trace-step-text-sm font-sans [&_p]:!my-0 whitespace-pre-wrap" />
+          <Markdown
+            content={instructions}
+            className="trace-step-text-sm whitespace-normal font-sans !leading-5 [&_:is(p,ul,ol)]:!my-1.5 [&_li]:!my-0.5 [&_:is(h1,h2,h3)]:!mt-3 [&_:is(h1,h2,h3)]:!mb-1 [&_:is(h1,h2,h3)]:!text-[length:inherit]"
+          />
         ) : null}
         {parsed.error ? <p>{parsed.error}</p> : null}
         {showRawOutput ? <pre className="whitespace-pre-wrap">{rawOutput}</pre> : null}

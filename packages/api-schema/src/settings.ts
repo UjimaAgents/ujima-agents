@@ -11,7 +11,9 @@ import {
   ToolPolicyState,
   WorkspaceConfigSchema,
   PROVIDER_AUTH_MODES,
+  ReasoningEffortSchema,
   type DiscoveredModel,
+  type ReasoningModes,
 } from '@ujima/shared';
 import { z } from 'zod';
 
@@ -117,6 +119,11 @@ export const DiscoveredModelSchema = z.object({
   outputPrice: z.number().optional(),
   tools: z.boolean().optional(),
 }) satisfies z.ZodType<DiscoveredModel>;
+
+export const ReasoningModesResponseSchema = z.object({
+  modes: z.array(z.object({ id: ReasoningEffortSchema, description: z.string().optional() })),
+  standard: ReasoningEffortSchema.optional(),
+}) satisfies z.ZodType<ReasoningModes>;
 
 export const DiscoverModelsResponseSchema = z.object({
   needsConnection: z.boolean().optional(),

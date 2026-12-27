@@ -64,6 +64,17 @@ describe('selectLanguageModel', () => {
     expect((await requestSentBy({ kind, modelId: 'm', apiKey: 'k' })).url).toBe(expected);
   });
 
+  it.each([
+    ['openai', 'gpt-6-luna', 'max', { reasoning: { effort: 'max' } }],
+    ['openai', 'gpt-6-luna', 'none', { reasoning: { effort: 'none' } }],
+    ['openai-codex', 'gpt-6.3-astra', 'disabled', { reasoning: { effort: 'disabled' } }],
+    ['anthropic', 'claude-opus-5-6', 'xhigh', { output_config: { effort: 'xhigh' } }],
+    ['anthropic', 'claude-opus-4-6', 'max', { output_config: { effort: 'max' } }],
+    ['google', 'gemini-4-hydrogen', 'low', { generationConfig: { thinkingConfig: { thinkingLevel: 'low' } } }],
+  ] as const)('sends %s %s the effort %s as it is', async (kind, modelId, reasoningEffort, expected) => {
+    expect((await requestSentBy({ kind, modelId, apiKey: 'k', reasoningEffort })).body).toMatchObject(expected);
+  });
+
   describe('services with the models of many makers', () => {
     const kinds = (Object.keys(ROUTERS) as RouterKind[]).filter((kind) => kind !== 'openrouter');
     const agentCall = { system: 'You are Ines.', temperature: 0.2, maxOutputTokens: 512, tools: { look: tool({ inputSchema: jsonSchema({ type: 'object' }) }) } };
@@ -96,9 +107,9 @@ describe('selectLanguageModel', () => {
   describe('Meta', () => {
     const input = { kind: 'meta', modelId: 'muse-spark-1.3', apiKey: 'k' } as const;
 
-    it.each([['high', 'high'], ['extra_high', 'xhigh'], ['none', 'low']] as const)('turns the effort %s into %s', async (reasoningEffort, effort) => {
-      const { body } = await requestSentBy({ ...input, reasoningEffort }, { temperature: 0.2, maxOutputTokens: 512 });
-      expect(body).toMatchObject({ reasoning: { effort }, store: false, max_output_tokens: 16_512 });
+    it('sends the effort, and room to think before a short answer', async () => {
+      const { body } = await requestSentBy({ ...input, reasoningEffort: 'max' }, { temperature: 0.2, maxOutputTokens: 512 });
+      expect(body).toMatchObject({ reasoning: { effort: 'max' }, store: false, max_output_tokens: 16_512 });
       expect(body.temperature).toBeUndefined();
     });
 

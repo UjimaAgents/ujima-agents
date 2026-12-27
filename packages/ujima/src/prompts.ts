@@ -90,7 +90,7 @@ function formatAvailableSkills(skills: readonly SkillInstall[]): string {
       ].join('\n'),
     ),
     '</available_skills>',
-    'When a skill in this list fits your task, call skill.read with its name before you start, then follow the instructions.',
+    'When a skill in this list fits your task, or a message names one as @skill:<name>, call skill.read with its name before you start, then follow the instructions.',
   ].join('\n');
 }
 

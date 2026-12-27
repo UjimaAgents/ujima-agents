@@ -896,17 +896,16 @@ function writeChatFontSize(size: ChatFontSize): void {
   window.localStorage.setItem(CHAT_FONT_SIZE_KEY, size);
 }
 
-function isReasoningEffort(value: unknown): value is ReasoningEffort {
-  return value === "none" || value === "low" || value === "medium" || value === "high" || value === "extra_high";
-}
-
 function readComposerReasoningEfforts(): Record<string, ReasoningEffort> {
   if (typeof window === "undefined") return {};
   try {
     const parsed = JSON.parse(window.localStorage.getItem(COMPOSER_REASONING_EFFORT_KEY) ?? "{}");
     if (!parsed || typeof parsed !== "object") return {};
     return Object.fromEntries(
-      Object.entries(parsed).filter((entry): entry is [string, ReasoningEffort] => isReasoningEffort(entry[1])),
+      Object.entries(parsed)
+        .filter((entry): entry is [string, ReasoningEffort] => typeof entry[1] === "string")
+        // Its name until December 2026.
+        .map(([threadId, effort]) => [threadId, effort === "extra_high" ? "xhigh" : effort]),
     );
   } catch {
     return {};

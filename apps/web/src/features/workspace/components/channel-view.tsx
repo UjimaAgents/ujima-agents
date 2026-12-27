@@ -30,13 +30,13 @@ import {
   parseConfiguredProviderModelValue,
   resolveMemberModelSelection,
   RunStateSchema,
-  type ReasoningEffort,
   type RunState,
 } from "@ujima/shared/browser";
+import { useReasoningChoice } from "../hooks/use-reasoning-choice";
 import { isAgentOnlyThread, useWorkspaceStore } from "../workspace-store";
 import { CallButton, MiniCall } from "@/features/calls/call-controls";
 import { CallRoom } from "@/features/calls/call-room";
-import { useCall } from "@/features/calls/call-store";
+import { showChat, useCall } from "@/features/calls/call-store";
 import { EmptyChat } from "./empty-chat";
 import {
   runFailureAction,
@@ -246,11 +246,7 @@ export function ChannelView({
   const globalActiveRuns = useWorkspaceStore((state) => state.globalActiveRuns);
   const pendingApprovals = useWorkspaceStore((state) => state.pendingApprovals);
   const activeTerminals = useActiveTerminalJobs(globalActiveRuns, organizationId, live);
-  const composerReasoningEffort =
-    useWorkspaceStore((state) =>
-      currentThreadId ? state.composerReasoningEffortByThread[currentThreadId] : undefined,
-    );
-  const setComposerReasoningEffort = useWorkspaceStore((state) => state.setComposerReasoningEffort);
+  const reasoning = useReasoningChoice(organizationId, reasoningModelSelection, currentThreadId);
   const openWorkflowRunDrawer = useWorkspaceStore((s) => s.openWorkflowRunDrawer);
   const [stopError, setStopError] = useState<string | undefined>(undefined);
 
@@ -264,7 +260,7 @@ export function ChannelView({
     [members],
   );
   const onCall = useCall(({ target }) => !!target && !target.tryModel && target.threadId === currentThreadId);
-  const [chatOnCall, setChatOnCall] = useState(false);
+  const chatOnCall = useCall(({ chatOpen }) => chatOpen);
   const openPanel: Panel | "run" | null = onCall ? null : showDetails ? "run" : panel;
   const reasoningTraceVisible = showDetails;
   const liveThreadRuns = useMemo(() => {
@@ -653,12 +649,6 @@ export function ChannelView({
   const connectionCopy = connectionNotice(feed.connection);
   const composerSendBlocked = sendBlockedReason(feed.connection);
 
-  const handleReasoningEffortChange = useCallback(
-    (effort: ReasoningEffort) => {
-      if (currentThreadId) setComposerReasoningEffort(currentThreadId, effort);
-    },
-    [currentThreadId, setComposerReasoningEffort],
-  );
   const openRunDetails = useCallback(() => showPanel("run"), [showPanel]);
   const runSteps = useRunSteps({
     organizationId,
@@ -752,12 +742,12 @@ export function ChannelView({
         <CallRoom
           agents={listeners}
           members={members}
-          steps={workingSteps.length > 0 ? <MessageSteps steps={workingSteps} live onOpenDetails={() => setChatOnCall(true)} /> : undefined}
+          steps={workingSteps.length > 0 ? <MessageSteps steps={workingSteps} live onOpenDetails={() => showChat(true)} /> : undefined}
           question={
             hasPrompts ? (face) => (pendingThreadApprovals.length > 0 ? approvalQueue(pendingThreadApprovals, face) : questionCard) : undefined
           }
           chatOpen={chatOnCall}
-          onToggleChat={() => setChatOnCall(!chatOnCall)}
+          onToggleChat={() => showChat(!chatOnCall)}
         />
       ) : null}
       {/* Keeps the name readable next to a wide panel, and places the drag handle of Run details. */}
@@ -770,7 +760,7 @@ export function ChannelView({
           <>
             <div className="flex items-center gap-1 px-2 md:hidden">
               <HistoryButtons />
-              <MiniCall onOpen={() => setChatOnCall(false)} className="min-w-0 flex-1" />
+              <MiniCall onOpen={() => showChat(false)} className="min-w-0 flex-1" />
             </div>
             <h2 className="flex h-15 shrink-0 items-center px-6 text-xl font-black max-md:hidden">Chat</h2>
           </>
@@ -844,10 +834,7 @@ export function ChannelView({
                         providers: bootstrap.providers,
                         onMemberUpdated,
                         goalMode,
-                        reasoningProvider: reasoningModelSelection?.provider,
-                        reasoningModel: reasoningModelSelection?.model,
-                        reasoningEffort: composerReasoningEffort,
-                        onReasoningEffortChange: handleReasoningEffortChange,
+                        reasoning,
                       }
                     : undefined
                 }
@@ -949,6 +936,8 @@ export function ChannelView({
                   typing={typingMembers}
                   members={members}
                   steps={workingSteps}
+                  // A call can hide the chat. Then nobody sees the pictures, so none are taken.
+                  organizationId={onCall && !chatOnCall ? undefined : organizationId}
                   onOpenDetails={openRunDetails}
                   startedAt={typingRuns[0].status === "running" ? typingStartedAt : undefined}
                   tokenUsage={typingTokenUsage}
@@ -1046,10 +1035,7 @@ export function ChannelView({
               scheduleMode={scheduleMode}
               onScheduleModeChange={setScheduleMode}
               readOnly={isReadOnly}
-              reasoningProvider={reasoningModelSelection?.provider}
-              reasoningModelValue={reasoningModelSelection?.model}
-              reasoningEffort={composerReasoningEffort}
-              onReasoningEffortChange={handleReasoningEffortChange}
+              reasoning={reasoning}
               onCommand={handleComposerCommand}
               placeholder={
                 isAgent

@@ -139,15 +139,13 @@ export const CallSchema = z.object({
   agentId: IdSchema.optional(),
   personId: IdSchema,
   startedAt: TimestampSchema,
-  /** The last words of the person. */
-  heard: z.string(),
-  /** The last words of an agent. */
-  said: z.object({ memberId: IdSchema, text: z.string() }).optional(),
-  /** Who speaks now or spoke last. */
-  turn: z.enum(['person', 'agent']),
+  /** What was said last, by everybody. The text of the newest line still grows, and is empty when somebody just starts. */
+  lines: z.array(z.object({ memberId: IdSchema, text: z.string(), /** The number of the line in this call. */ at: z.number().int() })),
+  /** What the call cost so far, in US cents. */
+  cents: z.number().optional(),
   /** The agents that work on an answer. */
   working: z.array(IdSchema),
-  /** Text to read aloud, in order. Empty while the voice model speaks by itself. */
+  /** What the agents of a channel say, in order. The page plays the sound of each. The text of the newest one can still grow. */
   speech: z.array(z.object({ id: IdSchema, memberId: IdSchema, text: z.string() })),
   /** The agent that gets the next words, because the person pressed its face. */
   askNext: IdSchema.optional(),

@@ -25,7 +25,13 @@ describe("summarizeSteps", () => {
     expect(summarizeSteps([step(typed), refused])).toEqual({ text: "Used Parcel Desk, 2 steps", failed: 1 });
     expect(summarizeSteps([refused])).toEqual({ text: "Tried to use an app", failed: 1 });
     expect(computerTitle(step(typed, { status: "running" }))).toBe("Types 1.2 in “Weight, kg”");
+    expect(computerTitle(step({ action: "type", text: "hunter2", secret: true, target: { name: "Password" } }))).toBe("Typed hidden text in “Password”");
     expect(computerTitle(step({ action: "press", target: { name: "Buy label" } }))).toBe("Pressed “Buy label”");
+    expect(computerTitle(step({ action: "open", then: [{ action: "type", text: "hunter2" }, { action: "key" }] }))).toBe("Opened Parcel Desk, then 2 more steps");
+    expect(computerTitle(step({ action: "click", x: 4, y: 5 }))).toBe("Clicked in Parcel Desk");
+    expect(computerTitle(step({ action: "type", text: "ls" }))).toBe("Typed ls in Parcel Desk");
+    expect(computerTitle(step({ action: "key", text: "cmd+s" }))).toBe("Pressed cmd+s");
+    expect(computerTitle(step({ action: "open", text: "example.com" }))).toBe("Opened example.com in Parcel Desk");
     expect(computerTitle(step(typed, { toolResult: { status: "waiting_for_input", questionId: "q" } }))).toBe("Paused in Parcel Desk");
   });
 

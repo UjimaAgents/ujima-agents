@@ -5,7 +5,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import type { LanguageModelV3, SharedV3ProviderOptions } from '@ai-sdk/provider';
 import { defaultSettingsMiddleware, wrapLanguageModel, type LanguageModel, type LanguageModelMiddleware } from 'ai';
 import type { ReasoningEffort } from '@ujima/shared';
-import { clampReasoningEffortForProvider, isClaude5OrLater, isKeylessProviderKind, isRouterKind, ROUTERS } from '@ujima/shared';
+import { isClaude5OrLater, isKeylessProviderKind, isRouterKind, ROUTERS } from '@ujima/shared';
 import { createCodexResponsesModel, type CodexTokenSource } from './codex-responses.js';
 import { createClaudeCodeModel } from './claude-code-sdk.js';
 import { LLMError, PROVIDER_KINDS, type ProviderKind } from './types.js';
@@ -33,52 +33,21 @@ export function getDefaultOpenAiCompatBaseUrl(kind: ProviderKind): string | unde
   }
 }
 
-function reasoningSettings(
-  kind: ProviderKind,
-  reasoningEffort?: ReasoningEffort,
-  modelId?: string,
-) {
-  const effort = clampReasoningEffortForProvider(kind, reasoningEffort, modelId);
-  if (effort === 'none') return null;
-  if (kind === 'google') {
-    return defaultSettingsMiddleware({
-      settings: {
-        providerOptions: {
-          google: {
-            thinkingConfig: {
-              thinkingLevel: effort === 'extra_high' ? 'high' : effort,
-              includeThoughts: true,
+/** Sends the level as it is. The caller gives only one that the model has. */
+function reasoningSettings(kind: ProviderKind, effort: ReasoningEffort, modelId: string) {
+  const providerOptions: SharedV3ProviderOptions =
+    kind === 'google'
+      ? { google: { thinkingConfig: { thinkingLevel: effort, includeThoughts: true } } }
+      : kind === 'anthropic'
+        ? { anthropic: { effort } }
+        : {
+            openai: {
+              reasoningEffort: effort,
+              // The installed adapter does not know these models, and would leave the effort out.
+              ...(/^gpt-([6-9]|\d\d)/.test(modelId) && { forceReasoning: true }),
             },
-          },
-        },
-      },
-    });
-  }
-
-  const openAiEffort = effort === 'extra_high' ? 'xhigh' : effort;
-  if (kind === 'anthropic') {
-    return defaultSettingsMiddleware({
-      settings: {
-        providerOptions: {
-          anthropic: {
-            effort: (openAiEffort === 'xhigh' ? 'high' : openAiEffort) as 'low' | 'medium' | 'high',
-          },
-        },
-      },
-    });
-  }
-
-  return defaultSettingsMiddleware({
-    settings: {
-      providerOptions: {
-        openai: {
-          reasoningEffort: openAiEffort as 'low' | 'medium' | 'high' | 'xhigh',
-          // The installed adapter does not know these models, and would leave the effort out.
-          ...(/^gpt-([6-9]|\d\d)/.test(modelId ?? '') && { forceReasoning: true }),
-        },
-      },
-    },
-  });
+          };
+  return defaultSettingsMiddleware({ settings: { providerOptions } });
 }
 
 /**
@@ -93,14 +62,13 @@ function reasoningSettings(
 function withReasoning(
   model: LanguageModel,
   kind: ProviderKind,
-  reasoningEffort?: ReasoningEffort,
-  modelId?: string,
+  reasoningEffort: ReasoningEffort | undefined,
+  modelId: string,
 ): LanguageModel {
-  const middleware = reasoningSettings(kind, reasoningEffort, modelId);
-  if (!middleware) return model;
+  if (!reasoningEffort) return model;
   return wrapLanguageModel({
     model: model as LanguageModelV3,
-    middleware,
+    middleware: reasoningSettings(kind, reasoningEffort, modelId),
   }) as LanguageModel;
 }
 

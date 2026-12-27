@@ -15,7 +15,7 @@ import {
   RunJobTerminateSchema,
 } from '@ujima/api-schema';
 import type { ApprovalService, AuthService, SpiritService } from '@ujima/orchestrator';
-import { canReadThread, computerAccess, listBackgroundJobs, pauseComputer, peekBackgroundJob, terminateBackgroundJob } from '@ujima/orchestrator';
+import { canReadThread, computerAccess, computerScreens, listBackgroundJobs, pauseComputer, peekBackgroundJob, terminateBackgroundJob } from '@ujima/orchestrator';
 import { z } from 'zod';
 import { httpError } from './route-errors.js';
 import {
@@ -41,6 +41,24 @@ const RunTraceListResponseSchema = createPaginatedSchema(
     message: MessageSchema.optional(),
   }),
 );
+const ComputerScreensSchema = z.object({
+  screens: z.array(
+    z.object({
+      app: z.string(),
+      image: z.string(),
+      width: z.number(),
+      height: z.number(),
+      pointer: z
+        .object({
+          x: z.number(),
+          y: z.number(),
+          act: z.enum(['look', 'press', 'double', 'hover', 'type', 'drag', 'scroll']),
+          count: z.number(),
+        })
+        .optional(),
+    }),
+  ),
+});
 const RunListResponseSchema = createPaginatedSchema(RunStateSchema);
 
 export interface RunRoutesOptions {
@@ -223,7 +241,25 @@ export function registerRunRoutes(
     },
   });
 
-  const ComputerAccessSchema = z.object({ available: z.boolean(), granted: z.boolean() });
+  register({
+    method: 'get',
+    path: '/runs/:runId/screens',
+    auth: { kind: 'org-session', organizationId: orgQuery },
+    schema: {
+      description: 'Live pictures of the apps that the agent uses now, with the place of its mouse',
+      tags: ['Runs'],
+      params: RunIdParamsSchema,
+      querystring: RunDetailQuerySchema,
+      response: { 200: ComputerScreensSchema, 400: ApiErrorSchema, 401: ApiErrorSchema, 403: ApiErrorSchema, 404: ApiErrorSchema },
+    },
+    error: { fallback: 400 },
+    handler: async (req, ctx) => {
+      requireRun(ctx, req.params.runId);
+      return { screens: await computerScreens(req.params.runId) };
+    },
+  });
+
+  const ComputerAccessSchema = z.object({ available: z.boolean(), granted: z.boolean(), pictures: z.boolean() });
   register({
     method: 'get',
     path: '/computer/access',
@@ -245,11 +281,11 @@ export function registerRunRoutes(
     schema: {
       description: 'Open the list in System Settings where a person switches Ujima on',
       tags: ['Runs'],
-      body: RunCancelSchema,
+      body: RunCancelSchema.extend({ what: z.enum(['apps', 'pictures']) }),
       response: { 200: ComputerAccessSchema, 400: ApiErrorSchema, 401: ApiErrorSchema, 403: ApiErrorSchema },
     },
     error: { fallback: 400 },
-    handler: async () => computerAccess(true),
+    handler: async (req) => computerAccess(req.body.what),
   });
 
   register({

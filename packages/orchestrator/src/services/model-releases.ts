@@ -2,7 +2,7 @@ import { mkdir, readFile, stat, writeFile, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-import type { DiscoveredModel } from "@ujima/shared";
+import type { DiscoveredModel, ReasoningEffort, ReasoningModes } from "@ujima/shared";
 
 interface CatalogEntry {
   name?: string;
@@ -78,16 +78,24 @@ export function releaseDay(value: unknown): string | undefined {
   return Number.isFinite(date.getTime()) && date.toISOString().startsWith(day) ? day : undefined;
 }
 
+interface CodexModel {
+  slug: string;
+  visibility?: string;
+  default_reasoning_level?: string;
+  supported_reasoning_levels?: { effort: string; description?: string }[];
+  /** What "ultra" sends. */
+  multi_agent_reasoning_effort?: string | null;
+}
 interface CodexModels {
   client_version?: string;
-  models: { slug: string; visibility?: string }[];
+  models: CodexModel[];
 }
 
 /** The list that Codex sent last. */
-let liveCodexModels: DiscoveredModel[] = [];
+let liveCodexModels: CodexModel[] = [];
 
-const shownModels = ({ models }: CodexModels): DiscoveredModel[] =>
-  models.filter((m) => m.visibility !== "hide" && typeof m.slug === "string").map((m) => ({ id: m.slug }));
+const shownModels = ({ models }: CodexModels) =>
+  models.filter((m) => m.visibility !== "hide" && typeof m.slug === "string");
 
 /** Keeps the list that Codex just sent. One in another shape does not count. */
 export function keepCodexModels(answer: unknown): void {
@@ -123,7 +131,7 @@ const sources: Record<string, string> = {
 };
 
 export async function withReleases(kind: string, models: DiscoveredModel[]): Promise<DiscoveredModel[]> {
-  if (kind === "openai-codex") models = await codexModels();
+  if (kind === "openai-codex") models = (await codexModels()).map(({ slug }) => ({ id: slug }));
   if (!models.length && kind !== "anthropic-claude-code") return [];
   const entries = (await releases())[sources[kind] ?? kind]?.models ?? {};
   // Claude Code has no account listing. Show public tool-capable choices.
@@ -163,7 +171,7 @@ export async function cheapestModel(kind: string): Promise<string | undefined> {
   const models = Object.entries(entries)
     .filter(([id, { tool_call, status, modalities }]) =>
       price(id)[0] > 0 && tool_call && !status && modalities?.output?.join() === "text" &&
-      (!ofLogin.length || ofLogin.some((model) => model.id === id)))
+      (!ofLogin.length || ofLogin.some(({ slug }) => slug === id)))
     .map(([id]) => id)
     // A model for one profession costs the same as the plain one and has a longer name.
     .sort((a, b) => price(a)[0] - price(b)[0] || price(a)[1] - price(b)[1] || a.length - b.length);
@@ -179,3 +187,45 @@ const thinksLittle = (entry?: CatalogEntry) =>
  */
 export const canThinkLittle = async (kind: string, modelId: string) =>
   thinksLittle((await entriesNow(kind, 100))[modelId]);
+
+/** What the adapter of Google can send. The other providers here take every level that they list. */
+const GOOGLE_LEVELS = ["minimal", "low", "medium", "high"];
+/** Only these get the choice. The others would want the thinking of each step back, which Ujima does not keep for them. */
+const TAKES_EFFORT = new Set(["anthropic", "anthropic-claude-code", "openai", "openai-codex", "google", "meta"]);
+
+/** The modes of a model, exactly as Codex, Claude Code or the provider lists them. */
+export async function reasoningModes(kind: string, modelId: string, patience?: number): Promise<ReasoningModes> {
+  if (!TAKES_EFFORT.has(kind)) return { modes: [] };
+  if (kind === "openai-codex") {
+    const model = (await codexModels()).find(({ slug }) => slug === modelId);
+    const modes = (model?.supported_reasoning_levels ?? []).map(({ effort: id, description }) => ({ id, description }));
+    return { modes, standard: model?.default_reasoning_level };
+  }
+  const options = (await entriesNow(kind, patience))[modelId]?.reasoning_options;
+  const modes = (options?.find(({ type }) => type === "effort")?.values ?? [])
+    .filter((id) => kind !== "google" || GOOGLE_LEVELS.includes(id))
+    .map((id) => ({ id }));
+  const isClaude = kind.startsWith("anthropic") && modes.some(({ id }) => id === "high");
+  return { modes, ...(isClaude && { standard: "high" }) };
+}
+
+/**
+ * What to send for the mode that a person chose. A run can land on another model than the choice was made for,
+ * so a mode that this one does not have counts as no choice, and "none" as its lightest one.
+ */
+export async function effortToSend(kind: string, modelId: string, chosen?: ReasoningEffort): Promise<ReasoningEffort | undefined> {
+  // Claude Code can turn the thinking off, though it lists no mode for that.
+  if (kind === "anthropic-claude-code" && chosen === "none") return chosen;
+  if (!chosen && kind !== "openai-codex") return undefined;
+  const { modes, standard } = await reasoningModes(kind, modelId, 100);
+  const ids = modes.map(({ id }) => id);
+  const wanted = chosen === "extra_high" ? "xhigh" : chosen; // its name until December 2026
+  const effort = ids.find((id) => id === wanted) ?? (wanted === "none" ? ids[0] : kind === "openai-codex" ? standard : undefined);
+  if (kind !== "openai-codex") return effort;
+  // These two are modes of Codex, not levels of the model. This is what Codex itself sends for them.
+  if (effort === "persistent") return "disabled";
+  if (effort !== "ultra") return effort;
+  const team = (await codexModels()).find(({ slug }) => slug === modelId)?.multi_agent_reasoning_effort;
+  const levels = ids.filter((id) => id !== "ultra" && id !== "persistent");
+  return levels.find((id) => id === team) ?? levels.find((id) => id === "max") ?? levels.at(-1);
+}

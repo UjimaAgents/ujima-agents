@@ -145,6 +145,30 @@ describe('plugins', () => {
     expect(existsSync(proof)).toBe(false);
   });
 
+  it('brings the skill for Mac apps where agents can use them, without a download', async () => {
+    const onboarding = new OnboardingService(repo, createTeamStore(), registry);
+    // Nothing is downloaded in this test.
+    const own = 'ujima:computer';
+    const { listOrganizationSkillInstalls: list } = repo;
+    const save = vi.spyOn(registry, 'installFromUrl').mockImplementation(async (input) => {
+      if (input.sourceUrl !== own) throw new Error('offline');
+      return PluginRegistryService.prototype.installFromUrl.call(registry, input);
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.stubEnv('UJIMA_COMPUTER_BIN_PATH', process.execPath);
+    await onboarding.seedDefaultSkills(organizationId, 'owner');
+    const [skill] = list(organizationId);
+    expect(skill).toMatchObject({ commandName: 'computer', skillName: 'computer', disableModelInvocation: false });
+    // An update of Ujima brings a new text also to a team that has the skill already.
+    writeFileSync(join(home, 'plugins/cache', clones()[0]!, 'SKILL.md'), 'Old text.');
+    expect(read(skill!.id)).toContain('Use the `computer` tool');
+
+    await registry.deleteSkill(organizationId, skill!.id);
+    await onboarding.seedDefaultSkills(organizationId, 'owner');
+    expect(list(organizationId)).toEqual([]);
+    save.mockRestore();
+  });
+
   it('does not bring back a default skill that a person removed', async () => {
     const requested: string[] = [];
     const url = source('tools', { 'SKILL.md': 'x' });

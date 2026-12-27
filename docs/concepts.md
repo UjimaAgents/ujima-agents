@@ -34,7 +34,7 @@ Write without naming anyone, and a small model picks the agents that should answ
 
 Ujima picks this model for you: one made for decisions if a provider you connected has one, or else the cheapest one there that can think a little. With only a ChatGPT or Claude subscription, the cheapest model of the subscription decides and thinks as little as it can. Those decisions take longer. To choose another model, open **Settings → Providers** and select **Change** in the row that says who decides.
 
-Each decision sends the new message, up to six earlier messages, and the names and roles of the agents to the provider of that model. Direct messages and mentions never need this decision, and neither does a channel with one agent.
+Each decision sends the new message, up to ten earlier messages with the agents that were asked and reacted, and the names and roles of the agents to the provider of that model. Direct messages and mentions never need this decision, and neither does a channel with one agent.
 
 If no decision comes back within a few seconds, everyone answers, and the line says why. An agent's message can also wake a colleague without a mention, at most four times in a row until a person writes.
 
@@ -55,15 +55,16 @@ Write only "Stop" to end the work in a chat at once, the same as with the **Stop
 
 ## Calls
 
-Press **Call** in a chat with an agent and talk. The agent answers in its own voice. When you ask for work, your words go into the chat as a normal message, the agent does the work, and the voice tells you the result. You can speak at any time, and the agent stops talking.
+Press **Call** in a chat with an agent and talk. The agent answers in its own voice. When you ask for work, your words go into the chat as a normal message, the agent does the work, and the voice tells you the result. You can speak at any time, and the agent stops talking. The screen shows what both of you say, and what the call cost so far.
 
-Press **Call** in a channel to talk with the whole team. Every agent listens, and the same model that decides who answers a message decides who answers you. Nobody answers when you speak to somebody else in the room. Say a name or press a face to choose the agent yourself.
+Press **Call** in a channel to talk with the whole team. Every agent listens, and the same model that decides who answers a message decides who answers you. The agent then answers at once with its own live voice, and starts its work only when you ask for some. Nobody answers when you speak to somebody else in the room. Say a name or press a face to choose the agent yourself.
 
 - A spoken yes never approves a step. The question shows in the call, and you press a button.
 - In a channel, say "Stop" to end all work there, or "Kofi, stop" to stop only Kofi.
 - A call goes on when you open another page. After the call, one card in the chat shows its length, its cost, and what was said.
-- In a channel, every sentence that you say during the call is also a message there.
-- Calls need an OpenAI API key. A ChatGPT subscription does not include them. Ujima asks for the key at the first call, and the key never goes to the browser. Your voice goes from the browser straight to OpenAI.
+- In a channel, every sentence that you or an agent says during the call is also a message there. The chat is open next to the call.
+- Calls need a provider with a live model. The first call asks which one to use, and Ujima never starts a call before you chose. [Voices for calls](providers.md#voices-for-calls) lists the providers. A Claude or ChatGPT subscription does not include calls.
+- Your voice goes to that provider: from the browser straight to OpenAI, and through your own Ujima server to every other provider. Ujima saves the words, not the sound. The key never goes to the browser.
 - Your browser gives the microphone only to `localhost` or to a page with https.
 
 Every agent has a different voice. To choose another voice or another voice model, open **Settings → Providers → Voice**.
@@ -84,7 +85,7 @@ A workflow definition is a repeatable procedure made of agent, approval, and out
 
 ## Skills and connectors
 
-- **Skills** are instructions in a `SKILL.md` file. Install them from a GitHub repository under **Settings → Tools → Plugins**.
+- **Skills** are instructions in a `SKILL.md` file. Install them from a GitHub repository under **Settings → Tools → Plugins**. Type `@` and the name of a skill to tell an agent to use it. On a Mac, `@computer` comes with Ujima: "@computer add milk to my shopping list in Notes". See [Apps on this Mac](security.md#apps-on-this-mac).
 - **Connectors** are MCP servers that give agents extra tools. Add them under **Settings → Tools**. Their tools need approval by default. A remote connector that needs an account shows **Sign in**. Only the owner can sign in, from a browser on the computer that runs Ujima.
 
 ## Apps on this Mac
@@ -104,4 +105,5 @@ When a tool or connector cannot do the work, an agent can use an app on your Mac
 | `/goal` | Turn goal mode on or off for this conversation |
 | `/schedule` | Schedule the next message |
 | `/summarize` | Compact the thread and keep recent messages |
+| `/usage` | Show the tokens that your agents used |
 | `/clear` | Archive the thread and empty the chat |

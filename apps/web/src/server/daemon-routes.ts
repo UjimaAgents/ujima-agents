@@ -43,6 +43,7 @@ const DAEMON_ROUTES: readonly [methods: string, path: string, options?: DaemonRo
   ["POST", "runs/{runId}/cancel"],
   ["POST", "runs/{runId}/pause"],
   ["GET POST", "computer/access"],
+  ["GET", "runs/{runId}/screens"],
   ["GET", "runs/{runId}/jobs"],
   ["GET", "runs/{runId}/jobs/{jobId}"],
   ["POST", "runs/{runId}/jobs/{jobId}/terminate"],
@@ -53,6 +54,7 @@ const DAEMON_ROUTES: readonly [methods: string, path: string, options?: DaemonRo
   ["GET", "calls/{callId}"],
   ["POST", "calls/{callId}/end"],
   ["POST", "calls/{callId}/ask"],
+  ["GET POST", "calls/{callId}/sound"],
   ["GET", "calls/{callId}/speech/{speechId}"],
 
   ["GET", "goals"],
@@ -97,6 +99,7 @@ const DAEMON_ROUTES: readonly [methods: string, path: string, options?: DaemonRo
   ["GET", "settings/providers/{providerName}/models"],
   ["POST", "settings/providers/{providerName}/test"],
   ["GET", "onboarding/decision-models"],
+  ["GET", "settings/reasoning-modes"],
   ["GET", "settings/decision-models"],
   ["POST", "settings/decision-models/try"],
   ["GET POST", "settings/culture", { daemonPath: "org/culture" }],

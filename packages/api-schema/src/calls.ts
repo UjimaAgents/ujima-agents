@@ -7,7 +7,10 @@ const VoiceModelSchema = z.object({
   name: z.string(),
   /** The name of the maker, for people. */
   maker: z.string(),
-  centsPerMinute: z.number(),
+  /** Only when the provider publishes a price per minute. */
+  centsPerMinute: z.number().optional(),
+  /** The sound of the call goes through the daemon. Otherwise the browser connects to the provider, over WebRTC. */
+  relayed: z.boolean().optional(),
 });
 export type VoiceModel = z.infer<typeof VoiceModelSchema>;
 
@@ -31,20 +34,24 @@ export const CallStartRequestSchema = z.object({
   /** A channel, or an agent for a direct call. */
   channelId: IdSchema.optional(),
   agentId: IdSchema.optional(),
-  /** The WebRTC offer of the browser. */
-  offer: z.string().min(1).max(100_000),
+  /** The WebRTC offer of the browser. Absent when the sound goes through the daemon. */
+  offer: z.string().min(1).max(100_000).optional(),
+  /** The language of the browser, such as `en`. Without it, the model that writes the words can take one language for another. */
+  language: z.string().regex(/^[a-z]{2,3}$/).optional(),
   /** Tries a model without saving it. Such a call leaves nothing in the chat. */
   tryModel: z.object({ provider: z.string().min(1), model: z.string().min(1) }).optional(),
 });
 export const CallStartResponseSchema = z.object({
   call: CallSchema,
-  /** The WebRTC answer of the provider. */
-  answer: z.string(),
+  /** The WebRTC answer of the provider. Absent when the sound goes through the daemon. */
+  answer: z.string().optional(),
 });
 export type CallStartResponse = z.infer<typeof CallStartResponseSchema>;
 
 export const CallAskRequestSchema = z.object({ organizationId: IdSchema, agentId: IdSchema });
 export const CallEndRequestSchema = z.object({ organizationId: IdSchema });
+/** POST /api/calls/:callId/sound: what the microphone heard since the last time. PCM 16 bit, 24 kHz, mono, in base64. */
+export const CallSoundRequestSchema = z.object({ organizationId: IdSchema, sound: z.string().min(1).max(400_000) });
 /** GET /api/calls/sample reads one sentence of an agent aloud, in `voice` or in its own voice. */
 export const CallSampleQuerySchema = z.object({
   organizationId: IdSchema,

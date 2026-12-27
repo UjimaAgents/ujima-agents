@@ -178,6 +178,22 @@ function withInterrupts(
   return merged;
 }
 
+/** All that a failed call says, also what the provider answered. */
+function errorText(error: unknown): string {
+  if (!error || typeof error !== 'object') return String(error ?? '');
+  const { message, responseBody, lastError, cause } = error as Record<string, unknown>;
+  return [message, responseBody, lastError && errorText(lastError), cause && errorText(cause)].filter(Boolean).join(' ');
+}
+
+/** The same messages for a model that cannot see. */
+function withoutPictures(messages: readonly ModelMessage[]): ModelMessage[] {
+  return messages.map((message) =>
+    message.role === 'user' && typeof message.content !== 'string'
+      ? { ...message, content: message.content.map((part) => (part.type === 'image' ? { type: 'text', text: '[You cannot see this picture, because your model reads only text.]' } : part)) }
+      : message,
+  );
+}
+
 const TERMINATOR_BY_STATUS: Record<string, string> = {
   passed: 'channel.pass',
   acked: 'channel.ack',
@@ -303,6 +319,7 @@ export async function runAgentLoop(input: LoopModel & {
   let stepHasOutput = false;
   let stepRetries = 0;
   let contextReduced = false;
+  let blind = false;
   let current: LoopModel = input;
   const userStopWhen = input.stopWhen;
   const onChunk = input.onChunk;
@@ -353,7 +370,8 @@ export async function runAgentLoop(input: LoopModel & {
         if (stepNumber === 0) return undefined;
         const pause = input.detectExternalPause?.();
         if (pause) throwHumanPause(pause);
-        const arrived = sanitizeModelMessages(await input.loadInterruptMessages?.() ?? []);
+        const loaded = sanitizeModelMessages(await input.loadInterruptMessages?.() ?? []);
+        const arrived = blind ? withoutPictures(loaded) : loaded;
         if (arrived.length) {
           const previous = interrupts.get(nextMessages.length);
           if (previous) previous.push(...arrived);
@@ -412,6 +430,11 @@ export async function runAgentLoop(input: LoopModel & {
       contextReduced = true;
       return (await input.onContextLengthExceeded?.(classified)) ?? null;
     }
+    const all = withInterrupts([...messages, ...responseMessages], interrupts);
+    if (!blind && !stepHasOutput && /image|vision|multimodal|modalit/i.test(errorText(error)) && all.some((message) => message.role === 'user' && typeof message.content !== 'string' && message.content.some(({ type }) => type === 'image'))) {
+      blind = true;
+      return withoutPictures(all);
+    }
     // A call that failed before the stream opened was already retried by the SDK,
     // and a tool that this step called would run a second time.
     const canRetry = stepIsOpen && !stepCalledTool && stepRetries < MAX_STEP_RETRIES;
@@ -427,7 +450,7 @@ export async function runAgentLoop(input: LoopModel & {
       current = next;
       stepRetries = 0;
     }
-    return withInterrupts([...messages, ...responseMessages], interrupts);
+    return all;
   };
 
   try {

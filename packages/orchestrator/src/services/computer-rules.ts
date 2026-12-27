@@ -1,33 +1,30 @@
 import type { ComputerControl, ComputerView } from './computer.js';
 
-/** Apps that no agent may see or use, by the start of their bundle identifier. A name could be faked. */
+/** Apps that no agent may use, by the start of their bundle identifier. A name could be faked. */
 const REFUSED: Record<string, string[]> = {
-  'can run commands': [
-    'com.apple.terminal', 'com.googlecode.iterm2', 'dev.warp', 'com.mitchellh.ghostty', 'net.kovidgoyal.kitty', 'org.alacritty', 'io.alacritty',
-    'com.github.wez', 'co.zeit.hyper', 'org.tabby', 'com.raphaelamorim.rio', 'com.termius',
-    'com.microsoft.vscode', 'com.visualstudio.code', 'com.vscodium', 'com.todesktop.', 'com.exafunction', 'com.apple.dt.', 'com.jetbrains.',
-    'com.google.android.studio', 'dev.zed', 'com.sublimetext', 'com.sublimemerge', 'com.barebones', 'com.panic.nova', 'org.vim', 'org.gnu.emacs', 'com.neovide',
-    'com.macromates', 'com.coteditor', 'abnerworks.typora', 'com.github.githubclient', 'com.docker', 'com.postmanlabs',
-    'com.apple.scripteditor', 'com.apple.automator', 'com.apple.shortcuts', 'com.hammerspoon', 'com.stairways.keyboardmaestro', 'org.pqrs.karabiner',
-    'com.runningwithcrayons.alfred', 'com.raycast', 'com.apple.spotlight',
-  ],
-  'controls this computer': [
-    'com.apple.finder', 'com.apple.systempreferences', 'com.apple.systemsettings', 'com.apple.preference', 'com.apple.dock', 'com.apple.controlcenter',
-    'com.apple.notificationcenter', 'com.apple.systemuiserver', 'com.apple.loginwindow', 'com.apple.securityagent', 'com.apple.coreservices', 'com.apple.installer',
-    'com.apple.diskutility', 'com.apple.activitymonitor', 'com.apple.console', 'com.apple.migrateassistant', 'com.apple.screensharing', 'com.apple.remotedesktop',
-    'com.apple.directoryutility', 'com.apple.usernotificationcenter', 'com.apple.appstore', 'com.apple.bluetoothfileexchange', 'com.apple.airport',
-    'com.teamviewer', 'com.philandro.anydesk', 'com.microsoft.rdc', 'com.realvnc',
-  ],
+  'is a part of Ujima, or of the lock of this Mac': ['ai.ujima', 'com.apple.loginwindow', 'com.apple.securityagent'],
   'keeps passwords': [
     'com.apple.keychainaccess', 'com.apple.passwords', 'com.1password', 'com.agilebits', 'com.bitwarden', 'com.lastpass', 'com.dashlane', 'com.nordpass', 'com.nordsec.nordpass',
     'me.proton.pass', 'org.keepassxc', 'com.keepassium', 'in.sinew.enpass', 'com.keepersecurity', 'com.callpod.keeper', 'com.markmcguill.strongbox', 'com.yubico', 'com.authy',
   ],
-  'is a browser, and agents have other tools for web pages': [
-    'com.apple.safari', 'com.google.chrome', 'org.chromium', 'org.mozilla', 'com.microsoft.edgemac', 'com.brave', 'company.thebrowser', 'com.operasoftware', 'com.vivaldi',
-    'com.kagi', 'com.duckduckgo', 'app.zen-browser', 'net.waterfox', 'org.torproject', 'com.sigmaos', 'com.pushplaylabs.sidekick',
-  ],
-  'is an assistant that acts for the person': ['ai.ujima', 'com.anthropic', 'com.openai', 'ai.perplexity', 'com.electron.ollama', 'com.t3tools'],
 };
+/** Terminals, editors, browsers, assistants and the tools of macOS. An agent that may use one can do everything there, so single presses need no question. */
+const POWERFUL = [
+  'com.apple.finder', 'com.apple.systempreferences', 'com.apple.systemsettings', 'com.apple.preference', 'com.apple.dock', 'com.apple.controlcenter',
+  'com.apple.notificationcenter', 'com.apple.systemuiserver', 'com.apple.coreservices', 'com.apple.installer', 'com.apple.diskutility',
+  'com.apple.activitymonitor', 'com.apple.console', 'com.apple.migrateassistant', 'com.apple.screensharing', 'com.apple.remotedesktop',
+  'com.apple.directoryutility', 'com.apple.usernotificationcenter', 'com.apple.appstore', 'com.apple.bluetoothfileexchange', 'com.apple.airport',
+  'com.teamviewer', 'com.philandro.anydesk', 'com.microsoft.rdc', 'com.realvnc',
+  'com.apple.terminal', 'com.googlecode.iterm2', 'dev.warp', 'com.mitchellh.ghostty', 'net.kovidgoyal.kitty', 'org.alacritty', 'io.alacritty',
+  'com.github.wez', 'co.zeit.hyper', 'org.tabby', 'com.raphaelamorim.rio', 'com.termius', 'com.microsoft.vscode', 'com.visualstudio.code',
+  'com.vscodium', 'com.todesktop.', 'com.exafunction', 'com.apple.dt.', 'com.jetbrains.', 'com.google.android.studio', 'dev.zed', 'com.sublimetext',
+  'com.sublimemerge', 'com.barebones', 'com.panic.nova', 'org.vim', 'org.gnu.emacs', 'com.neovide', 'com.macromates', 'com.coteditor',
+  'abnerworks.typora', 'com.github.githubclient', 'com.docker', 'com.postmanlabs', 'com.apple.scripteditor', 'com.apple.automator',
+  'com.apple.shortcuts', 'com.hammerspoon', 'com.stairways.keyboardmaestro', 'org.pqrs.karabiner', 'com.runningwithcrayons.alfred', 'com.raycast',
+  'com.apple.spotlight', 'com.apple.safari', 'com.google.chrome', 'org.chromium', 'org.mozilla', 'com.microsoft.edgemac', 'com.brave',
+  'company.thebrowser', 'com.operasoftware', 'com.vivaldi', 'com.kagi', 'com.duckduckgo', 'app.zen-browser', 'net.waterfox', 'org.torproject',
+  'com.sigmaos', 'com.pushplaylabs.sidekick', 'com.anthropic', 'com.openai', 'ai.perplexity', 'com.electron.ollama', 'com.t3tools',
+];
 const TELEGRAM = ['ru.keepcoder.telegram', 'org.telegram.desktop', 'com.tdesktop.telegram'];
 
 /** Why no agent may use this app, or nothing when an agent may ask for it. */
@@ -36,6 +33,69 @@ export function refusedApp(bundleId: string, answersThroughTelegram: boolean): s
   if (!id) return 'is unknown to macOS';
   if (answersThroughTelegram && TELEGRAM.some((prefix) => id.startsWith(prefix))) return 'is where you answer the questions of agents';
   return Object.keys(REFUSED).find((why) => REFUSED[why]?.some((prefix) => id.startsWith(prefix)));
+}
+
+/** Whether work in this app can reach everything else, because it can run commands or open any page. */
+export function isPowerful(bundleId: string): boolean {
+  return POWERFUL.some((prefix) => bundleId.toLowerCase().startsWith(prefix));
+}
+
+/** Ujima itself, in a browser or in the browser of an assistant. There an agent could answer its own questions. */
+export function showsUjima({ window, controls }: ComputerView): boolean {
+  return [window, ...controls.filter(({ role }) => role === 'page').map(({ name }) => name)].some((title) => /^Ujima Agents( [—-]|$)/.test(title));
+}
+
+/** The web address in a text, or nothing for a file. Browsers leave out "https://" in what they show. */
+export function webAddress(text: string): URL | undefined {
+  const address = text.trim();
+  if (!address || /^[/~]|\s/.test(address)) return undefined;
+  const full = /^[a-z][a-z0-9+.-]*:\/\//i.test(address) ? address : `https://${address}`;
+  const url = URL.canParse(full) ? new URL(full) : undefined;
+  return url && /^https?:$/.test(url.protocol) && (url.hostname.includes('.') || url.hostname === 'localhost') ? url : undefined;
+}
+
+const site = ({ host }: URL) => host.replace(/^www\./, '');
+/** The address field of a browser, when its page is of the same site as `url`. */
+export function addressField({ controls }: ComputerView, url: URL): ComputerControl | undefined {
+  const page = controls.findIndex(({ role }) => role === 'page');
+  const field = (page < 0 ? controls : controls.slice(0, page)).find((item) => item.role === 'edit' && webAddress(item.value));
+  return field && site(webAddress(field.value) as URL) === site(url) ? field : undefined;
+}
+
+/** The other tabs whose title has a word of this address, best ones first. More than two are not worth the time. */
+export function tabsFor({ controls }: ComputerView, url: URL): ComputerControl[] {
+  const wanted = new Set([...url.hostname.split('.').slice(0, -1), ...url.pathname.split(/[^a-z0-9]+/i)].map((word) => word.toLowerCase()).filter((word) => word.length > 2 && word !== 'www'));
+  return controls
+    .filter(({ role, state }) => role === 'radio' && !state.includes('selected'))
+    .map((tab) => ({ tab, hits: new Set(words(tab.name).filter((word) => wanted.has(word))).size }))
+    .filter(({ hits }) => hits > 0)
+    .sort((a, b) => b.hits - a.hits)
+    .slice(0, 2)
+    .map(({ tab }) => tab);
+}
+
+const words = (text: string) => plain(text).replace(/\.app$/, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/** The apps that a person can mean with a name, best ones only: "t3 code" finds "T3 Code (Beta)". */
+export function findApps<T extends { name: string; bundleId: string; pid?: number }>(apps: T[], wanted: string): T[] {
+  const asked = words(wanted);
+  const joined = asked.join('');
+  const distance = ({ name, bundleId }: T) => {
+    const full = words(name);
+    if (bundleId === wanted || full.join('') === joined) return 0;
+    if (words(name.replace(/\(.*?\)/g, '')).join('') === joined) return 1;
+    if (full.join('').startsWith(joined)) return 2;
+    if (asked.every((word) => full.includes(word))) return 3;
+    // "the Notes app", and the English name of an app on a Mac in another language.
+    if (full.length && full.every((word) => asked.includes(word))) return 4;
+    return words(bundleId.split('.').at(-1) ?? '').join('') === joined ? 5 : Infinity;
+  };
+  if (!joined) return [];
+  const ranked = apps.map((app) => ({ app, rank: distance(app) })).filter(({ rank }) => rank < Infinity);
+  const best = Math.min(...ranked.map(({ rank }) => rank));
+  const found = ranked.filter(({ rank }) => rank === best).map(({ app }) => app);
+  const running = found.filter(({ pid }) => pid);
+  return running.length === 1 ? running : best < 2 ? found.slice(0, 1) : found;
 }
 
 const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').replace(/ß/g, 'ss').toLowerCase();

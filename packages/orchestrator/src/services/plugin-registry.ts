@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { basename, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import {
@@ -15,6 +15,7 @@ import {
   type PluginSkillManifest,
 } from '@ujima/shared';
 import { isPathInsideRoot, realPathOf } from '@ujima/shared/workspace';
+import { BUILT_IN_SKILLS } from './built-in-skills.js';
 import type { ApiRepository } from './repository-reader.js';
 
 const execFileAsync = promisify(execFile);
@@ -225,6 +226,11 @@ async function fetchRefCheckout(cloneUrl: string, targetDir: string, ref: string
 
 /** Returns the folder of the plugin inside the clone, and a name for a skill that has none. */
 async function cloneRepository(sourceUrl: string, targetDir: string): Promise<{ root: string; name: string }> {
+  const builtIn = BUILT_IN_SKILLS[sourceUrl];
+  if (builtIn) {
+    await writeFile(join(targetDir, 'SKILL.md'), builtIn);
+    return { root: targetDir, name: sourceUrl };
+  }
   const { cloneUrl, ref, subdir } = normalizeTreeSourceUrl(sourceUrl);
   // Git reads such a value as an option, and some options run a command.
   if (cloneUrl.startsWith('-') || ref?.startsWith('-')) {
@@ -279,7 +285,8 @@ export function loadSkill(
   argumentsText = '',
 ): string | null {
   const plugin = repo.getPluginInstall(skill.organizationId, skill.pluginInstallId);
-  const instructions = plugin && readPluginFile(plugin.localPath, skill.skillPath);
+  // The text of a built-in skill comes from this version of Ujima, not from the one that installed it.
+  const instructions = plugin && (BUILT_IN_SKILLS[plugin.sourceUrl] ?? readPluginFile(plugin.localPath, skill.skillPath));
   if (!instructions) return null;
   return [
     '<loaded_skill>',

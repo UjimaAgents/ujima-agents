@@ -8,7 +8,7 @@ import type { Call, Message } from '@ujima/shared';
 import type { LanguageModel } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTransport } from '../src/transport/server.js';
-import { makeScriptedModel, textParts, toolCallParts } from './helpers/mock-language-models.js';
+import { makeScriptedModel, textParts, toolCallParts, untilAborted } from './helpers/mock-language-models.js';
 import { fromAgent, startVoiceProvider } from './helpers/voice-provider.js';
 
 const TOKEN = 'a'.repeat(64);
@@ -31,7 +31,7 @@ describe('calls', () => {
   });
 
   /** A daemon with agents whose models are scripted, and a voice provider on this computer. */
-  async function team({ models = {}, kind = 'openai' }: { models?: Record<string, LanguageModel>; kind?: string } = {}) {
+  async function team({ models = {}, kind = 'openai', chosen = kind !== 'mistral' }: { models?: Record<string, LanguageModel>; kind?: string; chosen?: boolean } = {}) {
     const homeDir = await mkdtemp(join(tmpdir(), 'ujima-calls-'));
     cleanUps.push(() => rm(homeDir, { recursive: true, force: true }));
     const provider = await startVoiceProvider();
@@ -84,6 +84,9 @@ describe('calls', () => {
       const json = response.headers.get('content-type')?.includes('json');
       return { status: response.status, text, body: (json ? JSON.parse(text) : undefined) as T };
     };
+    /** Gives the answer as it comes, for sound. */
+    const open = (path: string) =>
+      fetch(`${transport.url}/api${path}?organizationId=${organizationId}`, { headers: { authorization: `Bearer ${TOKEN}`, 'x-ujima-session': session } });
     const role = { title: 'Support Lead', instructions: 'You look after refunds.', provider: kind, model: 'some-model', workspaceScopes: ['.'], tools: ['filesystem', 'shell'], channels: ['general'] };
     const onboarded = await api<{ organization: { id: string }; sessionToken: string; members: { id: string; name: string; kind: string }[] }>('POST', '/onboarding', {
       organizationName: 'Tidewater', ownerName: 'Mara', ownerEmail: 'mara@tidewater.example', ownerPassword: 'correct horse battery staple',
@@ -104,11 +107,12 @@ describe('calls', () => {
       const { status, text } = await api('PATCH', `/orgs/${organizationId}/policies`, { organizationId, ...body });
       expect(status, text).toBe(200);
     };
+    if (chosen) await policies({ voiceModel: { provider: kind, model: kind === 'openai' ? 'gpt-live-1.2' : 'grok-voice-latest' } });
 
     const shown = () => events.filter(({ event }) => event === 'call:updated').at(-1)?.payload.call as Call;
     const messages = (threadId: string) => repo.listMessages(organizationId, threadId, undefined, 50).data;
     const tryStart = (who: { agentId?: string; channelId?: string }) =>
-      api<CallStartResponse>('POST', '/calls', { organizationId, offer: 'my offer', ...who });
+      api<CallStartResponse>('POST', '/calls', { organizationId, ...(kind === 'openai' ? { offer: 'my offer' } : {}), ...who });
     const start = async (who: { agentId?: string; channelId?: string }) => {
       const reply = await tryStart(who);
       expect(reply.status, reply.text).toBe(200);
@@ -116,7 +120,7 @@ describe('calls', () => {
       return reply;
     };
     const record = (threadId: string) => messages(threadId).find(({ metadata }) => metadata?.call)?.metadata?.call;
-    return { api, provider, repo, organizationId, id, events, seen, shown, messages, tryStart, start, record, policies };
+    return { api, open, provider, repo, organizationId, id, events, seen, shown, messages, tryStart, start, record, policies };
   }
 
   const heardLive = (delta: string) => ({ type: 'session.input_transcript.delta', delta });
@@ -138,7 +142,7 @@ describe('calls', () => {
     provider.send(heardLive('Hello'));
     provider.send(heardLive(' Ines.'));
     provider.send(saidLive('Hi Mara.'));
-    await vi.waitFor(() => expect(shown()).toMatchObject({ heard: 'Hello Ines.', turn: 'agent', said: { memberId: id('Ines'), text: 'Hi Mara.' } }));
+    await vi.waitFor(() => expect(shown()).toMatchObject({ lines: [{ text: 'Hello Ines.' }, { memberId: id('Ines'), text: 'Hi Mara.' }] }));
 
     expect((await api('POST', `/calls/${body.call.id}/end`, { organizationId })).status).toBe(204);
     await vi.waitFor(() => expect(provider.sent('session.close')).toHaveLength(1));
@@ -158,7 +162,7 @@ describe('calls', () => {
     const without = await team({ kind: 'mistral' });
     const { body: settings } = await without.api<CallSettingsResponse>('GET', `/calls/settings?organizationId=${without.organizationId}`);
     expect(settings.current).toBeUndefined();
-    expect(settings.offers.map(({ maker }) => maker)).toEqual(['OpenAI']);
+    expect(settings.offers.map(({ maker }) => maker)).toEqual(['OpenAI', 'Google Gemini', 'Meta', 'xAI', 'Zhipu AI', 'OpenRouter', 'Vercel AI Gateway']);
     expect((await without.tryStart({ agentId: without.id('Ines') })).body).toMatchObject({ message: 'Your provider has no voice for calls. Connect one in Settings → Providers → Voice.' });
     expect(without.provider.requests).toEqual([]);
 
@@ -166,7 +170,10 @@ describe('calls', () => {
     provider.refuse = 401;
     const refused = await tryStart({ agentId: id('Ines') });
     expect(refused.status).toBe(400);
-    expect(refused.body).toMatchObject({ message: expect.stringMatching(/OpenAI/) });
+    expect(refused.body).toMatchObject({ message: expect.stringMatching(/OpenAI rejected the API key/) });
+    // The key works, but may not do this.
+    provider.refuse = 403;
+    expect((await tryStart({ agentId: id('Ines') })).body).toMatchObject({ message: expect.stringMatching(/^OpenAI does not allow this call/) });
     expect(shown()).toBeUndefined();
   });
 
@@ -200,7 +207,7 @@ describe('calls', () => {
     provider.send({ type: 'session.delegation.created', delegation: { id: 'work_1' } });
     await vi.waitFor(() => expect(repo.listPendingApprovals(organizationId), JSON.stringify(provider.events)).toHaveLength(1), 5_000);
     const spoken = () => provider.sent('session.commentary.append').map(({ content }) => content);
-    await vi.waitFor(() => expect(spoken()).toEqual([expect.stringContaining('press a button')]));
+    await vi.waitFor(() => expect(spoken()).toEqual([expect.stringMatching(/approval for this: running a command\..*press a button/)]));
 
     provider.send(heardLive('Yes, do it.'));
     provider.send({ type: 'session.delegation.created', delegation: { id: 'work_2' } });
@@ -213,11 +220,47 @@ describe('calls', () => {
     await vi.waitFor(() => expect(provider.sent('session.commentary.append').at(-1)).toMatchObject({ delegation_id: 'work_1', content: 'It is live.' }), 5_000);
   });
 
+  it('tells the voice what the agent does, and brings a change to the work that goes on', async () => {
+    let goOn = () => {};
+    const { model, prompts } = makeScriptedModel([
+      [...textParts('I found **40** crashes so far.').slice(0, -1), ...toolCallParts('call_1', 'ls', { path: '.' })],
+      async () => {
+        await new Promise<void>((resolve) => (goOn = resolve));
+        return toolCallParts('call_2', 'ls', { path: '.' });
+      },
+      textParts('It was 90 in three months.'),
+    ]);
+    const { provider, id, start, messages } = await team({ models: { Ines: model } });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
+    cleanUps.push(() => vi.useRealTimers());
+    const { call } = (await start({ agentId: id('Ines') })).body;
+    provider.send(heardLive('Count the crashes of today.'));
+    provider.send({ type: 'session.delegation.created', delegation: { id: 'work_1' } });
+    const notes = () => provider.sent('session.thinking.append').map(({ content }) => content).join('\n');
+    const spoken = () => provider.sent('session.commentary.append').map(({ content, delegation_id: task }) => [task, content]);
+    await vi.waitFor(() => expect(notes()).toContain('looking at the files'), 8_000);
+    expect(notes()).toContain('wrote in the chat: I found 40 crashes so far.');
+    // Nobody hears about it before a long silence, and then only once.
+    expect(spoken()).toEqual([]);
+    vi.advanceTimersByTime(25_000);
+    await vi.waitFor(() => expect(spoken()).toEqual([[null, expect.stringContaining('I am still at it.')]]));
+    vi.advanceTimersByTime(40_000);
+    expect(spoken()).toHaveLength(1);
+
+    provider.send(heardLive('Not today, the last three months.'));
+    provider.send({ type: 'session.delegation.created', delegation: { id: 'work_2' } });
+    await vi.waitFor(() => expect(messages(call.threadId).at(-1)?.content).toBe('Not today, the last three months.'), 5_000);
+    goOn();
+    await vi.waitFor(() => expect(spoken().slice(1)).toEqual([['work_1', 'It was 90 in three months.']]), 5_000);
+    expect(JSON.stringify(prompts[1])).not.toContain('the last three months');
+    expect(JSON.stringify(prompts[2])).toContain('the last three months');
+  });
+
   it('ends cleanly when the connection breaks', async () => {
     const { provider, id, start, shown, record } = await team();
     const { call } = (await start({ agentId: id('Ines') })).body;
     provider.send(heardLive('Hello?'));
-    await vi.waitFor(() => expect(shown()?.heard).toBe('Hello?'));
+    await vi.waitFor(() => expect(shown()?.lines.at(-1)?.text).toBe('Hello?'));
     provider.drop();
     await vi.waitFor(() => expect(shown().ended).toMatchObject({ problem: 'The connection broke.' }));
     expect(record(call.threadId)).toMatchObject({ problem: 'The connection broke.', lines: [{ text: 'Hello?' }] });
@@ -225,7 +268,8 @@ describe('calls', () => {
 
   it('ends when the page is gone, because it cannot say so', async () => {
     const { api, provider, organizationId, id, shown, tryStart } = await team();
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    // The clock also goes on by itself, because requests need it.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
     cleanUps.push(() => vi.useRealTimers());
     const { call } = (await tryStart({ agentId: id('Ines') })).body;
     vi.advanceTimersByTime(80_000);
@@ -258,6 +302,167 @@ describe('calls', () => {
     await vi.waitFor(() => expect(provider.requests.map(({ path }) => path)).toContain('/v1/realtime/calls/rtc_1/hangup'));
     // The words of the person come late, and still stand before the answer.
     expect(record(body.call.threadId)).toMatchObject({ cents: 3, lines: [{ text: 'How many refunds?' }, { text: 'One moment.' }] });
+  });
+
+  it('starts no call before somebody chose the model, because it costs money', async () => {
+    const { api, provider, organizationId, id, tryStart } = await team({ chosen: false });
+    const { body } = await api<CallSettingsResponse>('GET', `/calls/settings?organizationId=${organizationId}`);
+    expect(body.current).toBeUndefined();
+    expect(body.models[0]).toMatchObject({ model: 'gpt-live-1.2', centsPerMinute: 5 });
+    const { status, text } = await tryStart({ agentId: id('Ines') });
+    expect(status).toBe(400);
+    expect(text).toContain('Choose a voice model first');
+    expect(provider.requests.filter(({ path }) => path.includes('live'))).toEqual([]);
+  });
+
+  it('keeps the chosen model when the provider gives no list', async () => {
+    const { api, organizationId, policies } = await team();
+    await policies({ voiceModel: { provider: 'openai', model: 'gpt-live-2' } });
+    const { body } = await api<CallSettingsResponse>('GET', `/calls/settings?organizationId=${organizationId}`);
+    expect(body.current).toMatchObject({ model: 'gpt-live-2' });
+    expect(body.models.map(({ model }) => model)).toEqual(['gpt-live-1.2', 'gpt-realtime-2.1-mini', 'gpt-live-2']);
+  });
+
+  it('offers the live models that the provider lists today', async () => {
+    const { api, provider, organizationId, id, policies, start } = await team();
+    const settings = async () => (await api<CallSettingsResponse>('GET', `/calls/settings?organizationId=${organizationId}`)).body;
+    provider.models = ['gpt-6.3-astra', 'gpt-realtime-3-2027-01-05', 'gpt-realtime-3', 'gpt-live-transcribe', 'gpt-live-2', 'gpt-realtime-translate', 'gpt-live-1.2', 'gpt-4o-mini-tts'];
+    const { current, models } = await settings();
+    // The one that Ujima knows as the best comes first, then the newest names.
+    expect(models.map(({ model }) => model)).toEqual(['gpt-live-1.2', 'gpt-realtime-3', 'gpt-live-2']);
+    expect(current).toEqual({ provider: 'openai', model: 'gpt-live-1.2', name: 'GPT-Live 1.2', maker: 'OpenAI', centsPerMinute: 5 });
+    await policies({ voiceModel: { provider: 'openai', model: 'gpt-live-2' } });
+    expect((await settings()).current).toMatchObject({ model: 'gpt-live-2' });
+    await start({ agentId: id('Ines') });
+    expect(provider.requests.find(({ path }) => path === '/v1/live/sessions')!.body).toContain('"model":"gpt-live-2"');
+    expect(provider.requests.filter(({ path }) => path === '/v1/models')).toHaveLength(1);
+  });
+
+  describe('with a provider that the browser cannot reach', () => {
+    const MICROPHONE = Buffer.from([1, 0, 2, 0]).toString('base64');
+    const VOICE = Buffer.from([3, 0, 4, 0]);
+
+    it('carries the sound both ways, and never gives the key away', async () => {
+      const { model } = makeScriptedModel([textParts('Nine refunds.')]);
+      const { api, open, provider, organizationId, id, start, seen, events, shown, messages, record } = await team({ kind: 'xai', models: { Ines: model } });
+      const { body: settings } = await api<CallSettingsResponse>('GET', `/calls/settings?organizationId=${organizationId}`);
+      expect(settings.current).toMatchObject({ provider: 'xai', model: 'grok-voice-latest', maker: 'xAI', relayed: true, centsPerMinute: 8 });
+      expect(settings.voices).toContain('Eve');
+
+      const { body: { call, answer } } = await start({ agentId: id('Ines') });
+      expect(answer).toBeUndefined();
+      expect(provider.sent('session.update')[0]).toMatchObject({ session: { voice: 'eve', instructions: expect.stringContaining('You are Ines, Support Lead.') } });
+      expect((await api('POST', `/calls/${call.id}/sound`, { organizationId, sound: MICROPHONE })).status).toBe(204);
+      await vi.waitFor(() => expect(provider.sent('input_audio_buffer.append')).toEqual([{ type: 'input_audio_buffer.append', audio: MICROPHONE }]));
+
+      // The voice can start before the page listens.
+      provider.send({ type: 'response.created' });
+      provider.send({ type: 'response.output_audio.delta', delta: VOICE.toString('base64') });
+      provider.send({ type: 'response.output_audio_transcript.delta', delta: 'Hi Mara.' });
+      await vi.waitFor(() => expect(shown()?.lines.at(-1)?.text).toBe('Hi Mara.'));
+      const page = await open(`/calls/${call.id}/sound`);
+      expect(page.headers.get('content-type')).toBe('audio/x-ujima-call');
+      provider.send({ type: 'input_audio_buffer.speech_started' });
+      provider.send(wordsIn('How many refunds?'));
+      provider.send({ type: 'response.function_call_arguments.done', call_id: 'work_1', arguments: '{"request":"Count the refunds."}' });
+      provider.send({ type: 'response.done' });
+      await vi.waitFor(() => expect(provider.sent('conversation.item.create').at(-1)?.item).toEqual({ type: 'function_call_output', call_id: 'work_1', output: 'Nine refunds.' }), 5_000);
+
+      expect((await api('POST', `/calls/${call.id}/end`, { organizationId })).status).toBe(204);
+      const sound = Buffer.from(await page.arrayBuffer());
+      const parts: number[][] = [];
+      for (let at = 0; at < sound.length; at += 4 + sound.readUInt32LE(at)) parts.push([...sound.subarray(at + 4, at + 4 + sound.readUInt32LE(at))]);
+      expect(parts).toEqual([[0, 0], [...VOICE], []]);
+      await vi.waitFor(() => expect(provider.connected()).toBe(false));
+      expect(shown().cents).toBeGreaterThan(0);
+      expect(record(call.threadId)).toMatchObject({ cents: expect.any(Number), lines: [{ text: 'Hi Mara.' }, { text: 'How many refunds?' }] });
+      expect((await api('GET', `/calls/${call.id}/sound?organizationId=${organizationId}`)).status).toBe(404);
+      expect(messages(call.threadId).filter(({ metadata }) => metadata?.call)).toHaveLength(1);
+      expect(JSON.stringify([seen, events])).not.toContain(KEY);
+    });
+
+    describe('in a channel', () => {
+      const channel = async (kofi = makeScriptedModel([textParts('Both have their letter.')])) => {
+        const calls = await team({ kind: 'xai', models: { Kofi: kofi.model } });
+        await calls.policies({ decider: { provider: 'mistral', model: 'mistral-small-4' } });
+        const { call } = (await calls.start({ channelId: 'general' })).body;
+        const { provider } = calls;
+        const hear = (text: string, whole = true) => provider.send({ type: 'transcript.partial', text, is_final: whole, speech_final: whole });
+        const asked = () => provider.sent('conversation.item.create').map(({ item }) => (item as { content?: { text: string }[] }).content?.[0]?.text.replace(/^\[.*?\] /, '')).filter(Boolean);
+        const decided = () => provider.requests.filter(({ path, body }) => path.includes('/chat/completions') && body.includes('on a call with this team') && !fromAgent(body)).length;
+        return { ...calls, call, hear, asked, decided };
+      };
+
+      it('lets the right agent answer by itself, in its own voice, without a run', async () => {
+        const { api, open, provider, organizationId, id, call, hear, asked, shown, messages, events } = await channel();
+        expect(provider.requests.at(-1)!.path).toContain('/v1/stt?');
+        await api('POST', `/calls/${call.id}/sound`, { organizationId, sound: MICROPHONE });
+        await vi.waitFor(() => expect(provider.sent('sound')).toEqual([{ type: 'sound', sound: MICROPHONE }]));
+        // Some models write every language with Chinese marks.
+        hear('Kofi，write to them。');
+        await vi.waitFor(() => expect(messages('general').filter(({ senderId }) => senderId === id('Kofi'))).toMatchObject([{ content: 'I write to both today.', metadata: { onCall: true } }]), 5_000);
+        expect(provider.sent('session.update')[0]).toMatchObject({ session: { voice: 'rex', instructions: expect.stringContaining('Also on this call: Ines (Support Lead).') } });
+        expect(asked()).toEqual(['Mara: Kofi, write to them.\n\nAnswer Mara now, as yourself.']);
+        expect(shown().lines).toMatchObject([{ text: 'Kofi, write to them.' }, { memberId: id('Kofi'), text: 'I write to both today.' }]);
+        expect(events.some(({ event }) => event === 'run:started')).toBe(false);
+
+        expect(shown().speech).toMatchObject([{ memberId: id('Kofi') }]);
+        const page = await open(`/calls/${call.id}/speech/${shown().speech[0]!.id}`);
+        expect(page.headers.get('content-type')).toBe('audio/wav');
+        expect(Buffer.from(await page.arrayBuffer()).subarray(44).toString('base64')).toBe(provider.voice);
+
+        // The next answer comes in the same connection, and knows only what is new.
+        const connections = provider.requests.length;
+        hear('Kofi, thank you.');
+        await vi.waitFor(() => expect(asked().at(-1)).toBe('Mara: Kofi, thank you.\n\nAnswer Mara now, as yourself.'));
+        expect(provider.requests).toHaveLength(connections);
+      });
+
+      it('gives real work to the agent, and says the result', async () => {
+        const { provider, id, hear, messages } = await channel();
+        provider.answer = [{ type: 'response.function_call_arguments.done', call_id: 'work_1', arguments: '{"request":"Write to both."}' }];
+        hear('Kofi, write to them.');
+        await vi.waitFor(() => expect(provider.sent('conversation.item.create').at(-1)?.item).toEqual({ type: 'function_call_output', call_id: 'work_1', output: 'Both have their letter.' }), 5_000);
+        expect(messages('general').filter(({ senderId, content }) => senderId === id('Kofi') && content)).toMatchObject([{ content: 'Both have their letter.' }]);
+      });
+
+      it('tells the agent that works its steps, without asking it to speak', async () => {
+        const { provider, hear, asked } = await channel(makeScriptedModel([toolCallParts('call_1', 'ls', { path: '.' }), untilAborted]));
+        provider.answer = [{ type: 'response.function_call_arguments.done', call_id: 'work_1', arguments: '{"request":"Write to both."}' }];
+        hear('Kofi, write to them.');
+        await vi.waitFor(() => expect(asked().at(-1)).toContain('looking at the files'), 8_000);
+        expect(provider.events.at(-1)).toMatchObject({ type: 'conversation.item.create', item: { type: 'message', role: 'user' } });
+      }, 10_000);
+
+      it('chooses who answers before the sentence is over', async () => {
+        const { provider, hear, asked, decided } = await channel();
+        provider.chances = { Kofi: 0.3, Ines: 0.1 };
+        hear('who can write to them', false);
+        await vi.waitFor(() => expect(decided()).toBe(1));
+        expect(asked()).toEqual([]);
+        hear('Who can write to them?');
+        await vi.waitFor(() => expect(asked()).toHaveLength(1));
+        expect(decided()).toBe(1);
+      });
+
+      it('stops when the person speaks, and answers later when that was only a cough', async () => {
+        const { provider, hear, asked } = await channel();
+        provider.chances = { Kofi: 0, Ines: 0 };
+        // This answer goes on until somebody stops it.
+        const { answer } = provider;
+        provider.answer = [];
+        provider.endless = true;
+        hear('Kofi, tell me everything.');
+        await vi.waitFor(() => expect(asked()).toHaveLength(1));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        provider.endless = false;
+        provider.answer = answer;
+        hear('uh', false);
+        await vi.waitFor(() => expect(provider.sent('response.cancel')).toHaveLength(1));
+        hear('Uh.');
+        await vi.waitFor(() => expect(asked().at(-1)).toContain('Mara: Uh.'), 5_000);
+      });
+    });
   });
 
   describe('with a channel', () => {
@@ -293,7 +498,7 @@ describe('calls', () => {
     });
 
     it('stays quiet when the words were for somebody else', async () => {
-      const { say, spoken, shown, last, press } = await channel({ Kofi: 0.1, Ines: 0.3 });
+      const { say, spoken, shown, last, press } = await channel({ Kofi: 0.1, Ines: 0.2 });
       say('Two minutes, Jonas, I am on a call.');
       await vi.waitFor(() => expect(shown().unanswered).toEqual({ undecided: false }), 5_000);
       expect(spoken()).toEqual([]);

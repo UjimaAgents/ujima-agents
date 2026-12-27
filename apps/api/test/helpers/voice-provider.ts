@@ -17,7 +17,7 @@ const read = async (request: IncomingMessage) => {
 /** Agents also decide who goes on after another agent. Here nobody does. */
 export const fromAgent = (body: string) => /newest_message[^}]*\(agent\)/.test(body);
 
-/** Stands in for the voice services of OpenAI on this computer, so no test leaves it. */
+/** Stands in for the voice services of OpenAI and xAI on this computer, so no test leaves it. */
 export async function startVoiceProvider() {
   const requests: ProviderRequest[] = [];
   const events: Record<string, unknown>[] = [];
@@ -32,6 +32,14 @@ export async function startVoiceProvider() {
     chances: {} as Record<string, number> | number,
     /** Refuses the next call with this status. */
     refuse: 0,
+    /** The ids that it lists as its models. Without them, it has no list. */
+    models: undefined as string[] | undefined,
+    /** What it says when it has to read a text aloud. */
+    voice: Buffer.from([9, 0, 9, 0]).toString('base64'),
+    /** The next answers do not end by themselves. */
+    endless: false,
+    /** What an agent on a call with a channel does when it is asked. */
+    answer: [{ type: 'response.output_audio_transcript.delta', delta: 'I write to both today.' }] as Record<string, unknown>[],
     connected: () => line?.readyState === 1,
     send: (event: Record<string, unknown>) => line!.send(JSON.stringify({ event_id: `event_${++count}`, ...event })),
     sent: (type: string) => events.filter((event) => event.type === type),
@@ -52,6 +60,8 @@ export async function startVoiceProvider() {
       if (path.endsWith('/hangup')) {
         response.writeHead(200).end();
         line?.close();
+      } else if (path === '/v1/models' && provider.models) {
+        json(200, { data: provider.models.map((id) => ({ id })) });
       } else if (provider.refuse) {
         json(provider.refuse, { error: { message: 'refused' } });
       } else if (path === '/v1/live/sessions') {
@@ -74,10 +84,26 @@ export async function startVoiceProvider() {
   });
   new WebSocketServer({ server }).on('connection', (socket, request) => {
     requests.push({ path: request.url!, authorization: request.headers.authorization, body: '' });
-    line = socket;
-    socket.on('message', (data) => {
+    // The voice reads a text in a connection of its own. The call stays the line.
+    const reads = line?.readyState === 1;
+    if (!reads) line = socket;
+    let typed = false;
+    const answer = (event: Record<string, unknown>) => socket.send(JSON.stringify(event));
+    if (request.url?.startsWith('/v1/realtime?model=')) answer({ type: 'session.created' });
+    if (request.url?.startsWith('/v1/stt')) answer({ type: 'transcript.created' });
+    socket.on('message', (data, isBinary) => {
+      if (isBinary) return void events.push({ type: 'sound', sound: (data as Buffer).toString('base64') });
       const event = JSON.parse((data as Buffer).toString()) as Record<string, unknown>;
       events.push(event);
+      if (event.type === 'conversation.item.create' && (event.item as { type: string }).type === 'message') typed = true;
+      else if (reads && event.type === 'conversation.item.create') {
+        for (const type of ['response.created', 'response.output_audio.delta', 'response.done']) answer({ type, delta: provider.voice });
+      }
+      if (reads && event.type === 'response.create' && typed) {
+        typed = false;
+        for (const item of [{ type: 'response.created' }, { type: 'response.output_audio.delta', delta: provider.voice }, ...provider.answer, ...(provider.endless ? [] : [{ type: 'response.done' }])]) answer(item);
+      }
+      if (event.type === 'response.cancel') answer({ type: 'response.done' });
       if (event.type !== 'session.close') return;
       provider.send({ type: 'session.closed', reason: 'close_requested', usage: { seconds: 240 } });
       socket.close();

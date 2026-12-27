@@ -57,6 +57,37 @@ describe('probeProviderConnection', () => {
     });
   });
 
+  it.each([
+    ['google', 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000', {
+      models: [
+        { name: 'models/gemini-live-1', displayName: 'Gemini Live 1', supportedGenerationMethods: ['bidiGenerateContent'] },
+        { name: 'models/gemini-transcribe-live-1', supportedGenerationMethods: ['bidiGenerateContent'] },
+        { name: 'models/gemini-3.8-live-extended-thinking', supportedGenerationMethods: ['bidiGenerateContent'] },
+        { name: 'models/gemini-4-pro', supportedGenerationMethods: ['generateContent'] },
+      ],
+    }, ['gemini-live-1']],
+    ['vercel', `${ROUTERS.vercel.baseUrl}/models`, {
+      data: [{ id: 'openai/gpt-live-1.2', type: 'realtime' }, { id: 'google/gemini-live-1', type: 'realtime' }, { id: 'openai/gpt-6.3-astra', type: 'language' }],
+    }, ['openai/gpt-live-1.2']],
+    ['openrouter', 'https://openrouter.ai/api/alpha/realtime/models', {
+      data: [
+        ...['openai/gpt-live-1.2', 'google/gemini-live-1', 'google/gemini-live-duplex-1', 'elevenlabs/scribe-v3-live'].map((id) => ({ id })),
+        // A model that is new today counts too, when it hears and speaks.
+        { id: 'somebody/new-voice', input_modalities: [{ type: 'audio' }, { type: 'text' }], output_modalities: [{ type: 'audio' }] },
+        { id: 'somebody/own-protocol', input_modalities: [{ type: 'audio' }], output_modalities: [{ type: 'audio' }], endpoints: [{ event_schema: 'somebody_live' }] },
+        { id: 'fish-audio/realtime-1-mini', input_modalities: [{ type: 'audio' }], output_modalities: [{ type: 'audio' }], endpoints: [{ event_schema: 'openai_realtime' }], supported_parameters: { voice: {} } },
+        { id: 'somebody/new-writer', input_modalities: [{ type: 'audio' }], output_modalities: [{ type: 'text' }] },
+      ],
+    }, ['openai/gpt-live-1.2', 'google/gemini-live-1', 'somebody/new-voice', 'fish-audio/realtime-1-mini']],
+  ])('lists the models for calls of %s', async (kind, url, body, ids) => {
+    const answers = provider({ [`${OPENROUTER}/key`]: { data: {} }, [url]: body });
+    // Some services check the key at an address of their own first.
+    const fetchImpl = vi.fn(async (target: string | URL | Request, init?: RequestInit) =>
+      init?.method === 'POST' || String(target).includes('credits') ? Response.json({}) : answers(target));
+    const result = await probeProviderConnection({ provider: kind, apiKey: 'good', job: 'calls', fetchImpl });
+    expect(result.ok && result.models?.map(({ id }) => id), JSON.stringify(result)).toEqual(ids);
+  });
+
   it('rejects a wrong OpenRouter key, although the model list answers any key', async () => {
     const fetchImpl = provider({ [`${OPENROUTER}/models`]: openRouterModels });
     expect(await probeProviderConnection({ provider: 'openrouter', apiKey: 'wrong', fetchImpl })).toMatchObject({

@@ -1,3 +1,7 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+
 const COLORS = ["#8e51ff", "#fe9a00", "#2b7fff", "#00bc7d", "#ff2056", "#00b8db", "#e12afb", "#ff6900"];
 const HEADS = [
   <rect key="square" width="40" height="40" rx="14" />,
@@ -54,8 +58,26 @@ const Head = ({ index }: { index: number }) => <g fill={COLORS[index % COLORS.le
 export type CallFaceState = "listens" | "thinks" | "speaks" | "sleeps";
 const PUPILS: Record<CallFaceState, [number, number]> = { listens: [0, 18], speaks: [0, 18], thinks: [1.6, 15.2], sleeps: [0, 18] };
 
-/** The same agent on a call. `className` sets its size. */
-export function CallFace({ name, index, state, className }: { name: string; index: number; state: CallFaceState; className: string }) {
+/** Opens as far as the voice is loud, so the mouth moves with the words. `loudness` is from 0 to 1. */
+function Mouth({ loudness }: { loudness: () => number }) {
+  const ref = useRef<SVGEllipseElement>(null);
+  useEffect(() => {
+    let frame = 0;
+    let open = 0;
+    const draw = () => {
+      open += (loudness() - open) * 0.4;
+      ref.current?.setAttribute("ry", (0.9 + open * 4.6).toFixed(2));
+      ref.current?.setAttribute("rx", (4.8 - open * 1.1).toFixed(2));
+      frame = requestAnimationFrame(draw);
+    };
+    draw();
+    return () => cancelAnimationFrame(frame);
+  }, [loudness]);
+  return <ellipse ref={ref} cx="20" cy="30" rx="4.8" ry="0.9" fill="#fff" />;
+}
+
+/** The same agent on a call. `className` sets its size, and `loudness` moves its mouth while it speaks. */
+export function CallFace({ name, index, state, loudness = () => 0, className }: { name: string; index: number; state: CallFaceState; loudness?: () => number; className: string }) {
   const [px, py] = PUPILS[state];
   return (
     <svg
@@ -78,7 +100,7 @@ export function CallFace({ name, index, state, className }: { name: string; inde
         </g>
       )}
       {state === "speaks" ? (
-        <ellipse className="call-mouth" cx="20" cy="30" rx="4.2" ry="3.4" fill="#fff" />
+        <Mouth loudness={loudness} />
       ) : state === "sleeps" ? null : (
         <path d={state === "thinks" ? "M18 30h4" : "M16.5 29q3.5 2.6 7 0"} stroke="#fff" strokeWidth="2.2" fill="none" strokeLinecap="round" />
       )}

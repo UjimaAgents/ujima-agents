@@ -68,7 +68,7 @@ export function TokenUsageTab({ orgId }: { orgId: string }) {
         <EmptyState
           icon={ChartColumn}
           title="No token use yet"
-          description="Totals appear here after an agent replies with a provider that reports tokens."
+          description="The tokens of an agent appear here after its next turn, if its provider reports them."
         />
       ) : (
         <>

@@ -114,6 +114,7 @@ export type AgentTurnStore = RunStore &
   ChannelStore &
   Pick<
     ApiRepository,
+    | 'findAgentAttachmentByToolCall'
     | 'getInteractiveQuestion'
     | 'recordProceduresApplied'
     | 'listOrganizationSkillInstalls'

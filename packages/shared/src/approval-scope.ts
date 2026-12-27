@@ -374,6 +374,8 @@ export interface ComputerScope {
   bundleId: string;
   /** The app, as a person knows it. */
   name: string;
+  /** Work in this app can reach everything on the computer: a terminal, an editor, a browser, an assistant. */
+  powerful?: true;
   /** For a press: what is pressed, where, what the window shows, and a mark of the whole window. A changed window asks again. */
   label?: string;
   window?: string;
@@ -382,8 +384,8 @@ export interface ComputerScope {
 }
 
 /** The question for a person, in the words of the agent. */
-export function computerQuestion({ kind, name, label }: ComputerScope): string {
-  return kind === 'app' ? `Can I use ${name}?` : `Can I press “${label}” in ${name}?`;
+export function computerQuestion({ kind, name, label, powerful }: ComputerScope): string {
+  return kind === 'app' ? `Can I use ${name}?${powerful ? ' There I can run commands or act in your accounts.' : ''}` : `Can I press “${label}” in ${name}?`;
 }
 
 export function buildComputerScope(scope: ComputerScope): string {
