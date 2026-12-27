@@ -146,7 +146,7 @@ export function ProviderCredentialField({
         if (body.status === "completed") {
           setLoginState("completed");
           onCodexConnectionChange?.(true);
-        } else if (body.status === "failed" || body.status === "timeout") {
+        } else if (body.status !== "pending") {
           setLoginState("failed");
           setErrorMsg(body.error || "Authorization failed or timed out.");
           onCodexConnectionChange?.(false);

@@ -1,5 +1,5 @@
 import { stepCountIs, type LanguageModel, type ModelMessage, type ToolSet } from 'ai';
-import { isTransientProviderError, providerDisplayName } from '@ujima/llm';
+import { isTransientProviderError, providerDisplayName, type CodexRequestScope } from '@ujima/llm';
 import type { McpServerSummary } from './spirit-mcp-helpers.js';
 import {
   SocketEventNames,
@@ -219,10 +219,9 @@ export class SpiritServiceAgentRun extends SpiritServiceBase {
       stopWhen: stepCountIs(this.maxIterationsPerRun),
       maxOutputTokens: this.maxOutputTokens,
       temperature: this.temperature,
+      // Only the Codex model reads this, so no other provider gets it.
       providerOptions: {
-        openai: {
-          conversationKey: `${organizationId}:${threadId}:${runId}`,
-        },
+        codex: { conversation: `${organizationId}:${threadId}:${agentId}`, run: runId } satisfies CodexRequestScope,
       },
       toolChoice: 'auto',
       abortSignal,

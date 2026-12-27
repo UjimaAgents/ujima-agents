@@ -9,9 +9,15 @@ export type OpenAIResponsesIncludeValue =
   | 'message.output_text.logprobs'
   | 'reasoning.encrypted_content';
 
+/** What Ujima says about a request under `providerOptions.codex`. Only this model reads it, and it sends no name as it is. */
+export interface CodexRequestScope {
+  /** The conversation and the agent. Their requests begin alike, so Codex can use its cache. */
+  conversation?: string;
+  /** The run, whose steps go to the same server. */
+  run?: string;
+}
+
 export interface OpenAIResponsesProviderOptions {
-  /** Ujima-internal scope for Codex continuation state. Never sent in the JSON body. */
-  conversationKey?: string | null;
   include?: OpenAIResponsesIncludeValue[] | null;
   instructions?: string | null;
   maxToolCalls?: number | null;
@@ -19,7 +25,7 @@ export interface OpenAIResponsesProviderOptions {
   parallelToolCalls?: boolean | null;
   previousResponseId?: string | null;
   promptCacheKey?: string | null;
-  reasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh' | null;
+  reasoningEffort?: 'none' | 'low' | 'medium' | 'high' | 'xhigh' | null;
   reasoningSummary?: 'auto' | 'concise' | 'detailed' | null;
   safetyIdentifier?: string | null;
   serviceTier?: 'auto' | 'flex' | 'priority' | null;
@@ -100,7 +106,7 @@ export interface OpenAIResponsesRequest {
   include?: OpenAIResponsesIncludeValue[];
   prompt_cache_key?: string;
   safety_identifier?: string;
-  reasoning?: { effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'minimal'; summary?: 'auto' | 'concise' | 'detailed' };
+  reasoning?: { effort?: 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'minimal'; summary?: 'auto' | 'concise' | 'detailed' };
 }
 
 export interface OpenAIResponsesUsage {

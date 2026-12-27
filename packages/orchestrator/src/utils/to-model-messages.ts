@@ -27,7 +27,7 @@ import { toModelToolErrorOutput, toModelToolOutput } from '../services/tool-loop
 import { isCompactionSummarySystemMessage } from '../services/conversation-summary.js';
 import { isPendingToolResult, messageToolCallsToModelMessages, sanitizeModelMessages } from './run-transcript.js';
 import { askModel } from './ask-model.js';
-import { resolveOpenAIAccessToken } from './codex-auth.js';
+import { resolveOpenAICredential } from './codex-auth.js';
 import { resolveAnthropicAccessToken } from './claude-code-auth.js';
 
 /** The end of a long call says how it came out. */
@@ -284,20 +284,25 @@ export function providerModel(params: {
   const { providerName } = params;
   const provider = providerConfigOf(params.team, providerName);
   if (!provider) return null;
-  const resolveAccessToken =
-    providerName === 'anthropic-claude-code' ? resolveAnthropicAccessToken : resolveOpenAIAccessToken;
-  const apiKey = resolveAccessToken({
+  const signIn = {
     providerName,
     authMode: provider.authMode,
     storedCredential: params.getProviderCredential(params.organizationId, providerName),
-  });
-  if (!apiKey && !isKeylessProviderKind(provider.kind)) return null;
+  };
+  const credential =
+    providerName === 'anthropic-claude-code'
+      ? { apiKey: resolveAnthropicAccessToken(signIn) ?? undefined }
+      : resolveOpenAICredential(signIn);
+  if (!credential?.apiKey && !credential?.codexToken && !isKeylessProviderKind(provider.kind)) return null;
+  const kind = credential?.kind ?? provider.kind;
   return selectLanguageModel({
-    kind: provider.kind,
+    kind,
     modelId: params.modelId,
     cwd: params.team.workspace.root,
-    apiKey: apiKey ?? undefined,
-    baseUrl: provider.baseUrl,
+    apiKey: credential?.apiKey,
+    codexToken: credential?.codexToken,
+    // An address belongs to the kind of provider it was entered for.
+    baseUrl: kind === provider.kind ? provider.baseUrl : undefined,
     reasoningEffort: params.reasoningEffort,
   });
 }

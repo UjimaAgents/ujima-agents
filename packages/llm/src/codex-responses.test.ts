@@ -1,7 +1,8 @@
 import { generateText, streamText } from 'ai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LanguageModelV3 } from '@ai-sdk/provider';
-import { createCodexResponsesModel, stableCodexSessionId } from './codex-responses.js';
+import { createCodexResponsesModel, readCodexToken } from './codex-responses.js';
+import { allowCodexSockets } from './protocols/codex-sockets.js';
 import { selectLanguageModel } from './select.js';
 
 /** Fails to connect, unless a test sets the frames the server answers with. */
@@ -58,11 +59,15 @@ const FakeWebSocket = vi.hoisted(() => class {
 
 vi.mock('ws', () => ({ default: FakeWebSocket }));
 
-describe('stableCodexSessionId', () => {
-  it('returns a valid UUID-shaped session id', () => {
-    expect(stableCodexSessionId('token', undefined)).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-    );
+describe('readCodexToken', () => {
+  const token = (claims: object) => `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.y`;
+
+  it('finds the account and the end of a token', () => {
+    expect(readCodexToken(token({ exp: 60, 'https://api.openai.com/auth': { chatgpt_account_id: 'acc' } }))).toEqual({
+      accountId: 'acc',
+      endsAt: 60_000,
+    });
+    expect(readCodexToken('not-a-jwt')).toEqual({});
   });
 });
 
@@ -70,6 +75,7 @@ describe('createCodexResponsesModel', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     FakeWebSocket.frames = null;
+    allowCodexSockets();
   });
 
   const prompt: Parameters<LanguageModelV3['doStream']>[0] = {
@@ -87,6 +93,10 @@ describe('createCodexResponsesModel', () => {
     [
       { error: { code: 'usage_limit_reached', message: 'Resets at 5pm' } },
       'Codex returned 429: usage_limit_reached: Resets at 5pm',
+    ],
+    [
+      { error: { type: 'usage_limit_reached', message: 'The usage limit has been reached.', resets_at: Date.parse('2027-01-15T17:20') / 1000 } },
+      'Codex returned 429: The usage limit has been reached. It resets on January 15 at 5:20 PM',
     ],
   ])('reports the status and message of the server when it refuses the request', async (body, message) => {
     vi.stubGlobal('fetch', async () => new Response(JSON.stringify(body), { status: 429 }));
@@ -330,6 +340,7 @@ describe('createCodexResponsesModel', () => {
       prompt: 'hi',
     });
 
-    expect(requestBody.reasoning).toEqual({ effort: 'high' });
+    expect(requestBody.reasoning).toEqual({ effort: 'high', summary: 'auto' });
+    expect(requestBody.include).toEqual(['reasoning.encrypted_content']);
   });
 });

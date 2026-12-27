@@ -1,8 +1,17 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ROUTERS, type RouterKind } from '@ujima/shared';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { probeProviderConnection, publicRouterModels } from './provider-probe.js';
+import type { ApiRepository } from './repository-reader.js';
+import { SettingsService } from './settings.js';
+import type { TeamStore } from './team-store.js';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 function provider(routes: Record<string, unknown>) {
   return vi.fn(async (url: string | URL | Request) => {
@@ -246,5 +255,72 @@ describe('services with the models of many makers', () => {
     const fresh = await import('./provider-probe.js');
     expect(await fresh.publicRouterModels('kilo', 'decisions')).toMatchObject([{ id: 'typesafe/jev-1.16' }]);
     expect(await fresh.publicRouterModels('poe', 'decisions')).toEqual([]);
+  });
+});
+
+describe('the test of Codex', () => {
+  const requests: { url: string; headers: Headers }[] = [];
+  let codex: () => Response;
+  const save = (name: string, content: object) => writeFileSync(join(process.env.CODEX_HOME!, name), JSON.stringify(content));
+  const test = () => probeProviderConnection({ provider: 'openai-codex', includeReleaseDates: true });
+
+  beforeEach(() => {
+    requests.length = 0;
+    vi.stubEnv('CODEX_HOME', mkdtempSync(join(tmpdir(), 'ujima-codex-test-')));
+    save('auth.json', { auth_mode: 'chatgpt', tokens: { access_token: 'token', refresh_token: 'refresh' } });
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      // The public model list is not part of this.
+      if (url.startsWith('https://models.dev/')) return new Response('', { status: 500 });
+      requests.push({ url, headers: new Headers(init?.headers) });
+      return url === 'https://auth.openai.com/oauth/token' ? Response.json({ access_token: 'renewed' }) : codex();
+    });
+  });
+
+  it('asks for the models with the login, and shows the ones that Codex lists', async () => {
+    save('models_cache.json', { client_version: '9.9.9', models: [{ slug: 'saved' }] });
+    codex = () => Response.json({ models: [{ slug: 'live', visibility: 'list' }, { slug: 'secret', visibility: 'hide' }] });
+    expect(await test()).toEqual({ ok: true, message: 'Codex login works', models: [{ id: 'live' }] });
+    expect(requests.map(({ url }) => url)).toEqual(['https://chatgpt.com/backend-api/codex/models?client_version=9.9.9']);
+    expect(requests[0]?.headers.get('authorization')).toBe('Bearer token');
+    expect(requests[0]?.headers.get('originator')).toBe('ujima');
+
+    // An answer in another shape leaves the list that the Codex program saved.
+    codex = () => Response.json({ data: [] });
+    expect(await test()).toMatchObject({ ok: true, models: [{ id: 'saved' }] });
+    codex = () => new Response('', { status: 503 });
+    expect(await test()).toMatchObject({ ok: true, message: expect.stringContaining('HTTP 503'), models: [{ id: 'saved' }] });
+  });
+
+  it('says to sign in again only when a renewed token is refused too', async () => {
+    codex = () => new Response('{}', { status: 401 });
+    expect(await test()).toMatchObject({ ok: false, code: 'auth', message: expect.stringContaining('Sign in again') });
+    expect(requests.map(({ headers }) => headers.get('authorization'))).toEqual(['Bearer token', null, 'Bearer renewed']);
+    codex = () => {
+      throw new TypeError('fetch failed');
+    };
+    expect(await test()).toMatchObject({ ok: false, code: 'unreachable' });
+  });
+
+  it('says in Settings what is wrong, and lists the known models without a connection', async () => {
+    const repo = { getOrganization: () => ({}), getProviderCredential: () => null } as unknown as ApiRepository;
+    const settings = new SettingsService(repo, {} as TeamStore);
+    const team = { providers: { 'openai-codex': { kind: 'openai-codex' } }, getProvider: () => undefined };
+    vi.spyOn(settings as unknown as { loadTeamForOrganization(): unknown }, 'loadTeamForOrganization').mockReturnValue(team);
+    codex = () => {
+      throw new TypeError('fetch failed');
+    };
+    expect(await settings.testProvider('org', 'openai-codex')).toMatchObject({ ok: false, code: 'unreachable' });
+    await expect(settings.discoverModels('org', 'openai-codex')).rejects.toThrow('Discovery failed');
+    save('models_cache.json', { models: [{ slug: 'saved' }] });
+    expect(await settings.discoverModels('org', 'openai-codex')).toEqual([{ id: 'saved' }]);
+  });
+
+  it('checks the API key of a login without an account at OpenAI', async () => {
+    save('auth.json', { auth_mode: 'apikey', OPENAI_API_KEY: 'sk-fake' });
+    codex = () => Response.json({ data: [{ id: 'gpt-6-luna' }] });
+    expect(await test()).toMatchObject({ ok: true, models: [{ id: 'gpt-6-luna' }] });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toBe('https://api.openai.com/v1/models');
+    expect(requests[0]?.headers.get('authorization')).toBe('Bearer sk-fake');
   });
 });

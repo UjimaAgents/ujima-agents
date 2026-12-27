@@ -26,7 +26,7 @@ import {
 } from '@ujima/shared';
 import { AgentTeam, createAgent, defineRole, loadAgentTeam, normalizeProviderKey, type Decider, type RoleConfig } from '@ujima/framework';
 import type { ProviderKind } from '@ujima/llm';
-import type { DiscoveredModel, ProviderAuthMode } from '@ujima/shared';
+import { defaultModelForProvider, type DiscoveredModel, type ProviderAuthMode } from '@ujima/shared';
 import { automaticDecider, currentDecider, decisionModels } from './decision-models.js';
 import { askDecisions, decideAnswers } from './decisions.js';
 import type { ApiRepository } from './repository-reader.js';
@@ -55,10 +55,8 @@ import { visiblePublicChannels } from './channel-visibility.js';
 import type { ApprovalResolveInput } from './approval.js';
 import { resolveAgentMemberId } from './member-id.js';
 import { collectCursorPages } from '../utils/cursor-pages.js';
-import { hasCodexAccessToken } from '../utils/codex-auth.js';
-import { hasClaudeCodeLogin } from '../utils/claude-code-auth.js';
-import { publicModels } from './model-releases.js';
-import { publicRouterModels, probeProviderConnection } from './provider-probe.js';
+import { publicModels, withReleases } from './model-releases.js';
+import { publicRouterModels, probeProviderConnection, testClaudeCode } from './provider-probe.js';
 
 function activeMembers(repo: ApiRepository, organizationId: string): Member[] {
   return repo.listMembers(organizationId).filter((member) => !member.retiredAt);
@@ -352,7 +350,22 @@ export class SettingsService {
       this.repo.saveProviderCredential(organizationId, providerName, apiKey);
     }
 
-    return this.listProviders(organizationId);
+    const providers = this.listProviders(organizationId);
+    const connected = providers.find(({ name, hasKey }) => hasKey && (name in normalizedProviderKeys || name in normalizedProviderAuthModes));
+    if (connected) this.giveProviderToAgentsWithout(organizationId, connected.name);
+    return providers;
+  }
+
+  /** A team can be there before its first provider. Its agents then start with the one that comes, without more steps. */
+  private giveProviderToAgentsWithout(organizationId: string, provider: string): void {
+    const team = this.loadTeamForOrganization(organizationId);
+    const config = team.providers[provider];
+    const model = config?.defaultModel ?? defaultModelForProvider(config?.kind ?? provider);
+    if (!model) return;
+    for (const member of this.repo.listMembers(organizationId)) {
+      if (member.kind !== AGENT_KIND || member.retiredAt || member.llm || team.getRole(member.roleName)?.provider) continue;
+      this.repo.saveMember({ ...member, llm: provider, model: member.model ?? model });
+    }
   }
 
   deleteProvider(organizationId: string, providerName: string): ProviderStatus[] {
@@ -385,19 +398,13 @@ export class SettingsService {
     }
 
     if (authMode === 'chatgpt') {
-      return {
-        provider: providerKey,
-        ok: hasCodexAccessToken(),
-        message: hasCodexAccessToken() ? 'Codex login configured' : 'Codex login needed',
-      };
+      const { kind, baseUrl } = team.providers[providerKey];
+      const address = kind === 'openai-codex' ? baseUrl : undefined;
+      return { provider: providerKey, ...(await testProviderEndpoint('openai-codex', address, '')) };
     }
 
     if (authMode === 'claude-code') {
-      return {
-        provider: providerKey,
-        ok: hasClaudeCodeLogin(),
-        message: hasClaudeCodeLogin() ? 'Claude Code login configured' : 'Claude Code login needed',
-      };
+      return { provider: providerKey, ...(await testClaudeCode()) };
     }
 
     const provider = team.providers[providerKey];
@@ -479,8 +486,10 @@ export class SettingsService {
       apiKey: this.repo.getProviderCredential(organizationId, name) ?? undefined,
       baseUrl: provider.baseUrl,
     });
-    if (!result.ok) throw new Error(`Discovery failed: ${result.message}`);
-    const models = result.models ?? [];
+    // Without a connection, the list that Codex sent last still helps.
+    const known = !result.ok && result.code === 'unreachable' && provider.kind === 'openai-codex';
+    const models = (result.ok ? result.models : known ? await withReleases(provider.kind, []) : undefined) ?? [];
+    if (!result.ok && !models.length) throw new Error(`Discovery failed: ${result.message}`);
     this.contextLengths.set(
       `${organizationId}:${name}`,
       new Map(models.flatMap(({ id, contextLength }) => (contextLength ? [[id, contextLength]] : []))),

@@ -1,24 +1,17 @@
-import { createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { LanguageModel } from 'ai';
-import WebSocket from 'ws';
-import {
-  isOpenAIResponsesTerminalEvent,
-  parseOpenAIResponsesEvent,
-  shouldUseOpenAIResponsesSocket,
-  stripOpenAIResponsesTransportFields,
-  type OpenAIResponsesRequestBody,
-} from './protocols/openai-responses.js';
+import { codexSockets } from './protocols/codex-sockets.js';
+import { shouldUseOpenAIResponsesSocket } from './protocols/openai-responses.js';
 import { OpenAIResponsesLanguageModel } from './protocols/openai-responses-language-model.js';
 
-const CODEX_RESPONSES_BASE_URL = 'https://chatgpt.com/backend-api/codex';
-const RESPONSES_WS_PROTOCOL = 'responses_websockets=2026-02-06';
-const CODEX_WS_ATTEMPTS = 3;
-const CODEX_WS_CONNECT_TIMEOUT_MS = 15_000;
-const CODEX_WS_IDLE_TIMEOUT_MS = 5 * 60_000;
+export const CODEX_BASE_URL = 'https://chatgpt.com/backend-api/codex';
+
+/** A fixed token, or a function that is asked before each request. It gets the token that Codex just refused. */
+export type CodexTokenSource = string | ((rejected?: string) => Promise<string>);
 
 interface CodexResponsesOptions {
   modelId: string;
-  accessToken: string;
+  accessToken: CodexTokenSource;
   baseUrl?: string;
 }
 
@@ -26,149 +19,62 @@ export function createCodexResponsesModel(options: CodexResponsesOptions): Langu
   return new OpenAIResponsesLanguageModel(options.modelId, {
     preserveItemIds: false,
     supportsMaxOutputTokens: false,
-    url: `${options.baseUrl ?? CODEX_RESPONSES_BASE_URL}/responses`,
+    url: `${options.baseUrl ?? CODEX_BASE_URL}/responses`,
     fetch: codexFetch(options.accessToken),
   }) as unknown as LanguageModel;
 }
 
 /**
- * Codex answers over a WebSocket. When the socket delivers nothing, the same
- * request goes over HTTP, whose response carries the server's real status and
- * message if the server is what refused it.
+ * Sends requests to Codex with the ChatGPT sign-in. When Codex refuses the token, a newer one gets one more try.
+ * Answers of a model come over a WebSocket where that works, and everything else over HTTP.
  */
-function codexFetch(accessToken: string): typeof fetch {
-  const accountId = envAccountId() ?? extractAccountId(accessToken);
-  const sessionId = stableCodexSessionId(accessToken, accountId);
+export function codexFetch(accessToken: CodexTokenSource): typeof fetch {
+  const askOverSocket = codexSockets();
+  const sessionId = randomUUID();
 
-  return async (request, init) => {
+  const send = async (request: Parameters<typeof fetch>[0], init: RequestInit | undefined, token: string) => {
+    const accountId = process.env.UJIMA_CODEX_ACCOUNT_ID ?? process.env.CHATGPT_ACCOUNT_ID ?? readCodexToken(token).accountId;
     const headers = new Headers(init?.headers);
-    headers.set('authorization', `Bearer ${accessToken}`);
+    headers.set('authorization', `Bearer ${token}`);
     headers.set('originator', 'ujima');
     headers.set('User-Agent', 'ujima');
-    headers.set('session-id', sessionId);
+    if (!headers.has('session-id')) headers.set('session-id', sessionId);
     if (accountId) headers.set('ChatGPT-Account-Id', accountId);
 
-    const signal = init?.signal ?? undefined;
-    const target = shouldUseOpenAIResponsesSocket(request, init);
-    for (let attempt = 0; target && attempt < CODEX_WS_ATTEMPTS; attempt += 1) {
-      try {
-        return new Response(await openSocketStream(target.url, headers, target.body, signal), {
-          headers: { 'content-type': 'text/event-stream' },
-        });
-      } catch (error) {
-        if (signal?.aborted) throw error;
-      }
-    }
+    const question = shouldUseOpenAIResponsesSocket(request, init);
+    const answer = question && (await askOverSocket(question.url, headers, question.body, init?.signal ?? undefined));
+    if (answer) return new Response(answer, { headers: { 'content-type': 'text/event-stream' } });
     return fetch(request, { ...init, headers });
+  };
+
+  return async (request, init) => {
+    if (typeof accessToken === 'string') return send(request, init, accessToken);
+    const token = await accessToken();
+    const response = await send(request, init, token);
+    if (response.status !== 401) return response;
+    // Without a newer token, the refusal of Codex says best what is wrong.
+    const newer = await accessToken(token).catch(() => undefined);
+    return newer ? send(request, init, newer) : response;
   };
 }
 
-export function stableCodexSessionId(accessToken: string, accountId: string | undefined): string {
-  const seed = `ujima:${accountId || accessToken}`;
-  const hex = createHash('sha256').update(seed).digest('hex');
-  const variant = ((parseInt(hex.slice(16, 18), 16) & 0x3f) | 0x80).toString(16).padStart(2, '0');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(18, 20)}-${hex.slice(20, 32)}`;
-}
-
-/** Resolves on the server's first frame, so a failure before that leaves the caller free to retry. */
-function openSocketStream(
-  url: URL,
-  headersInit: Headers,
-  body: OpenAIResponsesRequestBody,
-  signal: AbortSignal | undefined,
-): Promise<ReadableStream<Uint8Array>> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new DOMException('Aborted', 'AbortError'));
-      return;
-    }
-    const headers: Record<string, string> = Object.fromEntries(headersInit);
-    headers['openai-beta'] ??= RESPONSES_WS_PROTOCOL;
-    delete headers['content-length'];
-    const socket = new WebSocket(url.toString().replace(/^http/, 'ws'), {
-      headers,
-      handshakeTimeout: CODEX_WS_CONNECT_TIMEOUT_MS,
-    });
-
-    const encoder = new TextEncoder();
-    let controller!: ReadableStreamDefaultController<Uint8Array>;
-    let started = false;
-    let done = false;
-    let idleTimer: ReturnType<typeof setTimeout> | undefined;
-
-    const release = () => {
-      done = true;
-      clearTimeout(idleTimer);
-      signal?.removeEventListener('abort', onAbort);
-      socket.terminate();
-    };
-    const fail = (error: Error) => {
-      if (done) return;
-      release();
-      if (started) controller.error(error);
-      else reject(error);
-    };
-    const onAbort = () => fail(new DOMException('Aborted', 'AbortError'));
-    const resetIdle = () => {
-      clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => fail(new Error('Codex WebSocket idle timeout')), CODEX_WS_IDLE_TIMEOUT_MS);
-    };
-    const stream = new ReadableStream<Uint8Array>({
-      start: (c) => {
-        controller = c;
-      },
-      cancel: release,
-    });
-
-    signal?.addEventListener('abort', onAbort, { once: true });
-    socket.on('error', fail);
-    socket.on('close', (code: number, reason: Buffer) =>
-      fail(new Error(`Codex WebSocket closed (${code}: ${reason.toString()})`)),
-    );
-    socket.on('open', () => {
-      resetIdle();
-      const payload = { type: 'response.create', ...stripOpenAIResponsesTransportFields(body) };
-      socket.send(JSON.stringify(payload), (error?: Error) => {
-        if (error) fail(error);
-      });
-    });
-    socket.on('message', (data: WebSocket.RawData, isBinary: boolean) => {
-      if (done) return;
-      if (isBinary) {
-        fail(new Error('Unexpected binary Codex WebSocket frame'));
-        return;
-      }
-      resetIdle();
-      if (!started) {
-        started = true;
-        resolve(stream);
-      }
-      const text = data.toString();
-      controller.enqueue(encoder.encode(`data: ${text.replace(/\r?\n/g, '\ndata: ')}\n\n`));
-      const event = parseOpenAIResponsesEvent(text);
-      if (event && isOpenAIResponsesTerminalEvent(event)) {
-        release();
-        controller.close();
-      }
-    });
-  });
-}
-
-function envAccountId(): string | undefined {
-  return process.env.UJIMA_CODEX_ACCOUNT_ID ?? process.env.CHATGPT_ACCOUNT_ID;
-}
-
-function extractAccountId(token: string): string | undefined {
-  const payload = token.split('.')[1];
-  if (!payload) return undefined;
+/** What a token of a ChatGPT account says about itself. Empty for a token of another kind. */
+export function readCodexToken(token: string): { accountId?: string; endsAt?: number } {
   try {
-    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString()) as {
+    const claims = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString()) as {
+      exp?: number;
       chatgpt_account_id?: string;
       organizations?: { id?: string }[];
       'https://api.openai.com/auth'?: { chatgpt_account_id?: string };
     };
-    return claims.chatgpt_account_id ?? claims['https://api.openai.com/auth']?.chatgpt_account_id ?? claims.organizations?.[0]?.id;
+    return {
+      accountId:
+        claims.chatgpt_account_id ??
+        claims['https://api.openai.com/auth']?.chatgpt_account_id ??
+        claims.organizations?.[0]?.id,
+      endsAt: typeof claims.exp === 'number' ? claims.exp * 1000 : undefined,
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }

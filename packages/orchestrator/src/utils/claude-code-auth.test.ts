@@ -21,6 +21,7 @@ describe('Claude Code sign-in check on macOS', () => {
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'ujima-claude-keychain-'));
     vi.stubEnv('CLAUDE_CODE_HOME', '/tmp/claude-home');
+    vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', '');
     vi.stubEnv('USER', 'ada');
     Object.defineProperty(process, 'platform', { value: 'darwin' });
   });
@@ -44,8 +45,10 @@ describe('Claude Code sign-in check on macOS', () => {
     ]);
   });
 
-  it('reports no login when the Keychain has no entry', () => {
+  it('reports no login when the Keychain has no entry, unless there is a token', () => {
     stubSecurity(44);
     expect(hasClaudeCodeLogin()).toBe(false);
+    vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', 'token');
+    expect(hasClaudeCodeLogin()).toBe(true);
   });
 });

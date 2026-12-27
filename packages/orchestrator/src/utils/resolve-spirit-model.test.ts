@@ -120,6 +120,31 @@ describe('resolveSpiritModel', () => {
     }
   });
 
+  it('uses the OpenAI API when the Codex login is an API key', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'ujima-codex-auth-'));
+    try {
+      await writeFile(join(homeDir, 'auth.json'), JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: 'sk-fake' }));
+      vi.stubEnv('CODEX_HOME', homeDir);
+      const result = (await resolveSpiritModel({
+        organizationId: 'org-1',
+        memberId: 'agent-1',
+        member: { id: 'agent-1', name: 'agent-1' },
+        team: buildTeam({
+          agentName: 'agent-1',
+          roleName: 'engineer',
+          rolePreferredProvider: 'openai-codex',
+          providers: { 'openai-codex': { kind: 'openai-codex', defaultModel: 'gpt-5.4-mini' } },
+        }),
+        getProviderCredential: () => null,
+        resolveProviderName: defaultResolveProviderName,
+        resolveModelId: defaultResolveModelId,
+      })) as unknown as { input: object };
+      expect(result.input).toMatchObject({ kind: 'openai', apiKey: 'sk-fake', codexToken: undefined });
+    } finally {
+      await rm(homeDir, { recursive: true, force: true });
+    }
+  });
+
   it('uses Claude Code when Anthropic has a local Claude login', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'ujima-claude-auth-'));
     try {

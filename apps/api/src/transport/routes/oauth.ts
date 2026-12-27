@@ -1,12 +1,18 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { ApiErrorSchema } from '@ujima/api-schema';
-import { hasClaudeCodeLogin, type ApiRepository, type AuthService } from '@ujima/orchestrator';
+import {
+  CODEX_CLIENT_ID,
+  OPENAI_AUTH_ISSUER,
+  hasClaudeCodeLogin,
+  hasCodexLogin,
+  saveCodexTokens,
+  type ApiRepository,
+  type AuthService,
+  type CodexTokens,
+} from '@ujima/orchestrator';
 import { readSessionToken } from '../session-token.js';
 import { apiError, errorMessage } from './route-errors.js';
 
@@ -17,31 +23,28 @@ interface CodexLoginSession {
   userCode: string;
   status: 'pending' | 'completed' | 'failed' | 'timeout';
   error?: string;
-  lastUpdated: number;
   expiresAt: number;
   intervalMs: number;
 }
 
-const CODEX_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
-const OPENAI_AUTH_ISSUER = 'https://auth.openai.com';
 const DEVICE_VERIFICATION_URL = `${OPENAI_AUTH_ISSUER}/codex/device`;
 const OAUTH_POLLING_SAFETY_MARGIN_MS = 3000;
+/** How long the web app can still ask how a sign-in ended. */
+const KEEP_RESULT_MS = 10 * 60 * 1000;
 const activeLoginSessions = new Map<string, CodexLoginSession>();
 
-function resolveCodexHome(): string {
-  return process.env.CODEX_HOME?.trim() || join(homedir(), '.codex');
-}
-
-// Cleanup interval to avoid leaking processes
 setInterval(() => {
-  const now = Date.now();
   for (const [loginId, session] of activeLoginSessions.entries()) {
-    if (now > session.expiresAt || now - session.lastUpdated > 10 * 60 * 1000) {
-      session.status = 'timeout';
-      activeLoginSessions.delete(loginId);
-    }
+    if (Date.now() > session.expiresAt + KEEP_RESULT_MS) activeLoginSessions.delete(loginId);
   }
 }, 60 * 1000);
+
+/** Asks the sign-in service. The answer is null when it cannot be reached or is busy, and then the caller asks again. */
+async function askSignInService(path: string, init: RequestInit): Promise<Response | null> {
+  const signal = AbortSignal.timeout(30_000);
+  const response = await fetch(`${OPENAI_AUTH_ISSUER}${path}`, { method: 'POST', signal, ...init }).catch(() => null);
+  return response && response.status < 500 && response.status !== 429 ? response : null;
+}
 
 async function startCodexLogin(): Promise<{ loginId: string; verificationUrl: string; userCode: string }> {
   const response = await fetch(`${OPENAI_AUTH_ISSUER}/api/accounts/deviceauth/usercode`, {
@@ -69,7 +72,6 @@ async function startCodexLogin(): Promise<{ loginId: string; verificationUrl: st
     verificationUrl: DEVICE_VERIFICATION_URL,
     userCode: body.user_code,
     status: 'pending',
-    lastUpdated: Date.now(),
     expiresAt: Date.now() + (body.expires_in ?? 600) * 1000,
     intervalMs: Math.max(Number(body.interval) || 5, 1) * 1000,
   };
@@ -79,46 +81,39 @@ async function startCodexLogin(): Promise<{ loginId: string; verificationUrl: st
 }
 
 async function pollCodexLogin(session: CodexLoginSession): Promise<void> {
-  while (session.status === 'pending' && Date.now() < session.expiresAt) {
+  let approval: { authorization_code: string; code_verifier: string } | null = null;
+  while (Date.now() < session.expiresAt) {
     await new Promise((resolve) => setTimeout(resolve, session.intervalMs + OAUTH_POLLING_SAFETY_MARGIN_MS));
-    if (session.status !== 'pending') return;
     try {
-      const response = await fetch(`${OPENAI_AUTH_ISSUER}/api/accounts/deviceauth/token`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent': 'ujima/0.0.1',
-        },
-        body: JSON.stringify({
-          device_auth_id: session.deviceAuthId,
-          user_code: session.userCode,
-        }),
-      });
-
-      if (response.status === 403 || response.status === 404) continue;
-      if (!response.ok) throw new Error(`Device authorization failed: ${response.status}`);
-
-      const device = await response.json() as { authorization_code?: string; code_verifier?: string };
-      if (!device.authorization_code || !device.code_verifier) throw new Error('Invalid ChatGPT authorization response');
-
-      const tokens = await exchangeCodexTokens(device.authorization_code, device.code_verifier);
-      writeCodexAuth(tokens);
+      approval ??= await requestApproval(session);
+      const tokens = approval && (await exchangeCodexTokens(approval.authorization_code, approval.code_verifier));
+      if (!tokens) continue;
+      saveCodexTokens(tokens);
       session.status = 'completed';
-      session.lastUpdated = Date.now();
-      return;
     } catch (error) {
       session.status = 'failed';
-      session.error = error instanceof Error ? error.message : String(error);
-      session.lastUpdated = Date.now();
-      return;
+      session.error = errorMessage(error);
     }
+    return;
   }
-  if (session.status === 'pending') session.status = 'timeout';
+  session.status = 'timeout';
 }
 
-async function exchangeCodexTokens(code: string, codeVerifier: string): Promise<CodexTokenResponse> {
-  const response = await fetch(`${OPENAI_AUTH_ISSUER}/oauth/token`, {
-    method: 'POST',
+/** What the service gives after the person approved the code. Null until then. */
+async function requestApproval(session: CodexLoginSession) {
+  const response = await askSignInService('/api/accounts/deviceauth/token', {
+    headers: { 'Content-Type': 'application/json', 'User-Agent': 'ujima/0.0.1' },
+    body: JSON.stringify({ device_auth_id: session.deviceAuthId, user_code: session.userCode }),
+  });
+  if (!response || response.status === 403 || response.status === 404) return null;
+  if (!response.ok) throw new Error(`Device authorization failed: ${response.status}`);
+  const { authorization_code, code_verifier } = (await response.json()) as Record<string, string | undefined>;
+  if (!authorization_code || !code_verifier) throw new Error('Invalid ChatGPT authorization response');
+  return { authorization_code, code_verifier };
+}
+
+async function exchangeCodexTokens(code: string, codeVerifier: string): Promise<CodexTokens | null> {
+  const response = await askSignInService('/oauth/token', {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       grant_type: 'authorization_code',
@@ -128,52 +123,11 @@ async function exchangeCodexTokens(code: string, codeVerifier: string): Promise<
       code_verifier: codeVerifier,
     }).toString(),
   });
+  if (!response) return null;
   if (!response.ok) throw new Error(`Token exchange failed: ${response.status}`);
-  return response.json() as Promise<CodexTokenResponse>;
-}
-
-interface CodexTokenResponse {
-  id_token?: string;
-  access_token: string;
-  refresh_token?: string;
-  expires_in?: number;
-}
-
-function writeCodexAuth(tokens: CodexTokenResponse): void {
-  const path = join(resolveCodexHome(), 'auth.json');
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify({
-    auth_mode: 'chatgpt',
-    tokens: {
-      id_token: tokens.id_token,
-      access_token: tokens.access_token,
-      refresh_token: tokens.refresh_token,
-      expires_at: Date.now() + (tokens.expires_in ?? 3600) * 1000,
-      account_id: extractAccountId(tokens),
-    },
-  }, null, 2), { mode: 0o600 });
-}
-
-function extractAccountId(tokens: CodexTokenResponse): string | undefined {
-  return extractAccountIdFromJwt(tokens.id_token) ?? extractAccountIdFromJwt(tokens.access_token);
-}
-
-function extractAccountIdFromJwt(token: string | undefined): string | undefined {
-  if (!token) return undefined;
-  const parts = token.split('.');
-  if (parts.length !== 3) return undefined;
-  const payload = parts[1];
-  if (!payload) return undefined;
-  try {
-    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString()) as {
-      chatgpt_account_id?: string;
-      organizations?: { id?: string }[];
-      'https://api.openai.com/auth'?: { chatgpt_account_id?: string };
-    };
-    return claims.chatgpt_account_id ?? claims['https://api.openai.com/auth']?.chatgpt_account_id ?? claims.organizations?.[0]?.id;
-  } catch {
-    return undefined;
-  }
+  const tokens = (await response.json()) as CodexTokens;
+  if (!tokens.access_token) throw new Error('Invalid ChatGPT token response');
+  return tokens;
 }
 
 export function registerOauthRoutes(
@@ -227,24 +181,10 @@ export function registerOauthRoutes(
   }, async (req) => {
     const { loginId } = req.query;
 
-    if (hasCodexAccessToken()) {
-      activeLoginSessions.delete(loginId);
-      return { status: 'completed' as const };
-    }
-
+    // Any other id asks about that sign-in. An earlier login says nothing about it.
+    if (loginId === 'check') return { status: hasCodexLogin() ? ('completed' as const) : ('not_found' as const) };
     const session = activeLoginSessions.get(loginId);
-    if (!session) {
-      return { status: 'not_found' as const };
-    }
-
-    if (session.status === 'completed' || session.status === 'failed') {
-      activeLoginSessions.delete(loginId);
-    }
-
-    return {
-      status: session.status,
-      error: session.error,
-    };
+    return session ? { status: session.status, error: session.error } : { status: 'not_found' as const };
   });
 
   app.get('/auth/anthropic/claude-code/status', {
@@ -263,19 +203,4 @@ export function registerOauthRoutes(
     }
     return { status: 'not_connected' as const };
   });
-}
-
-function hasCodexAccessToken(): boolean {
-  try {
-    const auth = JSON.parse(readFileSync(join(resolveCodexHome(), 'auth.json'), 'utf8')) as {
-      tokens?: { access_token?: unknown };
-      OPENAI_API_KEY?: unknown;
-    };
-    return Boolean(
-      (typeof auth.tokens?.access_token === 'string' && auth.tokens.access_token.trim()) ||
-        (typeof auth.OPENAI_API_KEY === 'string' && auth.OPENAI_API_KEY.trim()),
-    );
-  } catch {
-    return false;
-  }
 }

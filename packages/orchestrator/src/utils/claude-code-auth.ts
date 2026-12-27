@@ -30,6 +30,8 @@ function hasKeychainLogin(claudeHome: string | undefined): boolean {
 }
 
 export function hasClaudeCodeLogin(): boolean {
+  // Made with `claude setup-token`, for computers without a browser.
+  if (process.env.CLAUDE_CODE_OAUTH_TOKEN?.trim()) return true;
   try {
     const configuredHome = configuredClaudeHome();
     const claudeHome = configuredHome ?? join(homedir(), '.claude');

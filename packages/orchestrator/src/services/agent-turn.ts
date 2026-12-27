@@ -267,7 +267,7 @@ export class AgentTurn {
               metadata: { runId: running.id },
             });
             for (const [index, stepMessage] of stepMessages.entries()) {
-              // Claude Code runs its tools inside one step. Only the text after them is the answer.
+              // A provider can run tools of its own inside a step. Only the text after them is the answer.
               const isAnswer =
                 hasVisibleTerminator ||
                 (hasAnswerText && (toolCalls.length === 0 || index === stepMessages.length - 1));
