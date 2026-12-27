@@ -58,11 +58,15 @@ export function realtimeTalk({ send, events, nudge = 'system', result, resultSpe
     inform(text);
     reply();
   };
-  const settle = (taskId: string, text: string) =>
+  /** The result that was sent last. A provider can forget the task, for example when the person interrupted. */
+  let settled: { text: string; aloud: boolean } | undefined;
+  const settle = (taskId: string, text: string, aloud = false) => {
+    settled = { text, aloud };
     send({
       type: 'conversation.item.create',
       item: result?.(taskId, text) ?? { type: 'function_call_output', call_id: taskId, output: text },
     });
+  };
   const goOn = () => {
     const waiting = next.shift();
     if (waiting) request(waiting);
@@ -108,11 +112,19 @@ export function realtimeTalk({ send, events, nudge = 'system', result, resultSpe
         if (unwanted) send({ type: 'response.cancel' });
         unwanted = false;
         return;
-      case 'error':
+      case 'error': {
+        const { param } = (event.error ?? event) as { param?: string | null };
+        if (settled && /(call|delegation)_id$/.test(param ?? '')) {
+          // Without its task the result still has to reach the voice, or the person waits forever.
+          const { text, aloud } = settled;
+          settled = undefined;
+          return aloud ? ask(sayThis(text)) : inform(text);
+        }
         // The answer that was asked for does not come.
         if (!asked || !refusalOf(event)) return;
         asked = unwanted = false;
         return goOn();
+      }
       case 'response.done':
         speaking = false;
         spent?.(event.response);
@@ -132,7 +144,7 @@ export function realtimeTalk({ send, events, nudge = 'system', result, resultSpe
     },
     tell(text: string, taskId?: string) {
       if (!taskId) return ask(sayThis(text));
-      settle(taskId, text);
+      settle(taskId, text, true);
       if (!resultSpeaks) reply();
     },
     /** An item alone asks for no answer. Only `response.create` does. */

@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { Plus } from "lucide-react";
 import type { BootstrapResponse } from "@ujima/api-schema";
-import { Button } from "@/components/ui/button";
+import type { GoalTask } from "@ujima/shared/browser";
+import { Button, IconButton } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Card, PageHeader } from "@/components/ui/frame";
 import { MenuItem, MoreMenu } from "@/components/ui/menu";
@@ -10,12 +12,19 @@ import { Notice } from "@/components/ui/notice";
 import { Loading, SearchField, Segmented } from "@/components/ui/parts";
 import { Select } from "@/components/ui/select";
 import { QuestionCard } from "../chat/question-card";
+import type { SelectedConversation } from "../../types";
 import { HistoryButtons } from "../history-buttons";
+import { NewGoalDialog } from "./new-goal-dialog";
 import { GoalTaskBoard, SupervisorFace, goalProgress, useGoalBoard, type ViewMode } from "./goal-task-board";
 
 interface WorkspaceTasksViewProps {
+  bootstrap: BootstrapResponse;
+  channels: BootstrapResponse["channels"];
   members: BootstrapResponse["members"];
   selfMemberId?: string;
+  /** The task that a search found. */
+  openedTask?: GoalTask;
+  onOpenChat: (conversation: SelectedConversation) => void;
 }
 
 const VIEWS = [
@@ -24,13 +33,14 @@ const VIEWS = [
   { value: "agents", label: "By agent" },
 ] as const;
 
-export function WorkspaceTasksView({ members, selfMemberId }: WorkspaceTasksViewProps) {
-  const board = useGoalBoard(undefined, members);
+export function WorkspaceTasksView({ bootstrap, channels, members, selfMemberId, openedTask, onOpenChat }: WorkspaceTasksViewProps) {
+  const board = useGoalBoard(undefined, members, openedTask?.goalId);
   const [view, setView] = useState<ViewMode>("board");
   const [searching, setSearching] = useState(false);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(openedTask?.title ?? "");
+  const [addingGoal, setAddingGoal] = useState(false);
   const [onlyMine, setOnlyMine] = useState(false);
-  const [showCancelled, setShowCancelled] = useState(false);
+  const [showCancelled, setShowCancelled] = useState(openedTask?.status === "cancelled");
   const { goal, goals } = board;
 
   const inGoal = board.activeGoalId ? board.tasks.filter((task) => task.goalId === board.activeGoalId) : board.tasks;
@@ -95,6 +105,13 @@ export function WorkspaceTasksView({ members, selfMemberId }: WorkspaceTasksView
                 {views}
                 {goalPicker}
               </div>
+              <Button onClick={() => setAddingGoal(true)} className="max-md:hidden">
+                <Plus aria-hidden="true" />
+                New goal
+              </Button>
+              <IconButton label="New goal" onClick={() => setAddingGoal(true)} className="md:hidden">
+                <Plus />
+              </IconButton>
               {more}
             </>
           ) : null
@@ -117,7 +134,16 @@ export function WorkspaceTasksView({ members, selfMemberId }: WorkspaceTasksView
           <Loading label="Loading tasks…" />
         ) : goals.length === 0 ? (
           board.error ? null : (
-            <EmptyState title="No goals yet" description="Give an agent a goal in a channel. Its tasks show here." />
+            <EmptyState
+              title="No goals yet"
+              description="Say what you want done. An agent splits it into tasks, and they show here."
+              action={
+                <Button onClick={() => setAddingGoal(true)}>
+                  <Plus aria-hidden="true" />
+                  New goal
+                </Button>
+              }
+            />
           )
         ) : (
           <>
@@ -160,6 +186,15 @@ export function WorkspaceTasksView({ members, selfMemberId }: WorkspaceTasksView
         )}
       </div>
       {board.dialogs}
+      {addingGoal ? (
+        <NewGoalDialog
+          bootstrap={bootstrap}
+          channels={channels}
+          members={members}
+          onSent={onOpenChat}
+          onClose={() => setAddingGoal(false)}
+        />
+      ) : null}
     </Card>
   );
 }

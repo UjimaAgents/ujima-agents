@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronsUpDown } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { ChevronsUpDown, Pause, ZoomIn, ZoomOut } from "lucide-react";
+import { Button, IconButton } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { clientFetchJson } from "@/lib/client-api";
 import { ComputerAccessDialog, readAccess } from "./computer-access-dialog";
@@ -35,13 +35,24 @@ function useScreens(runId: string, organizationId: string): { screens: ComputerS
   useEffect(() => {
     const abort = new AbortController();
     const { signal } = abort;
+    let previous: ComputerScreen[] = [];
     const load = async () => {
       const { screens } = await clientFetchJson<{ screens: ComputerScreen[] }>(
         `/api/runs/${encodeURIComponent(runId)}/screens?organizationId=${encodeURIComponent(organizationId)}`,
         { signal, cache: "no-store" },
       );
-      await Promise.all(screens.map(decode));
-      return screens;
+      const decoded = await Promise.all(screens.map(async (screen, index) => {
+        if (!screen.width || !screen.height) return;
+        const last = previous[index];
+        if (last?.app === screen.app && last.image === screen.image) {
+          return last.pointer?.count === screen.pointer?.count && last.width === screen.width && last.height === screen.height ? last : screen;
+        }
+        // A bad frame in one app should not take down the other previews.
+        return decode(screen).then(() => screen, () => undefined);
+      }));
+      const ready = decoded.filter((screen) => screen !== undefined);
+      if (ready.length !== previous.length || ready.some((screen, index) => screen !== previous[index])) previous = ready;
+      return previous;
     };
     const run = async () => {
       let misses = 0;
@@ -61,7 +72,7 @@ function useScreens(runId: string, organizationId: string): { screens: ComputerS
           const access = await readAccess(organizationId);
           if (!signal.aborted) setBlocked(!!access?.available && !access.pictures);
         }
-        await wait(misses ? 1000 : 150);
+        await wait(misses ? Math.min(1000, 250 * misses) : 150);
       }
     };
     void run();
@@ -71,7 +82,7 @@ function useScreens(runId: string, organizationId: string): { screens: ComputerS
 }
 
 /** What the agent sees of the apps it uses, with its mouse. Nothing shows before the first picture. */
-export function LiveScreens({ runId, organizationId, name }: { runId: string; organizationId: string; name: string }) {
+export function LiveScreens({ runId, organizationId, name, onPause }: { runId: string; organizationId: string; name: string; onPause?: (id: string) => void }) {
   const { screens, blocked } = useScreens(runId, organizationId);
   const [asking, setAsking] = useState(false);
   const close = useCallback(() => setAsking(false), []);
@@ -90,15 +101,27 @@ export function LiveScreens({ runId, organizationId, name }: { runId: string; or
   return (
     <div className="mt-1 flex max-w-full flex-wrap items-start gap-2">
       {screens.map((screen) => (
-        <ScreenCard key={screen.app} screen={screen} name={name} small={screens.length > 1} />
+        <ScreenCard key={screen.app} screen={screen} name={name} small={screens.length > 1} pause={onPause && (() => onPause(runId))} />
       ))}
     </div>
   );
 }
 
-function ScreenCard({ screen, name, small }: { screen: ComputerScreen; name: string; small: boolean }) {
+function ScreenCard({ screen, name, small, pause }: { screen: ComputerScreen; name: string; small: boolean; pause?: () => void }) {
   const [open, setOpen] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
+  const [zoom, setZoom] = useState(false);
+  const viewport = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => {
+    setOpen(false);
+    setZoom(false);
+  }, []);
+  const { x = 0.5, y = 0.5, count } = screen.pointer ?? {};
+  // Follow each new action at 2×. Between actions the viewer can scroll freely.
+  useEffect(() => {
+    const box = viewport.current;
+    if (!zoom || !box) return;
+    box.scrollTo(box.scrollWidth * x - box.clientWidth / 2, box.scrollHeight * y - box.clientHeight / 2);
+  }, [zoom, x, y, count]);
   const label = `Live picture of ${screen.app}`;
   const ratio = screen.width / screen.height;
   return (
@@ -118,9 +141,28 @@ function ScreenCard({ screen, name, small }: { screen: ComputerScreen; name: str
         </span>
         <Picture screen={screen} name={name} />
       </button>
-      <Modal isOpen={open} onClose={close} title={screen.app} contentClassName="max-w-5xl">
-        <div role="img" aria-label={label} className="mx-auto overflow-hidden rounded-field border border-line" style={{ width: `min(100%, (100dvh - 9rem) * ${ratio})` }}>
-          <Picture screen={screen} name={name} />
+      <Modal
+        isOpen={open}
+        onClose={close}
+        title={screen.app}
+        contentClassName="max-w-5xl"
+        actions={
+          <>
+            <IconButton label={zoom ? "Fit window" : "Zoom in"} aria-pressed={zoom} onClick={() => setZoom(!zoom)}>
+              {zoom ? <ZoomOut /> : <ZoomIn />}
+            </IconButton>
+            {pause ? (
+              <Button size="sm" kind="soft" aria-label={`Pause ${name}`} onClick={() => { pause(); close(); }}>
+                <Pause /> Pause
+              </Button>
+            ) : null}
+          </>
+        }
+      >
+        <div ref={viewport} role="img" aria-label={label} className="mx-auto max-h-[calc(100dvh-9rem)] overflow-auto rounded-field border border-line" style={{ width: `min(100%, (100dvh - 9rem) * ${ratio})` }}>
+          <div className={zoom ? "w-[200%]" : "w-full"}>
+            <Picture screen={screen} name={name} />
+          </div>
         </div>
       </Modal>
     </>

@@ -7,7 +7,7 @@ import { buildHistoricalTraceSteps } from "../reasoning-trace";
 import type { TraceStepData } from "../components/chat/trace-types";
 
 /**
- * The steps of each run, by run id: the saved ones, loaded again when a run ends, and the ones seen since.
+ * The saved runs, and the steps of each run, by run id: the saved ones, loaded again when a run ends, and the ones seen since.
  * ponytail: one page, the 20 newest runs (the server maximum). Older messages have no steps line.
  */
 export function useRunSteps({
@@ -66,7 +66,7 @@ export function useRunSteps({
     [conversationName, conversationType, history, members, organizationId, threadId],
   );
 
-  return useMemo(() => {
+  const stepsByRun = useMemo(() => {
     const byRun = new Map<string, Map<string, TraceStepData>>();
     for (const step of [...saved, ...liveSteps]) {
       if (!step.runId) continue;
@@ -79,4 +79,9 @@ export function useRunSteps({
     }
     return new Map([...byRun].map(([runId, steps]) => [runId, [...steps.values()]]));
   }, [saved, liveSteps]);
+  const savedRuns = useMemo(
+    () => (history?.threadId === threadId ? (history?.entries.map((entry) => entry.run) ?? []) : []),
+    [history, threadId],
+  );
+  return { runSteps: stepsByRun, savedRuns };
 }

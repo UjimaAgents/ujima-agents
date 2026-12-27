@@ -320,6 +320,44 @@ export function countUnreadByThread(
   return new Map(rows.map(({ thread_id, unread }) => [thread_id, unread]));
 }
 
+/** The newest message people see in each thread. */
+export function lastMessageByThread(
+  db: DbHandle,
+  organizationId: string,
+  threadIds: readonly string[],
+): Map<string, { senderId: string; content: string }> {
+  const rows = db.prepare(
+    `SELECT requested.value AS thread_id, m.sender_id, m.content
+     FROM json_each(?) AS requested
+     JOIN messages AS m ON m.rowid = (
+       SELECT rowid FROM messages
+        WHERE organization_id = ? AND thread_id = requested.value
+          AND kind <> 'system' AND content <> '' AND ${VISIBLE_MESSAGE}
+        ORDER BY created_at DESC, id DESC LIMIT 1)`,
+  ).all(JSON.stringify(threadIds), organizationId) as { thread_id: string; sender_id: string; content: string }[];
+  return new Map(rows.map((row) => [row.thread_id, { senderId: row.sender_id, content: row.content }]));
+}
+
+/** Files whose name has every term, newest first, each with the last message that carries it. */
+export function searchThreadFiles(
+  db: DbHandle,
+  organizationId: string,
+  threadIds: readonly string[],
+  terms: readonly string[],
+  limit: number,
+): { id: string; filename: string; messageId: string; threadId: string; senderId: string; createdAt: string }[] {
+  return db.prepare(
+    `SELECT a.id, a.filename, m.id AS messageId, m.thread_id AS threadId, m.sender_id AS senderId,
+            MAX(m.created_at) AS createdAt
+     FROM attachments AS a
+     JOIN message_attachments AS ma ON ma.attachment_id = a.id
+     JOIN messages AS m ON m.id = ma.message_id
+     WHERE a.organization_id = ? AND m.thread_id IN (SELECT value FROM json_each(?)) AND ${VISIBLE_MESSAGE}
+       ${terms.map(() => 'AND instr(lower(a.filename), ?) > 0').join(' ')}
+     GROUP BY a.id ORDER BY createdAt DESC LIMIT ?`,
+  ).all(organizationId, JSON.stringify(threadIds), ...terms, limit) as never;
+}
+
 export function countMessagesSince(
   db: DbHandle,
   organizationId: string,

@@ -42,6 +42,16 @@ export function runFailureMessage(run: Pick<RunState, "summary">): string {
   return summary ? summary : RUN_FAILURE_FALLBACK;
 }
 
+/** Your own message that started this work. Undefined for work that someone else, a schedule or a heartbeat started. */
+export function ownRequest<T extends RetryCandidateMessage>(
+  run: Pick<RunState, "sourceMessageId"> | undefined,
+  messages: readonly T[],
+  selfMemberId: string | undefined,
+): T | undefined {
+  if (!run?.sourceMessageId || !selfMemberId) return undefined;
+  return messages.find((message) => message.id === run.sourceMessageId && message.senderId === selfMemberId);
+}
+
 interface RetryCandidateMessage {
   id: string;
   content: string;
@@ -51,29 +61,27 @@ interface RetryCandidateMessage {
 }
 
 /**
- * The text to re-send when the user retries a failed run: the message that
+ * The message to re-send when the user retries a failed run: the message that
  * woke the agent (`sourceMessageId`), or — when the run doesn't carry one —
  * the user's own latest message sent before the run started. Returns
  * undefined when neither is loaded, so the caller can hide Retry.
  */
-export function resolveRetryContent(
+export function resolveRetryMessage<T extends RetryCandidateMessage>(
   run: Pick<RunState, "sourceMessageId" | "startedAt"> | undefined,
-  messages: readonly RetryCandidateMessage[],
+  messages: readonly T[],
   selfMemberId: string | undefined,
-): string | undefined {
+): T | undefined {
   if (!run) return undefined;
   if (run.sourceMessageId) {
     const source = messages.find((message) => message.id === run.sourceMessageId);
-    const content = source?.content.trim();
-    if (content) return content;
+    if (source?.content.trim()) return source;
   }
   if (!selfMemberId) return undefined;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
     if (message.pending || message.senderId !== selfMemberId) continue;
     if (run.startedAt && message.createdAt && message.createdAt > run.startedAt) continue;
-    const content = message.content.trim();
-    if (content) return content;
+    if (message.content.trim()) return message;
   }
   return undefined;
 }

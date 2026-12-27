@@ -48,6 +48,10 @@ const SUMMARY: Record<OpType, [string, string]> = {
 
 /** One call for an app on this Mac: its first step, and how many came after it. */
 export function computerTitle(op: AggregatedOperation): string {
+  if (op.status === "failed") {
+    const app = op.toolInput?.app || "the app";
+    return op.toolInput?.action === "screenshot" ? `Couldn’t capture ${app}` : `Stopped in ${app}`;
+  }
   const more = Array.isArray(op.toolInput?.then) ? op.toolInput.then.length : 0;
   return `${firstStep(op)}${more ? `, then ${more} more ${more === 1 ? "step" : "steps"}` : ""}`;
 }

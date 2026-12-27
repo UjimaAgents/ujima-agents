@@ -6,7 +6,7 @@ import { Tile } from "./parts";
 
 export interface SearchResult {
   id: string;
-  type: "channel" | "agent" | "message";
+  type: "channel" | "agent" | "task" | "file" | "setting" | "message";
   label: string;
   subtitle?: string;
   /** A face or an icon. */
@@ -16,15 +16,18 @@ export interface SearchResult {
 
 interface CommandPaletteProps {
   results: SearchResult[];
-  /** Finds messages for the typed text. Runs when the typing pauses. */
-  searchMessages: (query: string, signal: AbortSignal) => Promise<SearchResult[]>;
+  /** Finds messages, files and tasks for the typed text. Runs when the typing pauses. */
+  search: (query: string, signal: AbortSignal) => Promise<SearchResult[]>;
   onClose: () => void;
 }
 
 const GROUPS: [SearchResult["type"], string][] = [
-  ["message", "Messages"],
   ["channel", "Channels"],
   ["agent", "Agents"],
+  ["task", "Tasks"],
+  ["file", "Files"],
+  ["setting", "Settings"],
+  ["message", "Messages"],
 ];
 
 /** Underlines the typed words. */
@@ -41,7 +44,7 @@ function marked(text: string, query: string): ReactNode {
   );
 }
 
-export function CommandPalette({ results, searchMessages, onClose }: CommandPaletteProps) {
+export function CommandPalette({ results, search, onClose }: CommandPaletteProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
@@ -60,7 +63,7 @@ export function CommandPalette({ results, searchMessages, onClose }: CommandPale
       let found: SearchResult[] = [];
       let error: string | undefined;
       try {
-        if (messageQuery) found = await searchMessages(messageQuery, controller.signal);
+        if (messageQuery) found = await search(messageQuery, controller.signal);
       } catch (err) {
         error = err instanceof Error ? err.message : "Unable to search messages.";
       }
@@ -70,12 +73,12 @@ export function CommandPalette({ results, searchMessages, onClose }: CommandPale
       clearTimeout(timer);
       controller.abort();
     };
-  }, [messageQuery, searchMessages]);
+  }, [messageQuery, search]);
 
   const filtered = useMemo(() => {
     const q = messageQuery.toLowerCase();
     const found = !q
-      ? results
+      ? results.filter((r) => r.type !== "setting")
       : [
           ...results.filter((r) => r.label.toLowerCase().includes(q) || r.subtitle?.toLowerCase().includes(q)),
           ...(searching ? [] : messages.results),
@@ -140,8 +143,8 @@ export function CommandPalette({ results, searchMessages, onClose }: CommandPale
               setSelectedIndex(0);
             }}
             onKeyDown={handleKeyDown}
-            placeholder="Search channels, agents and messages"
-            aria-label="Search channels, agents and messages"
+            placeholder="Search chats, files, tasks and settings"
+            aria-label="Search chats, files, tasks and settings"
             className="min-w-0 flex-1 bg-transparent text-lg text-ink outline-none focus-visible:outline-0!"
           />
           <kbd className="font-sans text-small">Esc</kbd>
@@ -154,7 +157,7 @@ export function CommandPalette({ results, searchMessages, onClose }: CommandPale
         <div ref={listRef} className="min-h-0 overflow-y-auto">
           {filtered.length === 0 ? (
             <p className="py-8 text-center text-mute">
-              {searching ? "Searching messages..." : messageQuery ? "No results found." : "Start typing to search."}
+              {searching ? "Searching..." : messageQuery ? "No results found." : "Start typing to search."}
             </p>
           ) : (
             filtered.map((result, index) => {

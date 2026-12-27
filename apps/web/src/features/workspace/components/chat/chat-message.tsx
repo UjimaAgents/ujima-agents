@@ -10,6 +10,7 @@ import {
   ListTodo,
   Loader2,
   Maximize2,
+  Pencil,
   Play,
   Reply,
   XCircle,
@@ -28,6 +29,7 @@ import type { BootstrapResponse } from "@ujima/api-schema";
 import { CallCard } from "@/features/calls/call-card";
 import { MessageActions } from "../message-actions";
 import { Markdown, MarkdownInline, normalizeCompactionSummaryMarkdown } from "../markdown";
+import { clockTime } from "../../lib/format-timestamp";
 import { AttachmentGrid } from "./attachment-grid";
 import { MessageReactions } from "./message-reactions";
 import { RoutingProblem } from "./routing-problem";
@@ -156,6 +158,7 @@ export const ChatMessage = memo(function ChatMessage({
   colorIndex = 0,
   steps,
   onReply,
+  onEdit,
   organizationId,
   members = [],
   selfId,
@@ -168,6 +171,8 @@ export const ChatMessage = memo(function ChatMessage({
   /** The folded line of what the agent did, next to its name. */
   steps?: ReactNode;
   onReply?: (message: ChatMessageData) => void;
+  /** Puts your own message back in the box, to change it and send it again. */
+  onEdit?: (message: ChatMessageData) => void;
   organizationId?: string;
   members?: BootstrapResponse["members"];
   selfId?: string;
@@ -327,11 +332,17 @@ export const ChatMessage = memo(function ChatMessage({
     );
   }
 
+  const time = message.createdAt ? clockTime(message.createdAt) : message.time;
   const tools = (
     <span className={`-my-1.5 flex items-center ${ON_HOVER}`}>
       {onReply ? (
         <IconButton size="sm" label="Reply" onClick={() => onReply(message)}>
           <Reply />
+        </IconButton>
+      ) : null}
+      {onEdit && message.kind === "human" && message.senderId === selfId ? (
+        <IconButton size="sm" label="Edit and send again" onClick={() => onEdit(message)}>
+          <Pencil />
         </IconButton>
       ) : null}
       <IconButton size="sm" label={copied ? "Copied" : "Copy text"} onClick={handleCopy}>
@@ -366,7 +377,7 @@ export const ChatMessage = memo(function ChatMessage({
     </div>
   ) : null;
   const attachments = message.attachments?.length ? (
-    <AttachmentGrid attachments={message.attachments} organizationId={organizationId ?? ""} />
+    <AttachmentGrid attachments={message.attachments} organizationId={organizationId ?? ""} alignEnd={message.kind === "human"} />
   ) : null;
   const reactions = message.reactions?.length ? <MessageReactions reactions={message.reactions} members={members} /> : null;
   const routingProblem = message.takenBy?.problem ? <RoutingProblem problem={message.takenBy.problem} /> : null;
@@ -406,7 +417,7 @@ export const ChatMessage = memo(function ChatMessage({
         {!hasTaskEventContent ? (
           <div className="flex flex-wrap items-center justify-center gap-x-2 text-small text-mute">
             <p className="min-w-0 max-w-full truncate font-semibold">{systemLabel}</p>
-            <span className="text-faint">{message.time}</span>
+            <span className="text-faint">{time}</span>
             {tools}
           </div>
         ) : null}
@@ -418,23 +429,17 @@ export const ChatMessage = memo(function ChatMessage({
     content = (
       <div className="flex flex-col items-end gap-1.5">
         {showBody || reply ? (
-          <div className="flex w-full items-center justify-end gap-2">
-            <span className={`flex shrink-0 items-center gap-1 text-label text-faint ${ON_HOVER}`}>
-              {message.time}
-              {tools}
-            </span>
-            <div className="flex min-w-0 max-w-[85%] flex-col gap-2 rounded-bubble rounded-br-lg bg-accent px-4.5 py-3 text-white sm:max-w-130">
-              {reply}
-              {showBody ? (
-                <div className="chat-message-content">
-                  <Markdown
-                    content={message.content}
-                    mentionNames={message.mentionNames}
-                    className="[&_a]:text-white [&_:not(pre)>code]:bg-white/20 [&_:not(pre)>code]:text-white"
-                  />
-                </div>
-              ) : null}
-            </div>
+          <div className="flex min-w-0 max-w-[85%] flex-col gap-2 rounded-bubble rounded-br-lg bg-accent px-4.5 py-3 text-white sm:max-w-130">
+            {reply}
+            {showBody ? (
+              <div className="chat-message-content">
+                <Markdown
+                  content={message.content}
+                  mentionNames={message.mentionNames}
+                  className="[&_a]:text-white [&_:not(pre)>code]:bg-white/20 [&_:not(pre)>code]:text-white"
+                />
+              </div>
+            ) : null}
           </div>
         ) : null}
         {tag}
@@ -447,7 +452,12 @@ export const ChatMessage = memo(function ChatMessage({
             <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
             Sending
           </p>
-        ) : null}
+        ) : (
+          <div className={`flex items-center gap-1 text-label text-faint ${ON_HOVER}`}>
+            {time}
+            {tools}
+          </div>
+        )}
       </div>
     );
   } else {
@@ -457,11 +467,10 @@ export const ChatMessage = memo(function ChatMessage({
         header={
           <>
             <span className="min-w-0 truncate font-bold text-ink">{message.name}</span>
-            <span>{message.time}</span>
+            <span>{time}</span>
             {tag}
             {message.status === "success" ? <CheckCircle2 className="size-4 text-good-ink" aria-label="Done" /> : null}
             {steps}
-            {tools}
           </>
         }
       >
@@ -486,6 +495,7 @@ export const ChatMessage = memo(function ChatMessage({
         {reactions}
         {routingProblem}
         {tokens}
+        {tools ? <div className="mt-0.5 flex sm:pl-3">{tools}</div> : null}
         {message.detail ? <p className="mt-0.5 text-small text-mute sm:pl-4.5">{message.detail}</p> : null}
       </BubbleRow>
     );

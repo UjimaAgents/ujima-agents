@@ -626,6 +626,26 @@ test('updating a message rewrites its search entry only when the text changes', 
   repo.updateMessage({ ...message, content: 'banana' });
   expect(search('apple')).toEqual([]);
   expect(search('banana')).toEqual(['message-1']);
+  expect(repo.lastMessageByThread('org-1', ['general', 'empty'])).toEqual(
+    new Map([['general', { senderId: 'owner', content: 'banana' }]]),
+  );
+  const file = (id: string, filename: string) =>
+    repo.saveAttachment({
+      id, organizationId: 'org-1', filename, mimeType: 'text/plain', category: 'document',
+      sizeBytes: 1, storagePath: id, uploadedBy: 'owner', createdAt: message.createdAt,
+    });
+  file('file-1', 'Budget 2026.txt');
+  file('file-2', 'Budget unsent.txt');
+  repo.linkAttachmentsToMessage('message-1', ['file-1']);
+  const files = (threadIds: string[]) => repo.searchThreadFiles('org-1', threadIds, ['budget'], 5);
+  expect(files(['general'])).toMatchObject([{ id: 'file-1', messageId: 'message-1', threadId: 'general' }]);
+  expect(files(['other'])).toEqual([]);
+  // A message sent again carries the same file, and the first one keeps it.
+  repo.saveMessage({ ...message, id: 'message-2', content: 'banana again', createdAt: '2026-04-27T09:00:00.000Z' });
+  repo.linkAttachmentsToMessage('message-2', ['file-1']);
+  expect(files(['general'])).toMatchObject([{ id: 'file-1', messageId: 'message-2' }]);
+  expect(repo.listMessageAttachments('message-1')).toHaveLength(1);
+  repo.updateMessage({ ...message, id: 'message-2', content: 'cherry', createdAt: '2026-04-27T09:00:00.000Z' });
   // Terms without a letter or digit are not in the index.
   for (const text of ['banana &', '- banana', '🚀 banana']) expect(search(text)).toEqual(['message-1']);
 });

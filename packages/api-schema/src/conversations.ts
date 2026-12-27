@@ -61,6 +61,17 @@ export const MessageSearchResponseSchema = z.object({
       snippet: z.string(),
     }),
   ),
+  files: z.array(
+    z.object({
+      id: IdSchema,
+      filename: z.string(),
+      /** The last message that carries the file. */
+      messageId: IdSchema,
+      threadId: IdSchema,
+      senderId: IdSchema,
+      createdAt: z.string(),
+    }),
+  ),
 });
 export type MessageSearchHit = z.infer<typeof MessageSearchResponseSchema>['messages'][number];
 

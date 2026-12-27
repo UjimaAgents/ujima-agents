@@ -7,8 +7,11 @@ const VoiceModelSchema = z.object({
   name: z.string(),
   /** The name of the maker, for people. */
   maker: z.string(),
-  /** Only when the provider publishes a price per minute. */
   centsPerMinute: z.number().optional(),
+  /** The provider counts tokens, so long calls cost more per minute. */
+  priceRises: z.boolean().optional(),
+  /** US dollars per million audio tokens, when nobody knows the price per minute. */
+  audioTokens: z.object({ heard: z.number(), spoken: z.number() }).optional(),
   /** The sound of the call goes through the daemon. Otherwise the browser connects to the provider, over WebRTC. */
   relayed: z.boolean().optional(),
 });

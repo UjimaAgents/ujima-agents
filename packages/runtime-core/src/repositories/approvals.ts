@@ -150,17 +150,18 @@ export function listPendingApprovals(
 export type ApprovalGrant = ApprovalRequest & { scope: string };
 
 /** Approved rows that a person marked "always allow", newest first. */
-function readGrants(db: DbHandle, organizationId: string): ApprovalGrant[] {
+function readGrants(db: DbHandle, organizationId: string, match?: Pick<ApprovalRequest, 'resourceType' | 'action'>): ApprovalGrant[] {
   const rows = db
     .prepare(
       `SELECT *
        FROM approvals
        WHERE organization_id = ?
          AND status = 'approved'
+         ${match ? 'AND resource_type = ? AND action = ?' : ''}
          AND (reason LIKE 'grant:always_allow:scope=%' OR reason LIKE 'grant:always_allow_family:scope=%')
        ORDER BY resolved_at DESC`,
     )
-    .all(organizationId) as Row[];
+    .all(organizationId, ...(match ? [match.resourceType, match.action] : [])) as Row[];
   return rows.flatMap((row) => {
     const scope = parseApprovalReasonValue(rowString(row, 'reason'), 'scope');
     return scope ? [{ ...rowToApproval(row), scope }] : [];
@@ -203,10 +204,8 @@ export function hasApprovalGrant(
     familyOnly?: boolean;
   },
 ): boolean {
-  return readGrants(db, input.organizationId).some(
+  return readGrants(db, input.organizationId, input).some(
     (grant) =>
-      grant.resourceType === input.resourceType &&
-      grant.action === input.action &&
       (!isRunGrant(grant) || grant.runId === input.runId) &&
       approvalPersistedGrantMatches(grant.reason, grant.scope, input.approvalScope, input.familyOnly),
   );

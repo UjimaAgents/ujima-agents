@@ -1,9 +1,17 @@
+import type { VoiceModel } from "@ujima/api-schema";
 import type { CallRecord } from "@ujima/shared/browser";
 
 const count = (value: number, one: string) => `${value} ${one}${value === 1 ? "" : "s"}`;
 
-/** Empty when the provider publishes no price per minute. */
-export const perMinute = (cents?: number) => (cents ? `about ${count(Math.max(1, Math.round(cents)), "cent")} per minute` : "");
+/** "5 cents per minute", or "from 1.8 cents per minute" when long calls cost more. Empty when nobody knows the price. */
+export function priceWords({ centsPerMinute: cents, priceRises, audioTokens }: Pick<VoiceModel, "centsPerMinute" | "priceRises" | "audioTokens">): string {
+  if (cents) {
+    const amount = cents < 0.1 ? "less than 0.1 cents" : count(Number(cents.toFixed(1)), "cent");
+    return `${priceRises ? "from " : ""}${amount} per minute`;
+  }
+  const dollars = (value: number) => `$${Number.isInteger(value) ? value : value.toFixed(2)}`;
+  return audioTokens ? `${dollars(audioTokens.heard)} heard, ${dollars(audioTokens.spoken)} spoken per million audio tokens` : "";
+}
 
 /** Empty when nobody knows the cost. */
 export const costWords = (cents = 0) =>

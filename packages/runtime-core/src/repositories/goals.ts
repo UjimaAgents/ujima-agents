@@ -329,15 +329,16 @@ export function getInteractiveQuestion(
 export function listPendingInteractiveQuestions(
   db: DbHandle,
   organizationId: string,
-  channelId: string,
+  /** Without it, the questions of every channel. */
+  channelId?: string,
 ): InteractiveQuestion[] {
   return (db
     .prepare(
       `SELECT * FROM interactive_questions
-       WHERE organization_id = ? AND channel_id = ? AND status = 'pending'
+       WHERE organization_id = ? AND channel_id = COALESCE(?, channel_id) AND status = 'pending'
        ORDER BY created_at ASC`,
     )
-    .all(organizationId, channelId) as Row[]).map(toQuestion);
+    .all(organizationId, channelId ?? null) as Row[]).map(toQuestion);
 }
 
 export function listInteractiveQuestionsByRunId(

@@ -272,7 +272,7 @@ describe('transport (in-process)', () => {
     expect((await search('another-org', session)).status).toBe(403);
     const found = await search(organization.id, session);
     expect(found.status).toBe(200);
-    expect(await found.json()).toEqual({ messages: [] });
+    expect(await found.json()).toEqual({ messages: [], files: [] });
   });
 
   it('reports token use only to a signed-in member', async () => {

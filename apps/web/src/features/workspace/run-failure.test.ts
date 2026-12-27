@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   RUN_FAILURE_FALLBACK,
   runFailureAction,
-  resolveRetryContent,
+  ownRequest,
+  resolveRetryMessage,
   runFailureMessage,
 } from "./run-failure";
 
@@ -31,7 +32,7 @@ describe("runFailureAction", () => {
   });
 });
 
-describe("resolveRetryContent", () => {
+describe("resolveRetryMessage", () => {
   const messages = [
     { id: "m1", senderId: "me", content: "first ask", createdAt: "2026-11-10T10:00:00.000Z" },
     { id: "m2", senderId: "ava", content: "reply", createdAt: "2026-11-10T10:01:00.000Z" },
@@ -39,21 +40,27 @@ describe("resolveRetryContent", () => {
     { id: "m4", senderId: "me", content: "after the run", createdAt: "2026-11-10T10:09:00.000Z" },
   ];
 
+  it("offers a finished run again only when your own message started it", () => {
+    expect(ownRequest({ sourceMessageId: "m1" }, messages, "me")?.content).toBe("first ask");
+    expect(ownRequest({ sourceMessageId: "m2" }, messages, "me")).toBeUndefined();
+    expect(ownRequest({}, messages, "me")).toBeUndefined();
+  });
+
   it("re-sends the message that started the run", () => {
     expect(
-      resolveRetryContent({ sourceMessageId: "m1", startedAt: "2026-11-10T10:03:00.000Z" }, messages, "me"),
+      resolveRetryMessage({ sourceMessageId: "m1", startedAt: "2026-11-10T10:03:00.000Z" }, messages, "me")?.content,
     ).toBe("first ask");
   });
 
   it("falls back to the user's latest message before the run started", () => {
-    expect(resolveRetryContent({ startedAt: "2026-11-10T10:03:00.000Z" }, messages, "me")).toBe("second ask");
+    expect(resolveRetryMessage({ startedAt: "2026-11-10T10:03:00.000Z" }, messages, "me")?.content).toBe("second ask");
   });
 
   it("skips pending messages and returns undefined when nothing matches", () => {
     expect(
-      resolveRetryContent({ startedAt: "" }, [{ id: "t", senderId: "me", content: "x", pending: true }], "me"),
+      resolveRetryMessage({ startedAt: "" }, [{ id: "t", senderId: "me", content: "x", pending: true }], "me"),
     ).toBeUndefined();
-    expect(resolveRetryContent(undefined, messages, "me")).toBeUndefined();
-    expect(resolveRetryContent({ startedAt: "" }, messages, undefined)).toBeUndefined();
+    expect(resolveRetryMessage(undefined, messages, "me")).toBeUndefined();
+    expect(resolveRetryMessage({ startedAt: "" }, messages, undefined)).toBeUndefined();
   });
 });

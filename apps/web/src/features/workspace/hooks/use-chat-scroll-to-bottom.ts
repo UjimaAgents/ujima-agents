@@ -47,6 +47,12 @@ export function useChatScrollToBottom({
     [bottomRef],
   );
 
+  /** Lets the list rest on an older message. The scroll event says when it is at the end again. */
+  const leaveBottom = useCallback(() => {
+    isAtBottomRef.current = false;
+    isProgrammaticScroll.current = false;
+  }, []);
+
   const handleScroll = useCallback(() => {
     const list = listRef.current;
     if (!list) return;
@@ -117,5 +123,5 @@ export function useChatScrollToBottom({
     return () => observer.disconnect();
   }, [hasMessages, listRef, bottomRef, scrollToLatest]);
 
-  return { scrollToLatest, handleScroll, newMessageCount };
+  return { scrollToLatest, leaveBottom, handleScroll, newMessageCount };
 }

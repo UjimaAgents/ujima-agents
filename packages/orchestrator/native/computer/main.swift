@@ -25,6 +25,15 @@ struct Ref: Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(CFHash(element)) }
 }
 
+/// A window that is closed. An app that only answers late still has it.
+func isGone(_ window: AXUIElement) -> Bool {
+    var role: CFTypeRef?
+    return AXUIElementCopyAttributeValue(window, "AXRole" as CFString, &role) == .invalidUIElement
+}
+func number(of window: AXUIElement) -> CGWindowID {
+    var number: CGWindowID = 0
+    return windowNumber(window, &number) == .success ? number : 0
+}
 func get(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     var value: CFTypeRef?
     return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
@@ -88,20 +97,23 @@ let roles = ["AXButton": "button", "AXMenuButton": "popup", "AXDisclosureTriangl
              "AXPopUpButton": "popup", "AXComboBox": "combobox", "AXTextField": "edit", "AXTextArea": "edit", "AXWebArea": "page", "AXLink": "link",
              "AXImage": "image", "AXStaticText": "text", "AXHeading": "heading", "AXMenuItem": "menuitem", "AXSlider": "slider",
              "AXIncrementor": "stepper", "AXRow": "row", "AXProgressIndicator": "progress", "AXTabGroup": "tabs", "AXGroup": "group"]
-let windowButtons = ["AXCloseButton": "close window", "AXMinimizeButton": "minimize window", "AXZoomButton": "zoom window", "AXFullScreenButton": "full screen"]
+/// The green button. Its press gives the window a desktop of its own, away from the person and from its app. Making it larger is enough.
+let zoomButtons: Set = ["AXZoomButton", "AXFullScreenButton"]
+let windowButtons = ["AXCloseButton": "close window", "AXMinimizeButton": "minimize window", "AXZoomButton": "zoom window", "AXFullScreenButton": "zoom window"]
 let namedByText: Set = ["button", "link", "row", "menuitem", "checkbox", "radio", "popup", "heading"]
 let onlyWithName: Set = ["image", "text", "group", "tabs", "row", "heading", "menuitem"]
 
 struct Control {
     let n: Int, element: AXUIElement, role: String
     var name: String
-    let value: String, state: String, frame: CGRect
+    let value: String, state: String, frame: CGRect, inPage: Bool
     var line: String { "\(n) \(role) \(name) \(value) \(state)" }
     var center: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
 }
 struct Scene { let window: AXUIElement, title: String, dialog: Bool, controls: [Control], areas: [(element: AXUIElement, frame: CGRect)], cut: Bool
     /// What the window shows, without the digits of clocks and counters, which change by themselves, and without the place of the cursor.
     var lines: [String] { [title] + controls.map { $0.line.replacingOccurrences(of: "focused", with: "").filter { !$0.isNumber } } }
+    var hasPage: Bool { controls.contains { $0.role == "page" } }
     /// A page still loads, or something turns to show that the app is busy.
     var busy: Bool { controls.contains { $0.role == "page" && (get($0.element, "AXLoaded") as? Bool == false || get($0.element, "AXElementBusy") as? Bool == true) || $0.role == "progress" && $0.value.isEmpty } }
 }
@@ -110,7 +122,13 @@ final class App {
     let pid: pid_t, bundleId: String, element: AXUIElement, running: NSRunningApplication?
     var numbers: [Ref: Int] = [:], window: AXUIElement?, awake = false, lines: [String] = [], busy = false
     let camera = Camera()
-    var shot: (size: CGSize, scale: CGFloat)?       // the window in the last picture, and how many of its pixels make a point
+    var known: Set<CGWindowID> = []     // the windows that were open before the action, on every desktop. A new one belongs to the agent
+    var acting = false, follows = false // an action goes on, and it picks another window on purpose
+    var borrowed: AXUIElement?          // the window that had the focus before the agent needed it
+    var last: AXUIElement?              // the window that shortcuts still go to while the app is in the background
+    var lost = false                    // the window of the agent is gone, and this one was open before
+    var listed = false                  // the window has listed a page
+    var shot: (window: CGWindowID, size: CGSize, scale: CGFloat)?       // the window in the last picture, and how many of its pixels make a point
     var secrets: Set<Ref> = []          // fields that were password fields once. A "Show password" button must not show them to the model
     init(_ pid: pid_t, _ bundleId: String) {
         self.pid = pid; self.bundleId = bundleId; element = AXUIElementCreateApplication(pid)
@@ -131,12 +149,53 @@ final class App {
         return true
     }
 
-    /// A dialog that blocks the app, else the window that keys would go to. AXWindows leaves out windows on other Spaces, the other two do not.
+    /// AXWindows leaves out windows on other Spaces, the other two do not.
+    var focusedWindow: AXUIElement? { getElement(element, "AXFocusedWindow") ?? getElement(element, "AXMainWindow") }
+    var windows: [AXUIElement] { return get(element, "AXWindows") as? [AXUIElement] ?? [] }
+    var open: Set<CGWindowID> {
+        let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[CFString: Any]] ?? []
+        return Set(all.filter { $0[kCGWindowOwnerPID] as? pid_t == pid }.compactMap { $0[kCGWindowNumber] as? CGWindowID })
+    }
+    var isActive: Bool { DispatchQueue.main.sync { running?.isActive == true } }
+    func isFocused(_ window: AXUIElement) -> Bool { focusedWindow.map { CFEqual($0, window) } ?? false }
+
+    /// A dialog that blocks the app, else the window of the agent. The person may use another window of the same app meanwhile, so the agent
+    /// goes to another one only when its own action opened or picked it, or when its own is gone.
     func front() throws -> AXUIElement {
-        let all = get(element, "AXWindows") as? [AXUIElement] ?? []
+        let all = windows
         if let modal = all.first(where: { get($0, "AXModal") as? Bool == true }) { return modal }
-        guard let found = getElement(element, "AXFocusedWindow") ?? getElement(element, "AXMainWindow") ?? all.first else { throw Fail("The app has no open window.") }
-        return found
+        guard let found = focusedWindow ?? all.first else { throw Fail("The app has no open window.") }
+        guard let window, !CFEqual(window, found) else { return found }
+        guard !isGone(window) else {
+            lost = known.contains(number(of: found))
+            return found
+        }
+        if follows || ["AXDialog", "AXSystemDialog"].contains(get(found, "AXSubrole") as? String ?? "") { return found }
+        return acting && !known.contains(number(of: found)) ? found : window
+    }
+
+    /// Keys go to the window that has the focus in the app.
+    func takeKeys() throws {
+        guard let window, let theirs = focusedWindow, !CFEqual(window, theirs), get(theirs, "AXModal") as? Bool != true else { return }
+        guard set(window, "AXMain", kCFBooleanTrue) else { throw Fail("The window did not take the keys.") }
+        borrowed = theirs
+        last = isActive ? nil : theirs
+        for _ in 0..<20 where !isFocused(window) { pause(0.01) }
+        guard isFocused(window) else { throw Fail("The window did not take the keys.") }
+    }
+    /// An app in the background gives shortcuts and menu entries to the window that the person used last, whatever window has the focus.
+    /// There cmd+w would close a tab of the person, and Chrome would come to the front.
+    func takeShortcuts() throws {
+        try takeKeys()
+        if let window, isActive, isFocused(window) { last = nil }
+        guard let last, let window, !CFEqual(last, window), !isGone(last) else { return }
+        throw Fail("Not done: it would go to another window of the person. Use the buttons and fields of your window, such as the address field with \"type\" and then return. Only if there is no other way, use \"open\" with front first.")
+    }
+    /// The person gets the focus back when they work in this app. Only when the action is over: a key that is still on its way would reach their window.
+    func giveBack() {
+        guard let theirs = borrowed else { return }
+        borrowed = nil
+        if let window, isActive, isFocused(window) { _ = set(theirs, "AXMain", kCFBooleanTrue) }
     }
 
     /// The file dialogs of macOS and the like are parts of other programs inside the window. Only the web view of the app itself is not foreign.
@@ -154,8 +213,8 @@ final class App {
         guard let area = rect(get(root, "AXFrame")) else { throw Fail("The app did not answer.") }
         var found: [Control] = [], areas: [(AXUIElement, CGRect)] = [], cut = false
         var dialog = get(root, "AXModal") as? Bool == true || ["AXDialog", "AXSystemDialog"].contains(get(root, "AXSubrole") as? String)
-        var stack: [(AXUIElement, CGRect, Int?)] = [(root, area, nil)]          // element, what is in sight, the control that it is a part of
-        while let (element, sight, owner) = stack.popLast() {
+        var stack: [(AXUIElement, CGRect, Int?, Bool)] = [(root, area, nil, false)]          // element, what is in sight, the control that it is a part of
+        while let (element, sight, owner, inPage) = stack.popLast() {
             if found.count >= limit || Date() > end { cut = true; break }
             if isForeign(element) { continue }
             let got = readAll(element), kind = got["AXRole"] as? String ?? "", sub = got["AXSubrole"] as? String ?? ""
@@ -176,7 +235,7 @@ final class App {
                         let n = numbers[Ref(element: element)] ?? numbers.count + 1
                         numbers[Ref(element: element)] = n
                         if namedByText.contains(role) { part = found.count }
-                        found.append(Control(n: n, element: element, role: role, name: name, value: value, state: state, frame: frame))
+                        found.append(Control(n: n, element: element, role: role, name: name, value: value, state: state, frame: frame, inPage: inPage))
                     }
                 }
             }
@@ -192,7 +251,7 @@ final class App {
                 if let end { parts = Array(parts[..<end]) }
             }
             if parts.count > 40, let visible = (get(element, "AXVisibleRows") ?? get(element, "AXVisibleChildren")) as? [AXUIElement], !visible.isEmpty { parts = visible }
-            stack.append(contentsOf: parts.reversed().map { ($0, clip, part) })
+            stack.append(contentsOf: parts.reversed().map { ($0, clip, part, inPage || kind == "AXWebArea") })
         }
         found.removeAll { $0.name.isEmpty && onlyWithName.contains($0.role) }
         return Scene(window: root, title: words(get(root, "AXTitle")), dialog: dialog, controls: found, areas: areas, cut: cut)
@@ -200,13 +259,12 @@ final class App {
 }
 
 func describe(_ element: AXUIElement, _ got: [String: CFTypeRef], _ role: String, _ sub: String, _ secret: Bool, _ focus: Bool) -> (String, String, String) {
-    var value = words(got["AXValue"]), state: [String] = [], name = words(got["AXTitle"])
+    var value = words(got["AXValue"]), state: [String] = [], name = windowButtons[sub] ?? words(got["AXTitle"])
     if name.isEmpty { name = words(got["AXDescription"]) }
     if name.isEmpty, let label = got["AXTitleUIElement"], CFGetTypeID(label) == AXUIElementGetTypeID() { name = words(get(label as! AXUIElement, "AXValue")) }
     if role == "text" { name = value.isEmpty ? name : value }
     if name.isEmpty { name = words(got["AXPlaceholderValue"]) }
     if name.isEmpty { name = words(got["AXHelp"]) }
-    if name.isEmpty { name = windowButtons[sub] ?? "" }
     switch role {
     case "checkbox", "radio": state.append(value == "1" ? "on" : value == "2" ? "mixed" : "off"); value = ""
     case "page": value = (got["AXURL"] as? URL)?.absoluteString ?? ""
@@ -227,14 +285,20 @@ func describe(_ element: AXUIElement, _ got: [String: CFTypeRef], _ role: String
 func menus(_ app: App) -> [AXUIElement] { getElement(app.element, "AXMenuBar").map { Array(children($0).dropFirst()) } ?? [] }
 
 func show(_ app: App, _ scene: Scene) -> [String: Any] {
-    (app.window, app.lines, app.busy) = (scene.window, scene.lines, scene.busy)
+    let hidden = woken != nil && !scene.hasPage         // a browser lists no page while its window is on another desktop or minimised
+    if app.window.map({ !CFEqual($0, scene.window) }) ?? true {
+        app.listed = false
+        app.shot = nil
+    }
+    (app.window, app.lines, app.busy, app.listed) = (scene.window, scene.lines, scene.busy, app.listed || scene.hasPage)
+    if !app.acting { app.known = app.open }
+    defer { app.lost = false }
     var number: CGWindowID = 0
     if windowNumber(scene.window, &number) == .success { DispatchQueue.main.async { pointer.watched = number } }
     let bundle = app.running?.bundleURL.flatMap(Bundle.init(url:))
-    let hidden = woken != nil && !scene.controls.contains { $0.role == "page" }        // a browser lists no page while its window is on another desktop or minimised
-    return ["window": scene.title, "hidden": hidden, "dialog": scene.dialog, "cut": scene.cut, "menus": menus(app).map { words(get($0, "AXTitle")) },
+    return ["window": scene.title, "busy": app.busy, "hidden": hidden, "lost": app.lost, "dialog": scene.dialog, "cut": scene.cut, "menus": menus(app).map { words(get($0, "AXTitle")) },
             "language": Bundle.preferredLocalizations(from: bundle?.localizations ?? [], forPreferences: Locale.preferredLanguages).first ?? "",
-            "controls": scene.controls.map { ["n": $0.n, "role": $0.role, "name": $0.name, "value": $0.value, "state": $0.state] as [String: Any] }]
+            "controls": scene.controls.map { ["n": $0.n, "role": $0.role, "name": $0.name, "value": $0.value, "state": $0.state, "inPage": $0.inPage] as [String: Any] }]
 }
 
 /// Before every action, and between the characters of a text. The person may work in the same app meanwhile.
@@ -253,8 +317,9 @@ func pause(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
 func settle(_ app: App, still: Double, quiet: Double, limit: Double, loading: Double?) -> Scene? {
     let start = Date()
     var old = app.lines, now: Scene?, last = start, changed = false
+    var delay = 0.04
     while true {
-        pause(0.08)
+        pause(delay)
         let next = try? app.scan(seconds: 0.7), time = Date()
         if let next {
             let lines = next.lines
@@ -262,7 +327,11 @@ func settle(_ app: App, still: Double, quiet: Double, limit: Double, loading: Do
             old = lines
             now = next
         }
-        let busy = next?.busy != false && (loading != nil || next == nil)
+        // Between two pages a browser lists none for a moment.
+        let between = next.map { app.listed && !$0.hasPage && app.window.map { [window = $0.window] in CFEqual($0, window) } ?? false } ?? false
+        let busy = next == nil || loading != nil && (next?.busy == true || between && time.timeIntervalSince(start) < 5)
+        // Check fast transitions early. Scan less often during sustained loading.
+        delay = busy ? min(0.24, delay * 1.6) : 0.06
         if !busy, time.timeIntervalSince(last) >= quiet, changed || time.timeIntervalSince(start) >= still { return now }
         if time.timeIntervalSince(start) >= (busy ? loading ?? limit : limit) { return now }
     }
@@ -272,11 +341,19 @@ func settle(_ app: App, still: Double, quiet: Double, limit: Double, loading: Do
 /// When more steps follow, one look is enough: the daemon waits for the element of the next step by itself.
 func act(_ app: App, _ quick: Bool, _ action: () throws -> Void) throws -> [String: Any] {
     try check(app)
+    app.known = app.open
+    app.acting = true
+    var more = false                    // the next step of the same call needs the focus too
+    defer {
+        (app.acting, app.follows) = (false, false)
+        if !more { app.giveBack() }
+    }
     try action()
+    more = quick
     var now: Scene?
     if quick { pause(0.03); now = try? app.scan(seconds: 0.7) }
     // A page starts to load only a moment after the click. What was busy before the action says nothing about it.
-    if now == nil { now = settle(app, still: app.awake && app.lines.contains { $0.hasPrefix(" page ") } ? 0.6 : 0.2, quiet: 0.1, limit: 1.5, loading: app.busy ? nil : 8) }
+    if now == nil { now = settle(app, still: app.listed ? 0.45 : 0.15, quiet: 0.06, limit: 1.5, loading: app.busy ? nil : 8) }
     if now?.cut != false { now = (try? app.scan()) ?? now }          // a slow app needs more time than one short look
     guard let now else { app.window = nil; return ["window": "", "controls": [Any](), "menus": [Any]()] }
     return show(app, now)
@@ -299,8 +376,9 @@ func find(_ app: App, _ request: [String: Any]) throws -> (Scene, Control) {
 }
 
 /// Without a window an app cannot tell which one is meant, since the window server did not route the event.
-func post(_ app: App, _ event: CGEvent?, in window: AXUIElement? = nil, at point: CGPoint = .zero) {
+func post(_ app: App, _ event: CGEvent?, _ held: CGEventFlags = [], in window: AXUIElement? = nil, at point: CGPoint = .zero) {
     guard let event else { return }
+    event.flags = held                  // always said: else the cmd of the last shortcut still counts as held, and each "t" of a text opens a tab
     var number: CGWindowID = 0
     if let window, let frame = rect(get(window, "AXFrame")), windowNumber(window, &number) == .success {
         event.location = point
@@ -315,6 +393,11 @@ func press(_ app: App, _ scene: Scene, _ control: Control) throws {
     // A row is only selected. Its name is content, so a press that opens or sends something would go unasked.
     if control.role == "row" {
         guard set(control.element, "AXSelected", kCFBooleanTrue) else { throw Fail("This row cannot be selected.") }
+        return
+    }
+    if zoomButtons.contains(get(control.element, "AXSubrole") as? String ?? "") {
+        guard actions(control.element).contains("AXZoomWindow") else { throw Fail("This window cannot become larger.") }
+        AXUIElementPerformAction(control.element, "AXZoomWindow" as CFString)         // Chrome does it, but answers that it cannot
         return
     }
     // On web pages the box around a text often takes the click, not the text.
@@ -340,8 +423,7 @@ func click(_ app: App, _ scene: Scene, _ point: CGPoint, _ how: String, _ held: 
     func mouse(_ type: CGEventType, _ at: CGPoint, _ count: Int64 = 1) {
         let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: right ? .right : .left)
         event?.setIntegerValueField(.mouseEventClickState, value: count)
-        event?.flags = held
-        post(app, event, in: scene.window, at: at)
+        post(app, event, held, in: scene.window, at: at)
         pause(0.02)
     }
     mouse(.mouseMoved, point, 0)
@@ -363,6 +445,7 @@ func click(_ app: App, _ scene: Scene, _ point: CGPoint, _ how: String, _ held: 
 func place(_ app: App, _ scene: Scene, _ x: Any?, _ y: Any?) throws -> CGPoint? {
     guard let x = (x as? NSNumber)?.doubleValue, let y = (y as? NSNumber)?.doubleValue else { return nil }
     guard let shot = app.shot else { throw Fail("Take a picture first: x and y are places in the last picture.") }
+    guard number(of: scene.window) == shot.window else { throw Fail("The picture belongs to a different window. Take a new picture.") }
     guard let frame = rect(get(scene.window, "AXFrame")), abs(frame.width - shot.size.width) < 2, abs(frame.height - shot.size.height) < 2 else { throw Fail("The window has another size now. Take a new picture.") }
     let point = CGPoint(x: frame.minX + x / shot.scale, y: frame.minY + y / shot.scale)
     guard frame.contains(point) else { throw Fail("This place is outside of the picture.") }
@@ -385,8 +468,8 @@ func send(_ app: App, _ text: String) throws {
         let units = Array(String(character).utf16), newline = character == "\n"
         for down in [true, false] {
             let event = CGEvent(keyboardEventSource: source, virtualKey: newline ? 36 : 0, keyDown: down)
-            if newline { event?.flags = .maskShift } else { event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units) }
-            post(app, event)
+            if !newline { event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units) }
+            post(app, event, newline ? .maskShift : [])
         }
         pause(0.0015)
     }
@@ -421,8 +504,7 @@ func key(_ app: App, _ name: String) throws {
     let flags = try held(names.dropLast())
     for down in [true, false] {
         let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
-        event?.flags = flags
-        post(app, event)
+        post(app, event, flags)
     }
     pause(0.03)
 }
@@ -529,7 +611,11 @@ func open(_ id: String, _ what: String?, front: Bool) throws -> [String: Any] {
     let done = DispatchSemaphore(value: 0)
     var pid: pid_t?, failure: String?
     let opened = { (app: NSRunningApplication?, error: Error?) in pid = app?.processIdentifier; failure = error?.localizedDescription; done.signal() }
+    let own = app?.bundleId == id ? app?.window.flatMap { isGone($0) ? nil : $0 } : nil
     if let what {
+        // A browser opens it in the window that was used last, whatever has the focus. With the focus there too, the next look finds it.
+        if let last = app?.last, !isGone(last) { _ = set(last, "AXMain", kCFBooleanTrue) }
+        defer { if let app { (app.window, app.last, app.borrowed) = (nil, nil, nil) } }
         let path = (what as NSString).expandingTildeInPath
         let web = what.contains("://") ? what : "https://" + what
         guard let item = path.hasPrefix("/") ? URL(fileURLWithPath: path) : URL(string: web) else { throw Fail("This is no file and no web address.") }
@@ -540,6 +626,10 @@ func open(_ id: String, _ what: String?, front: Bool) throws -> [String: Any] {
     }
     _ = done.wait(timeout: .now() + 10)
     guard let pid else { throw Fail(failure ?? "The app did not start.") }
+    if what == nil, front, let own {
+        _ = set(own, "AXMinimized", kCFBooleanFalse)
+        _ = set(own, "AXMain", kCFBooleanTrue)
+    }
     return ["pid": Int(pid)]
 }
 
@@ -629,9 +719,20 @@ func screenshot(_ app: App) throws -> [String: Any] {
     var number: CGWindowID = 0
     let window = try app.front()
     guard windowNumber(window, &number) == .success, let frame = rect(get(window, "AXFrame")) else { throw Fail("The app has no open window.") }
-    let picture = try app.camera.take(number, frame.size, longest: 2400)
+    app.shot = nil
+    let picture: CGImage
+    do {
+        picture = try app.camera.take(number, frame.size, longest: 2400)
+    } catch {
+        // A fresh window may be in Accessibility before ScreenCaptureKit can capture it.
+        guard CGPreflightScreenCaptureAccess(), !isGone(window), number != 0 else { throw error }
+        pause(0.18)
+        guard try CFEqual(app.front(), window) else { throw Fail("The window changed. Read it again.", code: "changed") }
+        app.camera.known = nil
+        picture = try app.camera.take(number, frame.size, longest: 2400)
+    }
     guard let small = smaller(picture), let data = jpeg(picture, 0.92), let eyes = jpeg(small, 0.85) else { throw Fail("The picture was not taken.") }
-    app.shot = (frame.size, CGFloat(small.width) / frame.width)
+    app.shot = (number, frame.size, CGFloat(small.width) / frame.width)
     return ["data": data.base64EncodedString(), "small": eyes.base64EncodedString(), "width": small.width, "height": small.height]
 }
 
@@ -892,12 +993,13 @@ func answer(_ request: [String: Any]) throws -> [String: Any] {
         // Before the first look, so that the person sees at once where the agent is.
         if let pid = request["pid"] as? Int, app?.pid != pid_t(pid) { app = App(pid_t(pid), id) }
         DispatchQueue.main.async { [window = app?.window ?? (try? app?.front())] in
+            let first = pointer.watched == 0
             pill.show(request["text"] as? String, window)
             pointer.name = request["name"] as? String ?? ""
             pointer.look(window)
             var number: CGWindowID = 0
             if let window, pointer.watched == 0, windowNumber(window, &number) == .success { pointer.watched = number }
-            frames.async { _ = try? frame() }         // the first picture of a window takes a second, and the chat asks for it soon
+            if first { frames.async { _ = try? frame() } }         // the first picture of a window takes a second, and the chat asks for it soon
         }
         return [:]
     default: break
@@ -910,6 +1012,7 @@ func answer(_ request: [String: Any]) throws -> [String: Any] {
     let quick = request["quick"] as? Bool == true
     switch command {
     case "look":
+        app.giveBack()                  // a call with several steps can end in the middle
         let start = Date(), woken = app.wake()
         let first = app.numbers.isEmpty
         var scene = try app.scan()
@@ -919,14 +1022,15 @@ func answer(_ request: [String: Any]) throws -> [String: Any] {
         return show(app, scene)
     case "wait":            // until the window is ready, at most so many seconds
         let most = request["seconds"] as? Double ?? 10
-        guard let scene = settle(app, still: 1.5, quiet: 0.5, limit: most, loading: most) else { throw Fail("The app has no open window.") }
+        defer { app.giveBack() }
+        guard let scene = settle(app, still: 0.65, quiet: 0.2, limit: most, loading: most) else { throw Fail("The app has no open window.") }
         return show(app, scene)
     case "press": let (scene, control) = try find(app, request); return try act(app, quick) { pointer.go(scene, control, .press); try press(app, scene, control) }
     case "type":
         let text = request["text"] as? String ?? ""
-        if request["n"] == nil { let scene = try same(app); return try act(app, quick) { try pointer.types(scene) { try send(app, text) } } }       // where the cursor is
+        if request["n"] == nil { let scene = try same(app); return try act(app, quick) { try app.takeKeys(); try pointer.types(scene) { try send(app, text) } } }       // where the cursor is
         let (scene, control) = try find(app, request)
-        return try act(app, quick) { try pointer.types(scene, control) { try type(app, control.element, text) } }
+        return try act(app, quick) { try app.takeKeys(); try pointer.types(scene, control) { try type(app, control.element, text) } }
     case "click", "drag":
         let on = request["n"] == nil ? nil : try find(app, request), scene = try on?.0 ?? same(app)
         guard let from = try on?.1.center ?? place(app, scene, request["x"], request["y"]) else { throw Fail("Say where, with n, or with x and y.") }
@@ -934,9 +1038,14 @@ func answer(_ request: [String: Any]) throws -> [String: Any] {
         if command == "drag", end == nil { throw Fail("Say where to drag it, with toX and toY.") }
         let how = request["how"] as? String ?? "", to = command == "drag" ? end : nil
         return try act(app, quick) { pointer.go(scene, on?.1, at: from, to.map { .drag($0) } ?? (how == "hover" ? .hover : how == "double" ? .double : .press)); click(app, scene, from, how, flags, to: to) }
-    case "choose": let (scene, control) = try find(app, request); return try act(app, quick) { pointer.go(scene, control, .press); try choose(app, control.element, request["text"] as? String ?? "") }
-    case "menu": _ = try same(app); return try act(app, quick) { try menu(app, request["path"] as? [String] ?? []) }
-    case "key": let scene = try same(app); return try act(app, quick) { try pointer.types(scene) { try key(app, request["text"] as? String ?? "") } }
+    case "choose": let (scene, control) = try find(app, request); return try act(app, quick) { try app.takeKeys(); pointer.go(scene, control, .press); try choose(app, control.element, request["text"] as? String ?? "") }
+    case "menu":            // it works on the window that has the focus, and can pick another one
+        _ = try same(app)
+        let path = request["path"] as? [String] ?? [], picks = path.first == menus(app).dropLast().last.map { words(get($0, "AXTitle")) }      // the Window menu
+        return try act(app, quick) { try woken != nil && !picks ? app.takeShortcuts() : app.takeKeys(); app.follows = true; try menu(app, path) }
+    case "key":
+        let scene = try same(app), name = request["text"] as? String ?? ""
+        return try act(app, quick) { try parts(name).contains { ["cmd", "command", "meta"].contains($0) } ? app.takeShortcuts() : app.takeKeys(); app.follows = parts(name).last == "`"; try pointer.types(scene) { try key(app, name) } }
     case "scroll":
         let on = request["n"] == nil ? nil : try find(app, request), scene = try on?.0 ?? same(app), point = try on?.1.center ?? place(app, scene, request["x"], request["y"])
         return try act(app, quick) { try scroll(app, scene, point, request["direction"] as? String ?? "down", request["amount"] as? Double ?? 6) }

@@ -28,6 +28,25 @@ export function formatTimestamp(iso: string, reference = new Date()): string {
   return `${years} year${years === 1 ? "" : "s"} ago, ${time}`;
 }
 
+/** The time alone, for a list that already names the day. */
+export const clockTime = (iso: string) => timeFormatter.format(new Date(iso));
+
+/** Today, Yesterday or the date. */
+export function dayLabel(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return "Unknown date";
+  const now = new Date();
+  const dayDiff = differenceInCalendarDays(now, parsed);
+  if (dayDiff <= 0) return "Today";
+  if (dayDiff === 1) return "Yesterday";
+  return new Intl.DateTimeFormat(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: parsed.getFullYear() === now.getFullYear() ? undefined : "numeric",
+  }).format(parsed);
+}
+
 function differenceInCalendarDays(later: Date, earlier: Date): number {
   const start = new Date(later.getFullYear(), later.getMonth(), later.getDate()).getTime();
   const end = new Date(earlier.getFullYear(), earlier.getMonth(), earlier.getDate()).getTime();

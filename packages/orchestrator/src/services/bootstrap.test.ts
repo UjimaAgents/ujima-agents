@@ -97,6 +97,8 @@ describe('BootstrapService', () => {
       },
       listOrganizationSkillInstalls: () => [],
       countUnreadByThread: () => new Map(),
+      lastMessageByThread: (_organizationId: string, threadIds: string[]) =>
+        new Map(threadIds.map((id) => [id, { senderId: 'ana', content: id }])),
     };
     const auth = {
       getAuthState: (sessionToken?: string | null) => sessionToken === 'token-1'
@@ -124,6 +126,7 @@ describe('BootstrapService', () => {
     expect(response.team?.name).toBe('Session Org');
     expect(teamStore.getTeam()?.config.name).toBe('Session Org');
     expect(service.getBootstrap().organizations.map((org) => org.id)).toEqual([org1.id, org2.id]);
+    expect(response.lastMessages.ana).toEqual({ senderId: 'ana', text: getDirectMessageThreadId('member-2', 'ana') });
     // Not the one from another person's direct message.
     expect(response.pendingApprovals.map((approval) => approval.id)).toEqual([
       'channel-general',

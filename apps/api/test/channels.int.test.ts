@@ -84,7 +84,7 @@ describe('E3 channels and mentions', () => {
     direct(ana, ben, 'deployment between agents');
 
     const search = (memberId: string, query: string) =>
-      conversations.searchMessages({ organizationId, memberId, query });
+      conversations.search({ organizationId, memberId, query }).messages;
     const threads = (hits: ReturnType<typeof search>) => [...new Set(hits.map((hit) => hit.threadId))].sort();
 
     expect(threads(search(ownerId, 'deploy'))).toEqual(

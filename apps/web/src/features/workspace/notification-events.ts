@@ -1,5 +1,6 @@
 import {
   isDirectMessageThread,
+  parseDmThreadId,
   resolveDmPeerMemberId,
   SocketEventNames,
   type Message,
@@ -65,6 +66,22 @@ export function approvalConversation(
     (item) => item.id === approval.requestedByMemberId && item.kind === "agent",
   );
   return agent && { type: "agent", id: agent.id, name: agent.name };
+}
+
+/** The new last message of your chat with an agent, by agent id. */
+export function directMessagePreview(
+  event: SocketEventName,
+  payload: unknown,
+  currentMemberId: string,
+): Record<string, { senderId: string; text: string }> | undefined {
+  if (event !== SocketEventNames.dmMessage) return undefined;
+  const { message } = payload as EventBody;
+  if (!message?.content || !message.senderId || !message.threadId || message.kind === "system") return undefined;
+  if (message.metadata?.traceOnly || message.editedAt) return undefined;
+  const participants = parseDmThreadId(message.threadId);
+  if (!participants || ![participants.participantA, participants.participantB].includes(currentMemberId)) return undefined;
+  const agentId = resolveDmPeerMemberId(message.threadId, currentMemberId);
+  return agentId ? { [agentId]: { senderId: message.senderId, text: message.content.slice(0, 300) } } : undefined;
 }
 
 /**

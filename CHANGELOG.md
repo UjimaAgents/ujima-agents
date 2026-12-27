@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Search finds files, tasks and settings too, and a message or file opens at its place in the chat.
+- Chats show a line for each day, and a "New" line where you stopped reading.
+- The sidebar shows the last message of your chat with each agent.
+- Edit one of your messages and send it again, drop files anywhere on a chat, and press **Try again** when a step of the newest work failed.
+- Give a goal from Tasks with **New goal**.
+- Three ready-made workflows: Daily report, Review my code, and Research and write.
 - Direct calls by name and clear follow-ups can start immediately. The decision model now sees who replied to whom, when, who reacted, and who was asked but stayed silent.
 - "????" goes to the agents that have not answered yet, and "laugh again" to the agents that were asked to laugh. Neither waits for a model.
 - `/usage` opens the token use of your agents. An unknown command shows a hint and no longer goes to the agents.
@@ -46,7 +52,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Voice model** lists the models for calls that OpenRouter offers now. It could fall back to a short fixed list without a word before.
+- You can interrupt an agent on a call also when you speak softly. The voice model alone decides when you speak.
+- On a call, an agent knows which tools it has, also that it can use the apps on your Mac, and starts the work instead of saying that it cannot. It also tells you a result that the voice provider did not take the first time.
+- Agents can work in a browser window that shows Ujima, for example to open a new tab. Only while Ujima waits for your answer is its page closed to them.
+- A click on a file opens it in Ujima instead of downloading it: pictures, PDFs, text, sound, and video. **Files** shows a small picture of each image. A button in the preview downloads the file.
+- Reply and copy stand under a message, and pictures that you send line up with it on the right.
+- An agent that types a web address after a shortcut no longer opens extra tabs. The shortcut key counted as still held, so each "t" in the address opened a tab, and each "n" a window.
+- An agent stays in its own window of an app, also when you use another one. Before, it moved to your window, and its keys could reach it. The green button makes a window larger and no longer full screen. In the background an agent uses no browser shortcuts such as `cmd+w` while they would reach your window.
+- **Voice model** lists the models for calls that OpenRouter offers now. It could fall back to a short fixed list without a word before. Every model shows what it costs today.
 - On a call, the voice knows what the agent does right now and says it, such as "opening Google Chrome". It says nothing of what the agent typed or got back.
 - An open chat goes on showing new messages after Ujima restarted. Before, it stayed quiet until you reloaded the page.
 - A click outside closes every open menu in the chat. The menus for `/` and `@` are smaller and show more at once.

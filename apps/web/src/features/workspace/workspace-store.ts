@@ -62,6 +62,8 @@ export interface WorkspaceState {
   members: WorkspaceMember[];
   memberActivity: Record<string, ActivityState>;
   conversationUnreadCounts: Record<string, number>;
+  /** The last message in your chat with each agent, by agent id. */
+  lastMessages: BootstrapResponse["lastMessages"];
   messages: ChatMessageData[];
   approvals: ApprovalCardData[];
   /** Workflow run whose drawer is open (shell-level slide-over), or null. */
@@ -93,6 +95,7 @@ export interface WorkspaceState {
     globalActiveRuns?: RunState[];
   }): void;
   replaceConversationUnreadCounts(conversationUnreadCounts: Record<string, number>): void;
+  setLastMessages(lastMessages: BootstrapResponse["lastMessages"]): void;
   setSelectedConversation(conversation?: SelectedConversation): void;
   setChannels(channels: WorkspaceChannel[]): void;
   appendChannel(channel: WorkspaceChannel): void;
@@ -151,6 +154,7 @@ const EMPTY_ACTIVITY = {
   members: [],
   memberActivity: {},
   conversationUnreadCounts: {},
+  lastMessages: {},
   messages: [],
   approvals: [],
   workflowRunDrawerId: null,
@@ -644,6 +648,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
     }),
   replaceConversationUnreadCounts: (conversationUnreadCounts) =>
     set((state) => (shallowEqual(state.conversationUnreadCounts, conversationUnreadCounts) ? state : { conversationUnreadCounts })),
+  setLastMessages: (lastMessages) => set({ lastMessages }),
   setSelectedConversation: (selectedConversation) =>
     set((state) => {
       if (!state.selectedConversation && !selectedConversation) return state;

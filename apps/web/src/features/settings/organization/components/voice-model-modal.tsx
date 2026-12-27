@@ -10,7 +10,7 @@ import { Notice } from "@/components/ui/notice";
 import { Chip, SearchField } from "@/components/ui/parts";
 import { MiniCall } from "@/features/calls/call-controls";
 import { hangUp, startCall, useCall } from "@/features/calls/call-store";
-import { perMinute } from "@/features/calls/words";
+import { priceWords } from "@/features/calls/words";
 import { withSettingsLinks } from "@/features/settings/shared/settings-links";
 
 const keyOf = ({ provider, model }: Pick<VoiceModel, "provider" | "model">) => `${provider} ${model}`;
@@ -88,10 +88,10 @@ export function VoiceModelModal({
       }
     >
       <div className="flex flex-col gap-3">
-        <p className="-mt-1">Your agents speak with this model. You pay its provider for each minute of a call.</p>
+        <p className="-mt-1">Your agents speak with this model. You pay its provider for each call.{models.some(({ priceRises }) => priceRises) ? " A price with “from” rises on long calls." : null}</p>
         {models.length > FEW ? <SearchField value={query} onChange={setQuery} placeholder={`Search ${models.length} models`} /> : null}
         <div role="radiogroup" aria-label="Voice model" className="max-h-84 overflow-y-auto divide-y divide-line rounded-group border border-line">
-          {rows.map(({ provider, model, name, maker, centsPerMinute }) => (
+          {rows.map(({ provider, model, name, maker, ...price }) => (
             <div key={keyOf({ provider, model })} className="flex items-center gap-3 px-4 py-2.5 hover:bg-fill has-checked:bg-tint">
               <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
                 <input type="radio" name="voice-model" checked={keyOf({ provider, model }) === picked} onChange={() => setPicked(keyOf({ provider, model }))} className="size-5 shrink-0 accent-accent" />
@@ -100,7 +100,7 @@ export function VoiceModelModal({
                   <span className="min-w-0 flex-1 leading-[21px]">
                     <span className="block font-bold">{name}</span>
                     <span className="block text-small text-mute">
-                      {[maker, perMinute(centsPerMinute) || "see its price at the provider"].join(", ")}
+                      {[maker, priceWords(price)].filter(Boolean).join(", ")}
                     </span>
                   </span>
                   {provider === models[0]?.provider && model === models[0].model ? <Chip tone="you">Recommended</Chip> : null}

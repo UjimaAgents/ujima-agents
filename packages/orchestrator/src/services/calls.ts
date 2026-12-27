@@ -3,9 +3,11 @@ import { PassThrough, type Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
   AGENT_KIND,
+  ROUTERS,
   SocketEventNames,
   eventThreadId,
   getDirectMessageThreadId,
+  listEffectiveAgentToolIds,
   type ApprovalRequest,
   type Call,
   type CallLine,
@@ -27,18 +29,22 @@ import {
   readAloud,
   startListening,
   startVoiceCall,
-  voicePrice,
+  knownPrice,
+  livePrice,
   voicesOf,
+  type LivePricing,
   type Speech,
   type VoiceAccount,
   type VoiceCall,
   type VoiceEvents,
   type VoiceModel as LiveModel,
+  type VoicePrice,
 } from '@ujima/llm';
 import { describeRunFailure } from '../utils/error-message.js';
 import { filterVisibleMessages } from '../utils/message-visibility.js';
 import { requireTeam } from '../utils/require-team.js';
 import { spokenStep } from '../utils/spoken-steps.js';
+import { isComputerAvailable } from './computer.js';
 import type { RealtimeService } from './context.js';
 import type { ConversationService } from './conversation.js';
 import { NoDecisionError } from './decisions.js';
@@ -63,6 +69,7 @@ const LIST_MS = 15 * 60_000;
 const NO_LIST_MS = 60_000;
 /** Nobody waits longer for a list. The models that Ujima knows stand in. A list often takes more than a second. */
 const LIST_WAIT_MS = 4_000;
+const PRICE_WAIT_MS = 2_000;
 /** Some servers in between close a stream that is silent for minutes. */
 const KEEP_ALIVE_MS = 20_000;
 const CHANGED = 'This reached the work that goes on. Its result comes later.';
@@ -142,6 +149,7 @@ interface LiveCall {
   /** The voice on its way to the page, and what waits until the page listens. Only when the sound comes through here. */
   sound?: PassThrough;
   early: Buffer[];
+  buffered?: number;
   ending?: boolean;
   lines: CallLine[];
   language?: string;
@@ -171,12 +179,14 @@ interface LiveCall {
   answered: Set<string>;
   /** The last message of the person in a channel. */
   asked?: Message;
+  /** Invalidates routing decisions already in flight when the caller says stop. */
+  stopped: number;
   trial: boolean;
   /** Ends the call when the page is gone. */
   gone?: ReturnType<typeof setTimeout>;
 }
 
-interface VoiceModel extends LiveModel {
+interface VoiceModel extends LiveModel, VoicePrice {
   /** The name of the provider, for people. */
   maker: string;
   /** The sound goes through the daemon. */
@@ -189,13 +199,24 @@ export class CallError extends Error {}
 /** Keeps the calls of people with their agents. Except with OpenAI, the sound passes through here too. Nobody saves it. */
 export class CallService {
   private readonly calls = new Map<string, LiveCall>();
+  private readonly connecting = new Set<LiveCall>();
   private readonly lists = new Map<string, { models: Promise<VoiceModel[] | undefined>; validUntil: number }>();
 
   constructor(private readonly deps: CallDeps) {}
 
-  async settings(organizationId: string) {
+  async settings(organizationId: string, forCall = false) {
     const team = this.team(organizationId);
     const { voiceModel } = team.config.policies;
+    // The model picker needs the whole catalogue. A call only needs the selected model and its transport.
+    const selected = forCall && voiceModel && isVoiceModel(voiceModel.provider, voiceModel.model) &&
+      this.account(team, organizationId, voiceModel.provider);
+    if (selected && voiceModel) {
+      const { provider, model } = voiceModel;
+      const listed = await this.modelsOf(selected, 250);
+      const current = listed ? listed.find((item) => item.model === model) : describeModel(provider, model);
+      if (current) return { current, models: [current], offers: [], voices: [], agents: [] };
+      // A provider explicitly removed the selected model. Offer the picker again.
+    }
     const lists = PROVIDERS.map(async (provider) => {
       const account = this.account(team, organizationId, provider);
       if (!account) return [];
@@ -219,13 +240,13 @@ export class CallService {
   }
 
   /** The live models of a connected provider, the best choice first. Nothing when its list has none or does not come. */
-  private async modelsOf(account: VoiceAccount): Promise<VoiceModel[] | undefined> {
+  private async modelsOf(account: VoiceAccount, waitMs = LIST_WAIT_MS): Promise<VoiceModel[] | undefined> {
     const { provider, key, baseUrl } = account;
     const id = [provider, baseUrl, key].join(' ');
     const old = this.lists.get(id);
     let list = old;
     if (!list || Date.now() > list.validUntil) {
-      const models = probeProviderConnection({ provider, apiKey: key, baseUrl, job: 'calls' }).then((result) => {
+      const models = probeProviderConnection({ provider, apiKey: key, baseUrl, job: 'calls' }).then(async (result) => {
         const listed = ((result.ok && result.models) || []).filter((item) => !SNAPSHOT.test(item.id));
         if (!listed.length) {
           console.warn(`voice: ${provider} gave no list of voice models`, result.ok ? 'It is empty.' : `${result.code}: ${result.message}`);
@@ -234,8 +255,10 @@ export class CallService {
         }
         const known = knownModels(provider);
         const rank = ({ model }: VoiceModel) => known.findIndex((item) => item.model === model) + 1 || known.length + 1;
-        return listed
-          .map((item) => describeModel(provider, item.id, item.name))
+        const described = await Promise.all(
+          listed.map(async ({ id: model, name }) => describeModel(provider, model, name, await publishedPrice(account, model))),
+        );
+        return described
           .sort((a, b) => rank(a) - rank(b) || b.model.localeCompare(a.model, 'en', { numeric: true }));
       });
       const next = { models, validUntil: Date.now() + LIST_MS };
@@ -243,7 +266,7 @@ export class CallService {
       // Nobody waits for the new list when there is an old one.
       list = (await old?.models) ? old : next;
     }
-    return Promise.race([list?.models, sleep(LIST_WAIT_MS, undefined, { ref: false })]);
+    return Promise.race([list?.models, sleep(waitMs, undefined, { ref: false })]);
   }
 
   async start(input: {
@@ -274,7 +297,7 @@ export class CallService {
     if (isDirect(chosen.provider) && !offer) throw new CallError('This page is out of date. Load it again.');
 
     // One person has one microphone.
-    for (const call of this.calls.values()) {
+    for (const call of [...this.connecting, ...this.calls.values()]) {
       if (call.organizationId === organizationId && call.state.personId === memberId) this.finish(call);
     }
     const call: LiveCall = {
@@ -290,6 +313,7 @@ export class CallService {
       files: new Map(),
       turn: Promise.resolve(),
       round: 0,
+      stopped: 0,
       owed: new Set(),
       tasks: [],
       works: new Map(),
@@ -309,6 +333,7 @@ export class CallService {
         speech: [],
       },
     };
+    this.connecting.add(call);
     const events = this.eventsOf(call);
     try {
       call.voice = agent
@@ -316,7 +341,7 @@ export class CallService {
             account,
             model: chosen.model,
             voice: this.voiceOf(call, agent.id),
-            instructions: instructionsFor(team, agent, person),
+            instructions: instructionsFor(team, agent, person, this.servicesOf(agent)),
             opening: `The call starts now. Greet ${person.name} in a few words and then listen.`,
             history: this.history(call),
             offer,
@@ -326,8 +351,13 @@ export class CallService {
         : await startListening({ account, model: chosen.model, names: this.agentsOf(call).map(({ name }) => name), language, offer, events });
     } catch (error) {
       throw refusal(error, chosen, account);
+    } finally {
+      this.connecting.delete(call);
     }
-    if (call.state.ended) throw new CallError('The call ended before it started. Try again.');
+    if (call.ending) {
+      call.voice.close();
+      throw new CallError('The call ended before it started. Try again.');
+    }
     this.calls.set(call.state.id, call);
     this.pageIsThere(call);
     return { call: call.state, answer: call.voice.answer };
@@ -352,6 +382,7 @@ export class CallService {
     call.sound?.end();
     const sound = new PassThrough();
     call.sound = sound;
+    call.buffered = 0;
     const keepAlive = setInterval(() => sound.write(part(SILENCE)), KEEP_ALIVE_MS).unref();
     sound.on('close', () => {
       clearInterval(keepAlive);
@@ -373,7 +404,7 @@ export class CallService {
 
   /** Before the daemon stops, so that no call goes on without it. */
   endAll(): void {
-    for (const call of this.calls.values()) this.finish(call);
+    for (const call of [...this.connecting, ...this.calls.values()]) this.finish(call);
   }
 
   /** The person pressed a face: this agent answers the last words if nobody did, or else the next ones. */
@@ -587,6 +618,8 @@ export class CallService {
         });
         speaker.now = { line, speech };
         if (answer) speaker.message = answer.message;
+        // Older speech falls out of the snapshot and cannot be fetched again.
+        if (state.speech.length >= 8 && state.speech[0]) call.files.delete(state.speech[0].id);
         call.files.set(id, speech.file);
         say(voice, speaker);
         speaker.knows = call.lines.length;
@@ -643,7 +676,7 @@ export class CallService {
           account,
           model,
           voice: this.voiceOf(call, agentId),
-          instructions: [instructionsFor(team, agent, person, others), before && `What was written in the chat before this call:\n${before}`].filter(Boolean).join('\n\n'),
+          instructions: [instructionsFor(team, agent, person, this.servicesOf(agent), others), before && `What was written in the chat before this call:\n${before}`].filter(Boolean).join('\n\n'),
           opening: '',
           typed: true,
           history: [],
@@ -754,8 +787,17 @@ export class CallService {
       cost: (cents) => this.pay(call, state, cents),
       closed: (dropped) => this.finish(call, dropped ? 'The connection broke.' : undefined),
       sound: (pcm) => {
-        if (call.sound) call.sound.write(part(pcm));
-        else call.early.push(pcm);
+        if (call.ending) return;
+        // Bound the queue when the browser is suspended or the stream stops draining.
+        const limit = 24_000 * 2 * 8;
+        if (call.sound) {
+          if (call.sound.writableLength > limit) call.sound.destroy();
+          else call.sound.write(part(pcm));
+        } else {
+          call.early.push(pcm);
+          call.buffered = (call.buffered ?? 0) + pcm.length;
+          while (call.buffered > limit && call.early.length) call.buffered -= call.early.shift()?.length ?? 0;
+        }
       },
       hush: () => {
         call.round += 1;
@@ -764,6 +806,7 @@ export class CallService {
           now?.speech.end();
         }
         call.early = [];
+        call.buffered = 0;
         call.sound?.write(part(Buffer.alloc(0)));
       },
     };
@@ -859,18 +902,17 @@ export class CallService {
     const named = this.agentsOf(call).find(({ name }) => nameIn(name).test(text));
     const order = { ...message, content: named ? text.replace(nameIn(named.name), '') : text, mentions: named ? [named.id] : [] };
     if (isStopRequest(this.deps.repo, order)) {
+      call.stopped++;
+      call.asked = undefined;
       call.owed.clear();
       this.deps.stopWork(order);
       return;
     }
+    const { stopped } = call;
     call.asked = message;
     const { ids, unanswered } = pressed ? { ids: [pressed] } : await (guess?.words === plain(text) ? guess.choice : this.choose(call, message));
-    if (state.ended) return;
-    // The person said more in the meantime. Who answers that knows these words too.
-    if (call.asked !== message && !isDirect(call.account.provider)) {
-      for (const id of ids) call.owed.add(id);
-      return;
-    }
+    // A late decision must not restart work after 'stop' or speak over a newer answer.
+    if (state.ended || stopped !== call.stopped || (call.asked !== message && !isDirect(call.account.provider))) return;
     const answering = ids.length ? ids : [...call.owed];
     call.owed.clear();
     if (call.asked === message) state.unanswered = answering.length ? undefined : unanswered;
@@ -883,6 +925,7 @@ export class CallService {
     // Closing the voice reports its last costs, and then comes here again.
     if (call.ending) return;
     call.ending = true;
+    this.connecting.delete(call);
     const started = this.calls.delete(state.id);
     clearTimeout(call.gone);
     clearTimeout(call.guessing);
@@ -980,6 +1023,10 @@ export class CallService {
     });
   }
 
+  /** The names of the services that this agent can use in its work. */
+  private servicesOf = ({ organizationId, id }: Member) =>
+    this.deps.repo.listAttachedServersForSpirit(organizationId, id, 'worker').map(({ server }) => server.name);
+
   private history({ organizationId, state }: LiveCall) {
     const { data } = this.deps.repo.listMessages(organizationId, state.threadId, undefined, 50);
     return filterVisibleMessages(data)
@@ -1022,12 +1069,31 @@ const PROVIDERS = [...new Set(VOICE_MODELS.map(({ provider }) => provider))];
 /** A dated copy of a model that the list also has without the date. */
 const SNAPSHOT = /-\d{4}-\d{2}-\d{2}$/;
 
-const describeModel = (provider: string, model: string, name?: string): VoiceModel => ({
+/** How OpenRouter names the models of other providers. It takes the prices of their makers. */
+const AT_OPENROUTER: Record<string, string> = { openrouter: '', vercel: '', openai: 'openai/', google: 'google/', meta: 'meta/' };
+
+/** What the model costs today. OpenRouter tells everyone, without a key. The lists of models have no price. */
+async function publishedPrice({ provider, baseUrl }: VoiceAccount, model: string): Promise<VoicePrice | undefined> {
+  const maker = AT_OPENROUTER[provider];
+  // Another address can have other prices.
+  if (maker === undefined || (baseUrl && provider !== 'openrouter')) return undefined;
+  try {
+    const response = await fetch(`${baseUrl?.replace(/\/$/, '') ?? ROUTERS.openrouter.baseUrl}/models/${maker}${model}/endpoints`, {
+      signal: AbortSignal.timeout(PRICE_WAIT_MS),
+    });
+    const { data } = (await response.json()) as { data?: { description?: string; endpoints?: Pick<LivePricing, 'pricing'>[] } };
+    return livePrice(model, { description: data?.description, pricing: data?.endpoints?.[0]?.pricing });
+  } catch {
+    return undefined;
+  }
+}
+
+const describeModel = (provider: string, model: string, name?: string, price = knownPrice(provider, model)): VoiceModel => ({
   provider,
   model,
   name: name ?? VOICE_MODELS.find((item) => item.provider === provider && item.model === model)?.name ?? model,
   maker: providerDisplayName(provider),
-  centsPerMinute: voicePrice(provider, model),
+  ...price,
   ...(isDirect(provider) ? {} : { relayed: true }),
 });
 
@@ -1061,8 +1127,9 @@ const nameIn = (name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${escape(name)}(
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** `others` are the agents that are on the call too. */
-function instructionsFor(team: AgentTeamHandle, agent: Member, person: Member, others: Member[] = []): string {
+function instructionsFor(team: AgentTeamHandle, agent: Member, person: Member, services: string[], others: Member[] = []): string {
   const role = team.getRole(agent.roleName);
+  const tools = role ? listEffectiveAgentToolIds(role) : [];
   const colleagues = others.map(({ name, roleName }) => `${name} (${team.getRole(roleName)?.title ?? 'agent'})`);
   return [
     `You are ${agent.name}, ${role?.title ?? 'an agent'}. You are on a voice call with ${person.name}, a colleague.`,
@@ -1074,7 +1141,9 @@ function instructionsFor(team: AgentTeamHandle, agent: Member, person: Member, o
 - Say "I". You are the same agent that does the work, so the steps of the work are your steps. Never speak of a backend, a tool or another agent that does your work.
 - Offer nothing that nobody asked for, and do not fill a silence.
 What you can do:
-- You know only this conversation and the messages before it. For everything else, such as facts, files, a check or a change, hand the work over. Say in a few words what you do now, for example "One moment, I check the refunds."
+- You do real work on this call: hand it over with \`hand_over_work\`, or delegate it when you have no such tool. Your work has these tools: ${tools.filter((id) => id !== 'computer' || isComputerAvailable()).join(', ')}.${services.length ? ` It also has these connected services: ${services.join(', ')}.` : ''}
+${tools.includes('computer') && isComputerAvailable() ? `- You control the Mac of ${person.name}: your work opens apps and websites, presses, clicks, types and reads the screen, in Safari, Chrome and any other app. When ${person.name} asks for that, hand it over at once.\n` : ''}- Never say that you cannot do something, have no access or have no tool, and never ask ${person.name} to do it, before you handed it over and its result says so. An earlier message or call that says you cannot can be out of date, so hand it over again.
+- By yourself you know only this conversation and the messages before it. For everything else, such as facts, files, a check or a change, hand the work over. Say in a few words what you do now, for example "One moment, I check the refunds."
 - When ${person.name} changes, corrects or adds something while you work, hand it over again at once. What is only said on the call does not reach the work.
 - While you work, the app tells you your steps. They are only for you: say nothing about them until ${person.name} asks or the app tells you to. When ${person.name} asks what you do or what you found so far, answer from them in one or two sentences. Without a step, say that you just started.
 - Say only what the steps and results show. Never make up a step, a result or a reason. Never say that you cannot see your steps, and never blame the app.

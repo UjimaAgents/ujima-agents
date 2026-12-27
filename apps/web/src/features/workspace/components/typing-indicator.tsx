@@ -92,7 +92,7 @@ export const TypingIndicator = memo(function TypingIndicator({
           </div>
         )}
         {organizationId
-          ? [...appRuns].map(([id, name]) => <LiveScreens key={id} runId={id} organizationId={organizationId} name={name} />)
+          ? [...appRuns].map(([id, name]) => <LiveScreens key={id} runId={id} organizationId={organizationId} name={name} onPause={onPause} />)
           : null}
         {tokenUsage || hasChanges ? (
           <div className="ml-4.5 flex flex-wrap items-center gap-2 text-label text-mute tabular-nums" aria-live="polite">

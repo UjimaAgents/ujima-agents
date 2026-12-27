@@ -3,7 +3,7 @@ import * as openai from './openai.js';
 import { startRelay } from './relay.js';
 import { SAMPLE_RATE, isAudible, type ListenInput, type VoiceAccount, type VoiceCall, type VoiceCallInput, type VoiceEvents } from './types.js';
 
-export { VOICE_MODELS, isVoiceModel, voicePrice, voicesOf, type VoiceModel } from './models.js';
+export { VOICE_MODELS, isVoiceModel, knownPrice, livePrice, voicesOf, type LivePricing, type VoiceModel, type VoicePrice } from './models.js';
 export { openRouterRealtimeUrl } from './relay.js';
 export type { VoiceAccount, VoiceCall, VoiceEvents } from './types.js';
 

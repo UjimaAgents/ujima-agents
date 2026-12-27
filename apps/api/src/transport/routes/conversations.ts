@@ -197,7 +197,7 @@ export function registerConversationRoutes(
       organizationId: (req) => (req.query as z.infer<typeof MessageSearchQuerySchema>).organizationId,
     },
     schema: {
-      description: 'Search the messages the signed-in member can read',
+      description: 'Search the messages and files the signed-in member can read',
       tags: ['Conversations'],
       querystring: MessageSearchQuerySchema,
       response: {
@@ -208,9 +208,8 @@ export function registerConversationRoutes(
       },
     },
     error: { fallback: 400 },
-    handler: (req, { organizationId, memberId }) => ({
-      messages: conversations.searchMessages({ organizationId, memberId, query: req.query.query }),
-    }),
+    handler: (req, { organizationId, memberId }) =>
+      conversations.search({ organizationId, memberId, query: req.query.query }),
   }, { auth, repo });
 
   app.post('/messages', {

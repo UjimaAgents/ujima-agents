@@ -95,6 +95,14 @@ describe('web addresses in a browser', () => {
     expect(addressField(view(field, item('page', 'Play Console')), url)).toBe(field);
     expect(addressField(view(item('edit', 'Address and search bar', 'mail.google.com/mail'), item('page', 'Inbox'), item('edit', 'Link', 'play.google.com')), url)).toBeUndefined();
   });
+  it('reuses a blank browser tab and never navigates through controls on a web page', () => {
+    const field = item('edit', 'Address and search bar');
+    expect(addressField(view(field, item('page', 'New tab', 'chrome://new-tab-page/')), url)).toBe(field);
+    const fake = { ...field, value: 'play.google.com', inPage: true };
+    const option = { ...item('radio', 'Play Console'), inPage: true };
+    expect(addressField(view(fake), url)).toBeUndefined();
+    expect(tabsFor(view(option), url)).toEqual([]);
+  });
   it('looks through the tabs that fit best, never the one in front', () => {
     const tabs = [item('radio', 'Google Docs'), item('radio', 'News'), item('radio', 'App - Google Play Console'), item('radio', 'Play Console', '', 'on, selected')];
     expect(tabsFor(view(...tabs), url)).toEqual([tabs[2], tabs[0]]);

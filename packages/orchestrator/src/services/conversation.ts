@@ -38,6 +38,7 @@ const ATTACHMENT_FILE_LIMIT_BYTES = 25 * 1024 * 1024;
 const ATTACHMENT_MESSAGE_LIMIT_BYTES = 100 * 1024 * 1024;
 
 const MESSAGE_SEARCH_LIMIT = 20;
+const FILE_SEARCH_LIMIT = 8;
 
 type ConversationMessageMetadata = NonNullable<Message['metadata']>;
 
@@ -276,14 +277,15 @@ export class ConversationService {
     return this.decorateMessages(page, input.organizationId, channel);
   }
 
-  /** Newest messages with the given words, from every conversation the member can open. */
-  searchMessages(input: { organizationId: string; memberId: string; query: string }) {
+  /** Newest messages and files with the given words, from every conversation the member can open. */
+  search(input: { organizationId: string; memberId: string; query: string }) {
     requireOrganization(this.repo, input.organizationId);
     const terms = input.query.toLowerCase().split(/\s+/).filter(Boolean);
-    if (terms.length === 0) return [];
+    const nothing = { messages: [], files: [] };
+    if (terms.length === 0) return nothing;
     const { organizationId, memberId } = input;
     const member = this.repo.getMember(organizationId, memberId);
-    if (!member) return [];
+    if (!member) return nothing;
     const channels = this.repo.listAllChannels(organizationId);
     const byId = new Map(channels.map((channel) => [channel.id, channel]));
     // Search only main threads. People may also observe DMs between agents,
@@ -303,13 +305,13 @@ export class ConversationService {
         if (resolveThreadReaders(thread, channel, () => agents) === null) threadIds.push(thread.id);
       }
     }
-    if (!threadIds.length) return [];
+    if (!threadIds.length) return nothing;
     // Hidden messages are removed after the query, so ask for more than is shown.
     const found = this.repo.searchChannelMessages(organizationId, { threadIds }, terms.join(' '), {
       prefix: true,
       limit: MESSAGE_SEARCH_LIMIT * 3,
     });
-    return found.data
+    const messages = found.data
       .filter((message) => isVisibleMessage(message, null))
       .slice(-MESSAGE_SEARCH_LIMIT)
       .reverse()
@@ -320,6 +322,7 @@ export class ConversationService {
         createdAt: message.createdAt,
         snippet: searchSnippet(displayContent(message, message.channelId ? byId.get(message.channelId) : null), terms),
       }));
+    return { messages, files: this.repo.searchThreadFiles(organizationId, threadIds, terms, FILE_SEARCH_LIMIT) };
   }
 
   publishMessage(

@@ -51,10 +51,19 @@ import { isServerAttachedToSpirit } from "../tools/connector-meta-tools.js";
 import type { ApprovedRunScopeTracker } from "../utils/approved-run-scopes.js";
 import { isPathScopedToolId, usesPathResolution } from "../path-scoped-tools.js";
 
+/** Only the approval replay needs the original text. A later step has no known field until the app is ready. */
+function traceInput({ toolId, input = {} }: ToolInvocationInput): Record<string, unknown> {
+  if (toolId !== "computer") return input;
+  const masked = (step: Record<string, unknown>) =>
+    step.action === "type" && step.secret !== false ? { ...step, text: undefined, secret: true } : step;
+  const first = masked(input);
+  return Array.isArray(input.then) ? { ...first, then: input.then.map(masked) } : first;
+}
+
 /** Merge top-level invocation fields into `input` for client / reasoning-trace payloads. */
 function toolCallArgsForClient(inv: ToolInvocationInput): Record<string, unknown> {
   return {
-    ...inv.input,
+    ...traceInput(inv),
     // Every other tool names its action here. This one has more actions than the policy knows.
     action: inv.toolId === "computer" ? inv.input?.action : inv.action,
     resourceType: inv.resourceType,
@@ -266,8 +275,11 @@ export class ToolServiceImpl implements ToolService {
         }
       }
       const result = await this.executeTool(preparedInvocation);
-      this.audit(preparedInvocation, "ok", { status: "completed" });
-      this.saveRunStep(preparedInvocation, "ok", result);
+      // Preserve the window and partial result for the model. An optional picture can fail after a successful action.
+      const failed = preparedInvocation.toolId === "computer" && !!result && typeof result === "object" &&
+        ("error" in result || (preparedInvocation.input?.action === "screenshot" && "no_picture" in result));
+      this.audit(preparedInvocation, failed ? "error" : "ok", { status: failed ? "failed" : "completed" });
+      this.saveRunStep(preparedInvocation, failed ? "error" : "ok", result);
       const run = this.repo.getRun(preparedInvocation.organizationId, preparedInvocation.runId);
       const threadId = preparedInvocation.threadId ?? run?.threadId;
 
@@ -281,7 +293,7 @@ export class ToolServiceImpl implements ToolService {
           toolResult: {
             toolCallId: preparedInvocation.toolCallId,
             result,
-            isError: false,
+            isError: failed,
           },
         },
       );
@@ -542,7 +554,7 @@ export class ToolServiceImpl implements ToolService {
       metadata: {
         runId: invocation.runId,
         toolCallId: invocation.toolCallId,
-        ...(toAuditValue(invocation.input ?? {}) as Record<string, unknown>),
+        ...(toAuditValue(traceInput(invocation)) as Record<string, unknown>),
         ...metadata,
       },
       createdAt: new Date().toISOString(),
@@ -568,7 +580,9 @@ export class ToolServiceImpl implements ToolService {
       action: invocation.action,
       resourceType: invocation.resourceType,
       resourcePath: invocation.resourcePath ?? "",
-      input: invocation.input ?? {},
+      input: output && typeof output === "object" && "status" in output && output.status === "waiting_for_approval"
+        ? invocation.input ?? {}
+        : traceInput(invocation),
       output,
       status,
       createdAt: existing?.createdAt ?? new Date().toISOString(),

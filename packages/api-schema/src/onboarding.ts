@@ -88,6 +88,8 @@ export const BootstrapResponseSchema = z.object({
   activeRuns: z.array(RunStateSchema),
   skills: z.array(SkillInstallSchema),
   conversationUnreadCounts: z.record(z.number().int().nonnegative()),
+  /** The start of the last message in your chat with each agent, by agent id. */
+  lastMessages: z.record(z.object({ senderId: IdSchema, text: z.string() })).default({}),
   auth: SessionAuthStateSchema,
 });
 export type BootstrapResponse = z.infer<typeof BootstrapResponseSchema>;

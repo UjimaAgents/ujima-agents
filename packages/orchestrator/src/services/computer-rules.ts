@@ -40,7 +40,7 @@ export function isPowerful(bundleId: string): boolean {
   return POWERFUL.some((prefix) => bundleId.toLowerCase().startsWith(prefix));
 }
 
-/** Ujima itself, in a browser or in the browser of an assistant. There an agent could answer its own questions. */
+/** Ujima itself, in a browser or in the browser of an assistant. */
 export function showsUjima({ window, controls }: ComputerView): boolean {
   return [window, ...controls.filter(({ role }) => role === 'page').map(({ name }) => name)].some((title) => /^Ujima Agents( [—-]|$)/.test(title));
 }
@@ -54,19 +54,30 @@ export function webAddress(text: string): URL | undefined {
   return url && /^https?:$/.test(url.protocol) && (url.hostname.includes('.') || url.hostname === 'localhost') ? url : undefined;
 }
 
+// Only browsers have a location bar. An arbitrary URL field in a document must never be used for navigation.
+export const isBrowser = (id: string) => /^(?:com\.(?:google\.chrome|apple\.safari|microsoft\.edgemac|brave\.browser|operasoftware\.opera|vivaldi\.vivaldi|kagi\.kagimacOS|duckduckgo\.macos\.browser)|org\.(?:mozilla\.firefox|chromium\.chromium)|company\.thebrowser\.browser)(?:\.|$)/i.test(id);
+
 const site = ({ host }: URL) => host.replace(/^www\./, '');
 /** The address field of a browser, when its page is of the same site as `url`. */
 export function addressField({ controls }: ComputerView, url: URL): ComputerControl | undefined {
   const page = controls.findIndex(({ role }) => role === 'page');
-  const field = (page < 0 ? controls : controls.slice(0, page)).find((item) => item.role === 'edit' && webAddress(item.value));
-  return field && site(webAddress(field.value) as URL) === site(url) ? field : undefined;
+  const field = controls.find((item, index) =>
+    (item.role === 'edit' || item.role === 'combobox') &&
+    (item.inPage === false || (item.inPage === undefined && (page < 0 || index < page))) &&
+    (/^(address and search bar|address bar|search or enter website name|smart search field|search with .+ or enter address)$/i.test(item.name) ||
+      (item.inPage === false && !!webAddress(item.value) && webAddress(item.value)?.href === webAddress(controls[page]?.value ?? '')?.href)));
+  if (!field) return;
+  const current = webAddress(field.value);
+  if (current) return site(current) === site(url) ? field : undefined;
+  // Reuse an untouched new tab, never replace a person's partially typed address.
+  if (!field.value && /^(?:chrome|edge|brave):\/\/newtab(?:-page)?\/?$|^chrome:\/\/new-tab-page\/?$|^about:(?:blank|newtab)$/.test(controls[page]?.value ?? '')) return field;
 }
 
 /** The other tabs whose title has a word of this address, best ones first. More than two are not worth the time. */
 export function tabsFor({ controls }: ComputerView, url: URL): ComputerControl[] {
   const wanted = new Set([...url.hostname.split('.').slice(0, -1), ...url.pathname.split(/[^a-z0-9]+/i)].map((word) => word.toLowerCase()).filter((word) => word.length > 2 && word !== 'www'));
   return controls
-    .filter(({ role, state }) => role === 'radio' && !state.includes('selected'))
+    .filter(({ role, state, inPage }) => role === 'radio' && inPage !== true && !state.includes('selected'))
     .map((tab) => ({ tab, hits: new Set(words(tab.name).filter((word) => wanted.has(word))).size }))
     .filter(({ hits }) => hits > 0)
     .sort((a, b) => b.hits - a.hits)

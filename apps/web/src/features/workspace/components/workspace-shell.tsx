@@ -1,12 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Hash } from "lucide-react";
 import { redirect, usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   getDirectMessageThreadId,
   SocketEventNames,
   type ApprovalRequest,
+  type GoalTask,
   type RunState,
 } from "@ujima/shared/browser";
 import { WorkspaceSidebar, type WorkspaceView } from "./workspace-sidebar";
@@ -18,16 +18,14 @@ import { CallSignIn } from "@/features/calls/voice-offers";
 import { QuestionsView, useQuestionAlerts, useQuestions } from "./questions-view";
 import { WorkflowRunDrawer } from "@/features/workflows/workflow-run-drawer";
 import { useWorkflowApprovalsLive } from "../use-workflow-approvals";
-import { CommandPalette, type SearchResult } from "@/components/ui/command-palette";
-import { AgentFace, MemberFace, agentIndex } from "@/components/ui/agent-face";
+import { WorkspaceSearch } from "./workspace-search";
+import { AgentFace } from "@/components/ui/agent-face";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { AppFrame, Card, PageHeader } from "@/components/ui/frame";
 import { Notice } from "@/components/ui/notice";
-import { Tile } from "@/components/ui/parts";
 import {
   BootstrapResponseSchema,
-  MessageSearchResponseSchema,
   type BootstrapResponse,
 } from "@ujima/api-schema";
 import {
@@ -53,7 +51,7 @@ import {
   useWorkspaceLiveStream,
 } from "../live-events";
 import { createLiveLoader } from "../live-loader";
-import { approvalConversation, threadConversation, unreadConversationId } from "../notification-events";
+import { approvalConversation, directMessagePreview, unreadConversationId } from "../notification-events";
 import { clientFetchJson, clientFetchVoid } from "@/lib/client-api";
 
 import { useShallow } from "zustand/react/shallow";
@@ -127,6 +125,9 @@ export function WorkspaceShell(props: {
     setOrgShellApprovalMode(normalizeOrgShellApprovalMode(props.teamSettings?.policies ?? {}));
   }
   const [paletteOpen, setPaletteOpen] = useState(false);
+  /** What a search result opened: a message in its chat, or a task on the board. */
+  const [jump, setJump] = useState<{ messageId: string }>();
+  const [openedTask, setOpenedTask] = useState<GoalTask>();
   /** Null until the owner drags the handle. */
   const [navPercent, setNavPercent] = useState<number | null>(null);
   /** On a phone: the list is shown instead of the page. */
@@ -146,6 +147,7 @@ export function WorkspaceShell(props: {
     incrementConversationUnreadCount,
     setMemberActivity,
     upsertGlobalActiveRun,
+    setLastMessages,
     setPendingApprovals,
     trackApproval,
     hydrateClientPersisted,
@@ -160,6 +162,7 @@ export function WorkspaceShell(props: {
       incrementConversationUnreadCount: state.incrementConversationUnreadCount,
       setMemberActivity: state.setMemberActivity,
       upsertGlobalActiveRun: state.upsertGlobalActiveRun,
+      setLastMessages: state.setLastMessages,
       setPendingApprovals: state.setPendingApprovals,
       trackApproval: state.trackApproval,
       hydrateClientPersisted: state.hydrateClientPersisted,
@@ -234,13 +237,14 @@ export function WorkspaceShell(props: {
   const navigateTo = useCallback((target: SelectedConversation | "tasks" | "questions") => {
     // Native history, not router.push: the page's server work must not run again
     // for a switch the client can already show. Next.js keeps useSearchParams in sync.
-    const search = workspaceSearch(window.location.search, target);
+    const search = workspaceSearch(onWorkspaceRoute ? window.location.search : "", target);
     if (onWorkspaceRoute) window.history.pushState(null, "", search);
     else router.push(`/workspace${search}`);
   }, [onWorkspaceRoute, router]);
 
   const handleSelect = useCallback(
-    (conversation: SelectedConversation) => {
+    (conversation: SelectedConversation, messageId?: string) => {
+      setJump(messageId ? { messageId } : undefined);
       setSelectedConversation(conversation);
       setNavOpen(false);
       navigateTo(conversation);
@@ -249,8 +253,10 @@ export function WorkspaceShell(props: {
   );
 
   const handleOpenView = useCallback(
-    (target: WorkspaceView) => {
+    (target: WorkspaceView, task?: GoalTask) => {
       setNavOpen(false);
+      setOpenedTask(task);
+      setJump(undefined);
       if (target === "workflows") router.push("/workflows");
       else navigateTo(target);
     },
@@ -418,6 +424,7 @@ export function WorkspaceShell(props: {
         globalActiveRuns: snapshot.activeRuns,
       });
       setPendingApprovals(snapshot.pendingApprovals);
+      setLastMessages(snapshot.lastMessages);
       const openId = activeConversationRef.current?.id;
       replaceConversationUnreadCounts({
         ...snapshot.conversationUnreadCounts,
@@ -429,7 +436,7 @@ export function WorkspaceShell(props: {
         if (activity) setMemberActivity(run.agentId, activity);
       }
     },
-    [replaceConversationUnreadCounts, setMemberActivity, setPendingApprovals, syncWorkspace],
+    [replaceConversationUnreadCounts, setLastMessages, setMemberActivity, setPendingApprovals, syncWorkspace],
   );
 
   useEffect(() => {
@@ -502,6 +509,8 @@ export function WorkspaceShell(props: {
         return;
       }
 
+      const preview = directMessagePreview(event, payload, currentMemberId);
+      if (preview) setLastMessages({ ...useWorkspaceStore.getState().lastMessages, ...preview });
       const conversationId = unreadConversationId(event, payload, currentMemberId, channelsRef.current);
       if (!conversationId) return;
       if (activeConversationRef.current && conversationId === openConversationId) {
@@ -526,6 +535,7 @@ export function WorkspaceShell(props: {
     currentMemberId,
     incrementConversationUnreadCount,
     organizationId,
+    setLastMessages,
     setMemberActivity,
     trackApproval,
     upsertGlobalActiveRun,
@@ -539,55 +549,6 @@ export function WorkspaceShell(props: {
       getConversationThreadId(activeConversation, bootstrap.auth.member.id),
     );
   }, [activeConversation, bootstrap.auth.member, clearConversationUnreadCount, organizationId]);
-
-  const searchResults = useMemo(() => {
-    const results: SearchResult[] = [];
-    for (const ch of channels) {
-      results.push({
-        id: `channel:${ch.id}`,
-        type: "channel",
-        label: `#${ch.name}`,
-        subtitle: [ch.topic, `${ch.memberIds?.length ?? 0} members`].filter(Boolean).join(", "),
-        leading: <Tile icon={Hash} />,
-        onSelect: () => handleSelect({ type: "channel", id: ch.id, name: ch.name }),
-      });
-    }
-    for (const m of members) {
-      if (m.kind === "agent") {
-        results.push({
-          id: `agent:${m.id}`,
-          type: "agent",
-          label: m.name,
-          subtitle: teamSettings?.roles.find((role) => role.name === m.roleName)?.title ?? m.roleName,
-          leading: <AgentFace name={m.name} index={agentIndex(members, m.id)} />,
-          onSelect: () => handleSelect({ type: "agent", id: m.id, name: m.name }),
-        });
-      }
-    }
-    return results;
-  }, [channels, members, teamSettings, handleSelect]);
-
-  const searchMessages = useCallback(
-    async (query: string, signal: AbortSignal) => {
-      if (!organizationId || !currentMemberId) return [];
-      const params = new URLSearchParams({ organizationId, query });
-      const body = await clientFetchJson<unknown>(`/api/messages/search?${params}`, { signal }, "Unable to search messages.");
-      return MessageSearchResponseSchema.parse(body).messages.flatMap((message): SearchResult[] => {
-        const conversation = threadConversation(message.threadId, currentMemberId, { channels, members });
-        if (!conversation) return [];
-        const sender = members.find((member) => member.id === message.senderId);
-        return [{
-          id: `message:${message.id}`,
-          type: "message",
-          label: message.snippet,
-          subtitle: `${sender?.name ?? message.senderId} in ${conversation.type === "channel" ? "#" : ""}${conversation.name}, ${new Date(message.createdAt).toLocaleDateString()}`,
-          leading: sender ? <MemberFace member={sender} members={members} size={40} /> : undefined,
-          onSelect: () => handleSelect(conversation),
-        }];
-      });
-    },
-    [channels, currentMemberId, handleSelect, members, organizationId],
-  );
 
   const questions = useQuestions();
   useQuestionAlerts(questions, currentMemberId, handleSelect);
@@ -641,7 +602,15 @@ export function WorkspaceShell(props: {
             {!onWorkspaceRoute ? (
               props.children
             ) : view === "workflows" ? null : view === "tasks" ? (
-              <WorkspaceTasksView key="workspace-goals" members={members} selfMemberId={bootstrap.auth.member?.id} />
+              <WorkspaceTasksView
+                key={openedTask?.id ?? "workspace-goals"}
+                bootstrap={bootstrap}
+                channels={liveChannels}
+                members={members}
+                selfMemberId={bootstrap.auth.member?.id}
+                openedTask={openedTask}
+                onOpenChat={handleSelect}
+              />
             ) : view === "questions" ? (
               <QuestionsView
                 questions={questions}
@@ -662,6 +631,7 @@ export function WorkspaceShell(props: {
                 goalMode={goalMode}
                 onGoalModeChange={setGoalMode}
                 onSelectConversation={handleSelect}
+                jump={jump}
                 onMemberUpdated={appendMember}
                 onOrgShellApprovalModeChange={handleOrgShellApprovalModeChange}
                 onOpenAgentEditor={() => {
@@ -681,7 +651,16 @@ export function WorkspaceShell(props: {
         </div>
       </AppFrame>
       {paletteOpen ? (
-        <CommandPalette results={searchResults} searchMessages={searchMessages} onClose={() => setPaletteOpen(false)} />
+        <WorkspaceSearch
+          channels={channels}
+          members={members}
+          roles={teamSettings?.roles}
+          organizationId={organizationId}
+          selfId={currentMemberId}
+          onOpenChat={handleSelect}
+          onOpenTask={(task) => handleOpenView("tasks", task)}
+          onClose={() => setPaletteOpen(false)}
+        />
       ) : null}
       <CallSignIn />
       <WorkflowRunDrawer

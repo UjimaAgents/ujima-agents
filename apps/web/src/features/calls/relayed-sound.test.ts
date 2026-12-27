@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { partReader, echoGate, resampler, toBase64, wavReader } from "./relayed-sound";
+import { partReader, resampler, toBase64, wavReader } from "./relayed-sound";
 
 describe("the sound of a call through the daemon", () => {
   it.each([48_000, 44_100, 24_000, 16_000])("changes %i samples per second without a jump between parts", (rate) => {
@@ -37,24 +37,5 @@ describe("the sound of a call through the daemon", () => {
 
   it("writes little-endian base64", () => {
     expect(toBase64(Int16Array.of(1, -2))).toBe(Buffer.from([1, 0, 254, 255]).toString("base64"));
-  });
-});
-
-describe("echoGate", () => {
-  const part = (value: number) => Int16Array.from({ length: 64 }, (_, index) => (index % 2 ? value : -value));
-
-  it("keeps the echo of an agent out, and lets you interrupt it", () => {
-    const gate = echoGate();
-    const through = (value: number, agentSpeaks: boolean, now: number) => {
-      const parts = [part(value)];
-      gate(parts, agentSpeaks, now);
-      return parts[0].some((sample) => sample !== 0);
-    };
-    expect(through(200, false, 0)).toBe(true);
-    expect(through(200, true, 100)).toBe(false);
-    expect(through(3_000, true, 200)).toBe(true);
-    // The quiet end of a word belongs to it.
-    expect(through(200, true, 500)).toBe(true);
-    expect(through(200, true, 900)).toBe(false);
   });
 });

@@ -13,7 +13,7 @@ import { useWorkspaceStore } from "@/features/workspace/workspace-store";
 import { VoiceModelModal } from "@/features/settings/organization/components/voice-model-modal";
 import { connectVoiceProvider, saveVoice } from "./api";
 import { startCall, useCall } from "./call-store";
-import { perMinute } from "./words";
+import { priceWords } from "./words";
 
 export const NO_VOICE =
   "The accounts you connected cannot talk yet. A Claude or ChatGPT subscription does not include calls in other apps. Connect one of these once, and all your agents can talk.";
@@ -40,11 +40,11 @@ export function VoiceOffers({ organizationId, offers, onConnected }: { organizat
   return (
     <div className="flex flex-col gap-4">
       <Group label="Providers with a voice">
-        {offers.map(({ provider, maker, centsPerMinute }) => (
+        {offers.map(({ provider, maker, ...offer }) => (
           <div key={provider}>
             <Row
               primary={maker}
-              secondary={centsPerMinute ? <span className="block first-letter:uppercase">{perMinute(centsPerMinute)}</span> : undefined}
+              secondary={offer.centsPerMinute ? <span className="block first-letter:uppercase">{priceWords(offer)}</span> : undefined}
               actions={
                 chosen === provider ? undefined : (
                   <Button

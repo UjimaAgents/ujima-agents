@@ -34,6 +34,8 @@ export async function startVoiceProvider() {
     refuse: 0,
     /** The ids that it lists as its models. Without them, it has no list. */
     models: undefined as string[] | undefined,
+    /** What `/v1/models/{model}/endpoints` answers, as at OpenRouter. */
+    prices: {} as Record<string, object>,
     /** What it says when it has to read a text aloud. */
     voice: Buffer.from([9, 0, 9, 0]).toString('base64'),
     /** The next answers do not end by themselves. */
@@ -60,7 +62,10 @@ export async function startVoiceProvider() {
       if (path.endsWith('/hangup')) {
         response.writeHead(200).end();
         line?.close();
-      } else if (path === '/v1/models' && provider.models) {
+      } else if (path.endsWith('/endpoints')) {
+        const data = provider.prices[path.slice('/v1/models/'.length, -'/endpoints'.length)];
+        json(data ? 200 : 404, { data });
+      } else if ((path === '/v1/models' || path === '/alpha/realtime/models') && provider.models) {
         json(200, { data: provider.models.map((id) => ({ id })) });
       } else if (provider.refuse) {
         json(provider.refuse, { error: { message: 'refused' } });

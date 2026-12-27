@@ -16,8 +16,8 @@ export interface CallTarget {
 
 const query = (organizationId: string, more?: Record<string, string>) => new URLSearchParams({ organizationId, ...more });
 
-export const getCallSettings = (organizationId: string) =>
-  clientFetchJson<CallSettingsResponse>(`/api/calls/settings?${query(organizationId)}`, undefined, "Unable to start the call.");
+export const getCallSettings = (organizationId: string, forCall = false) =>
+  clientFetchJson<CallSettingsResponse>(`/api/calls/settings?${query(organizationId, forCall ? { forCall: "1" } : undefined)}`, { signal: AbortSignal.timeout(12_000) }, "Unable to start the call.");
 
 export const placeCall = ({ organizationId, agentId, channelId, tryModel }: CallTarget, offer?: string) =>
   clientFetchJson<CallStartResponse>(
@@ -27,7 +27,7 @@ export const placeCall = ({ organizationId, agentId, channelId, tryModel }: Call
   );
 
 export const getCall = (organizationId: string, callId: string) =>
-  clientFetchJson<Call>(`/api/calls/${callId}?${query(organizationId)}`);
+  clientFetchJson<Call>(`/api/calls/${callId}?${query(organizationId)}`, { signal: AbortSignal.timeout(5_000) });
 
 /** Also arrives when the page closes. */
 export const endCall = (organizationId: string, callId: string) =>

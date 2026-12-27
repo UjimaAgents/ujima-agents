@@ -16,10 +16,13 @@ export function MessageSteps({
   steps,
   live = false,
   onOpenDetails,
+  onRetry,
 }: {
   steps: TraceStepData[];
   live?: boolean;
   onOpenDetails: () => void;
+  /** Sends the request again. Shows when a step failed. */
+  onRetry?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const expandedState = useState<Record<string, boolean>>({});
@@ -70,6 +73,11 @@ export function MessageSteps({
   return (
     <>
       <StepsLine operations={operations} open={open} onToggle={() => setOpen(!open)} />
+      {onRetry && operations.some((op) => op.status === "failed") ? (
+        <Button kind="soft" size="xs" onClick={onRetry}>
+          Try again
+        </Button>
+      ) : null}
       {open ? (
         // Last on the name line, so it takes its own row under the name and the actions.
         <div className="order-last my-1 w-full max-w-180 basis-full animate-in rounded-group border border-line bg-card p-3 text-ink">

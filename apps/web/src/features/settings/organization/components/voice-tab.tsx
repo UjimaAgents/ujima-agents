@@ -12,7 +12,7 @@ import { Group, Loading, Row } from "@/components/ui/parts";
 import { Select } from "@/components/ui/select";
 import { getCallSettings, getSample, saveVoice } from "@/features/calls/api";
 import { NO_VOICE, VoiceOffers } from "@/features/calls/voice-offers";
-import { perMinute } from "@/features/calls/words";
+import { priceWords } from "@/features/calls/words";
 import { VoiceModelModal } from "./voice-model-modal";
 
 const title = (voice: string) => voice.charAt(0).toUpperCase() + voice.slice(1);
@@ -118,7 +118,7 @@ export function VoiceTab({ orgId, members }: { orgId: string; members: Member[] 
       </Group>
       <p className="-mt-2 flex items-center gap-2 pl-4 text-sub text-mute">
         <span className="min-w-0 flex-1">
-          {[`Calls use ${current.name}`, perMinute(current.centsPerMinute)].filter(Boolean).join(", for ")}
+          {[`Calls use ${current.name}`, priceWords(current)].filter(Boolean).join(", for ")}
         </span>
         <Button kind="ghost" size="sm" onClick={() => setChoosing(true)}>
           Change

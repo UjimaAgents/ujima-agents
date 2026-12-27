@@ -198,6 +198,16 @@ export function joinCsvValues(values: string[]) {
   return values.join(", ");
 }
 
+/** One line of plain text: Markdown signs would only be noise at this size. */
+export function lastMessageLine(last: { senderId: string; text: string } | undefined, selfId: string | undefined): string {
+  const text = last?.text
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[*`#>|]+|~~|__/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text ? `${last?.senderId === selfId ? "You: " : ""}${text}` : "Idle";
+}
+
 const callConversation = ({ agentId, channelId, name }: CallTarget): SelectedConversation =>
   agentId ? { type: "agent", id: agentId, name } : { type: "channel", id: channelId ?? "", name: name.replace("#", "") };
 
@@ -225,6 +235,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const globalActiveRuns = useWorkspaceStore((state) => state.globalActiveRuns);
   const activity = useWorkspaceStore((state) => state.activity);
   const unread = useWorkspaceStore((state) => state.conversationUnreadCounts);
+  const lastMessages = useWorkspaceStore((state) => state.lastMessages);
   const createModal = useWorkspaceStore((state) => state.createModal);
   const openCreateModal = useWorkspaceStore((state) => state.openCreateModal);
   const closeCreateModal = useWorkspaceStore((state) => state.closeCreateModal);
@@ -456,7 +467,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   ? (liveActivityTextForRuns(globalActiveRuns.filter((run) => run.agentId === agent.id), activity) ?? "Working")
                   : callLine(agent.id) ?? (resolveMemberActivity(agent, memberActivity) === "error"
                     ? "Had an error"
-                    : "Idle");
+                    : lastMessageLine(lastMessages[agent.id], bootstrap.auth.member?.id));
             const calm = state === "idle" && !callLine(agent.id);
             const active = selected?.type === "agent" && selected.id === agent.id;
             return (

@@ -138,6 +138,8 @@ describe('calls', () => {
     expect(transport).toEqual({ type: 'webrtc', sdp: 'my offer' });
     expect(session.instructions).toContain('You are Ines, Support Lead.');
     expect(session.instructions).toContain('You look after refunds.');
+    // The voice knows what its work can do, so that it never says that it cannot.
+    expect(session.instructions).toMatch(/`hand_over_work`.*Your work has these tools: .*shell/);
 
     provider.send(heardLive('Hello'));
     provider.send(heardLive(' Ines.'));
@@ -315,6 +317,19 @@ describe('calls', () => {
     expect(provider.requests.filter(({ path }) => path.includes('live'))).toEqual([]);
   });
 
+  it('returns only the selected voice for a call and the full picker when there is no selection', async () => {
+    const { api, provider, organizationId } = await team();
+    provider.models = ['gpt-live-1.2', 'gpt-realtime-3'];
+    const route = '/calls/settings?forCall=1&organizationId=';
+    const { body } = await api<CallSettingsResponse>('GET', route + organizationId);
+    expect(body.current?.model).toBe('gpt-live-1.2');
+    expect(body.models).toEqual([body.current]);
+    const other = await team({ chosen: false });
+    const picker = await other.api<CallSettingsResponse>('GET', route + other.organizationId);
+    expect(picker.body.current).toBeUndefined();
+    expect(picker.body.offers.length).toBeGreaterThan(1);
+  });
+
   it('keeps the chosen model when the provider gives no list', async () => {
     const { api, organizationId, policies } = await team();
     await policies({ voiceModel: { provider: 'openai', model: 'gpt-live-2' } });
@@ -336,6 +351,24 @@ describe('calls', () => {
     await start({ agentId: id('Ines') });
     expect(provider.requests.find(({ path }) => path === '/v1/live/sessions')!.body).toContain('"model":"gpt-live-2"');
     expect(provider.requests.filter(({ path }) => path === '/v1/models')).toHaveLength(1);
+  });
+
+  it('shows what each model costs today, also one that Ujima does not know', async () => {
+    const { api, provider, organizationId } = await team({ kind: 'openrouter' });
+    provider.models = ['openai/gpt-live-1.2', 'fish-audio/realtime-1-mini', 'openai/gpt-realtime-9', 'somebody/new-realtime'];
+    provider.prices = {
+      // It is newer than the price that Ujima knows.
+      'openai/gpt-live-1.2': { description: 'billed per minute of session time.', endpoints: [{ pricing: { prompt: '0.04' } }] },
+      'fish-audio/realtime-1-mini': { description: 'billed per hour of session time.', endpoints: [{ pricing: { prompt: '1.2' } }] },
+      'openai/gpt-realtime-9': { description: 'New.', endpoints: [{ pricing: { prompt: '0.000004', audio: '0.00001', audio_output: '0.00002' } }] },
+    };
+    const { body } = await api<CallSettingsResponse>('GET', `/calls/settings?organizationId=${organizationId}`);
+    expect(Object.fromEntries(body.models.map(({ model, centsPerMinute, priceRises }) => [model, [centsPerMinute, priceRises]]))).toEqual({
+      'openai/gpt-live-1.2': [4, undefined],
+      'fish-audio/realtime-1-mini': [2, undefined],
+      'openai/gpt-realtime-9': [1.8, true],
+      'somebody/new-realtime': [undefined, undefined],
+    });
   });
 
   describe('with a provider that the browser cannot reach', () => {

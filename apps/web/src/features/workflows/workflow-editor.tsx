@@ -42,6 +42,8 @@ import {
 import { NodeInspector } from "./node-inspector";
 import { edgeLook, flowToGraph, graphToFlow, inferPort, stackNodes } from "./graph-flow";
 import { createNode } from "./node-factory";
+import { templateGraph, WORKFLOW_TEMPLATES } from "./workflow-templates";
+import { useWorkspaceStore } from "@/features/workspace/workspace-store";
 import {
   WorkflowApiError,
   createWorkflow,
@@ -52,7 +54,12 @@ import {
   type WorkflowInput,
 } from "./use-workflows";
 
-function newTriggerGraph() {
+function newTriggerGraph(template: (typeof WORKFLOW_TEMPLATES)[number] | undefined) {
+  if (template) {
+    const agent = useWorkspaceStore.getState().members.find((member) => member.kind === "agent");
+    const { nodes, edges } = templateGraph(template, agent?.id ?? "");
+    return graphToFlow(nodes, edges);
+  }
   return graphToFlow(
     [{ id: "trigger", kind: "trigger", position: { x: 240, y: 40 }, config: { source: "mention" } }],
     [],
@@ -69,18 +76,19 @@ function WorkflowEditorInner({ workflowId }: { workflowId: string }) {
   const { screenToFlowPosition, fitView } = useReactFlow();
   const scopeLabel = useScopeLabel();
   const isNew = workflowId === "new";
+  const template = isNew ? WORKFLOW_TEMPLATES.find((item) => item.id === searchParams.get("template")) : undefined;
   const [channelId, setChannelId] = useState<string | null>(
     isNew ? searchParams.get("channelId") : null,
   );
 
   const initialFlow = useMemo(
-    () => (isNew ? newTriggerGraph() : { flowNodes: [] as FlowNode[], flowEdges: [] as Edge[] }),
-    [isNew],
+    () => (isNew ? newTriggerGraph(template) : { flowNodes: [] as FlowNode[], flowEdges: [] as Edge[] }),
+    [isNew, template],
   );
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(initialFlow.flowNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initialFlow.flowEdges);
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
+  const [name, setName] = useState(template?.name ?? "");
+  const [description, setDescription] = useState(template?.description ?? "");
   const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -93,7 +101,7 @@ function WorkflowEditorInner({ workflowId }: { workflowId: string }) {
   // Unsaved means the saved data differs. React Flow's own state, like sizes and selection, does not count.
   // A new workflow starts from its first graph; after that only "save" and "load" set the baseline.
   const [initialSnapshot, setInitialSnapshot] = useState(() =>
-    isNew ? snapshot("", "", searchParams.get("channelId"), initialFlow.flowNodes, initialFlow.flowEdges) : "",
+    isNew ? snapshot(name, description, searchParams.get("channelId"), initialFlow.flowNodes, initialFlow.flowEdges) : "",
   );
   const [confirmBackOpen, setConfirmBackOpen] = useState(false);
   const currentSnapshot = useMemo(
@@ -105,12 +113,26 @@ function WorkflowEditorInner({ workflowId }: { workflowId: string }) {
   useEffect(() => {
     let cancelled = false;
     getWorkflowCatalog()
-      .then((c) => !cancelled && setCatalog(c))
+      .then((c) => {
+        if (cancelled) return;
+        setCatalog(c);
+        // After a reload the team is not loaded yet when the template is filled in.
+        if (template && c.agents[0]) {
+          setNodes((current) =>
+            current.map((item) => {
+              const { node } = item.data;
+              return node.kind === "agent" && !node.config.agentId
+                ? { ...item, data: { ...item.data, node: { ...node, config: { ...node.config, agentId: c.agents[0].id } } } }
+                : item;
+            }),
+          );
+        }
+      })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [setNodes, template]);
 
   // Auto-hide the "saved" confirmation after a few seconds.
   useEffect(() => {

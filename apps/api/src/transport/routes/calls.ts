@@ -55,10 +55,10 @@ export function registerCallRoutes(api: FastifyInstance, { repo, auth, calls }: 
     schema: {
       description: 'The voice model, the voices of the agents and the providers that have a voice',
       tags: ['Calls'],
-      querystring: CallQuerySchema,
+      querystring: CallQuerySchema.extend({ forCall: z.literal('1').optional() }),
       response: { 200: CallSettingsResponseSchema },
     },
-    handler: (_req, { organizationId }) => calls.settings(organizationId),
+    handler: (req, { organizationId }) => calls.settings(organizationId, req.query.forCall === '1'),
   });
 
   register({

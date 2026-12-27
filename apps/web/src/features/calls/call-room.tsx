@@ -5,10 +5,9 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { CallFace, FaceShape, agentIndex, type CallFaceState } from "@/components/ui/agent-face";
 import { Button } from "@/components/ui/button";
 import { creditUrl } from "@/features/decisions/decision-model";
-import { CallBar, CallTime } from "./call-controls";
+import { CallAudio, CallBar, CallTime } from "./call-controls";
 import { agentVoice, askAgent, hangUp, startCall, useCall, yourVoice } from "./call-store";
 import { Captions } from "./captions";
-import { perMinute } from "./words";
 
 type Agent = { id: string; name: string; kind: string };
 
@@ -60,7 +59,7 @@ export function CallRoom({
   chatOpen: boolean;
   onToggleChat: () => void;
 }) {
-  const { target, phase, problem, centsPerMinute, call, speaker } = useCall();
+  const { target, phase, problem, price, call, speaker, muted } = useCall();
   if (!target) return null;
   const direct = !!target.agentId;
   const stuck = phase === "blocked" || phase === "failed";
@@ -78,10 +77,10 @@ export function CallRoom({
 
   const { big, hint } = wordsOf();
   function wordsOf(): { big: string; hint?: ReactNode } {
-    if (stuck) return { big: phase === "blocked" ? "I cannot hear you." : "I cannot pick up.", hint: withSettingsLinks(problem) };
-    if (phase === "permission") return { big: `Press Allow, and ${direct ? "I" : "we"} can hear you.`, hint: "Your browser asks once." };
-    if (!call) return { big: "One moment, I pick up." };
-    const words = direct ? "I am listening." : "We are listening.";
+    if (stuck) return { big: phase === "blocked" ? "Check your microphone" : "Call disconnected", hint: withSettingsLinks(problem) };
+    if (phase === "permission") return { big: "Allow microphone access to join" };
+    if (!call) return { big: "Connecting…" };
+    const words = muted ? "Microphone off" : direct ? "I’m listening" : "We’re listening";
     if (direct) return { big: words };
     if (speaker) return { big: words, hint: "Press another face to ask somebody else." };
     if (call.unanswered?.undecided) {
@@ -91,7 +90,7 @@ export function CallRoom({
         big: words,
         hint: (
           <span className="flex flex-col items-center gap-2">
-            I cannot tell who you mean. Say a name, and that agent answers.
+            Choose an agent to answer.
             {why ? (
               <span className="flex flex-wrap items-center justify-center gap-3 rounded-[24px] bg-card px-5 py-2 text-sub text-ink has-[a]:pr-2">
                 <span className="py-1.5">
@@ -113,12 +112,12 @@ export function CallRoom({
     return {
       big: words,
       hint: call.unanswered
-        ? "You said this to somebody else, so nobody answers."
+        ? "No one answered. Tap a face to ask them."
         : next
           ? `${next} answers what you say next.`
           : busy.length
             ? `One moment, ${new Intl.ListFormat("en").format(busy)} ${busy.length === 1 ? "looks" : "look"} at it.`
-            : "Just talk. The right agent answers.",
+            : "Say a name or tap a face to choose who answers.",
     };
   }
 
@@ -185,6 +184,7 @@ export function CallRoom({
         {!asked && direct && steps && !speaker ? <OnTint className="max-w-full [&>button]:rounded-bubble!">{steps}</OnTint> : null}
       </div>
 
+      {call ? <CallAudio key={call.id} /> : null}
       {stuck ? (
         <div className="flex flex-wrap justify-center gap-2.5">
           <Button kind="card" size="lg" onClick={hangUp}>
@@ -198,7 +198,7 @@ export function CallRoom({
         <CallBar chatOpen={chatOpen} onToggleChat={onToggleChat} />
       ) : (
         <div className="flex flex-col items-center gap-4">
-          {centsPerMinute ? <p className="text-sub text-mute">A call costs {perMinute(centsPerMinute)}</p> : null}
+          {price ? <p className="text-sub text-mute">Estimated cost · {price}</p> : null}
           <Button kind="card" onClick={hangUp}>
             Cancel
           </Button>

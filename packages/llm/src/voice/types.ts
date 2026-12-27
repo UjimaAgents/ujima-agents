@@ -90,7 +90,7 @@ export type ServerEvent = { type?: string; event_id?: string } & Record<string, 
 /** The tool with which a voice hands work to its agent. */
 export const HAND_OVER = {
   name: 'hand_over_work',
-  description: 'Starts work that needs facts, files or tools. The result comes later. First say in a few words what you do. Call it again at once when the person changes, corrects or adds something while the work goes on, because the work does not hear the call.',
+  description: 'Does real work with all your tools: apps and the browser on the computer of the person, files, commands, connected services, the web. Call it for every request to open, press, type, look up, check, write or change something. The result comes later. First say in a few words what you do. Call it again at once when the person changes, corrects or adds something while the work goes on, because the work does not hear the call.',
   parameters: {
     type: 'object',
     properties: { request: { type: 'string', description: 'What the person wants, complete, in the words of the person.' } },

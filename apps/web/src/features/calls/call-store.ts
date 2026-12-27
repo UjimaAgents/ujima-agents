@@ -7,6 +7,7 @@ import { subscribeWorkspaceLiveEvents } from "@/features/workspace/live-events";
 import { ClientApiError } from "@/lib/client-api";
 import { askOnCall, endCall, getCall, getCallSettings, placeCall, speechUrl, type CallTarget } from "./api";
 import { SAMPLE_RATE, relaySound, type RelayedSound } from "./relayed-sound";
+import { priceWords } from "./words";
 
 type Phase =
   /** The browser asks for the microphone. */
@@ -23,10 +24,14 @@ interface CallState {
   phase: Phase;
   /** Why the call is blocked or failed. */
   problem?: string;
-  centsPerMinute?: number;
+  /** The price of a minute, for people. */
+  price?: string;
   /** What the daemon knows about the call. */
   call?: Call;
   muted: boolean;
+  microphoneId?: string;
+  reconnecting?: boolean;
+  audioBlocked?: boolean;
   /** Whether the chat stands next to the call. */
   chatOpen: boolean;
   /** The agent you hear now. In a channel also its words. */
@@ -56,17 +61,27 @@ interface Line {
   yours?: AnalyserNode;
   theirs?: AnalyserNode;
   stops: (() => void)[];
+  endRemote?: () => void;
+  reconnectTimer?: ReturnType<typeof setTimeout>;
 }
 let line: Line | undefined;
 /** Texts to read aloud, and those that were taken from the call already. */
 let waiting: Call["speech"] = [];
 let taken = new Set<string>();
 
+const meters = new WeakMap<AnalyserNode, Float32Array<ArrayBuffer>>();
+
 function loudness(analyser: AnalyserNode | undefined): number {
   if (!analyser) return 0;
-  const samples = new Float32Array(analyser.fftSize);
+  let samples = meters.get(analyser);
+  if (!samples || samples.length !== analyser.fftSize) {
+    samples = new Float32Array(analyser.fftSize);
+    meters.set(analyser, samples);
+  }
   analyser.getFloatTimeDomainData(samples);
-  return Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
+  let sum = 0;
+  for (const sample of samples) sum += sample * sample;
+  return Math.sqrt(sum / samples.length);
 }
 
 /** How loud the agent is that you hear now, from 0 to 1. */
@@ -85,37 +100,115 @@ function listenTo(sound: AudioContext, stream: MediaStream): AnalyserNode {
   return analyser;
 }
 
-function release(): void {
+function release(endRemote = true): void {
   const old = line;
   line = undefined;
   waiting = [];
   taken = new Set();
   if (!old) return;
+  if (endRemote) old.endRemote?.();
+  clearTimeout(old.reconnectTimer);
   for (const stop of old.stops) stop();
+  old.player.onended = old.player.onerror = null;
   old.player.pause();
   old.player.srcObject = null;
-  old.microphone?.getTracks().forEach((track) => track.stop());
+  old.player.removeAttribute("src");
+  old.player.load();
+  old.microphone?.getTracks().forEach((track) => {
+    track.onended = null;
+    track.stop();
+  });
   old.peer?.close();
+  old.sound.onstatechange = old.playback.onstatechange = null;
   void old.sound.close();
   void old.playback.close();
 }
 
-const clear = () => useCall.setState({ target: undefined, call: undefined, problem: undefined, speaker: undefined, muted: false });
+const idle = {
+  target: undefined, call: undefined, problem: undefined, speaker: undefined, muted: false,
+  price: undefined, reconnecting: false, audioBlocked: false, microphoneId: undefined,
+};
 
 export function hangUp(): void {
-  const { target, call } = useCall.getState();
   release();
-  clear();
-  if (target && call) void endCall(target.organizationId, call.id).catch(() => undefined);
+  useCall.setState(idle);
+}
+
+function fail(current: Line, problem: string, phase: Phase = "failed") {
+  if (line !== current) return;
+  const { target } = useCall.getState();
+  release();
+  useCall.setState({ ...idle, target, phase, problem });
+}
+
+function connection(current: Line, connected: boolean) {
+  if (line !== current) return;
+  if (!connected && !current.reconnectTimer) {
+    current.reconnectTimer = setTimeout(() => fail(current, "Audio disconnected. Try calling again."), 15_000);
+  } else if (connected) {
+    clearTimeout(current.reconnectTimer);
+    current.reconnectTimer = undefined;
+  }
+  useCall.setState({ reconnecting: !connected });
+}
+
+export async function resumeAudio() {
+  const current = line;
+  if (!current) return;
+  try {
+    const { player, sound, playback } = current;
+    await Promise.all([sound.resume(), playback.resume(), player.srcObject || player.src ? player.play() : undefined]);
+    if (line === current) useCall.setState({ audioBlocked: false });
+  } catch {
+    if (line === current) useCall.setState({ audioBlocked: true });
+  }
 }
 
 export const showChat = (chatOpen: boolean) => useCall.setState({ chatOpen });
+
+function attachMicrophone(current: Line, stream: MediaStream) {
+  const track = stream.getAudioTracks()[0];
+  track.enabled = !useCall.getState().muted;
+  track.onended = () => {
+    if (current.microphone === stream) fail(current, "Microphone disconnected. Connect a microphone and try again.", "blocked");
+  };
+  current.microphone = stream;
+  current.yours = listenTo(current.sound, stream);
+  useCall.setState({ microphoneId: track.getSettings().deviceId });
+}
+
+const openMicrophone = (id?: string) => navigator.mediaDevices.getUserMedia({
+  audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(id && { deviceId: { exact: id } }) },
+});
+
+/** Keep the original microphone until the replacement is ready, including when permission is denied. */
+export async function switchMicrophone(id: string) {
+  const current = line;
+  const previous = current?.microphone;
+  if (!current || !previous) return;
+  const next = await openMicrophone(id);
+  try {
+    if (line !== current) return;
+    const track = next.getAudioTracks()[0];
+    // Keep the replacement silent until the handoff has finished.
+    track.enabled = false;
+    const sender = current.peer?.getSenders().find((item) => item.track?.kind === "audio");
+    if (sender) await sender.replaceTrack(track);
+    if (line !== current) return;
+    current.relay?.setMicrophone(next);
+    attachMicrophone(current, next);
+    previous.getTracks().forEach((item) => item.stop());
+  } finally {
+    if (current.microphone !== next) next.getTracks().forEach((item) => item.stop());
+  }
+}
 
 export function toggleMute(): void {
   const muted = !useCall.getState().muted;
   line?.microphone?.getAudioTracks().forEach((track) => {
     track.enabled = !muted;
   });
+  line?.relay?.resetInput();
   useCall.setState({ muted });
 }
 
@@ -154,13 +247,18 @@ function readNext(): void {
   player.onended = over;
   player.onerror = over;
   player.src = url;
-  player.play().catch(over);
+  player.play().catch((error: unknown) => {
+    if (line?.player !== player || useCall.getState().speaker !== next) return;
+    if (error instanceof DOMException && error.name === "NotAllowedError") useCall.setState({ audioBlocked: true });
+    else over();
+  });
 }
 
 function receive(call: Call): void {
   if (call.ended) {
-    release();
-    clear();
+    const { target } = useCall.getState();
+    release(false);
+    useCall.setState(call.ended.problem ? { ...idle, target, phase: "failed", problem: call.ended.problem } : idle);
     return;
   }
   useCall.setState({ call });
@@ -173,18 +271,23 @@ function receive(call: Call): void {
 }
 
 /** Events can be lost, and some pages have no event stream. */
-function follow(target: CallTarget, callId: string, stops: Line["stops"]): void {
+function follow(target: CallTarget, callId: string, current: Line): void {
+  const { stops } = current;
+  let polling = false;
   let news = 0;
   let failures = 0;
   stops.push(
     subscribeWorkspaceLiveEvents(({ event, payload }) => {
       const { call } = payload as { call?: Call };
-      if (event !== SocketEventNames.callUpdated || call?.id !== callId) return;
+      if (line !== current || event !== SocketEventNames.callUpdated || call?.id !== callId) return;
+      failures = 0;
       news += 1;
       receive(call);
     }),
   );
   const timer = setInterval(() => {
+    if (polling) return;
+    polling = true;
     const before = news;
     getCall(target.organizationId, callId).then(
       (call) => {
@@ -192,13 +295,13 @@ function follow(target: CallTarget, callId: string, stops: Line["stops"]): void 
         if (before === news && useCall.getState().call?.id === callId) receive(call);
       },
       (error: unknown) => {
-        if (useCall.getState().call?.id !== callId) return;
+        if (before !== news || line !== current) return;
         failures += 1;
         // The daemon does not know this call any more, or you signed out.
         const gone = error instanceof ClientApiError && error.status < 500;
-        if (gone || failures === 3) hangUp();
+        if (gone || failures === 3) fail(current, "The call disconnected. Try calling again.");
       },
-    );
+    ).finally(() => { polling = false; });
   }, POLL_MS);
   stops.push(() => clearInterval(timer));
 }
@@ -254,97 +357,113 @@ async function openPeer(
     if (String(data).includes('"input_audio_buffer.speech_started"')) onHush();
   };
   peer.onconnectionstatechange = () => {
-    if (peer.connectionState === "failed" && line === current) hangUp();
+    if (peer.connectionState === "failed") fail(current, "The voice connection failed. Try calling again.");
+    if (peer.connectionState === "disconnected") connection(current, false);
+    if (peer.connectionState === "connected") connection(current, true);
   };
   await peer.setLocalDescription();
   await iceGathered(peer);
   return peer;
 }
 
+// Hover, keyboard focus and the click can all share the same lookup. Never cache a pricing or provider change.
+const lookups = new Map<string, ReturnType<typeof getCallSettings>>();
+export function prepareCall(organizationId: string) {
+  const pending = lookups.get(organizationId);
+  if (pending) return pending;
+  const request = getCallSettings(organizationId, true).finally(() => lookups.delete(organizationId));
+  lookups.set(organizationId, request);
+  return request;
+}
+
 export async function startCall(target: CallTarget): Promise<void> {
   hangUp();
-  // Made at the press of the button, or the browser keeps them silent.
-  const current: Line = {
-    player: new Audio(),
-    sound: new AudioContext(),
-    playback: new AudioContext({ sampleRate: SAMPLE_RATE }),
-    stops: [],
-  };
-  line = current;
-  void current.sound.resume();
-  // On a phone the chat would cover the call.
-  showChat(window.matchMedia("(min-width: 48rem)").matches);
-  const over = () => line !== current;
-  const fail = (phase: "blocked" | "failed", problem: string) => {
-    if (over()) return;
-    release();
-    useCall.setState({ target, phase, problem });
-  };
+  useCall.setState({ target, phase: "connecting", chatOpen: window.matchMedia("(min-width: 48rem)").matches });
 
-  let callId: string | undefined;
+  // Create audio while the user gesture still counts. The call can be cancelled from this point on.
+  let sound: AudioContext | undefined;
+  let current: Line;
   try {
-    const { current: usual, models, offers } = await getCallSettings(target.organizationId);
+    sound = new AudioContext();
+    current = { player: new Audio(), sound, playback: new AudioContext({ sampleRate: SAMPLE_RATE }), stops: [] };
+  } catch {
+    void sound?.close();
+    useCall.setState({ phase: "failed", problem: "This browser could not start audio. Check your sound settings and try again." });
+    return;
+  }
+  line = current;
+  const checkAudio = () => {
+    if (line === current && (current.sound.state === "suspended" || current.playback.state === "suspended")) {
+      useCall.setState({ audioBlocked: true });
+    }
+  };
+  current.sound.onstatechange = current.playback.onstatechange = checkAudio;
+  void resumeAudio();
+  const over = () => line !== current;
+  window.addEventListener("pagehide", hangUp);
+  current.stops.push(() => window.removeEventListener("pagehide", hangUp));
+  try {
+    const [{ current: usual, models, offers }, allowed] = await Promise.all([target.tryModel ? getCallSettings(target.organizationId) : prepareCall(target.organizationId), microphoneIsAllowed()]);
+    if (over()) return;
     const { tryModel } = target;
     const model = tryModel ? models.find(({ provider, model }) => provider === tryModel.provider && model === tryModel.model) : usual;
-    if (over()) return;
     if (!model) {
       release();
-      useCall.setState({ signIn: { target, offers, models } });
+      useCall.setState({ ...idle, signIn: { target, offers, models } });
       return;
     }
-    const allowed = await microphoneIsAllowed();
-    if (over()) return;
-    useCall.setState({ target, phase: allowed ? "connecting" : "permission", problem: undefined, centsPerMinute: model.centsPerMinute });
-
-    // The daemon can connect while the browser opens the microphone.
-    const early = model.relayed && allowed ? placeCall(target) : undefined;
-    const drop = () => void early?.then(({ call }) => endCall(target.organizationId, call.id)).catch(() => undefined);
-    early?.catch(() => undefined);
+    useCall.setState({ phase: allowed ? "connecting" : "permission", price: priceWords(model) });
     let microphone: MediaStream;
     try {
-      microphone = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      microphone = await openMicrophone();
     } catch (error) {
-      drop();
-      fail("blocked", microphoneProblem(error));
+      fail(current, microphoneProblem(error), "blocked");
       return;
     }
     if (over()) {
-      drop();
       microphone.getTracks().forEach((track) => track.stop());
       return;
     }
+    attachMicrophone(current, microphone);
     useCall.setState({ phase: "connecting" });
-    current.microphone = microphone;
-    current.yours = listenTo(current.sound, microphone);
+    const timeout = setTimeout(() => fail(current, "The call took too long to connect. Try again."), 30_000);
+    current.stops.push(() => clearTimeout(timeout));
 
-    for (const track of microphone.getAudioTracks()) track.onended = hangUp;
     const watch = (voice: AnalyserNode) => {
       current.theirs = voice;
       if (target.agentId) watchVoice(current, target.agentId);
     };
     const hear = (voice: MediaStream) => {
-      if (over()) return;
+      if (over() || !target.agentId) return;
       current.player.srcObject = voice;
-      void current.player.play().catch(() => undefined);
+      void resumeAudio();
       watch(listenTo(current.sound, voice));
     };
     const onHush = () => {
       if (!target.agentId && !over()) hush();
     };
-    const peer = model.relayed ? undefined : await openPeer(current, microphone, (voice) => target.agentId && hear(voice), onHush);
+    const peer = model.relayed ? undefined : await openPeer(current, microphone, hear, onHush);
     if (over()) return;
 
-    const { call, answer } = await (early ?? placeCall(target, peer?.localDescription?.sdp));
-    callId = call.id;
-    const late = () => {
-      if (over()) void endCall(target.organizationId, call.id).catch(() => undefined);
-      return over();
-    };
-    if (late()) return;
-    if (peer) await peer.setRemoteDescription({ type: "answer", sdp: answer ?? "" });
-    else {
-      const relay = await relaySound({ organizationId: target.organizationId, callId, microphone, sound: current.sound, playback: current.playback, onHush });
-      if (late()) {
+    // Never start a metered session while the microphone is unavailable. A late answer still needs hanging up.
+    const pending = placeCall(target, peer?.localDescription?.sdp);
+    current.endRemote = () => void pending.then(({ call }) => endCall(target.organizationId, call.id)).catch(() => undefined);
+    const { call, answer } = await pending;
+    if (over()) return;
+    if (peer) {
+      await peer.setRemoteDescription({ type: "answer", sdp: answer ?? "" });
+      if (over()) return;
+      if (!target.agentId) {
+        const files = current.sound.createAnalyser();
+        current.sound.createMediaElementSource(current.player).connect(files).connect(current.sound.destination);
+        watch(files);
+      }
+    } else {
+      const relay = await relaySound({
+        organizationId: target.organizationId, callId: call.id, microphone, sound: current.sound, playback: current.playback,
+        onHush, onConnection: (connected) => connection(current, connected),
+      });
+      if (over()) {
         relay.stop();
         return;
       }
@@ -352,18 +471,11 @@ export async function startCall(target: CallTarget): Promise<void> {
       current.stops.push(relay.stop);
       watch(relay.voice);
     }
-    if (peer && !target.agentId) {
-      // The answers of a channel are files, one after the other.
-      const files = current.sound.createAnalyser();
-      current.sound.createMediaElementSource(current.player).connect(files).connect(current.sound.destination);
-      watch(files);
-    }
-    useCall.setState({ phase: "live", call });
-    follow(target, callId, current.stops);
-    window.addEventListener("pagehide", hangUp);
-    current.stops.push(() => window.removeEventListener("pagehide", hangUp));
+    clearTimeout(timeout);
+    useCall.setState({ phase: "live" });
+    follow(target, call.id, current);
+    receive(call);
   } catch (error) {
-    if (callId) void endCall(target.organizationId, callId).catch(() => undefined);
-    fail("failed", error instanceof ClientApiError ? error.message : "The connection did not work. Try again.");
+    fail(current, error instanceof ClientApiError ? error.message : "The connection did not work. Try again.");
   }
 }

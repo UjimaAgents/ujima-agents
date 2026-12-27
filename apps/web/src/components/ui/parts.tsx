@@ -180,7 +180,7 @@ export function SearchField({
   className?: string;
 }) {
   return (
-    <label className={`flex h-11.5 items-center gap-2.5 rounded-full border border-line bg-card px-4 text-faint focus-within:border-accent ${className}`}>
+    <label className={`flex h-11.5 items-center gap-2.5 rounded-full border border-line bg-card px-4 text-faint focus-within:border-accent focus-within:ring-1 focus-within:ring-accent ${className}`}>
       <Search className="size-4.5 shrink-0" aria-hidden="true" />
       <input
         id={id}
@@ -189,7 +189,7 @@ export function SearchField({
         placeholder={placeholder}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="min-w-0 flex-1 bg-transparent text-ink outline-none"
+        className="min-w-0 flex-1 bg-transparent text-ink outline-none!"
       />
     </label>
   );

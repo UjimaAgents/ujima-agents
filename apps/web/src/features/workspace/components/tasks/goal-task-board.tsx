@@ -32,7 +32,7 @@ interface GoalBoardData {
 const EMPTY_BOARD: GoalBoardData = { goals: [], tasks: [], questions: [] };
 const NUDGE_DEDUP_WINDOW_MS = 10 * 60 * 1000;
 
-async function fetchGoalBoard(channelId?: string): Promise<GoalBoardData> {
+export async function fetchGoalBoard(channelId?: string): Promise<GoalBoardData> {
   let data: { goals?: Goal[] };
   try {
     data = await clientFetchJson(
@@ -73,13 +73,13 @@ export function goalProgress(tasks: GoalTask[]): { done: number; total: number }
 }
 
 /** Goals, tasks and every action on them, for the Tasks page and for the Work panel. */
-export function useGoalBoard(channelId: string | undefined, members: Members) {
+export function useGoalBoard(channelId: string | undefined, members: Members, openedGoalId?: string) {
   const [loading, setLoading] = useState(true);
   const [board, setBoard] = useState<GoalBoardData>(EMPTY_BOARD);
   const [error, setError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
-  const [selectedGoalId, setSelectedGoalId] = useState<string | null>(null);
-  const [hasUserSelected, setHasUserSelected] = useState(false);
+  const [selectedGoalId, setSelectedGoalId] = useState<string | null>(openedGoalId ?? null);
+  const [hasUserSelected, setHasUserSelected] = useState(openedGoalId !== undefined);
   const [editing, setEditing] = useState<GoalTask | null>(null);
   const [handover, setHandover] = useState<GoalTask | null>(null);
 

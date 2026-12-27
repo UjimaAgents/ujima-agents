@@ -1,19 +1,21 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ChevronRight, File, FileArchive, FileAudio, FileImage, FileText, FileVideo } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
+import { dayLabel } from "../lib/format-timestamp";
 import type { BootstrapResponse } from "@ujima/api-schema";
 import type { ActivityEvent, RunState } from "@ujima/shared/browser";
 import { MemberFace } from "@/components/ui/agent-face";
 import { Button } from "@/components/ui/button";
-import { Count, Segmented, Tile } from "@/components/ui/parts";
+import { Count, Segmented } from "@/components/ui/parts";
 import { collectConversationAttachments, isSidebarActivityEvent } from "../feed-selectors";
 import { useFaceState } from "../hooks/use-face-state";
 import { liveActivityTextForRuns } from "../live-activity-text";
 import { selectActiveAgentChats, useWorkspaceStore } from "../workspace-store";
 import { ActivityRow } from "./activity-row";
 import type { ChatMessageData } from "./chat";
+import { AttachmentPreview, AttachmentTile, formatBytes } from "./chat/attachment-preview";
 import { ListSkeleton } from "./list-skeleton";
 
 type Members = BootstrapResponse["members"];
@@ -95,14 +97,6 @@ export function RunningNow({
   );
 }
 
-const ATTACHMENT_ICONS = { image: FileImage, document: FileText, audio: FileAudio, video: FileVideo, archive: FileArchive };
-
-function formatSize(sizeBytes: number): string {
-  if (sizeBytes < 1024) return `${sizeBytes} B`;
-  if (sizeBytes < 1024 * 1024) return `${(sizeBytes / 1024).toFixed(1)} KB`;
-  return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 export function FilesList({
   messages,
   loading,
@@ -110,32 +104,31 @@ export function FilesList({
 }: {
   messages: ChatMessageData[];
   loading: boolean;
-  organizationId?: string;
+  organizationId: string;
 }) {
+  const [openId, setOpenId] = useState<string | null>(null);
   const files = useMemo(() => collectConversationAttachments(messages), [messages]);
   if (loading) return <ListSkeleton />;
   if (files.length === 0) return <PanelEmpty>No files yet.</PanelEmpty>;
   return (
-    <ul className="flex flex-col gap-1">
-      {files.map((file) => (
-        <li key={file.id}>
-          <a
-            href={`/api/attachments/${encodeURIComponent(file.id)}?organizationId=${encodeURIComponent(organizationId ?? "")}`}
-            target="_blank"
-            rel="noreferrer"
-            className="-mx-2 flex items-center gap-3 rounded-field px-2 py-2 hover:bg-fill"
-          >
-            <Tile icon={ATTACHMENT_ICONS[file.category as keyof typeof ATTACHMENT_ICONS] ?? File} />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-bold">{file.filename}</span>
-              <span className="block truncate text-small text-mute">
-                {file.messageName}, {file.messageTime}, {formatSize(file.sizeBytes)}
+    <>
+      <ul className="flex flex-col gap-1">
+        {files.map((file) => (
+          <li key={`${file.messageId}-${file.id}`} className="-mx-2">
+            <button type="button" onClick={() => setOpenId(file.id)} className="flex w-full items-center gap-3 rounded-field px-2 py-2 text-left hover:bg-fill">
+              <AttachmentTile attachment={file} organizationId={organizationId} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-bold">{file.filename}</span>
+                <span className="block truncate text-small text-mute">
+                  {file.messageName}, {file.messageTime}, {formatBytes(file.sizeBytes)}
+                </span>
               </span>
-            </span>
-          </a>
-        </li>
-      ))}
-    </ul>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <AttachmentPreview attachment={files.find((file) => file.id === openId) ?? null} organizationId={organizationId} onClose={() => setOpenId(null)} />
+    </>
   );
 }
 
@@ -154,22 +147,6 @@ const MATCHERS: Record<ActivityFilter, (type: string) => boolean> = {
   tools: (type) => type.startsWith("tool_") || type === "run_chunk",
   approvals: (type) => type.startsWith("approval_"),
 };
-
-function dayLabel(iso: string): string {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return "Unknown date";
-  const now = new Date();
-  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const dayDiff = Math.round((startOfDay(now) - startOfDay(parsed)) / (24 * 60 * 60 * 1000));
-  if (dayDiff <= 0) return "Today";
-  if (dayDiff === 1) return "Yesterday";
-  return new Intl.DateTimeFormat(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    year: parsed.getFullYear() === now.getFullYear() ? undefined : "numeric",
-  }).format(parsed);
-}
 
 export function ActivityList({
   activity,

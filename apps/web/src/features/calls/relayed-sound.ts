@@ -9,16 +9,13 @@ export const SAMPLE_RATE = 24_000;
 /** How often the microphone is sent. */
 const SEND_MS = 50;
 /** On a slow line, older sound is dropped instead of being heard late. */
-const BACKLOG = SAMPLE_RATE * 2;
+const BACKLOG = SAMPLE_RATE / 2;
 /** A reserve at the start of an answer, so that a late part leaves no gap. */
-const RESERVE_S = 0.2;
+const RESERVE_S = 0.06;
+const MAX_RESERVE_S = 0.2;
 /** Sound that stops at once cracks. */
 const FADE_S = 0.015;
 const RETRY_MS = 500;
-/** While an agent speaks, anything quieter than this is its own echo or noise, and must not interrupt it. */
-const YOU_SPEAK = 0.015;
-/** How long you still count as speaking between two words. */
-const WORD_GAP_MS = 600;
 /** The length of the start of a WAV file, before the sound. */
 const WAV_START = 44;
 
@@ -27,11 +24,16 @@ registerProcessor("ujima-microphone", class extends AudioWorkletProcessor {
   constructor() {
     super();
     this.kept = [];
+    this.generation = 0;
+    this.port.onmessage = ({ data }) => {
+      this.kept = [];
+      this.generation = data;
+    };
   }
   process([[samples]]) {
     if (samples) this.kept.push(samples.slice());
     if (this.kept.length >= 8) {
-      this.port.postMessage(this.kept);
+      this.port.postMessage({ parts: this.kept, generation: this.generation });
       this.kept = [];
     }
     return true;
@@ -44,33 +46,19 @@ export function resampler(from: number): (samples: Float32Array) => Int16Array {
   let position = 0;
   let last = 0;
   return (samples) => {
-    const out: number[] = [];
+    const out = new Int16Array(Math.ceil(samples.length / step) + 1);
+    let written = 0;
     // Between -1 and 0 lies the last sample of the part before.
     for (; Math.ceil(position) < samples.length; position += step) {
       const after = Math.ceil(position);
       const right = samples[after];
       const left = after > 0 ? samples[after - 1] : last;
       const value = left + (right - left) * (1 - (after - position));
-      out.push(Math.round(Math.max(-1, Math.min(1, value)) * 32_767));
+      out[written++] = Math.round(Math.max(-1, Math.min(1, value)) * 32_767);
     }
     position -= samples.length;
     last = samples[samples.length - 1] ?? last;
-    return Int16Array.from(out);
-  };
-}
-
-/** Lets the microphone through, except for what is too quiet to be you while an agent speaks. */
-export function echoGate(): (parts: Int16Array[], agentSpeaks: boolean, now: number) => void {
-  let spokeAt = -Infinity;
-  return (parts, agentSpeaks, now) => {
-    let sum = 0;
-    let count = 0;
-    for (const part of parts) {
-      for (const value of part) sum += (value / 32_768) ** 2;
-      count += part.length;
-    }
-    if (Math.sqrt(sum / count) > YOU_SPEAK) spokeAt = now;
-    if (agentSpeaks && now - spokeAt > WORD_GAP_MS) for (const part of parts) part.fill(0);
+    return out.subarray(0, written);
   };
 }
 
@@ -100,9 +88,19 @@ export function wavReader(onSound: (sound: Uint8Array) => void): (bytes: Uint8Ar
   return (bytes) => {
     const skipped = Math.min(start, bytes.length);
     start -= skipped;
-    const sound = [...(half === undefined ? [] : [half]), ...bytes.subarray(skipped)];
-    half = sound.length % 2 ? sound.pop() : undefined;
-    if (sound.length) onSound(Uint8Array.from(sound));
+    let sound = bytes.subarray(skipped);
+    if (half !== undefined && sound.length) {
+      const joined = new Uint8Array(sound.length + 1);
+      joined[0] = half;
+      joined.set(sound, 1);
+      half = undefined;
+      sound = joined;
+    }
+    if (sound.length % 2) {
+      half = sound[sound.length - 1];
+      sound = sound.subarray(0, -1);
+    }
+    if (sound.length) onSound(sound);
   };
 }
 
@@ -127,14 +125,16 @@ function speaker(sound: AudioContext) {
   let output: GainNode | undefined;
   let startedAt = 0;
   let nextAt = 0;
+  let reserve = RESERVE_S;
   return {
     voice,
     play(part: Uint8Array) {
       const samples = new Int16Array(part.slice().buffer, 0, part.length >> 1);
       // One sample alone only keeps the line open.
-      if (samples.length < 2) return;
+      if (!samples.length) return;
       const buffer = sound.createBuffer(1, samples.length, SAMPLE_RATE);
-      buffer.copyToChannel(Float32Array.from(samples, (value) => value / 32_768), 0);
+      const channel = buffer.getChannelData(0);
+      for (let index = 0; index < samples.length; index++) channel[index] = samples[index] / 32_768;
       const source = sound.createBufferSource();
       source.buffer = buffer;
       if (!output) {
@@ -142,7 +142,12 @@ function speaker(sound: AudioContext) {
         output.connect(voice);
       }
       source.connect(output);
-      if (nextAt < sound.currentTime) startedAt = nextAt = Math.ceil((sound.currentTime + RESERVE_S) * SAMPLE_RATE) / SAMPLE_RATE;
+      if (!nextAt || nextAt < sound.currentTime) {
+        // Start promptly, then absorb short network gaps without taxing the next answer.
+        const gap = sound.currentTime - nextAt;
+        reserve = nextAt && gap < 0.4 ? Math.min(MAX_RESERVE_S, reserve + gap) : RESERVE_S;
+        startedAt = nextAt = Math.ceil((sound.currentTime + reserve) * SAMPLE_RATE) / SAMPLE_RATE;
+      }
       source.start(nextAt);
       nextAt += buffer.duration;
       playing.add(source);
@@ -157,7 +162,6 @@ function speaker(sound: AudioContext) {
       output = undefined;
       nextAt = 0;
     },
-    speaks: () => nextAt > sound.currentTime,
     progress: () => (nextAt > sound.currentTime ? { startedAt, share: Math.max(0, (sound.currentTime - startedAt) / (nextAt - startedAt)) } : undefined),
     /** Waits until everything was heard. */
     end: () => new Promise((resolve) => setTimeout(resolve, Math.max(0, nextAt - sound.currentTime) * 1000)),
@@ -178,11 +182,13 @@ export interface RelayedSound {
   /** Plays a WAV file, and settles when it was heard or stopped. An audio element can wait 15 seconds for its file during a call. */
   read: (url: string) => Promise<void>;
   hush: () => void;
+  resetInput: () => void;
+  setMicrophone: (stream: MediaStream) => void;
   stop: () => void;
 }
 
 /** Starts both ways. `onHush` tells that the person speaks and everybody else stops. */
-export async function relaySound({ organizationId, callId, microphone, sound, playback, onHush }: {
+export async function relaySound({ organizationId, callId, microphone, sound, playback, onHush, onConnection }: {
   organizationId: string;
   callId: string;
   microphone: MediaStream;
@@ -190,10 +196,11 @@ export async function relaySound({ organizationId, callId, microphone, sound, pl
   /** Runs at `SAMPLE_RATE`. */
   playback: AudioContext;
   onHush: () => void;
+  onConnection: (connected: boolean) => void;
 }): Promise<RelayedSound> {
   const aborted = new AbortController();
   const { signal } = aborted;
-  const { voice, play, speaks, progress, hush: silence, end } = speaker(playback);
+  const { voice, play, progress, hush: silence, end } = speaker(playback);
   let reading: AbortController | undefined;
   const hush = () => {
     reading?.abort();
@@ -203,16 +210,24 @@ export async function relaySound({ organizationId, callId, microphone, sound, pl
   const worklet = URL.createObjectURL(new Blob([MICROPHONE], { type: "text/javascript" }));
   await sound.audioWorklet.addModule(worklet).finally(() => URL.revokeObjectURL(worklet));
   await Promise.all([sound.resume(), playback.resume()]);
-  const input = sound.createMediaStreamSource(microphone);
+  let input = sound.createMediaStreamSource(microphone);
   const recorder = new AudioWorkletNode(sound, "ujima-microphone");
-  const convert = resampler(sound.sampleRate);
-  const gate = echoGate();
+  let convert = resampler(sound.sampleRate);
   let heard: Int16Array[] = [];
   let length = 0;
-  recorder.port.onmessage = ({ data }: MessageEvent<Float32Array[]>) => {
-    const parts = data.map(convert);
-    gate(parts, speaks(), performance.now());
-    for (const part of parts) {
+  let generation = 0;
+  let sending: AbortController | undefined;
+  const resetInput = () => {
+    // Mute also discards audio still waiting to be posted on either thread.
+    sending?.abort();
+    heard = [];
+    length = 0;
+    convert = resampler(sound.sampleRate);
+    recorder.port.postMessage(++generation);
+  };
+  recorder.port.onmessage = ({ data }: MessageEvent<{ parts: Float32Array[]; generation: number }>) => {
+    if (signal.aborted || data.generation !== generation) return;
+    for (const part of data.parts.map(convert)) {
       heard.push(part);
       length += part.length;
     }
@@ -222,9 +237,16 @@ export async function relaySound({ organizationId, callId, microphone, sound, pl
   // It gives no sound, but a browser runs only what leads somewhere.
   recorder.connect(sound.destination);
 
-  let busy = false;
+  let failures = 0;
+  let listening = true;
+  let connected = true;
+  const report = () => {
+    const ok = listening && failures < 2;
+    if (connected !== ok && !signal.aborted) onConnection(ok);
+    connected = ok;
+  };
   const timer = setInterval(() => {
-    if (busy || !length) return;
+    if (sending || !length) return;
     const samples = new Int16Array(length);
     let at = 0;
     for (const part of heard) {
@@ -234,24 +256,51 @@ export async function relaySound({ organizationId, callId, microphone, sound, pl
     heard = [];
     length = 0;
     // One at a time, so that the parts arrive in order.
-    busy = true;
-    sendSound(organizationId, callId, toBase64(samples), signal)
-      .catch(() => undefined)
-      .finally(() => (busy = false));
+    const packet = new AbortController();
+    sending = packet;
+    const timeout = setTimeout(() => packet.abort("timeout"), 2_000);
+    sendSound(organizationId, callId, toBase64(samples), packet.signal)
+      .then(() => { failures = 0; }, () => {
+        if (!packet.signal.aborted || packet.signal.reason === "timeout") failures++;
+      })
+      .finally(() => {
+        clearTimeout(timeout);
+        sending = undefined;
+        report();
+      });
   }, SEND_MS);
 
   const listen = async () => {
     while (!signal.aborted) {
       try {
+        const stream = new AbortController();
+        const stop = () => stream.abort();
+        signal.addEventListener("abort", stop, { once: true });
+        // Even a silent call gets a heartbeat from the daemon every 20 seconds.
+        let timeout = setTimeout(stop, 8_000);
         const read = partReader((part) => {
+          clearTimeout(timeout);
+          timeout = setTimeout(stop, 30_000);
+          if (signal.aborted) return;
+          listening = true;
+          report();
+          if (part.length === 2) return; // Relay keepalive.
           if (part.length) return play(part);
           hush();
           onHush();
         });
-        await readAll(await listenOnCall(organizationId, callId, signal), read);
+        try {
+          await readAll(await listenOnCall(organizationId, callId, stream.signal), read);
+        } finally {
+          clearTimeout(timeout);
+          signal.removeEventListener("abort", stop);
+        }
       } catch {
         // The call is over, or the line broke for a moment. The state of the call says which.
       }
+      if (signal.aborted) return;
+      listening = false;
+      report();
       await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
     }
   };
@@ -260,6 +309,14 @@ export async function relaySound({ organizationId, callId, microphone, sound, pl
   return {
     voice,
     progress,
+    resetInput,
+    setMicrophone(stream) {
+      const next = sound.createMediaStreamSource(stream);
+      input.disconnect();
+      resetInput();
+      input = next;
+      input.connect(recorder);
+    },
     async read(url) {
       hush();
       const own = new AbortController();
@@ -276,6 +333,8 @@ export async function relaySound({ organizationId, callId, microphone, sound, pl
     hush,
     stop() {
       aborted.abort();
+      sending?.abort();
+      recorder.port.close();
       clearInterval(timer);
       hush();
       input.disconnect();

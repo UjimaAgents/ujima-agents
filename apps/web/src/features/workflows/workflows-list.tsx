@@ -17,6 +17,7 @@ import { HistoryButtons } from "@/features/workspace/components/history-buttons"
 import { useWorkspaceStore } from "@/features/workspace/workspace-store";
 import { stackNodes } from "./graph-flow";
 import { isStep, StepFace, useScopeLabel } from "./nodes";
+import { WORKFLOW_TEMPLATES } from "./workflow-templates";
 import { deleteWorkflow, listWorkflows } from "./use-workflows";
 
 /** The card both lists share: the title, the switch between them and the main action. */
@@ -77,6 +78,27 @@ function StepChain({ workflow }: { workflow: WorkflowDefinition }) {
   );
 }
 
+/** Workflows that are ready to use. Each opens filled in, so Create is the only step. */
+function ReadyMade({ templates }: { templates: typeof WORKFLOW_TEMPLATES }) {
+  return (
+    <section aria-label="Ready-made workflows" className="shrink-0">
+      <h2 className="mb-2.5 text-label text-mute">Ready to use</h2>
+      <div className="grid gap-3 md:grid-cols-3">
+        {templates.map((template) => (
+          <Link
+            key={template.id}
+            href={`/workflows/new?template=${template.id}`}
+            className="rounded-bubble border border-line px-4.5 py-4 hover:bg-fill"
+          >
+            <strong className="block">{template.name}</strong>
+            <span className="text-small text-mute">{template.description}</span>
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function WorkflowsList() {
   const [workflows, setWorkflows] = useState<WorkflowDefinition[]>([]);
   const [loading, setLoading] = useState(true);
@@ -101,6 +123,7 @@ export function WorkflowsList() {
 
   const query = searchQuery.trim().toLowerCase();
   const shown = workflows.filter((w) => w.name.toLowerCase().includes(query) || w.description?.toLowerCase().includes(query));
+  const unused = WORKFLOW_TEMPLATES.filter((template) => !workflows.some((workflow) => workflow.name === template.name));
   const target = workflows.find((w) => w.id === targetDeleteId);
 
   async function confirmDelete() {
@@ -182,6 +205,8 @@ export function WorkflowsList() {
           );
         })
       )}
+
+      {!loading && !query && unused.length > 0 ? <ReadyMade templates={unused} /> : null}
 
       <ConfirmDialog
         isOpen={Boolean(target)}

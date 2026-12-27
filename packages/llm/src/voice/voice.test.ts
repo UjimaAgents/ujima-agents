@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { VOICE_MODELS, isDirect, readAloud, startListening, startVoiceCall, voicesOf, type VoiceEvents } from './index.js';
+import { VOICE_MODELS, isDirect, livePrice, readAloud, startListening, startVoiceCall, voicesOf, type VoiceEvents } from './index.js';
 
 type Json = Record<string, any>;
 
@@ -178,6 +178,25 @@ const REALTIME: {
   },
 ];
 
+describe('the price of a live model', () => {
+  const tokens = (audio: string, audio_output: string) => ({ description: 'Billed per text and audio token.', pricing: { prompt: '0.000004', audio, audio_output } });
+  const time = (prompt: string, words: string) => ({ description: `A voice model, ${words}.`, pricing: { prompt } });
+
+  it.each([
+    ['openai/gpt-live-1.2', time('0.05', 'billed per minute of session time'), { centsPerMinute: 5 }],
+    ['fish-audio/realtime-1-mini', time('1.2', 'billed per hour of session time'), { centsPerMinute: 2 }],
+    ['elevenlabs/realtime-v1-max', time('0.08', 'billed per minute of session time plus LLM tokens'), { centsPerMinute: 8, priceRises: true }],
+    ['openai/gpt-realtime-2.1', tokens('0.000032', '0.000064'), { centsPerMinute: 5.76, priceRises: true }],
+    // Nobody publishes how many tokens a minute has here.
+    ['qwen/qwen-audio-3.1-realtime-plus', tokens('0.0000064', '0.000024'), { audioTokens: { heard: 6.4, spoken: 24 } }],
+    // A number without a unit says nothing.
+    ['somebody/new-voice', time('0.08', 'fast'), undefined],
+    ['somebody/new-voice', {}, undefined],
+  ])('reads what OpenRouter publishes about %s', (model, published, price) => {
+    expect(livePrice(model, published)).toEqual(price);
+  });
+});
+
 describe('a call through the daemon', () => {
   it.each(REALTIME)('talks with $model at $provider', async (item) => {
     const { provider, model, base, path, isSetup, setup, opening, work, task, request, result, answersAfterResult } = item;
@@ -227,6 +246,23 @@ describe('a call through the daemon', () => {
 
     call.close();
     expect(seen('closed')).toEqual([['closed', false]]);
+  });
+
+  it('says a result also when the provider forgot its task', async () => {
+    const refused = (param: string) => ({ type: 'error', error: { type: 'invalid_request_error', message: 'Rejected.', param } });
+    const fake = await fakeProvider(({ type, item }) =>
+      type === 'session.update' ? [{ type: 'session.updated' }]
+        : item?.type === 'function_call_output' ? [refused('call_id'), refused('response')] : []);
+    const { events } = listener();
+    const call = await startVoiceCall(input('openrouter', 'openai/gpt-realtime-2.1-mini', `${fake.origin}/api/v1`, events));
+    fake.send({ type: 'response.created' }, { type: 'response.done' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    call.tell('Safari is open.', 'c1');
+    await vi.waitFor(() => expect(fake.got().slice(-2)).toEqual([
+      { type: 'conversation.item.create', item: { type: 'message', role: 'system', content: [{ type: 'input_text', text: expect.stringContaining('Safari is open.') }] } },
+      { type: 'response.create' },
+    ]));
+    call.close();
   });
 
   it('waits with an answer until the one before is over', async () => {

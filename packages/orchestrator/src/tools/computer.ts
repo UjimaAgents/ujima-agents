@@ -27,7 +27,7 @@ const { shape } = StepSchema;
 const ComputerSchema = StepSchema.extend({
   action: z.enum([...LOOKS, ...STEPS]).describe(
     [
-      'open: open an app and read its window, with "text" also a file or a web address in it. A tab that shows the site already is used again.',
+      'open: open an app and read its window, with "text" also a file or a web address in it. A tab that shows the site already is used again. Use this or the address field to go to a web address, never cmd+t or cmd+n.',
       'screenshot: take a picture of the window. You see it, and you can attach it to a reply.',
       'read: read the window again. wait: until the window is ready, or with "name" until that element is there.',
       'press: press an element, the best way when it has a number or a name.',

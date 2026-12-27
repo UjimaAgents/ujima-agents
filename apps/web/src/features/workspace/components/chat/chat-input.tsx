@@ -64,6 +64,13 @@ export interface MentionSuggestion {
 
 type SlashMenuOption = (typeof SLASH_COMMANDS)[number];
 
+export interface ComposerPrefill {
+  content: string;
+  nonce: number;
+  keepDraft?: boolean;
+  attachments?: ChatMessageData["attachments"];
+}
+
 interface UploadedAttachment {
   id: string;
   filename: string;
@@ -476,6 +483,7 @@ function ChatInputComponent({
   onSend,
   onCommand,
   prefill,
+  dropped,
   sendBlockedReason,
   mentionSuggestions = [],
   replyTo,
@@ -497,9 +505,12 @@ function ChatInputComponent({
   onCommand: (command: ThreadCommand, rawContent?: string, metadata?: ConversationMessageMetadata) => Promise<void> | void;
   /**
    * Programmatic composer fill (e.g. a suggested prompt). Each new `nonce`
-   * replaces the draft with `content` and focuses the editor.
+   * replaces the draft with `content` and focuses the editor. With `keepDraft`
+   * the text that was in the box stays below it.
    */
-  prefill?: { content: string; nonce: number };
+  prefill?: ComposerPrefill;
+  /** Files dropped on the chat. Each new list is added once. */
+  dropped?: globalThis.File[];
   /** When set, sending is disabled and this text explains why (tooltip). */
   sendBlockedReason?: string;
   mentionSuggestions?: MentionSuggestion[];
@@ -544,7 +555,6 @@ function ChatInputComponent({
   }
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
-  const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef(content);
@@ -561,7 +571,20 @@ function ChatInputComponent({
   const [appliedPrefillNonce, setAppliedPrefillNonce] = useState(prefill?.nonce);
   if (prefill && prefill.nonce !== appliedPrefillNonce) {
     setAppliedPrefillNonce(prefill.nonce);
-    setContent(prefill.content);
+    const draft = prefill.keepDraft && !content.includes(prefill.content) ? content.trim() : "";
+    setContent(draft ? `${prefill.content}\n\n${draft}` : prefill.content);
+    if (prefill.attachments) {
+      const added = new Set(attachments.map((attachment) => attachment.id));
+      setAttachments([
+        ...attachments,
+        ...prefill.attachments
+          .filter((attachment) => !added.has(attachment.id))
+          .map((attachment) => ({
+            ...attachment,
+            previewUrl: attachment.category === "image" ? thumbnailUrl(attachment.id) : undefined,
+          })),
+      ]);
+    }
     setSelection({ start: prefill.content.length, end: prefill.content.length });
   }
 
@@ -944,6 +967,12 @@ function ChatInputComponent({
     void uploadFiles(files);
   };
 
+  useEffect(() => {
+    if (dropped?.length) queueMicrotask(() => handleFiles(dropped));
+    // Add each drop once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dropped]);
+
   const handleAttachmentInput = (event: ChangeEvent<HTMLInputElement>) => {
     if (readOnly) {
       event.currentTarget.value = "";
@@ -952,11 +981,6 @@ function ChatInputComponent({
     const files = Array.from(event.currentTarget.files ?? []);
     event.currentTarget.value = "";
     handleFiles(files);
-  };
-
-  const handleDrag = (next: boolean) => {
-    if (readOnly) return;
-    setIsDragging(next);
   };
 
   function categorizeAttachment(mimeType: string): AttachmentCategory {
@@ -1159,23 +1183,6 @@ function ChatInputComponent({
       <div
         ref={rootRef}
         className="relative"
-        onDragEnter={(event) => {
-          event.preventDefault();
-          handleDrag(true);
-        }}
-        onDragOver={(event) => {
-          event.preventDefault();
-          handleDrag(true);
-        }}
-        onDragLeave={(event) => {
-          event.preventDefault();
-          handleDrag(false);
-        }}
-        onDrop={(event) => {
-          event.preventDefault();
-          handleDrag(false);
-          handleFiles(Array.from(event.dataTransfer.files ?? []));
-        }}
       >
         <ConfirmDialog
           isOpen={clearConfirmation}
@@ -1252,7 +1259,7 @@ function ChatInputComponent({
         ) : null}
 
         <div
-          className={`rounded-bubble border bg-card p-1.5 shadow-card focus-within:border-accent ${isDragging ? "border-accent ring-2 ring-accent" : "border-line"}`}
+          className="rounded-bubble border border-line bg-card p-1.5 shadow-card focus-within:border-accent"
         >
           {activeReplyTo && (
             <div className="flex items-center gap-2 px-3 pt-1.5">

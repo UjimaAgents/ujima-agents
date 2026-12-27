@@ -7,6 +7,7 @@ import {
   type HumanPause,
 } from '@ujima/agent-core';
 import type { McpServerSummary } from './spirit-mcp-helpers.js';
+import { recentPreviews } from '../utils/pictures.js';
 import { toLoopModel } from './loop-host.js';
 
 export {
@@ -65,6 +66,7 @@ export function runAgentWithRetry(
 ): ReturnType<typeof runAgentLoop> {
   return runAgentLoop({
     ...config,
+    compactTransient: recentPreviews,
     ...toLoopModel(config.model, config.temperature),
     onContextLengthExceeded: hooks.onContextLengthExceeded,
     onFailedStep: async (error) => {

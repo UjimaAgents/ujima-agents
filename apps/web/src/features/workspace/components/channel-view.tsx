@@ -13,6 +13,7 @@ import { DragHandle } from "./workspace-shell";
 import { HistoryButtons } from "./history-buttons";
 import { TerminalDrawer } from "./chat/terminal-drawer";
 import { ChatMessageList, ChatInput, ChangesTab, ChatMessage, ApprovalQueue, type ChatMessageData } from "./chat";
+import type { ComposerPrefill } from "./chat/chat-input";
 import { ChatMenu } from "./chat/chat-menu";
 import { ActivityList, FilesList, RunningNow } from "./channel-panels";
 import { ChannelMembersTab } from "./channel-members-tab";
@@ -40,8 +41,10 @@ import { showChat, useCall } from "@/features/calls/call-store";
 import { EmptyChat } from "./empty-chat";
 import {
   runFailureAction,
-  resolveRetryContent,
+  ownRequest,
+  resolveRetryMessage,
 } from "../run-failure";
+import { dayLabel } from "../lib/format-timestamp";
 import { connectionNotice, sendBlockedReason } from "../connection-status";
 import { TypingIndicator } from "./typing-indicator";
 import { ChannelGoalsBoard } from "./channel-goals-board";
@@ -70,6 +73,23 @@ const EMPTY_RUNS = [] as RunState[];
 /** The side panel next to the conversation. Run details has its own state in the store. */
 type Panel = "people" | "work" | "files" | "activity" | "terminals";
 
+/** A line across the chat: a day, or where you stopped reading. */
+function ListLine({ isNew = false, children }: { isNew?: boolean; children: string }) {
+  const rule = `h-px flex-1 ${isNew ? "bg-accent" : "bg-line"}`;
+  return (
+    <div role="separator" aria-label={children} className={`flex items-center gap-3 py-3 text-label ${isNew ? "font-bold text-accent-ink" : "text-mute"}`}>
+      <span className={rule} />
+      {children}
+      <span className={rule} />
+    </div>
+  );
+}
+
+/** The first message that came after you last read this chat. */
+export function firstUnreadId(messages: ChatMessageData[], unread: number, selfId: string | undefined): string | undefined {
+  return messages.filter((message) => message.senderId !== selfId).slice(unread > 0 ? -unread : messages.length)[0]?.id;
+}
+
 interface ChannelViewProps {
   bootstrap: BootstrapResponse;
   conversation: SelectedConversation;
@@ -83,6 +103,8 @@ interface ChannelViewProps {
   goalMode: boolean;
   onGoalModeChange: (active: boolean) => void;
   onSelectConversation?: (conv: SelectedConversation) => void;
+  /** A search result to show. A new object shows it again. */
+  jump?: { messageId: string };
   onMemberUpdated?: (member: Member) => void;
   onOrgShellApprovalModeChange?: (value: ShellApprovalMode) => Promise<void> | void;
 }
@@ -110,6 +132,7 @@ export function ChannelView({
   goalMode,
   onGoalModeChange,
   onSelectConversation,
+  jump,
   onMemberUpdated,
   onOrgShellApprovalModeChange,
 }: ChannelViewProps) {
@@ -445,7 +468,7 @@ export function ChannelView({
   const hasPrompts = pendingThreadApprovals.length > 0 || Boolean(activeQuestion);
   // A new approval or question scrolls into view like a new message.
   const pendingPromptIds = [...pendingThreadApprovals.map((approval) => approval.id), activeQuestion?.id].join(",");
-  const { scrollToLatest, handleScroll, newMessageCount } = useChatScrollToBottom({
+  const { scrollToLatest, leaveBottom, handleScroll, newMessageCount } = useChatScrollToBottom({
     listRef,
     bottomRef,
     feed,
@@ -454,6 +477,44 @@ export function ChannelView({
     conversationKey: `${conversation.id}:${conversation.type}`,
     virtualizerTotalSize: messageVirtualizer.getTotalSize(),
   });
+
+  // Read before the shell marks the chat as read. Until the store is filled, the page's own numbers count.
+  const [unreadAtOpen] = useState(() => {
+    const { members: loaded, conversationUnreadCounts } = useWorkspaceStore.getState();
+    return (loaded.length > 0 ? conversationUnreadCounts : bootstrap.conversationUnreadCounts)[conversation.id] ?? 0;
+  });
+  const [newFromId, setNewFromId] = useState<string>();
+  const [foundId, setFoundId] = useState<string>();
+  const opened = useRef(false);
+  const shownJump = useRef<typeof jump>(undefined);
+  // The store still holds the last chat on the first draw.
+  const historyLoaded = useWorkspaceStore(
+    (state) => !state.loading && state.conversationKey === `${organizationId}:${currentThreadId}`,
+  );
+  const selfId = bootstrap.auth.member?.id;
+  useEffect(() => {
+    if (!historyLoaded) return;
+    const firstUnread = opened.current ? undefined : firstUnreadId(feed.messages, unreadAtOpen, selfId);
+    opened.current = true;
+    const wanted = jump && jump !== shownJump.current ? jump.messageId : undefined;
+    shownJump.current = jump;
+    const at = (id: string | undefined) => feed.messages.findIndex((message) => message.id === id);
+    const found = at(wanted);
+    const index = found < 0 ? at(firstUnread) : found;
+    if (index < 0) return;
+    requestAnimationFrame(() => {
+      if (firstUnread) setNewFromId(firstUnread);
+      if (found >= 0) setFoundId(wanted);
+      leaveBottom();
+      messageVirtualizer.scrollToIndex(index, { align: found < 0 ? "start" : "center" });
+    });
+  }, [feed.messages, historyLoaded, jump, leaveBottom, messageVirtualizer, selfId, unreadAtOpen]);
+  useEffect(() => {
+    if (!foundId) return;
+    const timer = setTimeout(() => setFoundId(undefined), 2500);
+    return () => clearTimeout(timer);
+  }, [foundId]);
+
   const mentionSuggestions = useMemo(() => (
     members
       .filter((member) => member.id !== bootstrap.auth.member?.id)
@@ -608,35 +669,40 @@ export function ChannelView({
     [isAgent, openDetailsForAgentMessage, panel],
   );
 
-  const [composerPrefill, setComposerPrefill] = useState<{ content: string; nonce: number }>();
-  const prefillComposer = useCallback((content: string) => {
-    setComposerPrefill((current) => ({ content, nonce: (current?.nonce ?? 0) + 1 }));
+  const [composerPrefill, setComposerPrefill] = useState<ComposerPrefill>();
+  const prefillComposer = useCallback((content: string, rest?: Pick<ComposerPrefill, "keepDraft" | "attachments">) => {
+    setComposerPrefill((current) => ({ ...rest, content, nonce: (current?.nonce ?? 0) + 1 }));
   }, []);
+  const editMessage = useCallback(
+    ({ content, attachments }: ChatMessageData) => prefillComposer(content, { keepDraft: true, attachments }),
+    [prefillComposer],
+  );
+  const [dropped, setDropped] = useState<File[]>();
+  const [dragging, setDragging] = useState(false);
   const failedRun = useMemo(() => {
     const runId = feed.errorDetail?.runId;
     return runId ? feed.runs.find((run) => run.id === runId) : undefined;
   }, [feed.errorDetail?.runId, feed.runs]);
-  const retryContent = useMemo(
+  const retryMessage = useMemo(
     () =>
       feed.errorDetail?.runId
-        ? resolveRetryContent(failedRun ?? { startedAt: "" }, feed.messages, bootstrap.auth.member?.id)
+        ? resolveRetryMessage(failedRun ?? { startedAt: "" }, feed.messages, bootstrap.auth.member?.id)
         : undefined,
     [bootstrap.auth.member?.id, failedRun, feed.errorDetail?.runId, feed.messages],
   );
   const [retrying, setRetrying] = useState(false);
-  const retryFailedRun = useCallback(async () => {
-    if (!retryContent) return;
+  const sendAgain = useCallback(async ({ content, attachments }: ChatMessageData) => {
     setRetrying(true);
     try {
       feedRef.current.dismissError();
-      await feedRef.current.sendMessage(retryContent);
+      await feedRef.current.sendMessage(content, undefined, attachments?.map((attachment) => attachment.id));
     } catch {
       // Sending failed — put the message in the composer so nothing is lost.
-      prefillComposer(retryContent);
+      prefillComposer(content, { keepDraft: true, attachments });
     } finally {
       setRetrying(false);
     }
-  }, [prefillComposer, retryContent]);
+  }, [prefillComposer]);
   const failedAgent = feed.errorDetail?.agentId ? memberById.get(feed.errorDetail.agentId) : agentMember;
   const failedAgentName = failedAgent?.name;
   const failureAction = feed.errorDetail && runFailureAction(
@@ -650,7 +716,7 @@ export function ChannelView({
   const composerSendBlocked = sendBlockedReason(feed.connection);
 
   const openRunDetails = useCallback(() => showPanel("run"), [showPanel]);
-  const runSteps = useRunSteps({
+  const { runSteps, savedRuns } = useRunSteps({
     organizationId,
     threadId: currentThreadId,
     conversationName: conversation.name,
@@ -665,14 +731,30 @@ export function ChannelView({
     () => workingRunIds.split(",").flatMap((runId) => runSteps.get(runId) ?? []),
     [runSteps, workingRunIds],
   );
+  /** Only the newest work offers another try, and only while nobody works. */
+  const lastAnswer = hasLiveRuns || isReadOnly ? undefined : feed.messages.findLast((message) => message.streamRunId);
+  // A failed run already offers it in its notice.
+  const askedBeforeAnswer =
+    lastAnswer && lastAnswer.streamRunId !== feed.errorDetail?.runId
+      ? ownRequest([...feed.runs, ...savedRuns].find((run) => run.id === lastAnswer.streamRunId), feed.messages, selfId)
+      : undefined;
   const lineByRun = useMemo(() => {
     const working = new Set(workingRunIds.split(","));
     return new Map(
       [...runSteps]
         .filter(([runId]) => !working.has(runId))
-        .map(([runId, steps]) => [runId, <MessageSteps key={runId} steps={steps} onOpenDetails={openRunDetails} />]),
+        .map(([runId, steps]) => [runId,
+          <MessageSteps
+            key={runId}
+            steps={steps}
+            onOpenDetails={openRunDetails}
+            onRetry={
+              askedBeforeAnswer && !retrying && runId === lastAnswer?.streamRunId ? () => void sendAgain(askedBeforeAnswer) : undefined
+            }
+          />,
+        ]),
     );
-  }, [openRunDetails, runSteps, workingRunIds]);
+  }, [askedBeforeAnswer, lastAnswer?.streamRunId, openRunDetails, retrying, runSteps, sendAgain, workingRunIds]);
   /** A run can write several messages: its steps go on the last one. */
   const lastMessageByRun = useMemo(
     () =>
@@ -879,7 +961,27 @@ export function ChannelView({
           }
         />
 
-        <div data-chat-font-size={chatFontSize} className="flex min-h-0 flex-1 flex-col" aria-busy={Boolean(feed.archiving)}>
+        <div data-chat-font-size={chatFontSize} className="relative flex min-h-0 flex-1 flex-col" aria-busy={Boolean(feed.archiving)}
+          onDragOver={(event) => {
+            if (isReadOnly || !event.dataTransfer.types.includes("Files")) return;
+            event.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+          }}
+          onDrop={(event) => {
+            if (!dragging) return;
+            event.preventDefault();
+            setDragging(false);
+            setDropped([...event.dataTransfer.files]);
+          }}
+        >
+          {dragging ? (
+            <p className="pointer-events-none absolute inset-3 z-30 grid place-items-center rounded-panel border-2 border-dashed border-accent bg-card/90 text-section text-accent-ink">
+              Drop files to add them to your message
+            </p>
+          ) : null}
           <ChatMessageList ref={listRef} onScroll={handleScroll} className="px-3.5! md:px-6!">
             <div className="mx-auto flex min-h-full w-full max-w-200 flex-col justify-end">
               {feed.loading && feed.messages.length === 0 ? (
@@ -889,14 +991,18 @@ export function ChannelView({
                   {virtualMessageRows.map((virtualRow) => {
                     const message = feed.messages[virtualRow.index];
                     if (!message) return null;
+                    const day = message.createdAt && dayLabel(message.createdAt);
+                    const before = feed.messages[virtualRow.index - 1]?.createdAt;
                     return (
                       <div
                         key={message.id}
                         data-index={virtualRow.index}
                         ref={messageVirtualizer.measureElement}
-                        className="absolute left-0 top-0 w-full pb-1"
+                        className={`absolute left-0 top-0 w-full rounded-bubble pb-1 transition-colors duration-700 ${message.id === foundId ? "bg-tint-strong" : ""}`}
                         style={{ transform: `translateY(${virtualRow.start}px)` }}
                       >
+                        {day && (!before || dayLabel(before) !== day) ? <ListLine>{day}</ListLine> : null}
+                        {message.id === newFromId ? <ListLine isNew>New</ListLine> : null}
                         {message.streamRunId && lastMessageByRun.get(message.streamRunId) === message.id
                           ? fallbackLine(message.streamRunId)
                           : null}
@@ -909,6 +1015,7 @@ export function ChannelView({
                           onOpenWorkflowRun={openWorkflowRunDrawer}
                           colorIndex={agentIndex(members, message.senderId ?? "")}
                           onReply={setReplyTo}
+                          onEdit={isReadOnly ? undefined : editMessage}
                           selfId={bootstrap.auth.member?.id}
                           steps={
                             message.streamRunId && lastMessageByRun.get(message.streamRunId) === message.id
@@ -1013,8 +1120,8 @@ export function ChannelView({
                         {failureAction.label}
                       </Button>
                     ) : null}
-                    {retryContent && !isReadOnly ? (
-                      <Button size="sm" busy={retrying} disabled={Boolean(composerSendBlocked)} onClick={() => void retryFailedRun()}>
+                    {retryMessage && !isReadOnly ? (
+                      <Button size="sm" busy={retrying} disabled={Boolean(composerSendBlocked)} onClick={() => void sendAgain(retryMessage)}>
                         Try again
                       </Button>
                     ) : null}
@@ -1043,6 +1150,7 @@ export function ChannelView({
                   : `Message #${conversation.name}, or @ an agent`
               }
               prefill={composerPrefill}
+              dropped={dropped}
               sendBlockedReason={composerSendBlocked}
               mentionSuggestions={mentionSuggestions}
               replyTo={replyTo}
@@ -1112,7 +1220,7 @@ export function ChannelView({
           onClose={closePanel}
           footer={<p className="text-small text-mute">Files that you or an agent add to the chat show here.</p>}
         >
-          <FilesList messages={feed.messages} loading={feed.loading} organizationId={organizationId} />
+          <FilesList messages={feed.messages} loading={feed.loading} organizationId={organizationId ?? ""} />
         </SidePanel>
       ) : openPanel === "activity" ? (
         <SidePanel title="Activity" onClose={closePanel}>

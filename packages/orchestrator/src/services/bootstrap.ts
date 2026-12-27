@@ -26,6 +26,7 @@ export interface BootstrapResponse {
   activeRuns: BootstrapSnapshot['activeRuns'];
   skills: SkillInstall[];
   conversationUnreadCounts: Record<string, number>;
+  lastMessages: Record<string, { senderId: string; text: string }>;
   auth: AuthState;
 }
 
@@ -86,8 +87,25 @@ export class BootstrapService {
       conversationUnreadCounts: member
         ? this.buildConversationUnreadCounts(snapshot, member.id)
         : {},
+      lastMessages: member ? this.buildLastMessages(snapshot, member.id) : {},
       auth: authState,
     };
+  }
+
+  private buildLastMessages(snapshot: BootstrapSnapshot, memberId: string): BootstrapResponse['lastMessages'] {
+    if (!snapshot.organization) return {};
+    const agentByThread = new Map(
+      snapshot.members
+        .filter((peer) => peer.kind === 'agent' && peer.id !== memberId)
+        .map((peer) => [getDirectMessageThreadId(memberId, peer.id), peer.id]),
+    );
+    const last = this.repo.lastMessageByThread(snapshot.organization.id, [...agentByThread.keys()]);
+    return Object.fromEntries(
+      [...last].map(([threadId, { senderId, content }]) => [
+        agentByThread.get(threadId),
+        { senderId, text: content.slice(0, 300) },
+      ]),
+    );
   }
 
   private buildConversationUnreadCounts(snapshot: BootstrapSnapshot, memberId: string): Record<string, number> {

@@ -18,14 +18,15 @@ function answer({ cmd, bundleId, ...request }) {
   const world = read();
   if (cmd === 'status') return { trusted: world.trusted, pictures: world.pictures !== false };
   if (cmd === 'pill' || cmd === 'ask') return {};
+  if (cmd === 'frame' && world.frames) appendFileSync(world.frames, 'frame\n');
   if (cmd === 'frame') return world.pictures === false ? {} : { image: 'AAAA', width: 960, height: 600, pointer: { x: 0.5, y: 0.25, act: 'press', count: 1 } };
   if (cmd === 'apps') return { apps: world.apps };
   if (cmd === 'open' && request.text) appendFileSync(world.log, `open ${request.text}\n`);
   if (cmd === 'open') return { pid: world.apps.find((app) => app.bundleId === bundleId).pid ?? 1 };
   if (!world.trusted) throw new Fail('No permission', 'access');
   const view = () => {
-    const { window, dialog = false, controls, language = 'en' } = read();
-    return { window, dialog, controls, language, cut: false, menus: ['File'] };
+    const { window, dialog = false, lost = false, controls, language = 'en' } = read();
+    return { window, dialog, lost, controls, language, cut: false, menus: ['File'] };
   };
   if (cmd === 'look') return view();
   if (cmd === 'wait') {

@@ -298,7 +298,8 @@ export async function runAgentLoop(input: LoopModel & {
   providerOptions?: Parameters<typeof streamText>[0]['providerOptions'];
   toolChoice?: Parameters<typeof streamText>[0]['toolChoice'];
   abortSignal?: AbortSignal;
-  /** Returns the messages that arrived since the last call. The next step sees them. */
+  /** Drops superseded transient input before a model request, including a retry. */
+  compactTransient?: (messages: ModelMessage[]) => ModelMessage[];
   loadInterruptMessages?: () => Promise<ModelMessage[]> | ModelMessage[];
   onChunk?: (chunk: AgentLoopChunk) => PromiseLike<void> | void;
   onStepFinish?: (step: AgentLoopStep, steps: AgentLoopStep[]) => PromiseLike<void> | void;
@@ -312,7 +313,8 @@ export async function runAgentLoop(input: LoopModel & {
   onContextLengthExceeded?: (error: ContextLengthExceededError) => Promise<ModelMessage[] | null>;
 }): Promise<AgentLoopResult> {
   const steps: AgentLoopStep[] = [];
-  let messages = sanitizeModelMessages(input.messages);
+  const compact = input.compactTransient ?? ((items: ModelMessage[]) => items);
+  let messages = compact(sanitizeModelMessages(input.messages));
   let responseMessages: ModelMessage[] = [];
   let stepIsOpen = false;
   let stepCalledTool = false;
@@ -378,7 +380,7 @@ export async function runAgentLoop(input: LoopModel & {
           else interrupts.set(nextMessages.length, arrived);
         }
         if (!interrupts.size) return undefined;
-        return { messages: sanitizeModelMessages(withInterrupts(nextMessages, interrupts)) };
+        return { messages: compact(sanitizeModelMessages(withInterrupts(nextMessages, interrupts))) };
       },
       onError: () => {
         stepBroke = true;
@@ -430,7 +432,7 @@ export async function runAgentLoop(input: LoopModel & {
       contextReduced = true;
       return (await input.onContextLengthExceeded?.(classified)) ?? null;
     }
-    const all = withInterrupts([...messages, ...responseMessages], interrupts);
+    const all = compact(withInterrupts([...messages, ...responseMessages], interrupts));
     if (!blind && !stepHasOutput && /image|vision|multimodal|modalit/i.test(errorText(error)) && all.some((message) => message.role === 'user' && typeof message.content !== 'string' && message.content.some(({ type }) => type === 'image'))) {
       blind = true;
       return withoutPictures(all);

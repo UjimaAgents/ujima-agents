@@ -257,8 +257,9 @@ export const answerDecider =
 
 /** A microphone also hears words for other people in the room. */
 const ON_CALL =
-  '`newest_message` was heard on a call with this team. No for everyone when it is not for the team, ' +
-  'such as words to another person in the room, to oneself, or half a sentence. ';
+  '`newest_message` is live speech on a call with this team. Use the previous turns to understand short phrases, interruptions and repeated questions. ' +
+  'A greeting, a microphone check or asking why nobody answered is addressed to the team. Pick one speaker promptly unless the caller wants everyone. ' +
+  'No for everyone for background conversation, self-talk or an unfinished fragment that has no clear meaning in context. ';
 
 const shouldAnswer = (name: string, role: string, onCall?: boolean) =>
   (onCall ? ON_CALL : '') +
