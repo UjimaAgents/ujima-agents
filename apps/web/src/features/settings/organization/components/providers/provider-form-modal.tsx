@@ -47,9 +47,11 @@ function ProviderFormModalActive({
   initialBaseUrl = "",
   initialFallbackModel = "",
 }: Props) {
+  const defaultMode = (provider: string) =>
+    provider === "openai" && !usedProviderNames.has("openai-codex") ? "codex" : "apikey";
   const [uiProvider, setUiProvider] = useState(resolveUiProviderToken(initialName));
   const [authMode, setAuthMode] = useState<ProviderAuthModeUI>(
-    resolveAuthMode(initialName) ?? "apikey",
+    mode === "add" && initialName === "openai" ? defaultMode(initialName) : resolveAuthMode(initialName) ?? "apikey",
   );
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState(initialBaseUrl);
@@ -62,8 +64,9 @@ function ProviderFormModalActive({
   const isUpdate = mode === "update";
 
   const internalToken = resolveInternalProviderToken(uiProvider, authMode);
-  const liveModels = useProviderModels(orgId, [internalToken]);
   const isCodexMode = internalToken === "openai-codex";
+  const showModel = uiProvider && (!isCodexMode || codexConnected || isUpdate);
+  const liveModels = useProviderModels(showModel ? orgId : undefined, [internalToken]);
   const isClaudeCodeMode = internalToken === "anthropic-claude-code";
   const canSave = Boolean(
     internalToken && (apiKey.trim() || isKeylessProviderKind(internalToken) || (isCodexMode && codexConnected) || (isClaudeCodeMode && claudeCodeConnected) || (isUpdate && (baseUrl.trim() !== initialBaseUrl.trim() || fallbackModel.trim() !== initialFallbackModel))),
@@ -99,11 +102,13 @@ function ProviderFormModalActive({
     setFallbackModel("");
     setCodexConnected(false);
     setClaudeCodeConnected(false);
-    setAuthMode("apikey");
+    setAuthMode(defaultMode(next));
   };
 
   const handleAuthModeChange = (mode: ProviderAuthModeUI) => {
     setAuthMode(mode);
+    setApiKey("");
+    setFallbackModel("");
     setCodexConnected(false);
     setClaudeCodeConnected(false);
     if (mode === "codex") setBaseUrl("");
@@ -173,7 +178,7 @@ function ProviderFormModalActive({
           </FieldShell>
         ) : null}
 
-        {uiProvider ? (
+        {showModel ? (
           <FieldShell
             label="Fallback model"
             htmlFor="fallback-model"

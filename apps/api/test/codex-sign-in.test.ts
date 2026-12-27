@@ -17,6 +17,7 @@ describe('the sign-in to Codex', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     home = mkdtempSync(join(tmpdir(), 'ujima-codex-sign-in-'));
     vi.stubEnv('CODEX_HOME', home);
+    vi.stubEnv('UJIMA_HOME', home);
     vi.stubGlobal('fetch', async (url: string) =>
       url.endsWith('/usercode')
         ? Response.json({ device_auth_id: 'device', user_code: 'CODE', interval: 1, expires_in: 60 })
@@ -66,8 +67,8 @@ describe('the sign-in to Codex', () => {
     // The answer stays the same when the web app asks again.
     expect(await status(loginId)).toEqual({ status: 'completed' });
     expect(await status(loginId)).toEqual({ status: 'completed' });
-    expect(JSON.parse(readFileSync(join(home, 'auth.json'), 'utf8'))).toEqual({
-      kept: 1,
+    expect(JSON.parse(readFileSync(join(home, 'auth.json'), 'utf8'))).toEqual({ kept: 1, tokens: { access_token: 'old', account_id: 'old' } });
+    expect(JSON.parse(readFileSync(join(home, 'codex', 'auth.json'), 'utf8'))).toEqual({
       auth_mode: 'chatgpt',
       tokens: { id_token: `x.${claims}.y`, access_token: 'access', refresh_token: 'refresh', account_id: 'new' },
       last_refresh: new Date().toISOString(),

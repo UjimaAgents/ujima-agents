@@ -171,13 +171,20 @@ const CODEX_SIGN_IN_ENDED = 'Your ChatGPT sign-in has ended. Sign in again.';
 /** The version of the Codex program whose models Ujima asks for when none is installed. */
 const CODEX_VERSION = '0.179.0';
 
+/** Account setup needs a live response. Cached models alone cannot confirm a sign-in. */
+export async function verifyChatGPTLogin(): Promise<boolean> {
+  if (!readCodexLogin()?.accessToken) return false;
+  return (await checkCodex({ provider: 'openai-codex', timeoutMs: 10_000 }, true)).ok;
+}
+
 /** Asks Codex for its models, which costs nothing, and keeps the list. */
-async function checkCodex({ baseUrl, timeoutMs = 15_000, includeReleaseDates }: ProviderProbeInput): Promise<ProviderProbeResult> {
+async function checkCodex({ baseUrl, timeoutMs = 15_000, includeReleaseDates }: ProviderProbeInput, verify = false): Promise<ProviderProbeResult> {
   const { client_version: version = CODEX_VERSION } = await savedCodexModels();
   const url = `${baseUrl?.trim().replace(/\/+$/, '') || CODEX_BASE_URL}/models?client_version=${encodeURIComponent(version)}`;
   try {
     const response = await codexFetch(codexAccessToken)(url, { signal: AbortSignal.timeout(timeoutMs) });
     if (response.status === 401) return failure('auth', CODEX_SIGN_IN_ENDED);
+    if (verify && !response.ok) return failure('unreachable', 'Could not verify ChatGPT access.');
     keepCodexModels(response.ok ? await response.json().catch(() => null) : null);
     return {
       ok: true,

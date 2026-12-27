@@ -3,9 +3,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { isRouterKind, ROUTERS } from "@ujima/shared/browser";
 import { TextInput } from "@/components/ui/form-fields";
-import { CheckCircle2, ExternalLink, Copy, Check, Loader2, RefreshCw } from "lucide-react";
+import { CheckCircle2, ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Notice } from "@/components/ui/notice";
 import { Segmented } from "@/components/ui/parts";
 import {
   isCodexProvider,
@@ -16,6 +15,7 @@ import {
   type ProviderAuthModeUI,
 } from "./catalog";
 import { OpenRouterSignInButton, canSignInToOpenRouter } from "./openrouter-sign-in";
+import { ChatGPTSignIn } from "./chatgpt-sign-in";
 import { clientFetchJson } from "@/lib/client-api";
 
 export function ProviderCredentialField({
@@ -46,52 +46,6 @@ export function ProviderCredentialField({
   const isClaudeCode = isClaudeCodeProvider(provider);
   // An explicit authMode wins so the user can switch a subscription provider back to an API key.
   const effectiveMode: ProviderAuthModeUI = authMode ?? (isCodex ? "codex" : isClaudeCode ? "claude-code" : "apikey");
-
-  const [loginState, setLoginState] = useState<
-    "checking" | "idle" | "starting" | "authorizing" | "completed" | "failed"
-  >("checking");
-  const [userCode, setUserCode] = useState("");
-  const [verificationUrl, setVerificationUrl] = useState("");
-  const [loginId, setLoginId] = useState("");
-  const [errorMsg, setErrorMsg] = useState("");
-  const [copied, setCopied] = useState(false);
-
-  // Check initial login status
-  useEffect(() => {
-    if (effectiveMode !== "codex") {
-      onCodexConnectionChange?.(false);
-      return;
-    }
-    onCodexConnectionChange?.(false);
-
-    let active = true;
-    async function checkStatus() {
-      try {
-        const body = await clientFetchJson<{ status?: string }>(
-          "/api/auth/openai/codex/status?loginId=check",
-          {},
-          "Unable to check Codex connection.",
-        );
-        if (!active) return;
-        if (body.status === "completed") {
-          setLoginState("completed");
-          onCodexConnectionChange?.(true);
-        } else {
-          setLoginState("idle");
-          onCodexConnectionChange?.(false);
-        }
-      } catch {
-        if (active) {
-          setLoginState("idle");
-          onCodexConnectionChange?.(false);
-        }
-      }
-    }
-    void checkStatus();
-    return () => {
-      active = false;
-    };
-  }, [effectiveMode, onCodexConnectionChange]);
 
   // Claude Code detection: check ~/.claude/ directory
   const [claudeCodeState, setClaudeCodeState] = useState<
@@ -127,70 +81,6 @@ export function ProviderCredentialField({
     void checkClaudeCode();
     return () => { active = false; };
   }, [effectiveMode, onClaudeCodeConnectionChange, claudeCodeRefresh]);
-
-  // Handle polling during authorization
-  useEffect(() => {
-    if (loginState !== "authorizing" || !loginId) return;
-
-    let active = true;
-    let timer: NodeJS.Timeout;
-
-    async function poll() {
-      try {
-        const body = await clientFetchJson<{ status?: string; error?: string }>(
-          `/api/auth/openai/codex/status?loginId=${encodeURIComponent(loginId)}`,
-          {},
-          "Unable to check Codex authorization.",
-        );
-        if (!active) return;
-        if (body.status === "completed") {
-          setLoginState("completed");
-          onCodexConnectionChange?.(true);
-        } else if (body.status !== "pending") {
-          setLoginState("failed");
-          setErrorMsg(body.error || "Authorization failed or timed out.");
-          onCodexConnectionChange?.(false);
-        } else {
-          timer = setTimeout(poll, 2000);
-        }
-      } catch {
-        if (active) timer = setTimeout(poll, 2000);
-      }
-    }
-
-    timer = setTimeout(poll, 2000);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [loginState, loginId, onCodexConnectionChange]);
-
-  const handleStartLogin = async () => {
-    setLoginState("starting");
-    setErrorMsg("");
-    try {
-      const data = await clientFetchJson<{
-        userCode: string;
-        verificationUrl: string;
-        loginId: string;
-      }>("/api/auth/openai/codex/start", { method: "POST" }, "Failed to start login flow.");
-      setUserCode(data.userCode);
-      setVerificationUrl(data.verificationUrl);
-      setLoginId(data.loginId);
-      setLoginState("authorizing");
-      onCodexConnectionChange?.(false);
-    } catch (err) {
-      setLoginState("failed");
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-      onCodexConnectionChange?.(false);
-    }
-  };
-
-  const handleCopyCode = () => {
-    void navigator.clipboard.writeText(userCode);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
 
   const keyInput = (placeholder: string, inputClassName?: string) => (
     <TextInput
@@ -237,7 +127,6 @@ export function ProviderCredentialField({
     );
   }
 
-  const subscriptionMode = isOpenAI ? "codex" : "claude-code";
   const recheck = () => setClaudeCodeRefresh((value) => value + 1);
 
   return (
@@ -246,10 +135,13 @@ export function ProviderCredentialField({
         <Segmented
           label="Sign-in method"
           value={effectiveMode}
-          onChange={onAuthModeChange}
-          options={[
+          onChange={(mode) => { if (mode !== effectiveMode) onAuthModeChange(mode); }}
+          options={isOpenAI ? [
+            { value: "codex", label: "ChatGPT" },
             { value: "apikey", label: "API key" },
-            { value: subscriptionMode, label: isOpenAI ? "Codex" : "Claude Code" },
+          ] : [
+            { value: "apikey", label: "API key" },
+            { value: "claude-code", label: "Claude Code" },
           ]}
         />
       ) : null}
@@ -280,61 +172,7 @@ export function ProviderCredentialField({
           )}
         </>
       ) : (
-        <>
-          {loginState === "checking" && <Checking>Checking Codex login…</Checking>}
-          {loginState === "idle" && (
-            <Panel title="Use your Codex login">
-              <p className="text-small text-mute">ChatGPT Plus or Pro, no API key.</p>
-              <Button size="sm" onClick={handleStartLogin}>
-                Connect Codex
-              </Button>
-            </Panel>
-          )}
-          {loginState === "starting" && <Checking>Starting login…</Checking>}
-          {loginState === "authorizing" && (
-            <Panel title="Waiting for OpenAI">
-              <div className="flex w-full items-center justify-between gap-3 rounded-field border border-line px-4 py-2">
-                <span className="font-mono text-section tracking-wider select-all">{userCode}</span>
-                <Button kind="soft" size="xs" onClick={handleCopyCode}>
-                  {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-                  {copied ? "Copied" : "Copy code"}
-                </Button>
-              </div>
-              <p className="text-small text-mute">
-                <a
-                  href={verificationUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 font-bold text-accent-ink underline"
-                >
-                  Open device page
-                  <ExternalLink className="size-3.5" aria-hidden="true" />
-                </a>
-                <span className="ml-2">Paste the code there.</span>
-              </p>
-            </Panel>
-          )}
-          {loginState === "completed" && (
-            <Panel title={<Connected>Codex connected</Connected>}>
-              <Button kind="soft" size="sm" onClick={handleStartLogin}>
-                <RefreshCw aria-hidden="true" />
-                Reconnect
-              </Button>
-            </Panel>
-          )}
-          {loginState === "failed" && (
-            <Notice
-              kind="bad"
-              title="Login failed"
-              body={errorMsg}
-              actions={
-                <Button kind="card" size="sm" onClick={handleStartLogin}>
-                  Try again
-                </Button>
-              }
-            />
-          )}
-        </>
+        <ChatGPTSignIn onChange={onCodexConnectionChange} />
       )}
     </div>
   );

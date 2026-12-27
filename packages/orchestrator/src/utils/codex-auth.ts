@@ -24,7 +24,13 @@ interface CodexAuthFile {
   tokens?: { access_token?: unknown; refresh_token?: unknown } | null;
 }
 
+function ujimaAuthPath(): string {
+  return join(process.env.UJIMA_HOME?.trim() || join(homedir(), '.ujima'), 'codex', 'auth.json');
+}
+
 function codexAuthPath(): string {
+  const local = ujimaAuthPath();
+  if (existsSync(local)) return local;
   return join(process.env.CODEX_HOME?.trim() || join(homedir(), '.codex'), 'auth.json');
 }
 
@@ -48,14 +54,21 @@ export function readCodexLogin(): { accessToken?: string; apiKey?: string } | nu
 }
 
 export function hasCodexLogin(): boolean {
-  return readCodexLogin() !== null;
+  return !!readCodexLogin()?.accessToken;
 }
 
 /** Saves new tokens. The file is replaced in one step, so that Codex never reads half of it. */
-export function saveCodexTokens({ access_token, id_token, refresh_token }: CodexTokens): void {
-  const file = codexAuthPath();
+export function saveCodexTokens(tokens: CodexTokens): void {
+  writeTokens(codexAuthPath(), readCodexAuthFile(), tokens);
+}
+
+/** A new sign-in belongs to Ujima. Never mix two accounts or replace the CLI login. */
+export function saveUjimaCodexLogin(tokens: CodexTokens): void {
+  writeTokens(ujimaAuthPath(), {}, tokens);
+}
+
+function writeTokens(file: string, auth: CodexAuthFile, { access_token, id_token, refresh_token }: CodexTokens): void {
   const path = existsSync(file) ? realpathSync(file) : file;
-  const auth = readCodexAuthFile();
   const accountId = (id_token && readCodexToken(id_token).accountId) || readCodexToken(access_token).accountId;
   const next = {
     ...auth,
@@ -133,6 +146,6 @@ export function resolveOpenAICredential(params: {
     if (params.providerName !== 'openai-codex') return null;
   }
   const login = readCodexLogin();
-  if (!login) return null;
+  if (!login || (login.apiKey && (params.authMode === 'chatgpt' || stored === CODEX_SESSION_MARKER))) return null;
   return login.apiKey ? { kind: 'openai', apiKey: login.apiKey } : { kind: 'openai-codex', codexToken: codexAccessToken };
 }

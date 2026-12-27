@@ -8,7 +8,7 @@ export function credentialStatusLabel(providerName: string, hasKey: boolean, aut
     return hasKey ? "Local Claude Code login" : "Needs Claude Code login";
   }
   if (isCodexProvider(providerName) || authMode === "codex" || authMode === "chatgpt") {
-    return hasKey ? "Local Codex login" : "Needs Codex login";
+    return hasKey ? "ChatGPT account" : "Sign in with ChatGPT";
   }
   if (isKeylessProviderKind(providerName)) return "Local server, no API key needed";
   return hasKey ? "API key configured" : "Not configured";

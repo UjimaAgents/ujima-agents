@@ -89,7 +89,7 @@ const PROVIDER_LABELS = new Map(
   PROVIDER_OPTIONS.map((option) => [option.token, option.label]),
 );
 // Internal-only tokens that are not in PROVIDER_OPTIONS but still need labels.
-PROVIDER_LABELS.set("openai-codex", "OpenAI Codex");
+PROVIDER_LABELS.set("openai-codex", "ChatGPT");
 PROVIDER_LABELS.set("anthropic-claude-code", "Claude Code");
 
 export function normalizeProviderToken(value: string) {
@@ -142,7 +142,7 @@ export function isSubscriptionProvider(token: string) {
  */
 export function providerConnectionLabel(token: string) {
   const normalized = normalizeProviderToken(token);
-  if (normalized === "openai-codex") return "OpenAI · ChatGPT subscription (Codex)";
+  if (normalized === "openai-codex") return "OpenAI · ChatGPT subscription";
   if (normalized === "anthropic-claude-code") return "Anthropic · Claude Code subscription";
   if (normalized === "ollama") return "Ollama · local server";
   return `${providerLabelFromToken(normalized)} · API key`;

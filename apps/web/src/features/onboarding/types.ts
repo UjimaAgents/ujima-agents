@@ -142,8 +142,8 @@ export const INITIAL_DRAFT: OnboardingDraft = {
       agentName: "Senior Engineer",
       title: "Senior Engineer",
       instructions: "Lead architecture, code quality, and complex implementation.",
-      llm: "openai",
-      model: defaultModelForProvider("openai"),
+      llm: "openai-codex",
+      model: defaultModelForProvider("openai-codex"),
       channelIds: ["channel-general"],
     },
     {
@@ -152,8 +152,8 @@ export const INITIAL_DRAFT: OnboardingDraft = {
       agentName: "Software Engineer",
       title: "Software Engineer",
       instructions: "Implement features, fix bugs, and write tests.",
-      llm: "openai",
-      model: defaultModelForProvider("openai"),
+      llm: "openai-codex",
+      model: defaultModelForProvider("openai-codex"),
       channelIds: ["channel-general"],
     },
     {
@@ -162,8 +162,8 @@ export const INITIAL_DRAFT: OnboardingDraft = {
       agentName: "Code Reviewer",
       title: "Code Reviewer",
       instructions: "Review changes and enforce quality standards.",
-      llm: "openai",
-      model: defaultModelForProvider("openai"),
+      llm: "openai-codex",
+      model: defaultModelForProvider("openai-codex"),
       channelIds: ["channel-general"],
     },
     {
@@ -172,8 +172,8 @@ export const INITIAL_DRAFT: OnboardingDraft = {
       agentName: "Product Manager",
       title: "Product Manager",
       instructions: "Define requirements, priorities, and product direction.",
-      llm: "openai",
-      model: defaultModelForProvider("openai"),
+      llm: "openai-codex",
+      model: defaultModelForProvider("openai-codex"),
       channelIds: ["channel-general"],
     },
   ],
@@ -187,7 +187,7 @@ export const INITIAL_DRAFT: OnboardingDraft = {
     { id: "report-pm", subjectName: "product-manager", managerName: OWNER_MANAGER_SENTINEL },
   ],
   providers: [
-    { id: "provider-default", name: "openai", apiKey: "" },
+    { id: "provider-default", name: "openai-codex", apiKey: "" },
   ],
   policies: {
     requireApprovalForWrites: false,

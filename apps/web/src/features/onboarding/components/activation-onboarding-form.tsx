@@ -131,8 +131,8 @@ export function ActivationOnboardingForm(props: Props) {
 
   const chooseProvider = (uiToken: string) => {
     const current = draft.providers[0];
-    // Always reset to apikey when switching providers
-    const name = resolveInternalProviderToken(uiToken, "apikey");
+    if (resolveUiProviderToken(current.name) === uiToken) return;
+    const name = resolveInternalProviderToken(uiToken, uiToken === "openai" ? "codex" : "apikey");
     onChange({
       ...draft,
       providers: [{ id: current.id, name, apiKey: "", ...(providerUsesServerUrl(name) ? { baseUrl: DEFAULT_OLLAMA_BASE_URL } : {}) }],
@@ -302,7 +302,7 @@ export function ActivationOnboardingForm(props: Props) {
             </FieldShell>
           ) : (
             <FieldShell
-              label={isSubscription ? "Connection" : provider.name === "openrouter" ? "Account" : "API key"}
+              label={chosenProvider === "openai" ? "Sign-in method" : isSubscription ? "Connection" : provider.name === "openrouter" ? "Account" : "API key"}
               htmlFor="providerApiKey"
               hint={
                 isSubscription
@@ -329,7 +329,7 @@ export function ActivationOnboardingForm(props: Props) {
                   onAuthModeChange={(mode) => {
                     // Encode auth mode directly in provider name
                     const internalName = resolveInternalProviderToken(resolveUiProviderToken(provider.name), mode);
-                    onChange({ ...draft, providers: [{ ...provider, name: internalName, apiKey: "" }], roles: draft.roles.map((item) => ({ ...item, llm: internalName })) });
+                    onChange({ ...draft, providers: [{ ...provider, name: internalName, apiKey: "" }], roles: draft.roles.map((item) => ({ ...item, llm: internalName, model: "" })) });
                   }}
                   onCodexConnectionChange={handleCodexStatus}
                   onClaudeCodeConnectionChange={handleClaudeCodeStatus}

@@ -96,7 +96,7 @@ An agent can still mention a colleague whose role has the tool. The `tools` list
 - Provider keys, connector secrets, and connector sign-ins are plain-text files in `~/.ujima/secrets`, readable only by your user. They are not encrypted.
 - Signing out of a connector deletes its tokens here. It does not cancel them at the provider.
 - Shell commands and connectors do not receive the secrets in Ujima's own environment. A connector gets only the secrets you add to it.
-- Agents on a ChatGPT subscription share the Codex login of your computer. In the web UI, only the owner can replace it.
+- Agents on a ChatGPT subscription share one account. Only the owner can switch accounts after setup. Ujima saves new logins under `UJIMA_HOME/codex`. Reusing an existing Codex login shares that login and its token renewals with the CLI.
 - The browser sends a key to the local API once and does not store it.
 - Owner sign-in uses a session cookie that page scripts cannot read. The API token stays on the server.
 

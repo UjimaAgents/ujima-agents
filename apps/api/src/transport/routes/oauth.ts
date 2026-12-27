@@ -8,36 +8,46 @@ import {
   OPENAI_AUTH_ISSUER,
   hasClaudeCodeLogin,
   hasCodexLogin,
-  saveCodexTokens,
+  saveUjimaCodexLogin,
+  verifyChatGPTLogin,
   type ApiRepository,
   type AuthService,
   type CodexTokens,
 } from '@ujima/orchestrator';
 import { readSessionToken } from '../session-token.js';
+import { openCodexBrowserLogin } from './codex-browser.js';
 import { apiError, errorMessage } from './route-errors.js';
 
 interface CodexLoginSession {
   loginId: string;
-  deviceAuthId: string;
-  verificationUrl: string;
-  userCode: string;
+  controller: AbortController;
   status: 'pending' | 'completed' | 'failed' | 'timeout';
   error?: string;
-  expiresAt: number;
+}
+
+interface DeviceCode {
+  deviceAuthId: string;
+  userCode: string;
   intervalMs: number;
 }
 
 const DEVICE_VERIFICATION_URL = `${OPENAI_AUTH_ISSUER}/codex/device`;
 const OAUTH_POLLING_SAFETY_MARGIN_MS = 3000;
-/** How long the web app can still ask how a sign-in ended. */
-const KEEP_RESULT_MS = 10 * 60 * 1000;
-const activeLoginSessions = new Map<string, CodexLoginSession>();
+const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
 
-setInterval(() => {
-  for (const [loginId, session] of activeLoginSessions.entries()) {
-    if (Date.now() > session.expiresAt + KEEP_RESULT_MS) activeLoginSessions.delete(loginId);
-  }
-}, 60 * 1000);
+function finish(session: CodexLoginSession, status: 'completed' | 'failed' | 'timeout', error?: string) {
+  if (session.status !== 'pending') return;
+  session.status = status;
+  session.error = error;
+  session.controller.abort();
+}
+
+function saveLogin(session: CodexLoginSession, tokens: CodexTokens) {
+  if (session.status !== 'pending') return false;
+  saveUjimaCodexLogin(tokens);
+  finish(session, 'completed');
+  return true;
+}
 
 /** Asks the sign-in service. The answer is null when it cannot be reached or is busy, and then the caller asks again. */
 async function askSignInService(path: string, init: RequestInit): Promise<Response | null> {
@@ -46,9 +56,25 @@ async function askSignInService(path: string, init: RequestInit): Promise<Respon
   return response && response.status < 500 && response.status !== 429 ? response : null;
 }
 
-async function startCodexLogin(): Promise<{ loginId: string; verificationUrl: string; userCode: string }> {
+async function startCodexLogin(session: CodexLoginSession, browser: boolean) {
+  const { loginId, controller } = session;
+  if (browser) {
+    const verificationUrl = await openCodexBrowserLogin(controller.signal, async (code, verifier, redirect) => {
+      try {
+        const tokens = code && await exchangeCodexTokens(code, verifier, redirect);
+        if (tokens) return saveLogin(session, tokens);
+      } catch {
+        // Only send a generic error to the callback page and the web app.
+      }
+      finish(session, 'failed');
+      return false;
+    });
+    if (verificationUrl) return { loginId, verificationUrl };
+  }
+  controller.signal.throwIfAborted();
   const response = await fetch(`${OPENAI_AUTH_ISSUER}/api/accounts/deviceauth/usercode`, {
     method: 'POST',
+    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
     headers: {
       'Content-Type': 'application/json',
       'User-Agent': 'ujima/0.0.1',
@@ -65,42 +91,36 @@ async function startCodexLogin(): Promise<{ loginId: string; verificationUrl: st
   };
   if (!body.device_auth_id || !body.user_code) throw new Error('Invalid ChatGPT device login response');
 
-  const loginId = randomUUID();
-  const session: CodexLoginSession = {
-    loginId,
+  const expiry = setTimeout(() => finish(session, 'timeout'), (body.expires_in ?? 600) * 1000);
+  controller.signal.addEventListener('abort', () => clearTimeout(expiry), { once: true });
+  void pollCodexLogin(session, {
     deviceAuthId: body.device_auth_id,
-    verificationUrl: DEVICE_VERIFICATION_URL,
     userCode: body.user_code,
-    status: 'pending',
-    expiresAt: Date.now() + (body.expires_in ?? 600) * 1000,
     intervalMs: Math.max(Number(body.interval) || 5, 1) * 1000,
-  };
-  activeLoginSessions.set(loginId, session);
-  void pollCodexLogin(session);
-  return { loginId, verificationUrl: session.verificationUrl, userCode: session.userCode };
+  });
+  return { loginId, verificationUrl: DEVICE_VERIFICATION_URL, userCode: body.user_code };
 }
 
-async function pollCodexLogin(session: CodexLoginSession): Promise<void> {
+async function pollCodexLogin(session: CodexLoginSession, device: DeviceCode): Promise<void> {
   let approval: { authorization_code: string; code_verifier: string } | null = null;
-  while (Date.now() < session.expiresAt) {
-    await new Promise((resolve) => setTimeout(resolve, session.intervalMs + OAUTH_POLLING_SAFETY_MARGIN_MS));
+  while (session.status === 'pending') {
+    await new Promise((resolve) => setTimeout(resolve, device.intervalMs + OAUTH_POLLING_SAFETY_MARGIN_MS));
+    if (session.controller.signal.aborted) return;
     try {
-      approval ??= await requestApproval(session);
+      approval ??= await requestApproval(device);
+      if (session.controller.signal.aborted) return;
       const tokens = approval && (await exchangeCodexTokens(approval.authorization_code, approval.code_verifier));
       if (!tokens) continue;
-      saveCodexTokens(tokens);
-      session.status = 'completed';
+      saveLogin(session, tokens);
     } catch (error) {
-      session.status = 'failed';
-      session.error = errorMessage(error);
+      finish(session, 'failed', errorMessage(error));
     }
     return;
   }
-  session.status = 'timeout';
 }
 
 /** What the service gives after the person approved the code. Null until then. */
-async function requestApproval(session: CodexLoginSession) {
+async function requestApproval(session: DeviceCode) {
   const response = await askSignInService('/api/accounts/deviceauth/token', {
     headers: { 'Content-Type': 'application/json', 'User-Agent': 'ujima/0.0.1' },
     body: JSON.stringify({ device_auth_id: session.deviceAuthId, user_code: session.userCode }),
@@ -112,13 +132,13 @@ async function requestApproval(session: CodexLoginSession) {
   return { authorization_code, code_verifier };
 }
 
-async function exchangeCodexTokens(code: string, codeVerifier: string): Promise<CodexTokens | null> {
+async function exchangeCodexTokens(code: string, codeVerifier: string, redirect = `${OPENAI_AUTH_ISSUER}/deviceauth/callback`): Promise<CodexTokens | null> {
   const response = await askSignInService('/oauth/token', {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       grant_type: 'authorization_code',
       code,
-      redirect_uri: `${OPENAI_AUTH_ISSUER}/deviceauth/callback`,
+      redirect_uri: redirect,
       client_id: CODEX_CLIENT_ID,
       code_verifier: codeVerifier,
     }).toString(),
@@ -126,7 +146,7 @@ async function exchangeCodexTokens(code: string, codeVerifier: string): Promise<
   if (!response) return null;
   if (!response.ok) throw new Error(`Token exchange failed: ${response.status}`);
   const tokens = (await response.json()) as CodexTokens;
-  if (!tokens.access_token) throw new Error('Invalid ChatGPT token response');
+  if (typeof tokens.access_token !== 'string' || !tokens.access_token.trim()) throw new Error('Invalid ChatGPT token response');
   return tokens;
 }
 
@@ -136,16 +156,25 @@ export function registerOauthRoutes(
 ): void {
   const app = _app.withTypeProvider<ZodTypeProvider>();
 
+  // The team shares a single login. An abandoned tab must never replace a newer account.
+  let current: CodexLoginSession | undefined;
+  app.addHook('onClose', async () => {
+    if (current) finish(current, 'failed');
+  });
+
   app.post('/auth/openai/codex/start', {
     schema: {
-      description: 'Start Codex device login flow',
+      description: 'Connect a ChatGPT account',
+      querystring: z.object({
+        method: z.enum(['browser', 'device', 'existing', 'cancel']).default('device'),
+        loginId: z.string().optional(),
+      }),
       tags: ['Onboarding'],
       response: {
-        200: z.object({
-          loginId: z.string(),
-          verificationUrl: z.string(),
-          userCode: z.string(),
-        }),
+        200: z.union([
+          z.object({ loginId: z.string(), verificationUrl: z.string(), userCode: z.string().optional() }),
+          z.object({ connected: z.boolean() }),
+        ]),
         403: ApiErrorSchema,
         500: ApiErrorSchema,
       },
@@ -157,10 +186,22 @@ export function registerOauthRoutes(
     if (!isOwner && repo.listOrganizations().length > 0) {
       return apiError(reply, 403, 'Only the owner can sign in to Codex.');
     }
+    const { method, loginId } = req.query;
+    if (method === 'cancel') {
+      if (current && current.loginId === loginId) finish(current, 'failed');
+      return { connected: false };
+    }
+    if (method === 'existing') return { connected: await verifyChatGPTLogin() };
+    if (current) finish(current, 'failed');
+    const session: CodexLoginSession = { loginId: randomUUID(), status: 'pending', controller: new AbortController() };
+    current = session;
+    const timeout = setTimeout(() => finish(session, 'timeout'), LOGIN_TIMEOUT_MS);
+    session.controller.signal.addEventListener('abort', () => clearTimeout(timeout), { once: true });
     try {
-      return await startCodexLogin();
-    } catch (err) {
-      return apiError(reply, 500, errorMessage(err));
+      return await startCodexLogin(session, method === 'browser');
+    } catch {
+      finish(session, 'failed');
+      return apiError(reply, 500, 'Could not reach ChatGPT. Try again.');
     }
   });
 
@@ -183,7 +224,7 @@ export function registerOauthRoutes(
 
     // Any other id asks about that sign-in. An earlier login says nothing about it.
     if (loginId === 'check') return { status: hasCodexLogin() ? ('completed' as const) : ('not_found' as const) };
-    const session = activeLoginSessions.get(loginId);
+    const session = current?.loginId === loginId ? current : undefined;
     return session ? { status: session.status, error: session.error } : { status: 'not_found' as const };
   });
 

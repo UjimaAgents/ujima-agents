@@ -200,6 +200,8 @@ export {
   OPENAI_AUTH_ISSUER,
   hasCodexLogin,
   saveCodexTokens,
+  saveUjimaCodexLogin,
   type CodexTokens,
 } from './utils/codex-auth.js';
 export { hasClaudeCodeLogin } from './utils/claude-code-auth.js';
+export { verifyChatGPTLogin } from './services/provider-probe.js';
