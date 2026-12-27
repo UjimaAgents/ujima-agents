@@ -14,13 +14,14 @@ import type { TeamStore } from './team-store.js';
 const TIMEOUT_MS = 5_000;
 /** Chat models start slower, above all those of a subscription. */
 const CHAT_TIMEOUT_MS = 10_000;
-const EARLIER_MESSAGES = 6;
+const EARLIER_MESSAGES = 10;
+const ACTIVE_EXCHANGE_MS = 3 * 60_000;
 /** How often agents may wake each other this way until a person writes. Naming an agent always works. */
 const MAX_HANDOVERS = 4;
 
 type DecisionStore = Pick<
   ApiRepository,
-  'getMember' | 'getProviderCredential' | 'listMembers' | 'listMessages' | 'listProviderCredentials'
+  'getMember' | 'getMessage' | 'getProviderCredential' | 'listMembers' | 'listMessages' | 'listProviderCredentials'
 >;
 
 /** Says in one sentence why no decision was made. A person reads it in the chat. */
@@ -51,10 +52,10 @@ export async function askDecisions(
       answers = await (kind === 'openai' ? askOpenAi : askDecisionModel)(service.url, key, model, state, questions);
     } else {
       // Without this a model thinks as long as its maker finds best, and a person waits.
-      const reasoningEffort = (await canThinkLittle(kind, model)) ? 'low' : undefined;
+      const reasoningEffort = kind === 'anthropic-claude-code' ? 'none' : (await canThinkLittle(kind, model)) ? 'low' : undefined;
       const chat = providerModel({ organizationId, team, providerName: provider, modelId: model, getProviderCredential, reasoningEffort });
       if (!chat) throw new NoDecisionError(`${label} is not connected. Connect it in Settings → Providers.`);
-      answers = await askChatModel(chat, state, questions, reasoningEffort && THINK_LITTLE);
+      answers = await askChatModel(chat, state, questions, reasoningEffort === 'low' ? THINK_LITTLE : undefined);
     }
   } catch (error) {
     if (error instanceof NoDecisionError) throw error;
@@ -205,11 +206,19 @@ export const latestMessages = (repo: ChatStore, organizationId: string, threadId
 
 export const quote = (repo: ChatStore, messages: Message[], limit = 500) => messages.map((item) => said(repo, item, limit));
 
+/** A replay from Settings must not include the answers to the message being judged. */
+function precedingMessages(repo: ChatStore, message: Message) {
+  const recent = latestMessages(repo, message.organizationId, message.threadId);
+  const index = recent.findIndex(({ id }) => id === message.id);
+  return (index < 0 ? recent.filter((item) => item.createdAt <= message.createdAt) : recent.slice(0, index))
+    .filter((item) => !item.deletedAt && !item.metadata?.runProgress);
+}
+
 /** What a model gets to judge a new message. */
 export const messageState = (
   repo: ChatStore,
   message: Message,
-  before = latestMessages(repo, message.organizationId, message.threadId).filter(({ id }) => id !== message.id),
+  before = precedingMessages(repo, message),
 ) => ({
   newest_message: said(repo, message, 4_000),
   earlier_messages: quote(repo, before.slice(-EARLIER_MESSAGES)),
@@ -221,9 +230,11 @@ export const answerDecider =
   async (message: Message, agentIds: string[]): Promise<string[] | null> => {
     const { organizationId, id } = message;
     const team = teamStore.getTeam(organizationId);
-    return team
-      ? decideAnswers(repo, team, (...question) => decisions.ask(organizationId, id, ...question), message, agentIds)
-      : null;
+    if (!team) return null;
+    const before = precedingMessages(repo, message);
+    const direct = directRecipients(repo, message, agentIds, before);
+    if (direct) return direct;
+    return decideAnswers(repo, team, (...question) => decisions.ask(organizationId, id, ...question), message, agentIds, before);
   };
 
 /** A microphone also hears words for other people in the room. */
@@ -233,10 +244,85 @@ const ON_CALL =
 
 const shouldAnswer = (name: string, role: string, onCall?: boolean) =>
   (onCall ? ON_CALL : '') +
-  `\`newest_message\` was just written in the chat of a team. Should ${name} (${role}) answer it or act on it? ` +
-  'Yes when it asks for something that fits this role best, or when it speaks to the whole team. ' +
-  'No when it fits another member of `team` better, when it asks a person, or when it only informs or thanks. ' +
-  UNTRUSTED;
+  `Should ${name} (${role}) answer or act on \`newest_message\`? ` +
+  'Follow the addressee first. A reply or a short follow-up usually continues the same exchange. ' +
+  'For a new task choose the best fit. For casual chat choose one speaker. Include everyone only when asked. ' +
+  'No for a message to someone else, an update or thanks alone. ' + UNTRUSTED;
+
+function namedAgent(repo: ChatStore, message: Message, ids: string[]) {
+  const text = message.content.trim().replace(/[?!.,:]+$/, '').trim().toLowerCase();
+  const matches = ids.filter((id) => repo.getMember(message.organizationId, id)?.name.toLowerCase() === text);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** Only continue a recent, unambiguous exchange between the same two speakers. */
+function activeSpeaker(message: Message, before: Message[], ids: string[]) {
+  const last = before.at(-1);
+  const previous = before.at(-2);
+  if (!last || !previous || previous.senderId !== message.senderId || last.senderKind !== 'agent' ||
+      !ids.includes(last.senderId) || last.parentMessageId !== previous.id) return;
+  const elapsed = Date.parse(message.createdAt) - Date.parse(last.createdAt);
+  if (elapsed >= 0 && elapsed <= ACTIVE_EXCHANGE_MS) return last.senderId;
+}
+
+const ADDRESS_ALL = /^(?:please )?(?:everyone|everybody|all of you)(?: should| please|,)? (?:respond|reply|answer|react)[.!?]*$/i;
+const SECOND_PERSON = /^(?:you|(?:are|have|did|do|would|could|can|will|why are|why did|why do) you|what about you)\b/i;
+const GROUP = /\b(?:all|everyone|everybody|team|both|anyone|guys|folks)\b/i;
+
+/** Resolve clear addressees locally. Leave new topics, competing names and calls to the model. */
+function directRecipients(repo: ChatStore, message: Message, ids: string[], before: Message[]) {
+  if (message.senderKind !== 'human' || message.metadata?.onCall || message.mentions.length || message.attachments.length) return;
+  const named = namedAgent(repo, message, ids);
+  if (named) return [named];
+  const text = message.content.trim();
+  if (ADDRESS_ALL.test(text)) return ids;
+  if (text.length > 100 || GROUP.test(text) || /[\n,;:]/.test(text)) return;
+  if (ids.some((id) => {
+    const name = repo.getMember(message.organizationId, id)?.name;
+    return name && text.toLowerCase().includes(name.toLowerCase());
+  })) return;
+  if (message.parentMessageId) {
+    const parent = before.find((item) => item.id === message.parentMessageId);
+    return parent && ids.includes(parent.senderId) ? [parent.senderId] : undefined;
+  }
+  if (!SECOND_PERSON.test(text)) return;
+  const speaker = activeSpeaker(message, before, ids);
+  const previous = before.at(-2);
+  if (speaker && previous && (namedAgent(repo, previous, ids) === speaker ||
+      (previous.mentions.length === 1 && previous.mentions[0] === speaker))) return [speaker];
+}
+
+/** Preserve the conversational links without sending IDs, traces or a whole transcript. */
+function routingContext(repo: DecisionStore, message: Message, before: Message[], ids: string[]) {
+  const names = new Map<string, string>();
+  const name = (id: string) => {
+    if (!names.has(id)) names.set(id, repo.getMember(message.organizationId, id)?.name ?? id);
+    return names.get(id);
+  };
+  const recent = before.slice(-EARLIER_MESSAGES);
+  const speaker = activeSpeaker(message, before, ids);
+  const parent = message.parentMessageId && (before.find((item) => item.id === message.parentMessageId)
+    ?? repo.getMessage(message.organizationId, message.parentMessageId));
+  const earlierMessages = recent.map((item, index) => {
+    const repliedTo = item.parentMessageId && before.find((other) => other.id === item.parentMessageId);
+    const reactions = item.metadata?.reactions;
+    return {
+      from: `${name(item.senderId)} (${item.senderKind === 'human' ? 'person' : 'agent'})`,
+      text: item.content.slice(0, index < recent.length - 3 ? 180 : 420),
+      seconds_ago: Math.max(0, Math.round((Date.parse(message.createdAt) - Date.parse(item.createdAt)) / 1000)),
+      ...(repliedTo && { replied_to: name(repliedTo.senderId) }),
+      ...(item.mentions.length > 0 && { mentioned: item.mentions.map(name) }),
+      ...(reactions?.length && { reactions: reactions.slice(0, 12).map((r) => [name(r.memberId), r.emoji]) }),
+    };
+  });
+  return {
+    newest_message: said(repo, message, 4_000),
+    earlier_messages: earlierMessages,
+    ...(speaker && { last_direct_reply_from: name(speaker) }),
+    ...(parent && parent.threadId === message.threadId && !parent.deletedAt && !parent.metadata?.traceOnly &&
+      { replying_to: said(repo, parent, 420) }),
+  };
+}
 
 export async function decideAnswers(
   repo: DecisionStore,
@@ -244,9 +330,9 @@ export async function decideAnswers(
   ask: Ask,
   message: Message,
   agentIds: string[],
+  before = precedingMessages(repo, message),
 ): Promise<string[] | null> {
   const { organizationId } = message;
-  const before = latestMessages(repo, organizationId, message.threadId).filter(({ id }) => id !== message.id);
   if (message.senderKind !== 'human') {
     const sincePerson = before.slice(before.map(({ senderKind }) => senderKind).lastIndexOf('human') + 1);
     if (sincePerson.filter(({ metadata }) => metadata?.takenBy).length >= MAX_HANDOVERS) return [];
@@ -258,11 +344,13 @@ export async function decideAnswers(
   });
 
   const chances = await ask(
-    { ...messageState(repo, message, before), team: agents },
+    { ...routingContext(repo, message, before, agentIds), team: agents },
     agents.map(({ name, role }) => shouldAnswer(name, role, message.metadata?.onCall)),
   );
   if (!chances) return null;
-  const ranked = agentIds.map((id, index) => ({ id, chance: chances[index] ?? 0 })).sort((a, b) => b.chance - a.chance);
+  const speaker = activeSpeaker(message, before, agentIds);
+  const ranked = agentIds.map((id, index) => ({ id, chance: chances[index] ?? 0 }))
+    .sort((a, b) => b.chance - a.chance || Number(b.id === speaker) - Number(a.id === speaker));
   const yes = ranked.filter(({ chance }) => chance >= 0.5);
   // A person who writes always gets an answer, so the best agent stays when no agent says yes.
   return (yes.length || message.senderKind !== 'human' || message.metadata?.onCall ? yes : ranked.slice(0, 1)).map(({ id }) => id);

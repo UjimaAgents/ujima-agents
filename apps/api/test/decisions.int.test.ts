@@ -51,12 +51,12 @@ describe('decisions about who answers', () => {
       { emit: (event) => void events.push(event) },
       { decide: answerDecider(repo, teamStore), onMemberAlerted: ({ memberId }) => void woken.push(name(memberId)) },
     );
-    const say = async (senderId: string, content: string) => {
+    const say = async (senderId: string, content: string, parentMessageId?: string) => {
       woken.length = 0;
       const kind = senderId === ownerId ? 'human' : 'agent';
       const message = conversations.publishMessage(
         MessageSchema.parse({
-          id: randomUUID(), organizationId, threadId: 'general', channelId: 'general', senderId, content,
+          id: randomUUID(), organizationId, threadId: 'general', channelId: 'general', senderId, content, parentMessageId,
           senderKind: kind, kind, createdAt: new Date().toISOString(),
         }),
       );
@@ -102,6 +102,24 @@ describe('decisions about who answers', () => {
     const { say, ownerId } = await team();
     reply = { Ana: 0.1, Ben: 0.3, Cleo: 0.2 };
     expect((await say(ownerId, 'Hm')).woken).toEqual(['Ben']);
+  });
+
+  it('keeps a direct follow-up with the agent the person just called', async () => {
+    const { say, ownerId, id, repo, organizationId } = await team();
+    reply = { Ana: 0.9 };
+    expect((await say(ownerId, 'ben?')).woken).toEqual(['Ben']);
+    expect(asked).toHaveLength(0);
+    const call = repo.getLatestHumanMessageInThread(organizationId, 'general')!;
+    await say(id('Ben'), 'Here, what’s up?', call.id);
+    asked.length = 0;
+    expect((await say(ownerId, 'you have been quiet?')).woken).toEqual(['Ben']);
+    expect(asked).toHaveLength(0);
+    expect((await say(ownerId, 'Everyone should respond!')).woken).toEqual(['Ana', 'Ben', 'Cleo']);
+    expect(asked).toHaveLength(0);
+    expect((await say(ownerId, 'The header is broken')).woken).toEqual(['Ana']);
+    expect(asked[0]?.state).toMatchObject({
+      earlier_messages: expect.arrayContaining([expect.objectContaining({ from: 'Ben (agent)', replied_to: expect.any(String) })]),
+    });
   });
 
   it('does not ask a model when the message names an agent', async () => {
