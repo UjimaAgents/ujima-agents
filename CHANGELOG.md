@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-27
+
+### Before you upgrade
+
+- The database is upgraded on first start and cannot go back to an earlier version. Copy `~/.ujima` first.
+- **Require approval for writes** now works. Organizations that saved it as on, which was the old default, will ask before every file change. Turn it off under **Settings → Policies** to keep the old behavior.
+- The npm package no longer includes a Claude Code binary. Agents that use a Claude subscription need [Claude Code](https://code.claude.com/docs) installed.
+- On Linux, run `ujima startup register` again. The earlier service file did not keep Ujima running.
+- Shell commands and local connectors no longer receive API keys, tokens, and other secrets from Ujima's own environment. If a connector relied on one, add it to that connector under **Settings → MCPs**.
+- Schedules now follow standard cron, so some run at other times than before. `0 9 1 * 1` runs on every Monday and on the 1st of every month, not only when both match. Weekday `7` is Sunday. Steps such as `*/3` count days and months from 1.
+
 ### Added
 
 - Search finds files, tasks and settings too, and a message or file opens at its place in the chat.
@@ -38,9 +49,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Using apps is much faster. An agent goes on as soon as a page or window is ready instead of waiting a fixed time, and works in several apps at the same time. Different agents can use different apps at once.
 - In Chrome and similar browsers, agents now read the page itself, so they press links and buttons by name instead of guessing a place in a picture. If the window is covered when the agent starts, it comes to the front once. They also go on in the tab that shows a site already instead of opening a new one each time.
 - See where an agent works in an app: a violet pointer with its name glides to every place where it presses, drags, scrolls, or types. Your own pointer stays yours, and the agent works as fast as before.
+- Agents can acknowledge a message with an emoji reaction.
+- The model picker suggests tool-compatible models released in the last six months. Older and undated models remain selectable under Archived.
+- The picker links directly to provider settings when credentials need attention.
+- Message search across the conversations you can read.
+- Desktop alerts when an agent needs an approval or an answer.
+- One list of all pending approvals, and token use per agent and per day.
+- A fallback model for when an agent's own provider is down.
+- Sign-in for remote connectors.
+- `withheldTools` on a role takes tools such as `shell` away from its agents.
+- Search in a provider's full model list, with context size and price, wherever you choose a model.
 
 ### Changed
 
+- The redesigned workspace brings chat, tasks, files, approvals and tool calls together. Agent faces show when an agent is working or waiting for you.
+- A message that mentions agents wakes only those agents.
+- Agents stop after 30 turns within a day in a conversation without a message from a person, and one turn stops after 50 steps.
+- Stopping an agent also stops its running command and the agents it delegated work to.
+- Only the owner can start a ChatGPT sign-in from the web UI once the organization exists.
+- Heartbeats that belong to a person pause and ask you to choose an agent.
+- A shell command can keep running after the agent's turn. Typing into it needs approval.
+- An agent's write to the team config or to `.git/` always needs approval, because those files can run commands.
+- A workflow step no longer offers single connector tools. They never worked. The agent of a step uses the connectors attached to it. Remove such a tool from a saved workflow before you save it again.
+- Direct messages, with their runs, approvals, goals, schedules, workflows, and files, reach only the people in them.
 - Everything on a Claude subscription starts about 1.5 seconds sooner. Claude Code no longer waits before each run, and no longer asks for a title that nobody sees.
 - When no agent clearly fits a message, the one that spoke last answers, or else the lead of the team. Before, it was the first agent in the list.
 - After the upgrade, a message that names nobody no longer wakes every agent in the channel. The newest messages of the channel go to the provider of the model that decides. To hear from an agent for certain, mention it.
@@ -78,48 +109,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When a ChatGPT plan is used up, the message says when it works again.
 - A login of Codex with an API key works. Its agents use the OpenAI API.
 - **Test** checks the sign-in to Codex with OpenAI, and the model list comes from there. Before, it only looked for a file.
-
-## [0.1.0] - 2026-12-26
-
-### Before you upgrade
-
-- The database is upgraded on first start and cannot go back to an earlier version. Copy `~/.ujima` first.
-- **Require approval for writes** now works. Organizations that saved it as on, which was the old default, will ask before every file change. Turn it off under **Settings → Policies** to keep the old behavior.
-- The npm package no longer includes a Claude Code binary. Agents that use a Claude subscription need [Claude Code](https://code.claude.com/docs) installed.
-- On Linux, run `ujima startup register` again. The earlier service file did not keep Ujima running.
-- Shell commands and local connectors no longer receive API keys, tokens, and other secrets from Ujima's own environment. If a connector relied on one, add it to that connector under **Settings → MCPs**.
-- Schedules now follow standard cron, so some run at other times than before. `0 9 1 * 1` runs on every Monday and on the 1st of every month, not only when both match. Weekday `7` is Sunday. Steps such as `*/3` count days and months from 1.
-
-### Added
-
-- Agents can acknowledge a message with an emoji reaction.
-- The model picker suggests tool-compatible models released in the last six months. Older and undated models remain selectable under Archived.
-- The picker links directly to provider settings when credentials need attention.
-
-- Message search across the conversations you can read.
-- Desktop alerts when an agent needs an approval or an answer.
-- One list of all pending approvals, and token use per agent and per day.
-- A fallback model for when an agent's own provider is down.
-- Sign-in for remote connectors.
-- `withheldTools` on a role takes tools such as `shell` away from its agents.
-- Search in a provider's full model list, with context size and price, wherever you choose a model.
-
-### Changed
-
-- The redesigned workspace brings chat, tasks, files, approvals and tool calls together. Agent faces show when an agent is working or waiting for you.
-
-- A message that mentions agents wakes only those agents.
-- Agents stop after 30 turns within a day in a conversation without a message from a person, and one turn stops after 50 steps.
-- Stopping an agent also stops its running command and the agents it delegated work to.
-- Only the owner can start a ChatGPT sign-in from the web UI once the organization exists.
-- Heartbeats that belong to a person pause and ask you to choose an agent.
-- A shell command can keep running after the agent's turn. Typing into it needs approval.
-- An agent's write to the team config or to `.git/` always needs approval, because those files can run commands.
-- A workflow step no longer offers single connector tools. They never worked. The agent of a step uses the connectors attached to it. Remove such a tool from a saved workflow before you save it again.
-- Direct messages, with their runs, approvals, goals, schedules, workflows, and files, reach only the people in them.
-
-### Fixed
-
 - Paused runs, their approvals, and queued wakes survive a restart. A run that continues after an approval keeps the work it did before.
 - "Always allow" covers each command in a chain, shows under **Settings → Policies**, and can be revoked there.
 - Agents receive messages sent while they work, keep the output of failed commands, and retry a model stream that breaks.
