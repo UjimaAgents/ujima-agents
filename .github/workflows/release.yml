@@ -32,7 +32,8 @@ env:
 
 jobs:
   # ── The checks of a pull request, for exactly the tagged commit ──
-  ci:
+  # Not named `ci`: a rehearsal skips it, and that would pass for the required check.
+  checks:
     if: github.event_name == 'push'
     permissions:
       contents: read
@@ -183,7 +184,7 @@ jobs:
   # ── From here on, files leave this repository ────────────────
   publish-npm:
     if: github.event_name == 'push'
-    needs: [ci, package, platform-tarballs]
+    needs: [checks, package, platform-tarballs]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/setup-node@v4
