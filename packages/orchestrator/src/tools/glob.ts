@@ -30,6 +30,8 @@ export const globTool: OrchestratorTool<typeof GlobSchema> = {
     },
   }),
   execute: async ({ invocation, team }) => {
+    // Search results use real paths, including /private/var for macOS temporary folders.
+    const workspaceRoot = assertWorkspaceBoundary(team.workspace.root, '.');
     const searchRoot = assertWorkspaceBoundary(
       team.workspace.root,
       typeof invocation.resourcePath === 'string' ? invocation.resourcePath : '.',
@@ -39,20 +41,22 @@ export const globTool: OrchestratorTool<typeof GlobSchema> = {
     const limit = readWindowValue(invocation.input?.limit, GLOB_LIMIT);
 
     if (!resource.isDirectory()) {
-      const rel = relative(team.workspace.root, searchRoot) || basename(searchRoot);
+      const rel = relative(workspaceRoot, searchRoot) || basename(searchRoot);
       const matches = matchGlobPattern(pattern, rel) ? [searchRoot] : [];
-      return formatGlobResult(searchRoot, pattern, matches, team.workspace.root, limit);
+      return formatGlobResult(searchRoot, pattern, matches, workspaceRoot, limit);
     }
 
     const bin = resolveBinaryPath(FD_BINARY, 'FD_BIN_PATH');
+    // fd matches file names only, so a pattern with a folder in it needs the full path.
     const fdArgs = [
-      '--glob',
-      pattern,
       '--type',
       'f',
       '--max-results',
       String(limit),
       '-a',
+      ...(pattern.includes('/')
+        ? ['--full-path', '--glob', '--', `${searchRoot.replace(/[*?[\]{}]/g, '[$&]')}/${pattern.replace(/^\.?\//, '')}`]
+        : ['--glob', '--', pattern]),
       searchRoot,
     ];
 
@@ -76,7 +80,7 @@ export const globTool: OrchestratorTool<typeof GlobSchema> = {
       if (matches.length >= limit) break;
     }
 
-    return formatGlobResult(searchRoot, pattern, matches, team.workspace.root, limit);
+    return formatGlobResult(searchRoot, pattern, matches, workspaceRoot, limit);
   },
 };
 

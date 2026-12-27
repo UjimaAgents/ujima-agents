@@ -158,7 +158,23 @@ describe('workflow.transition', () => {
     )) as { ok: boolean };
     expect(result.ok).toBe(true);
     expect(transition).toHaveBeenCalledWith(
-      expect.objectContaining({ workflowRunId: 'wr1', action: 'approve', idempotencyKey: 'k1' }),
+      expect.objectContaining({
+        workflowRunId: 'wr1',
+        action: 'approve',
+        idempotencyKey: 'k1',
+        caller: { kind: 'agent', memberId: 'm1' },
+      }),
     );
+  });
+
+  it('tells the agent why a transition was refused', async () => {
+    const transition = vi.fn().mockResolvedValue({ ok: false, error: 'not your gate' });
+    const result = await workflowTransitionTool.execute(
+      ctx({
+        input: { run_id: 'wr1', action: 'approve', idempotency_key: 'k1' },
+        workflowEngine: { startRun: vi.fn(), transition, advance: vi.fn() },
+      }),
+    );
+    expect(result).toMatchObject({ ok: false, error: 'not your gate' });
   });
 });

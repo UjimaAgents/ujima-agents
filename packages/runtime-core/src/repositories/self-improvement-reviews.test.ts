@@ -15,6 +15,10 @@ describe('self-improvement reviews repository', () => {
     repo = new Repository(openDatabase({ dbPath: ':memory:' }));
   });
 
+  function findReview(id: string) {
+    return repo.listSelfImprovementReviews(organizationId).find((review) => review.id === id);
+  }
+
   function baseReview(overrides: Record<string, unknown> = {}) {
     return SelfImprovementReviewSchema.parse({
       id: randomUUID(),
@@ -34,17 +38,12 @@ describe('self-improvement reviews repository', () => {
   it('creates and retrieves a review', () => {
     const review = baseReview({ id: 'review-1' });
     repo.saveSelfImprovementReview(review);
-    const stored = repo.getSelfImprovementReview(organizationId, 'review-1');
-    expect(stored).not.toBeNull();
+    const stored = findReview('review-1');
+    expect(stored).toBeDefined();
     expect(stored?.summary).toBe('Reviewed code quality and updated linting rules.');
     expect(stored?.memoryWrites).toBe(2);
     expect(stored?.procedureWrites).toBe(1);
     expect(stored?.triggerType).toBe('post_turn');
-  });
-
-  it('returns null for a non-existent review', () => {
-    const stored = repo.getSelfImprovementReview(organizationId, 'nonexistent');
-    expect(stored).toBeNull();
   });
 
   it('lists reviews most recent first', () => {
@@ -67,17 +66,6 @@ describe('self-improvement reviews repository', () => {
     expect(limited.length).toBe(2);
   });
 
-  it('lists reviews by run ID', () => {
-    const runA = baseReview({ id: 'review-run-a', runId: 'run-a' });
-    const runB = baseReview({ id: 'review-run-b', runId: 'run-b' });
-    repo.saveSelfImprovementReview(runA);
-    repo.saveSelfImprovementReview(runB);
-
-    const reviews = repo.listSelfImprovementReviewsByRun(organizationId, 'run-a');
-    expect(reviews).toHaveLength(1);
-    expect(reviews[0]?.id).toBe('review-run-a');
-  });
-
   it('upserts on duplicate ID', () => {
     const review = baseReview({ id: 'review-upsert', summary: 'Original' });
     repo.saveSelfImprovementReview(review);
@@ -89,34 +77,16 @@ describe('self-improvement reviews repository', () => {
     });
     repo.saveSelfImprovementReview(updated);
 
-    const stored = repo.getSelfImprovementReview(organizationId, 'review-upsert');
+    const stored = findReview('review-upsert');
     expect(stored?.summary).toBe('Updated summary after second pass');
     expect(stored?.memoryWrites).toBe(5);
-  });
-
-  it('deletes a review', () => {
-    const review = baseReview({ id: 'review-delete' });
-    repo.saveSelfImprovementReview(review);
-    expect(repo.getSelfImprovementReview(organizationId, 'review-delete')).not.toBeNull();
-
-    repo.deleteSelfImprovementReview(organizationId, 'review-delete');
-    expect(repo.getSelfImprovementReview(organizationId, 'review-delete')).toBeNull();
-  });
-
-  it('only deletes within the correct organization', () => {
-    const otherOrg = randomUUID();
-    const review = baseReview({ id: 'review-org-guard' });
-    repo.saveSelfImprovementReview(review);
-
-    repo.deleteSelfImprovementReview(otherOrg, 'review-org-guard');
-    expect(repo.getSelfImprovementReview(organizationId, 'review-org-guard')).not.toBeNull();
   });
 
   it('accepts all trigger types', () => {
     for (const triggerType of ['heartbeat', 'post_turn', 'manual'] as const) {
       const review = baseReview({ id: `review-trigger-${triggerType}`, triggerType });
       repo.saveSelfImprovementReview(review);
-      const stored = repo.getSelfImprovementReview(organizationId, `review-trigger-${triggerType}`);
+      const stored = findReview(`review-trigger-${triggerType}`);
       expect(stored?.triggerType).toBe(triggerType);
     }
   });
@@ -128,17 +98,16 @@ describe('self-improvement reviews repository', () => {
       procedureWrites: 0,
     });
     repo.saveSelfImprovementReview(review);
-    const stored = repo.getSelfImprovementReview(organizationId, 'review-zero-writes');
+    const stored = findReview('review-zero-writes');
     expect(stored?.memoryWrites).toBe(0);
     expect(stored?.procedureWrites).toBe(0);
   });
 
-  it('scopes list, get, and delete by organization', () => {
+  it('scopes the list by organization', () => {
     const otherOrgId = randomUUID();
     const review = baseReview({ id: 'review-scope' });
     repo.saveSelfImprovementReview(review);
 
     expect(repo.listSelfImprovementReviews(otherOrgId)).toHaveLength(0);
-    expect(repo.getSelfImprovementReview(otherOrgId, 'review-scope')).toBeNull();
   });
 });

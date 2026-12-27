@@ -11,8 +11,7 @@
 //      decision the operator makes on the same card.
 //
 // Both tools are registered next to `get_connector_tools` /
-// `invoke_connector_tool` in V2 spawn (always present). With the
-// dispatch flag off the legacy spawn never imports this file.
+// `invoke_connector_tool` in V2 spawn (always present).
 //
 // The §17.5.7 invariant — un-curated external prose never reaches the
 // model verbatim — applies to BOTH tools. search_catalog results go
@@ -87,7 +86,6 @@ export interface DiscoveryToolDeps {
   memberId: string;
   runId: string;
   threadId?: string;
-  taskSessionId?: string;
   spiritRole: SpiritRole;
   tools: ToolService;
   repo: DiscoveryToolRepo;
@@ -100,8 +98,8 @@ export interface DiscoveryToolDeps {
    * Attachment is ALWAYS an operator decision — the policy gate
    * is exactly one card click, no auto-approve case.
    *
-   * Optional so legacy callers (PR 8 V2 callsites, tests that
-   * don't exercise the discovery path) don't have to wire one;
+   * Optional so tests that don't exercise the discovery path
+   * don't have to wire one;
    * the tool's execute returns a clean error result when the
    * callback is absent so the model gets a deterministic message
    * instead of an unhandled exception.
@@ -143,46 +141,27 @@ const SearchCatalogSchema = z.object({
     .string()
     .min(1)
     .max(200)
-    .describe(
-      'Free-text search for an MCP connector that could solve the ' +
-        "asking agent's current need. Searches the org's configured " +
-        'MCPs plus the Ujima-curated catalog by name, tag, category, ' +
-        'and description keywords. Returns at most 10 matches.',
-    ),
+    .describe('Keywords, such as a product name or a task.'),
 });
 
 const RequestAttachmentSchema = z.object({
   server_id: z
     .string()
     .min(1)
-    .describe(
-      'serverId from a search_catalog match. Must reference an MCP ' +
-        'that exists in the org OR appears in the Ujima-curated catalog.',
-    ),
+    .describe('serverId from a search_catalog match.'),
   target: z
     .enum(['agent', 'channel'])
     .optional()
-    .describe(
-      "Attachment scope. 'agent' (default) attaches to the asking " +
-        "agent only — least privilege. 'channel' attaches to the " +
-        "specified channel; every member inherits the MCP.",
-    ),
+    .describe('agent (default) is only you. channel gives it to every member of the channel.'),
   target_id: z
     .string()
     .optional()
-    .describe(
-      'Channel id when target=channel. Defaults to the asking ' +
-        "agent's own id when target=agent (or omitted entirely).",
-    ),
+    .describe('Channel id, when target is channel.'),
   reason: z
     .string()
     .min(1)
     .max(1000)
-    .describe(
-      'Why the agent needs this attachment. Becomes part of the ' +
-        'operator-visible approval card. Be specific — the operator ' +
-        "is reading this to decide whether to grant.",
-    ),
+    .describe('Why you need it. The person who decides reads this, so be specific.'),
 });
 
 /**
@@ -412,11 +391,7 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): DiscoveryToolSet {
   return {
     search_catalog: tool({
       description:
-        "Search the org's MCP catalog plus the Ujima-curated marketplace " +
-        "for connectors that could solve the asking agent's current need. " +
-        "Returns up to 10 matches with an `isAttachedToEffectiveSet` flag " +
-        "so the asking agent can tell whether to invoke directly or " +
-        "request_attachment first. No side effects.",
+        'Search for connectors that could help with the task. When isAttachedToEffectiveSet is false, call request_attachment before you use one.',
       inputSchema: SearchCatalogSchema,
       execute: async (rawArgs) => {
         const args = SearchCatalogSchema.parse(rawArgs);
@@ -514,13 +489,7 @@ export function buildDiscoveryTools(deps: DiscoveryToolDeps): DiscoveryToolSet {
 
     request_attachment: tool({
       description:
-        "Ask the operator to attach an MCP connector to either the asking " +
-        "agent (default) or a channel. Surfaces an approval card with the " +
-        "agent's reason and a separate first-action grant (§17.5.6). On " +
-        "approval the attachment row is written; rejection blocks both " +
-        "the attach and the first action. This tool does NOT invoke any " +
-        "MCP tool by itself — invocation is a separate decision on the " +
-        "same card.",
+        'Ask a person to attach a connector to you or to a channel. This does not call any tool of the connector.',
       inputSchema: RequestAttachmentSchema,
       execute: async (rawArgs, { toolCallId }) => {
         const args = RequestAttachmentSchema.parse(rawArgs);

@@ -2,6 +2,8 @@
 
 import { useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { LogOut } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { clientFetchVoid } from "@/lib/client-api";
 
 export function LogoutButton() {
@@ -9,8 +11,9 @@ export function LogoutButton() {
   const [isPending, startTransition] = useTransition();
 
   return (
-    <button
-      type="button"
+    <Button
+      kind="card"
+      busy={isPending}
       onClick={() => {
         startTransition(async () => {
           await clientFetchVoid("/api/auth/logout", { method: "POST" }, "Unable to sign out.");
@@ -18,10 +21,9 @@ export function LogoutButton() {
           router.refresh();
         });
       }}
-      disabled={isPending}
-      className="rounded-xl border border-zinc-200 px-3 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-900"
     >
-      {isPending ? "Signing out..." : "Sign out"}
-    </button>
+      <LogOut />
+      Sign out
+    </Button>
   );
 }

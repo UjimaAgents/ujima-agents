@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SocketEventNames, WorkflowRunUpdatedEventSchema, type WorkflowTransitionAction } from "@ujima/shared/browser";
 import { getWorkflowRun, transitionWorkflowRun, type WorkflowRunDetail } from "./use-workflows";
-import { subscribeWorkspaceLiveEvents } from "@/features/workspace/live-events";
+import { subscribeWorkspaceLiveEvents, subscribeWorkspaceReady } from "@/features/workspace/live-events";
 
 /**
  * Loads a workflow run's detail and refreshes it from the workspace's canonical
@@ -53,8 +53,11 @@ export function useWorkflowRun(runId: string) {
     });
   }, [load, runId]);
 
+  useEffect(() => subscribeWorkspaceReady(() => void load()), [load]);
+
   const act = useCallback(
     async (action: WorkflowTransitionAction, rejectionReason?: string) => {
+      if (!detail) return;
       let reason: string | undefined = rejectionReason;
       if (action === "reject" && rejectionReason === undefined) {
         const input = window.prompt("Reason for rejection?");
@@ -63,7 +66,7 @@ export function useWorkflowRun(runId: string) {
       }
       setBusy(true);
       try {
-        await transitionWorkflowRun(runId, action, reason);
+        await transitionWorkflowRun(runId, action, detail.run.updatedAt, reason);
         await load();
       } catch (err) {
         setError(err instanceof Error ? err.message : "Action failed.");
@@ -71,7 +74,7 @@ export function useWorkflowRun(runId: string) {
         setBusy(false);
       }
     },
-    [runId, load],
+    [runId, detail, load],
   );
 
   return { detail, loading, error, busy, act, reload: load, setError };

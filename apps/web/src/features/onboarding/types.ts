@@ -1,7 +1,6 @@
 import { defaultModelForProvider, type ShellApprovalMode } from "@ujima/shared/browser";
 
 export type OnboardingStepId = "owner" | "organization" | "provider" | "agent" | "review";
-export type TeamTabId = "agents" | "channels" | "org-chart" | "policies" | "providers";
 
 /**
  * Stable sentinel stored in `TeamReportDraft.managerName` when a row reports
@@ -19,7 +18,9 @@ export const OWNER_MANAGER_SENTINEL = "@owner";
 export interface OnboardingStep {
   id: OnboardingStepId;
   title: string;
-  description: string;
+  /** The question at the top of the step. */
+  heading: string;
+  description?: string;
 }
 
 export interface TeamRoleDraft {
@@ -49,12 +50,16 @@ export interface TeamPoliciesDraft {
   requireApprovalForWrites: boolean;
   shellApprovalMode: ShellApprovalMode;
   workspaceBoundaryMode: "hard";
+  /** Absent while decisions are off. */
+  decider?: { provider: string; model: string };
 }
 
 export interface TeamProviderDraft {
   id: string;
   name: string;
   apiKey: string;
+  /** Server URL for local providers (Ollama). */
+  baseUrl?: string;
 }
 
 export interface OnboardingDraft {
@@ -71,20 +76,14 @@ export interface OnboardingDraft {
   policies: TeamPoliciesDraft;
 }
 
-export interface FlowWidgetSpec {
-  id: "streaming-text" | "tool-call-ui" | "log-trace" | "canvas";
-  title: string;
-  purpose: string;
-  bestLibrary: string;
-}
-
 export interface RolePresetTemplate {
   name: string;
   title: string;
   description: string;
-  instructions: string;
+  /** Left out of page data because of its size; see `loadPresetInstructions`. */
+  instructions?: string;
   channels: string[];
-  workspaceScopes?: string[];
+  workspaceScopes: string[];
   tools?: string[];
   skills?: string[];
   industry: string;
@@ -110,55 +109,23 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
   {
     id: "owner",
     title: "Your account",
-    description: "Create the owner account that controls agents, approvals, and workspace settings.",
+    heading: "First, who are you?",
+    description: "You own this team. You decide what it may do, and you answer its questions.",
   },
   {
     id: "organization",
-    title: "Workspace",
-    description: "Name your workspace and choose the project folder on disk.",
+    title: "Organization",
+    heading: "Where will the team work?",
+    description: "Name your organization and choose the project folder.",
   },
   {
     id: "provider",
     title: "Model provider",
-    description: "Connect the model provider your first agent will use.",
+    heading: "Connect a model provider",
+    description: "Agents think with a model. Choose who runs it.",
   },
-  {
-    id: "agent",
-    title: "Starter agent",
-    description: "Choose one useful agent and start working immediately.",
-  },
-  {
-    id: "review",
-    title: "Review & create",
-    description: "Review your configuration and initialize your workspace.",
-  },
-];
-
-export const FLOW_WIDGET_SPECS: FlowWidgetSpec[] = [
-  {
-    id: "streaming-text",
-    title: "Streaming Text",
-    purpose: "Real-time feedback",
-    bestLibrary: "useChat (Vercel AI SDK)",
-  },
-  {
-    id: "tool-call-ui",
-    title: "Tool Call UI",
-    purpose: "Interactive elements",
-    bestLibrary: "Generative UI (RSC)",
-  },
-  {
-    id: "log-trace",
-    title: "Log/Trace",
-    purpose: "Debugging & Trust",
-    bestLibrary: "ai-elements/call-stack",
-  },
-  {
-    id: "canvas",
-    title: "Canvas",
-    purpose: "Output visualization",
-    bestLibrary: "react-resizable-panels",
-  },
+  { id: "agent", title: "First agent", heading: "Meet your first agent" },
+  { id: "review", title: "Review", heading: "Does this look right?" },
 ];
 
 export const INITIAL_DRAFT: OnboardingDraft = {
@@ -175,8 +142,8 @@ export const INITIAL_DRAFT: OnboardingDraft = {
       agentName: "Senior Engineer",
       title: "Senior Engineer",
       instructions: "Lead architecture, code quality, and complex implementation.",
-      llm: "openai",
-      model: defaultModelForProvider("openai"),
+      llm: "openai-codex",
+      model: defaultModelForProvider("openai-codex"),
       channelIds: ["channel-general"],
     },
     {
@@ -185,8 +152,8 @@ export const INITIAL_DRAFT: OnboardingDraft = {
       agentName: "Software Engineer",
       title: "Software Engineer",
       instructions: "Implement features, fix bugs, and write tests.",
-      llm: "openai",
-      model: defaultModelForProvider("openai"),
+      llm: "openai-codex",
+      model: defaultModelForProvider("openai-codex"),
       channelIds: ["channel-general"],
     },
     {
@@ -195,8 +162,8 @@ export const INITIAL_DRAFT: OnboardingDraft = {
       agentName: "Code Reviewer",
       title: "Code Reviewer",
       instructions: "Review changes and enforce quality standards.",
-      llm: "openai",
-      model: defaultModelForProvider("openai"),
+      llm: "openai-codex",
+      model: defaultModelForProvider("openai-codex"),
       channelIds: ["channel-general"],
     },
     {
@@ -205,8 +172,8 @@ export const INITIAL_DRAFT: OnboardingDraft = {
       agentName: "Product Manager",
       title: "Product Manager",
       instructions: "Define requirements, priorities, and product direction.",
-      llm: "openai",
-      model: defaultModelForProvider("openai"),
+      llm: "openai-codex",
+      model: defaultModelForProvider("openai-codex"),
       channelIds: ["channel-general"],
     },
   ],
@@ -220,10 +187,10 @@ export const INITIAL_DRAFT: OnboardingDraft = {
     { id: "report-pm", subjectName: "product-manager", managerName: OWNER_MANAGER_SENTINEL },
   ],
   providers: [
-    { id: "provider-default", name: "openai", apiKey: "" },
+    { id: "provider-default", name: "openai-codex", apiKey: "" },
   ],
   policies: {
-    requireApprovalForWrites: true,
+    requireApprovalForWrites: false,
     shellApprovalMode: "always_review",
     workspaceBoundaryMode: "hard",
   },

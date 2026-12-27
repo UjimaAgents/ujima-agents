@@ -17,6 +17,7 @@ export interface WorkspaceRoleInput {
   model?: string;
   workspaceScopes?: string[];
   tools?: string[];
+  withheldTools?: string[];
   channels?: string[];
   skills?: string[];
 }

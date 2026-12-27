@@ -88,7 +88,6 @@ function createConversationFixture(options: {
   const repo = {
     getOrganization: () => organization,
     getWorkspaceMember: () => null,
-    listWorkspaceMembers: () => [],
     getMember: (_organizationId: string, memberId: string) =>
       members.find((member) => member.id === memberId) ?? null,
     listMembers: () => members,
@@ -107,9 +106,7 @@ function createConversationFixture(options: {
     setChannelMembers: () => undefined,
     setChannelMemberMode: () => undefined,
     getChannelMemberMode: () => null,
-    listChannelMemberModes: () => [],
     listChannelMemberModesForChannel: () => [],
-    deleteChannelMemberMode: () => undefined,
     getThread: (_organizationId: string, threadId: string) => threads.get(threadId) ?? null,
     ensureThread: (value: typeof thread) => {
       threads.set(value.id, value);
@@ -167,32 +164,15 @@ function createConversationFixture(options: {
       return mentions;
     },
     listMessageMentions: () => savedMentions,
-    deleteMessageMentions: () => undefined,
     getRun: () => null,
     saveRun: (value: unknown) => value,
     listRuns: () => ({ data: [], hasMore: false }),
-    saveTaskSession: (value: unknown) => value,
-    getTaskSession: () => null,
-    getTaskSessionBySlug: () => null,
-    getTaskSessionByChannel: () => null,
-    listTaskSessions: () => ({ data: [], hasMore: false }),
-    updateTaskSessionStatus: () => null,
     saveApproval: (value: unknown) => value,
     getApproval: () => null,
     resolveApproval: () => null,
     listPendingApprovals: () => [],
     saveAuditEvent: (value: unknown) => value,
     transaction: <T>(fn: () => T) => fn(),
-    saveSpirit: (value: unknown) => value,
-    getSpirit: () => null,
-    getSpiritByTriple: () => null,
-    listSpiritsForSession: () => [],
-    listActiveSpiritsForMember: () => [],
-    saveTodo: (value: unknown) => value,
-    getTodo: () => null,
-    listTodosForSession: () => [],
-    updateTodoStatus: () => null,
-    deleteMessages: () => undefined,
     saveOrganization: (value: unknown) => value,
     getLatestOrganization: () => null,
     listOrganizations: () => [],
@@ -476,7 +456,7 @@ describe('ConversationService @all mentions', () => {
     expect(alerts).toEqual(['agent-2']);
   });
 
-  it('demotes repeated agent-agent DM wakes quickly so the next agent can pass', async () => {
+  it('wakes agents in a DM the same way each time', async () => {
     const { alertWakeReasons, service } = createConversationFixture();
 
     await service.sendDirectMessage({
@@ -502,7 +482,7 @@ describe('ConversationService @all mentions', () => {
     expect(alertWakeReasons).toEqual([
       { memberId: 'agent-2', wakeReason: 'dm' },
       { memberId: 'agent-1', wakeReason: 'dm' },
-      { memberId: 'agent-2', wakeReason: 'channel-read' },
+      { memberId: 'agent-2', wakeReason: 'dm' },
     ]);
   });
 
@@ -547,6 +527,35 @@ describe('ConversationService @all mentions', () => {
     expect(alerts).toContain('agent-quinn');
 
     expect(alerts).toContain('agent-1');
+  });
+
+  it('loads the members once to name the mentions of a history page', () => {
+    const { repo, service } = createConversationFixture();
+    for (const content of ['Hello @Mia', 'Hello @Noah', 'Hello']) {
+      service.sendMessage({
+        organizationId: 'org-1',
+        threadId: 'general',
+        channelId: 'general',
+        senderId: 'human-1',
+        content,
+      });
+    }
+    // The database does not store mention names.
+    const { listMembers, listMessages } = repo;
+    repo.listMessages = (organizationId, threadId) => {
+      const page = listMessages(organizationId, threadId);
+      return { ...page, data: page.data.map((message) => ({ ...message, mentionNames: undefined })) };
+    };
+    let memberReads = 0;
+    repo.listMembers = () => {
+      memberReads += 1;
+      return listMembers();
+    };
+
+    const page = service.listMessages('org-1', 'general');
+
+    expect(page.data.map((message) => message.mentionNames)).toEqual([['Mia'], ['Noah'], []]);
+    expect(memberReads).toBe(1);
   });
 
   it('does not auto-compact conversation history by default', async () => {

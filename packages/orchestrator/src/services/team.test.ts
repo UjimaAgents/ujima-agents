@@ -11,6 +11,7 @@ function makeTeam(): AgentTeamHandle {
     ollama: { kind: 'ollama' },
   };
   return {
+    config: {},
     providers,
     getProvider: (name: string) => providers[name as keyof typeof providers],
     roles: [
@@ -25,6 +26,7 @@ function makeCodexTeam(
   roles: { name: string; provider: string }[],
 ): AgentTeamHandle {
   return {
+    config: {},
     providers: {
       ...providers,
     },
@@ -90,6 +92,18 @@ describe('validateProviderKeys', () => {
     );
     expect(listProviderStatuses(team, { ollama: true })).toEqual([
       { name: 'ollama', hasKey: true, authMode: undefined, baseUrl: 'http://127.0.0.1:8000/v1' },
+    ]);
+  });
+
+  it('treats Ollama as ready without a saved key, but not a hosted provider', () => {
+    const team = makeCodexTeam(
+      { ollama: { kind: 'ollama' }, deepseek: { kind: 'deepseek' } },
+      [{ name: 'local', provider: 'ollama' }, { name: 'hosted', provider: 'deepseek' }],
+    );
+    expect(validateProviderKeys(team, {}).missingProviders).toEqual(['deepseek']);
+    expect(listProviderStatuses(team, {}).map(({ name, hasKey }) => [name, hasKey])).toEqual([
+      ['ollama', true],
+      ['deepseek', false],
     ]);
   });
 

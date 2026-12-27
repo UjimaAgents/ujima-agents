@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Markdown } from "../markdown";
-import { ExpandableRow } from "./primitives";
+import { ExpandableRow, ToolPane } from "./primitives";
 
 interface SkillReadPaneProps {
   skillName: string;
@@ -37,7 +37,8 @@ function parseLoadedSkillBlock(raw: string): {
     return cleanText(match?.[1]);
   };
 
-  const instructions = extract("instructions");
+  // The lines at the top name and describe the skill. As Markdown they turn into one big heading.
+  const instructions = cleanText(extract("instructions")?.replace(/^---\n[\s\S]*?\n---(?:\n|$)/, ""));
   return {
     name: extract("name"),
     instructions,
@@ -58,60 +59,26 @@ export function SkillReadPane({
   const rawOutput = output?.replace(/^\s*>\s*$/gm, "").trim();
   const showRawOutput = !!rawOutput && (!instructions || isError);
 
-  const statusLabel = isError ? "Couldn’t read" : status === "running" ? "Reading…" : null;
-  const statusBadge = statusLabel ? (
-    <span className="text-[10px] text-foreground/45">{statusLabel}</span>
-  ) : null;
-
   return (
-    <div>
-      <ExpandableRow
-        expanded={open}
-        onToggle={(e) => {
-          e.stopPropagation();
-          setOpen(!open);
-        }}
-        header={
-          <div className="flex min-w-0 items-start">
-            <div className="min-w-0">
-              <div className="flex min-w-0 items-baseline gap-1.5 leading-tight">
-                <span className="trace-step-text shrink-0 text-foreground/45">Read</span>
-                <span className="trace-step-text truncate font-semibold text-foreground/85">{title}</span>
-              </div>
-            </div>
-          </div>
-        }
-        trailing={statusBadge}
-      >
-        <div className="mt-2 space-y-3 pl-5 select-text">
-          {pluginName && (
-            <div className="text-[10px] text-foreground/45">
-              from <code className="font-mono text-foreground/65">{pluginName}</code>
-            </div>
-          )}
-          {instructions && (
-            <div className="border-l border-foreground/10 pl-3 select-text">
-              <div className="mb-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-foreground/40 select-none">
-                SKILL.md
-              </div>
-              <Markdown
-                content={instructions}
-                className="trace-step-text !leading-relaxed !text-foreground/75 [&_p]:!my-0 [&_code]:!text-[0.875em] whitespace-pre-wrap"
-              />
-            </div>
-          )}
-          {parsed.error && (
-            <div className="trace-step-text text-foreground/65">
-              {parsed.error}
-            </div>
-          )}
-          {showRawOutput && (
-            <pre className="trace-step-text-sm max-h-48 overflow-auto whitespace-pre-wrap break-words border-l border-foreground/10 pl-3 font-mono leading-relaxed text-foreground/65">
-              {rawOutput}
-            </pre>
-          )}
-        </div>
-      </ExpandableRow>
-    </div>
+    <ExpandableRow
+      expanded={open}
+      onToggle={(e) => {
+        e.stopPropagation();
+        setOpen(!open);
+      }}
+      header={`Read skill ${title}`}
+      trailing={isError ? <span className="font-bold text-bad-ink">Couldn’t read</span> : status === "running" ? "Reading…" : null}
+    >
+      <ToolPane title="SKILL.md" meta={pluginName ? `from ${pluginName}` : undefined} tone={isError ? "error" : "default"}>
+        {instructions ? (
+          <Markdown
+            content={instructions}
+            className="trace-step-text-sm whitespace-normal font-sans !leading-5 [&_:is(p,ul,ol)]:!my-1.5 [&_li]:!my-0.5 [&_:is(h1,h2,h3)]:!mt-3 [&_:is(h1,h2,h3)]:!mb-1 [&_:is(h1,h2,h3)]:!text-[length:inherit]"
+          />
+        ) : null}
+        {parsed.error ? <p>{parsed.error}</p> : null}
+        {showRawOutput ? <pre className="whitespace-pre-wrap">{rawOutput}</pre> : null}
+      </ToolPane>
+    </ExpandableRow>
   );
 }

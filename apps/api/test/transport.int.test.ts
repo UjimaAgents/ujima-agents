@@ -5,12 +5,11 @@ import { join } from 'node:path';
 import { createRuntimeHost, createBufferLogger, type RuntimeHost } from '@ujima/runtime-core';
 import { Repository } from '@ujima/runtime-core';
 import { createApiServices, createTeamStore } from '@ujima/orchestrator';
-import { createClient, UjimaApiError } from '@ujima/client-sdk';
+import { io, type Socket } from 'socket.io-client';
 import { createTransport, type Transport } from '../src/transport/server';
-import type { LanguageModel } from 'ai';
+import type { ScheduledJob } from '@ujima/shared';
 
 const TOKEN = 'a'.repeat(64);
-const stubLanguageModel = {} as unknown as LanguageModel;
 
 describe('transport (in-process)', () => {
   let homeDir: string;
@@ -18,20 +17,11 @@ describe('transport (in-process)', () => {
   let transport: Transport;
   let baseUrl: string;
   let sessionToken: string;
+  let organizationId: string;
 
   beforeAll(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'ujima-transport-'));
-    host = await createRuntimeHost(
-      {
-        homeDir,
-        logger: createBufferLogger(),
-        loadAgent: async () => undefined,
-        loadTeam: async () => undefined,
-        resolveMCPDef: async (_w, id) => { throw new Error(`no mcp ${id}`); },
-        getModel: () => stubLanguageModel,
-      },
-      {},
-    );
+    host = await createRuntimeHost({ homeDir, logger: createBufferLogger() });
     const apiRepo = new Repository(host.db.raw);
     const teamStore = createTeamStore();
 
@@ -89,13 +79,17 @@ describe('transport (in-process)', () => {
       }),
     });
     expect(onboardingResponse.status).toBe(200);
-    const onboardingBody = (await onboardingResponse.json()) as { sessionToken: string };
+    const onboardingBody = (await onboardingResponse.json()) as {
+      organization: { id: string };
+      sessionToken: string;
+    };
+    organizationId = onboardingBody.organization.id;
     sessionToken = onboardingBody.sessionToken;
   }, 20_000);
 
   afterAll(async () => {
     await transport.close();
-    await host.shutdown({ drainMs: 500 });
+    await host.shutdown();
     await rm(homeDir, { recursive: true, force: true });
   });
 
@@ -123,17 +117,40 @@ describe('transport (in-process)', () => {
     expect(res.status).toBe(401);
   });
 
-  it('serves Codex login help for OpenAI Codex auth', async () => {
-    const res = await fetch(`${baseUrl}/api/auth/openai/login`);
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(html).toContain('Codex login');
-    expect(html).toContain('codex login --device-auth');
+  it('answers a request it cannot accept with 400 and names the wrong field', async () => {
+    const send = async (path: string, body: string) => {
+      const res = await fetch(`${baseUrl}/api${path}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${TOKEN}`,
+          'x-ujima-session': sessionToken,
+          'content-type': 'application/json',
+        },
+        body,
+      });
+      return { status: res.status, body: (await res.json()) as { code: string; message: string } };
+    };
+
+    expect(await send('/schedules', '{"name":"Daily","prompt":"Report"}')).toEqual({
+      status: 400,
+      body: { code: 'ERR_BAD_REQUEST', message: 'cronExpression: Required' },
+    });
+    expect((await send('/notifications/channels', '{"provider":"pager"}')).status).toBe(400);
+    expect((await send('/schedules', '{"name":')).status).toBe(400);
   });
 
-  it('returns health with a correct bearer token', async () => {
-    const client = createClient({ baseUrl, token: TOKEN });
-    const h = await client.health();
+  it('starts a Codex login only for the owner once the workspace is set up', async () => {
+    const start = (headers: Record<string, string>) =>
+      fetch(`${baseUrl}/api/auth/openai/codex/start`, { method: 'POST', headers }).then((res) => res.status);
+
+    expect(await start({})).toBe(401);
+    expect(await start({ authorization: `Bearer ${TOKEN}` })).toBe(403);
+  });
+
+  it('returns health', async () => {
+    const res = await fetch(`${baseUrl}/health`);
+    expect(res.status).toBe(200);
+    const h = (await res.json()) as { status: string; pid: number };
     expect(h.status).toBe('ok');
     expect(h.pid).toBe(process.pid);
   });
@@ -145,6 +162,25 @@ describe('transport (in-process)', () => {
     expect(presetsRes.status).toBe(200);
     const presets = (await presetsRes.json()) as { presets: Array<{ key: string; industry: string }> };
     expect(presets.presets.some((preset) => preset.key === 'frontendEngineer')).toBe(true);
+
+    const summariesRes = await fetch(`${baseUrl}/api/roles/presets?summary=true`, { headers });
+    expect(summariesRes.status).toBe(200);
+    const summariesBody = await summariesRes.text();
+    const summaries = JSON.parse(summariesBody) as { presets: Array<Record<string, unknown>> };
+    expect(summaries.presets).toHaveLength(presets.presets.length);
+    expect(summaries.presets.some((preset) => 'instructions' in preset)).toBe(false);
+    // The dashboard copies this into the role. Without it, the agent has no folder.
+    expect(new Set(summaries.presets.map((preset) => String(preset.workspaceScopes)))).toEqual(new Set(['.']));
+    expect(Buffer.byteLength(summariesBody)).toBeLessThan(200_000);
+
+    const presetRes = await fetch(`${baseUrl}/api/roles/presets/frontend-engineer`, { headers });
+    expect(presetRes.status).toBe(200);
+    expect(await presetRes.json()).toMatchObject({
+      name: 'frontend-engineer',
+      instructions: expect.stringMatching(/\S/),
+    });
+    const unknownPresetRes = await fetch(`${baseUrl}/api/roles/presets/no-such-role`, { headers });
+    expect(unknownPresetRes.status).toBe(404);
 
     const industriesRes = await fetch(`${baseUrl}/api/roles/industries`, { headers });
     expect(industriesRes.status).toBe(200);
@@ -180,85 +216,94 @@ describe('transport (in-process)', () => {
     expect(list.current_workspace_id).toBeTruthy();
   });
 
-  it('returns 409 ERR_NO_WORKSPACE_ROOT when starting a task on an unready workspace', async () => {
-    const client = createClient({ baseUrl, token: TOKEN });
-    try {
-      await client.tasks.start({
-        workspace_id: 'ghost',
-        session_id: 's1',
-        team_id: 't1',
-        prompt: 'hi',
+  it('saves a heartbeat only for an agent, and lets a person fix one that is not', async () => {
+    const send = async (method: string, path: string, body: object) => {
+      const response = await fetch(`${baseUrl}/api${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${TOKEN}`,
+          'x-ujima-session': sessionToken,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(body),
       });
-      throw new Error('should have thrown');
-    } catch (err) {
-      expect(err).toBeInstanceOf(UjimaApiError);
-      const e = err as UjimaApiError;
-      expect(e.status).toBe(409);
-      expect(e.code).toBe('ERR_NO_WORKSPACE_ROOT');
-    }
+      return { status: response.status, body: (await response.json()) as { message?: string; job: ScheduledJob } };
+    };
+    const repo = new Repository(host.db.raw);
+    const organizationId = repo.listOrganizations()[0]!.id;
+    const members = repo.listMembers(organizationId);
+    const agent = members.find((member) => member.kind === 'agent')!;
+    const owner = members.find((member) => member.kind === 'human')!;
+    const channelId = repo.listChannels(organizationId).data.find((channel) => channel.kind === 'general')!.id;
+    const heartbeat = { name: 'Check', cronExpression: '*/30 * * * *', prompt: 'Look around', channelId };
+
+    expect((await send('POST', '/heartbeats', heartbeat)).status).toBe(400);
+    const personOwned = await send('POST', '/heartbeats', { ...heartbeat, memberId: owner.id });
+    expect(personOwned).toMatchObject({ status: 400, body: { message: expect.stringContaining('Choose an agent') } });
+    const created = await send('POST', '/heartbeats', { ...heartbeat, memberId: agent.id });
+    expect(created).toMatchObject({ status: 201, body: { job: { memberId: agent.id, status: 'active' } } });
+
+    // Saved by an earlier version, for the person who was logged in.
+    const old = { ...created.body.job, id: 'old', memberId: owner.id, status: 'paused' as const, lastError: 'Choose an agent' };
+    repo.saveScheduledJob(old);
+    expect((await send('PATCH', '/heartbeats/old', { status: 'active' })).status).toBe(400);
+    const fixed = await send('PATCH', '/heartbeats/old', { status: 'active', memberId: agent.id });
+    expect(fixed.body.job).toMatchObject({ status: 'active', memberId: agent.id });
+    expect(fixed.body.job.lastError).toBeUndefined();
+
+    // A schedule posts as its owner, so nobody may hand one to someone else.
+    repo.saveScheduledJob({ ...old, id: 'schedule', type: 'schedule' });
+    await send('PATCH', '/schedules/schedule', { memberId: agent.id });
+    expect(repo.getScheduledJob(organizationId, 'schedule')?.memberId).toBe(owner.id);
   });
 
-  it('returns empty lists for tasks and agents when idle', async () => {
-    const client = createClient({ baseUrl, token: TOKEN });
-    expect((await client.tasks.list()).tasks).toEqual([]);
-    expect((await client.agents.list()).agents).toEqual([]);
-  });
-
-  it('supports task lookup and kill endpoints', async () => {
-    const client = createClient({ baseUrl, token: TOKEN });
-
-    await expect(client.tasks.get('missing')).rejects.toMatchObject({
-      status: 404,
-      code: 'ERR_NOT_FOUND',
-    });
-    expect(await client.tasks.kill('missing')).toEqual({ killed: false });
-    expect(await client.tasks.killAgent('missing', 'agent')).toEqual({ killed: false });
-  });
-
-  it('opens a WS subscription and receives a ready frame', async () => {
-    const client = createClient({ baseUrl, token: TOKEN });
-    const frames: string[] = [];
-    const sub = client.subscribeEvents({ since_ms: 0 }, (f) => {
-      frames.push(f.kind);
-    });
-    try {
-      await new Promise<void>((r, rej) => {
-        const t = setTimeout(() => rej(new Error(`no ready frame, got ${JSON.stringify(frames)}`)), 5000);
-        const iv = setInterval(() => {
-          if (frames.includes('ready')) {
-            clearInterval(iv);
-            clearTimeout(t);
-            r();
-          }
-        }, 50);
+  it('searches messages only for a signed-in member of the organization', async () => {
+    const search = (organizationId: string, headers: Record<string, string> = {}) =>
+      fetch(`${baseUrl}/api/messages/search?${new URLSearchParams({ organizationId, query: '"50% (*' })}`, {
+        headers: { authorization: `Bearer ${TOKEN}`, ...headers },
       });
-      expect(frames).toContain('ready');
+    const session = { 'x-ujima-session': sessionToken };
+    const bootstrap = await fetch(`${baseUrl}/api/bootstrap`, {
+      headers: { authorization: `Bearer ${TOKEN}`, ...session },
+    });
+    const { organization } = (await bootstrap.json()) as { organization: { id: string } };
+
+    expect((await search(organization.id)).status).toBe(401);
+    expect((await search('another-org', session)).status).toBe(403);
+    const found = await search(organization.id, session);
+    expect(found.status).toBe(200);
+    expect(await found.json()).toEqual({ messages: [], files: [] });
+  });
+
+  it('reports token use only to a signed-in member', async () => {
+    const usage = (headers: Record<string, string>) =>
+      fetch(`${baseUrl}/api/settings/token-usage?organizationId=another-org`, {
+        headers: { authorization: `Bearer ${TOKEN}`, ...headers },
+      });
+    expect((await usage({})).status).toBe(401);
+    expect((await usage({ 'x-ujima-session': sessionToken })).status).toBe(403);
+  });
+
+  function openSocket(token: string): Socket {
+    return io(baseUrl, {
+      path: '/events',
+      transports: ['websocket'],
+      auth: { token },
+      reconnection: false,
+    });
+  }
+
+  it('rejects a socket with a wrong token', async () => {
+    const socket = openSocket('wrong-token');
+    try {
+      const error = await new Promise<Error>((resolve, reject) => {
+        socket.on('connect', () => reject(new Error('connected with a wrong token')));
+        socket.on('connect_error', resolve);
+      });
+      expect(error.message).toBe('ERR_UNAUTHORIZED');
     } finally {
-      sub.close();
+      socket.disconnect();
     }
-  });
-
-  it('rejects WS connection with a wrong token', async () => {
-    const client = createClient({ baseUrl, token: 'wrong-token' });
-    const gotError = await new Promise<boolean>((resolvePromise) => {
-      const sub = client.subscribeEvents({}, () => {});
-      const t = setTimeout(() => {
-        sub.close();
-        resolvePromise(false);
-      }, 2000);
-      // socket.io-client raises 'connect_error' on auth failure via the socket
-      // itself — we don't expose that in our typed SDK. Use the absence of a
-      // ready frame as the auth failure signal.
-      const iv = setInterval(() => {
-        if (!sub.connected) {
-          clearInterval(iv);
-          clearTimeout(t);
-          sub.close();
-          resolvePromise(true);
-        }
-      }, 50);
-    });
-    expect(gotError).toBe(true);
   });
 
   it('stops the scheduler when transport closes', async () => {
@@ -284,12 +329,10 @@ describe('transport (in-process)', () => {
             bootstrap: {},
             onboarding: {},
             settings: {},
-            taskSessions: {},
             goals: {},
-            spirits: {},
-            activeSpirits: {},
             mcpRegistry: {},
             scheduler,
+            startQueuedWakes: () => undefined,
           }) as never,
       },
     });

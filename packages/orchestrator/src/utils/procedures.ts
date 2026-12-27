@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
+import { canonicalWorkspacePath } from '@ujima/shared/workspace';
+import { foldFileName } from '@ujima/shared/workspace-file-filters';
 
 export type ProcedureScope = 'org' | 'channel' | 'agent';
 
@@ -40,12 +42,6 @@ const CHANNEL_BUDGET_BYTES = 750;
 const AGENT_BUDGET_BYTES = 500;
 const LAW_HARD_CAP = 3;
 
-export const PROCEDURE_BUDGETS = Object.freeze({
-  org: ORG_BUDGET_BYTES,
-  channel: CHANNEL_BUDGET_BYTES,
-  agent: AGENT_BUDGET_BYTES,
-});
-
 export function isValidProcedureName(name: string): boolean {
   return PROCEDURE_NAME_PATTERN.test(name);
 }
@@ -73,32 +69,24 @@ function procedureFilePath(workspaceRoot: string, scope: ProcedureScope, scopeId
   return join(proceduresDirFor(workspaceRoot, scope, scopeId), `${name}.md`);
 }
 
-function memoryBankParts(filePath: string): string[] | null {
-  const parts = filePath.split(/[\\/]+/).filter(Boolean);
-  const aiIdx = parts.indexOf('ai');
-  if (aiIdx < 0 || parts[aiIdx + 1] !== 'memory-bank') return null;
-  return parts.slice(aiIdx + 2);
+/** Where a file lies inside `ai/memory-bank`, or null when it is outside. */
+function memoryBankPath(workspaceRoot: string, filePath: string): { scope: string; owner?: string; rest: string[] } | null {
+  const inWorkspace = relative(canonicalWorkspacePath(workspaceRoot, '.'), canonicalWorkspacePath(workspaceRoot, filePath));
+  const [ai, bank, scope = '', owner, ...rest] = inWorkspace.split(/[\\/]+/);
+  if (foldFileName(ai ?? '') !== 'ai' || foldFileName(bank ?? '') !== 'memory-bank') return null;
+  return { scope: foldFileName(scope), owner, rest: [owner ?? '', ...rest].map(foldFileName) };
 }
 
-export function isProceduresPath(filePath: string): boolean {
-  const parts = memoryBankParts(filePath);
-  if (!parts) return false;
-  const scopeRoot = parts[0];
-  if (scopeRoot !== 'org' && scopeRoot !== 'channels' && scopeRoot !== 'agents') return false;
-  return parts.includes('procedures');
+export function isProceduresPath(workspaceRoot: string, filePath: string): boolean {
+  const bank = memoryBankPath(workspaceRoot, filePath);
+  return !!bank && ['org', 'channels', 'agents'].includes(bank.scope) && bank.rest.includes('procedures');
 }
 
-export function isAgentRestrictedProcedurePath(memberId: string, filePath: string): boolean {
-  const parts = memoryBankParts(filePath);
-  if (!parts) return false;
-  const scopeRoot = parts[0];
-  if (scopeRoot === 'org' || scopeRoot === 'channels') return true;
-  if (scopeRoot === 'agents') {
-    const ownerSegment = parts[1];
-    if (!ownerSegment) return false;
-    return ownerSegment !== safeSegment(memberId);
-  }
-  return false;
+export function isAgentRestrictedProcedurePath(workspaceRoot: string, memberId: string, filePath: string): boolean {
+  const bank = memoryBankPath(workspaceRoot, filePath);
+  if (bank?.scope === 'org' || bank?.scope === 'channels') return true;
+  // The owner is compared as written, because `Bob` and `bob` can be two agents.
+  return bank?.scope === 'agents' && !!bank.owner && bank.owner !== safeSegment(memberId);
 }
 
 function parseFrontmatter(raw: string): {
@@ -193,7 +181,8 @@ export async function listProceduresByScope(workspaceRoot: string, scope: Proced
     }
   }
   out.sort((a, b) => a.name.localeCompare(b.name));
-  return out.slice(0, HARD_LIST_CAP);
+  // LAW entries are mandatory, so the cap never drops them.
+  return out.filter((entry, index) => entry.enforced || index < HARD_LIST_CAP);
 }
 
 export interface SaveProcedureInput {
@@ -293,11 +282,12 @@ export async function aggregateProcedures(input: { workspaceRoot: string; organi
   const channelEntries = input.channelId ? await listProceduresByScope(input.workspaceRoot, 'channel', input.channelId) : [];
   const agentEntries = await listProceduresByScope(input.workspaceRoot, 'agent', input.memberId);
 
-  const fittedOrg = fitWithinBudget(orgEntries, ORG_BUDGET_BYTES);
+  const lawEntries = orgEntries.filter((p) => p.enforced);
+  const fittedOrg = fitWithinBudget(orgEntries.filter((p) => !p.enforced), ORG_BUDGET_BYTES);
   const fittedChannel = fitWithinBudget(channelEntries, CHANNEL_BUDGET_BYTES);
   const fittedAgent = fitWithinBudget(agentEntries, AGENT_BUDGET_BYTES);
 
-  const applied: ProcedureApplied[] = [...fittedOrg, ...fittedChannel, ...fittedAgent].map((p) => ({
+  const applied: ProcedureApplied[] = [...lawEntries, ...fittedOrg, ...fittedChannel, ...fittedAgent].map((p) => ({
     scope: p.scope,
     scopeId: p.scopeId,
     name: p.name,
@@ -306,24 +296,18 @@ export async function aggregateProcedures(input: { workspaceRoot: string; organi
   }));
 
   const sections: string[] = [];
-  const lawEntries = fittedOrg.filter((p) => p.enforced);
-
   if (fittedOrg.length > 0 || fittedChannel.length > 0 || fittedAgent.length > 0) {
-    sections.push('These are guidelines. When two conflict, pick the more specific scope and continue. Items marked LAW are non-negotiable.');
+    sections.push('These are guidelines. When two conflict, pick the more specific scope and continue. Any LAW rule above always wins. To read a full body, call procedure with operation "view", its name and its scope.');
   }
 
-  appendProcedureSection(sections, 'Workspace Culture — applies to everyone in this org. Call `procedure.view(name, scope:"org")` for the full body.', fittedOrg);
-  appendProcedureSection(sections, 'Channel Culture — applies in this channel. Call `procedure.view(name, scope:"channel")` for the full body.', fittedChannel);
-  appendProcedureSection(sections, 'Your own procedures — what you have learned. Call `procedure view(name, scope:"self")` for the full body.', fittedAgent);
-
-  let lawText: string | undefined;
-  if (lawEntries.length > 0) {
-    const lawLines = lawEntries.slice(0, LAW_HARD_CAP).map((p) => `LAW (do not violate): ${p.body}`);
-    lawText = lawLines.join('\n\n');
-  }
+  appendProcedureSection(sections, 'Workspace Culture — applies to everyone in this org (scope "org"):', fittedOrg);
+  appendProcedureSection(sections, 'Channel Culture — applies in this channel (scope "channel"):', fittedChannel);
+  appendProcedureSection(sections, 'Your own procedures — what you have learned (scope "self"):', fittedAgent);
 
   return {
-    lawText,
+    lawText: lawEntries.length > 0
+      ? lawEntries.map((p) => `LAW (do not violate): ${p.body}`).join('\n\n')
+      : undefined,
     cultureText: sections.length > 0 ? sections.join('\n') : undefined,
     applied,
   };

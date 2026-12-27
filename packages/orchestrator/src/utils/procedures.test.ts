@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, normalize } from 'node:path';
 import {
@@ -19,9 +19,25 @@ function freshWorkspace(): string {
 }
 
 describe('isAgentRestrictedProcedurePath', () => {
-  it('blocks agent writes to org and channel culture', () => {
-    expect(isAgentRestrictedProcedurePath('layla', 'ai/memory-bank/org/procedures/foo.md')).toBe(true);
-    expect(isAgentRestrictedProcedurePath('layla', 'ai/memory-bank/channels/eng/procedures/foo.md')).toBe(true);
+  const restricted = (root: string, file: string) => isAgentRestrictedProcedurePath(root, 'layla', join(root, file));
+
+  it('lets an agent write only its own culture', () => {
+    const root = freshWorkspace();
+    expect(restricted(root, 'ai/memory-bank/org/procedures/foo.md')).toBe(true);
+    expect(restricted(root, 'ai/memory-bank/channels/eng/procedures/foo.md')).toBe(true);
+    expect(restricted(root, 'ai/memory-bank/agents/bob/procedures/foo.md')).toBe(true);
+    expect(restricted(root, 'ai/memory-bank/agents/layla/procedures/foo.md')).toBe(false);
+    expect(restricted(root, 'docs/org/procedures/foo.md')).toBe(false);
+  });
+
+  it('is not fooled by another spelling, a folder above the project or a link', () => {
+    const root = join(freshWorkspace(), 'ai', 'my-app');
+    mkdirSync(join(root, 'ai', 'memory-bank', 'org'), { recursive: true });
+    symlinkSync(join(root, 'ai', 'memory-bank', 'org'), join(root, 'notes'));
+    expect(restricted(root, 'ai/memory-bank/org/procedures/foo.md')).toBe(true);
+    expect(restricted(root, 'AI/Memory-Bank/ORG/procedures/foo.md')).toBe(true);
+    expect(restricted(root, 'ai/memory-ban\u212a/org/procedures/foo.md')).toBe(true);
+    expect(restricted(root, 'notes/procedures/foo.md')).toBe(true);
   });
 });
 
@@ -226,6 +242,37 @@ describe('aggregateProcedures', () => {
     expect(out.cultureText).toContain('Your own procedures');
     expect(out.lawText).toMatch(/^LAW \(do not violate\):/);
     expect(out.lawText).toContain('Customer data leaves the workspace');
+  });
+
+  it('keeps LAW entries when the org has more procedures than the budget and the list cap allow', async () => {
+    const root = freshWorkspace();
+    for (let i = 0; i < 60; i += 1) {
+      await saveProcedure({
+        workspaceRoot: root,
+        scope: 'org',
+        scopeId: '',
+        name: `habit-${String(i).padStart(2, '0')}`,
+        description: 'A long description that uses up the organization budget quickly. '.repeat(2),
+        body: 'b',
+        actor: 'owner',
+      });
+    }
+    await saveProcedure({
+      workspaceRoot: root,
+      scope: 'org',
+      scopeId: '',
+      name: 'zz-no-customer-data',
+      description: 'Never share customer data.',
+      body: 'Customer data never leaves the workspace.',
+      enforced: true,
+      actor: 'owner',
+    });
+
+    const out = await aggregateProcedures({ workspaceRoot: root, organizationId: 'org-1', memberId: 'layla' });
+
+    expect(out.lawText).toContain('Customer data never leaves the workspace.');
+    expect(out.applied.map((p) => p.name)).toContain('zz-no-customer-data');
+    expect(Buffer.byteLength(out.cultureText ?? '', 'utf8')).toBeLessThan(1_150);
   });
 
 });

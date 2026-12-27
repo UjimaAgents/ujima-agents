@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, mkdir, realpath, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadAgentTeam, type AgentTeamHandle } from '@ujima/framework';
@@ -37,6 +38,38 @@ describe('checkToolPolicy', () => {
       channels: [{ name: 'general', kind: 'general', topic: 'General' }],
     } as Record<string, unknown>);
   }
+
+  // macOS opens `ujima.config.ts` for the names with a joined "fi" and a long "s".
+  it.each(['ujima.config.js', 'apps/Ujima.Config.TS', 'ujima.con\ufb01g.ts', 'ujima.config.t\u017f', '.git/hooks/pre-commit', 'apps/web/.GIT/config'])(
+    'asks before a write to %s, which can run commands',
+    (path) => {
+      const team = teamWithRole({ name: 'eng', title: 'Eng', instructions: 'Build.', workspaceScopes: ['.'], tools: [], channels: ['general'] });
+      const write = (target: string) => checkToolPolicy(team, 'eng', 'write', 'write', join(workspaceRoot, target));
+      expect(write(path)).toMatchObject({ allowed: true, requiresApproval: true });
+      expect(write('apps/web/gitignore.ts')).toMatchObject({ allowed: true, requiresApproval: false });
+    },
+  );
+
+  it.each(['.\u017fsh/id', '.aw\u017f/credentials', 'credential\u017f.json', 'id_r\u017fa', '.htpa\u00dfwd', '.ENV'])(
+    'asks before a read of %s, which macOS opens as a secret file',
+    (path) => {
+      const team = teamWithRole({ name: 'eng', title: 'Eng', instructions: 'Build.', workspaceScopes: ['.'], tools: [], channels: ['general'] });
+      expect(checkToolPolicy(team, 'eng', 'view', 'read', join(workspaceRoot, path))).toMatchObject({ requiresApproval: true });
+    },
+  );
+
+  it('accepts paths of a project whose root is configured in another case', async (test) => {
+    const shouted = workspaceRoot.replace('ujima-policy-root', 'UJIMA-POLICY-ROOT');
+    if (!existsSync(shouted)) test.skip();
+    const root = await realpath(workspaceRoot);
+    workspaceRoot = shouted;
+    const team = teamWithRole({ name: 'eng', title: 'Eng', instructions: 'Build.', workspaceScopes: ['apps/web'], tools: [], channels: ['general'] });
+    const read = (path: string) => checkToolPolicy(team, 'eng', 'view', 'read', path);
+    for (const base of [root, shouted]) {
+      expect(read(join(base, 'apps/web/index.ts'))).toMatchObject({ allowed: true, requiresApproval: false });
+      expect(read(join(base, 'apps/api'))).toMatchObject({ allowed: false });
+    }
+  });
 
   it('evaluates relative workspace scopes against the workspace root instead of process cwd', () => {
     const team = loadAgentTeam({
@@ -270,95 +303,16 @@ describe('checkToolPolicy', () => {
     });
   });
 
-  describe('mandatory-reply enforcement (L3)', () => {
-    function buildTeam(): AgentTeamHandle {
-      return loadAgentTeam({
-        name: 'Mention Org',
-        workspace: { root: workspaceRoot },
-        providers: {
-          openai: { kind: 'openai', defaultModel: 'gpt-5.4', models: ['gpt-5.4'] },
-        },
-        roles: [
-          {
-            name: 'engineer',
-            title: 'Engineer',
-            instructions: 'Reply when tagged.',
-            provider: 'openai',
-            model: 'gpt-5.4',
-            workspaceScopes: ['apps/web'],
-            tools: ['filesystem', 'channel.read', 'channel.reply'],
-            channels: ['general'],
-          },
-        ],
-        agents: [],
-        channels: [{ name: 'general', kind: 'general', topic: 'General' }],
-      } as Record<string, unknown>);
-    }
 
-    it('rejects channel.pass when wakeReason === mention', () => {
-      const team = buildTeam();
-      const result = checkToolPolicy(team, 'engineer', 'channel.pass', 'message', undefined, {
-        wakeReason: 'mention',
-      });
-      expect(result.allowed).toBe(false);
-      expect(result.reason).toMatch(/mandatory-reply/);
-    });
-
-    it('allows channel.pass for non-mention wake reasons', () => {
-      const team = buildTeam();
-      expect(
-        checkToolPolicy(team, 'engineer', 'channel.pass', 'message', undefined, {
-          wakeReason: 'channel-read',
-        }),
-      ).toEqual({ allowed: true, requiresApproval: false });
-      expect(
-        checkToolPolicy(team, 'engineer', 'channel.pass', 'message', undefined, {
-          wakeReason: 'dm',
-        }),
-      ).toEqual({ allowed: true, requiresApproval: false });
-      // Programmatic runs without wakeReason also pass through.
-      expect(
-        checkToolPolicy(team, 'engineer', 'channel.pass', 'message'),
-      ).toEqual({ allowed: true, requiresApproval: false });
-    });
-
-
-    it('keeps channel.reply available for mention runs (the contract IS to reply)', () => {
-      const team = buildTeam();
-      const result = checkToolPolicy(
-        team,
-        'engineer',
-        'channel.reply',
-        'message',
-        undefined,
-        { wakeReason: 'mention' },
-      );
-      expect(result.allowed).toBe(true);
-    });
-
-    // The gate must agree with the wake-time palette on peer-aware pass:
-    // agent↔agent DMs keep channel.pass (so the self-chatter loop can
-    // terminate); human DMs keep the forced-reply contract. The caller
-    // resolves `dmPeerIsAgent` from the authoritative member roster, so
-    // the gate simply honours that flag.
-    it('allows channel.pass in an agent↔agent DM (dmPeerIsAgent: true)', () => {
-      const team = buildTeam();
-      expect(
-        checkToolPolicy(team, 'engineer', 'channel.pass', 'message', undefined, {
-          threadId: 'dm:m-1:m-2',
-          dmPeerIsAgent: true,
-        }),
-      ).toEqual({ allowed: true, requiresApproval: false });
-    });
-
-    it('rejects channel.pass in a human DM (dmPeerIsAgent: false)', () => {
-      const team = buildTeam();
-      const result = checkToolPolicy(team, 'engineer', 'channel.pass', 'message', undefined, {
-        threadId: 'dm:m-1:m-9',
-        dmPeerIsAgent: false,
-      });
-      expect(result.allowed).toBe(false);
-      expect(result.reason).toMatch(/direct-message/);
-    });
+  it('allows message.react without approval, also for a role that does not list it', () => {
+    const team = loadAgentTeam({
+      name: 'React Org',
+      workspace: { root: workspaceRoot },
+      providers: { openai: { kind: 'openai', defaultModel: 'gpt-5.4', models: ['gpt-5.4'] } },
+      roles: [{ name: 'engineer', title: 'Engineer', instructions: 'Reply.', provider: 'openai', model: 'gpt-5.4', tools: [] }],
+      agents: [],
+      channels: [{ name: 'general', kind: 'general', topic: 'General' }],
+    } as Record<string, unknown>);
+    expect(checkToolPolicy(team, 'engineer', 'message.react', 'message')).toEqual({ allowed: true, requiresApproval: false });
   });
 });

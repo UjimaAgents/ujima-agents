@@ -11,23 +11,6 @@ import {
 export { resolveToolCallPayload, toToolResultOutput } from './model-tool-round.js';
 export { sanitizeModelMessages } from '@ujima/agent-core';
 
-/**
- * Append structured assistant/tool pairs for in-flight run steps that are
- * not already represented in persisted thread messages (e.g. tool-only
- * steps that never published a channel bubble).
- */
-export function appendMissingRunStepMessages(
-  messages: ModelMessage[],
-  threadMessages: readonly Message[],
-  steps: readonly RunStep[],
-): void {
-  if (!steps.length) return;
-  const knownIds = extractToolCallIdsFromMessages(threadMessages);
-  const missing = completedRunSteps(steps).filter((step) => !knownIds.has(step.toolCallId));
-  if (!missing.length) return;
-  messages.push(...runStepsToModelMessages(missing));
-}
-
 export function extractToolCallIdsFromMessages(messages: readonly Message[]): Set<string> {
   const ids = new Set<string>();
   for (const message of messages) {
@@ -40,12 +23,20 @@ export function extractToolCallIdsFromMessages(messages: readonly Message[]): Se
   return ids;
 }
 
+/**
+ * What this tool call waits for, when a person must answer before it can finish.
+ * The result of a delegate that waits for a person has the same status, but no
+ * id: that call is finished, and must not run again.
+ */
+export function pendingToolStatus(result: unknown): 'waiting_for_approval' | 'waiting_for_input' | undefined {
+  const { status, approvalId, questionId } = (result ?? {}) as Record<string, unknown>;
+  if (status === 'waiting_for_approval' && typeof approvalId === 'string') return status;
+  if (status === 'waiting_for_input' && typeof questionId === 'string') return status;
+  return undefined;
+}
+
 export function isPendingToolResult(result: unknown): boolean {
-  if (result && typeof result === 'object') {
-    const r = result as { status?: string };
-    return r.status === 'waiting_for_approval' || r.status === 'waiting_for_input';
-  }
-  return false;
+  return pendingToolStatus(result) !== undefined;
 }
 
 export function completedRunSteps(steps: readonly RunStep[]): RunStep[] {
@@ -57,12 +48,35 @@ export function completedRunSteps(steps: readonly RunStep[]): RunStep[] {
   return sortByCreatedAt([...byCall.values()]);
 }
 
+const COMPACT_VALUE_MAX_CHARS = 2_000;
+
+/** One line of text for a tool value, with the middle of a long value left out. */
+export function compactValue(value: unknown): string {
+  const text = typeof value === 'string' ? value : JSON.stringify(value) ?? '';
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= COMPACT_VALUE_MAX_CHARS) return normalized;
+  const half = COMPACT_VALUE_MAX_CHARS / 2;
+  return `${normalized.slice(0, half)} … ${normalized.slice(-half)}`;
+}
+
+/** The start and end of a long tool output. A short output stays as it is. */
+export function shortenToolOutput(output: unknown): unknown {
+  const text = compactValue(output);
+  return text.length > COMPACT_VALUE_MAX_CHARS ? text : output;
+}
+
+/** A step stores the path of a file tool beside its input. The model must see it again as an argument. */
+function stepArguments(step: RunStep): RunStep['input'] {
+  const name = { file: 'file_path', folder: 'path' }[step.resourceType as string];
+  return name && step.resourcePath ? { [name]: step.resourcePath, ...step.input } : step.input;
+}
+
 export function runStepsToModelMessages(steps: readonly RunStep[]): ModelMessage[] {
   return completedRunSteps(steps).flatMap((step) => {
     const call: ToolRoundCall = {
       toolCallId: step.toolCallId,
       toolName: toModelToolName(step.toolId),
-      args: step.input,
+      args: stepArguments(step),
       result: step.output,
       isError: step.status !== 'ok',
     };
@@ -75,8 +89,8 @@ export function runStepsToModelMessages(steps: readonly RunStep[]): ModelMessage
 
 export function messageToolCallsToModelMessages(
   text: string | undefined,
-  reasoning: string | undefined,
   toolCalls: readonly MessageToolCall[],
+  shortened: boolean,
 ): ModelMessage[] {
   const resolved = toolCalls.map((call) => {
     const payload = resolveToolCallPayload(call);
@@ -84,13 +98,12 @@ export function messageToolCallsToModelMessages(
       toolCallId: call.toolCallId,
       toolName: call.toolName,
       args: payload.args,
-      result: payload.result,
+      result: shortened ? shortenToolOutput(payload.result) : payload.result,
       isError: payload.isError,
     };
   });
   return buildAssistantToolRoundMessages({
     text,
-    reasoning,
     toolCalls: resolved,
   });
 }

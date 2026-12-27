@@ -5,12 +5,15 @@ import {
   createAgent,
   createOrganizationChart,
   createPersonalityFromPreset,
-  ROLE_PRESETS,
+  getRolePreset,
+  listRoleIndustries,
   createRoleFromPreset,
   createEmptyWorkspaceTeamConfig,
   defineProvider,
   defineTool,
   migrateAgentTeamConfig,
+  ProviderConfigSchema,
+  RolePresetSchema,
 } from './index.js';
 
 test('empty workspace config has roles but no agents', () => {
@@ -97,7 +100,7 @@ test('AgentTeam normalizes and validates the team config', () => {
       {
         name: 'pm',
         title: 'Product Manager',
-        instructions: ROLE_PRESETS.pm?.instructions ?? '',
+        instructions: getRolePreset('pm')?.instructions ?? '',
         workspaceScopes: ['.'],
         tools: ['filesystem'],
         channels: ['general'],
@@ -105,7 +108,7 @@ test('AgentTeam normalizes and validates the team config', () => {
       {
         name: 'frontend-engineer',
         title: 'Frontend Engineer',
-        instructions: ROLE_PRESETS.frontendEngineer?.instructions ?? '',
+        instructions: getRolePreset('frontendEngineer')?.instructions ?? '',
         provider: 'openai',
         model: 'gpt-5.4',
         workspaceScopes: ['apps/web'],
@@ -123,6 +126,24 @@ test('AgentTeam normalizes and validates the team config', () => {
   );
   expect(team.getProvider('openai')?.defaultModel).toBe('gpt-5.4');
   expect(team.getChannel('general')?.kind).toBe('general');
+});
+
+test('the fallback provider must be one of the providers', () => {
+  const config = {
+    ...createEmptyWorkspaceTeamConfig({ workspaceRoot: '/tmp/fallback' }),
+    providers: { openai: { kind: 'openai' } },
+  };
+
+  const load = (provider: string) => AgentTeam({ ...config, fallbackProvider: { provider, model: 'gpt-5.4' } });
+
+  expect(load('OpenAI').config.fallbackProvider).toEqual({ provider: 'openai', model: 'gpt-5.4' });
+  expect(() => load('anthropic')).toThrow('fallbackProvider references unknown provider "anthropic"');
+});
+
+test('old configs that still set the removed apiKeyRef field load without it', () => {
+  expect(
+    ProviderConfigSchema.parse({ kind: 'anthropic', apiKeyRef: 'ANTHROPIC_API_KEY' }),
+  ).toEqual({ kind: 'anthropic', models: [] });
 });
 
 test('team config migration preserves existing providers and role tools', () => {
@@ -161,4 +182,30 @@ test('team config migration preserves existing providers and role tools', () => 
     'google',
   ]);
   expect((result.config.roles as { tools: string[] }[])[0]?.tools).toEqual([]);
+});
+
+test('a current config with the removed turn-ending tools gets message.react', () => {
+  const current = migrateAgentTeamConfig({ configVersion: 7, roles: [], tools: {} }).config;
+  const { config, migrated } = migrateAgentTeamConfig({
+    ...current,
+    tools: { 'channel.close': { id: 'channel.close' }, 'channel.ack': { id: 'channel.ack' } },
+    roles: [{ name: 'engineer', tools: ['channel.close', 'channel.pass', 'channel.ack'] }],
+  });
+  expect(migrated).toBe(true);
+  const tools = Object.keys(config.tools as Record<string, unknown>);
+  expect(tools).toContain('message.react');
+  expect(tools.filter((tool) => /channel\.(close|pass|ack)/.test(tool))).toEqual([]);
+  // A tool every agent has is not stored on the role.
+  expect((config.roles as { tools: string[] }[])[0]?.tools).toEqual([]);
+});
+
+test('every role prompt loads and works in any project folder', () => {
+  const presets = listRoleIndustries().flatMap((group) => group.presets);
+
+  expect(presets.length).toBeGreaterThan(170);
+  expect(new Set(presets.map((preset) => preset.name)).size).toBe(presets.length);
+  for (const preset of presets) {
+    expect(RolePresetSchema.safeParse(preset).success, preset.name).toBe(true);
+    expect(preset.workspaceScopes, preset.name).toEqual(['.']);
+  }
 });

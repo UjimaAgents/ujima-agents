@@ -5,6 +5,24 @@ import Fuse from 'fuse.js';
 
 type Row = Record<string, unknown>;
 
+/** Most recent entries that a query or a key prefix is matched against. */
+const RECALL_SCAN_LIMIT = 500;
+
+/** Words that carry no topic, so a full question matches on the words that do. */
+const QUERY_STOP_WORDS = new Set(
+  ('a about after all also am an and any are as at be been before but by can could did do does for from get had has '
+    + 'have he her him his how i if in into is it its just like me my no not of on or our out she should so some than '
+    + 'that the their them then there they this to up us use was we were what when where which who why will with would '
+    + 'you your').split(' '),
+);
+
+/** Topic words without common endings, so "deployment" finds "deploys". */
+function recallTerms(text: string): string[] {
+  return (text.match(/[\p{L}\p{M}\p{N}_]+/gu) ?? [])
+    .filter((word) => word.length > 1 && !QUERY_STOP_WORDS.has(word))
+    .map((word) => word.replace(/(?<=.{4})(ments?|ing|ed|s)$/, ''));
+}
+
 /**
  * Sentinel value stored for `memory_entries.member_id` when a write is
  * org-scoped (`memberId === undefined` in the public API). SQLite
@@ -113,11 +131,9 @@ export async function recallMemoryEntries(
 ): Promise<MemoryEntry[]> {
   const now = new Date().toISOString();
   const limit = input.limit ?? 20;
-  // When a query is present, skip the SQL LIKE pre-filter — it's too
-  // aggressive and drops entries that Fuse.js would match via fuzzy
-  // scoring ("amber otter" won't LIKE-match "amber-otter-812"). Instead
-  // load a generous window by recency and let Fuse.js do the ranking.
-  const fetchLimit = Math.min(Math.max(limit * 5, 50), 200);
+  // A query or prefix is matched here, not in SQL: LIKE '%amber otter%'
+  // would miss "amber-otter-812".
+  const fetchLimit = input.query || input.keyPrefix ? RECALL_SCAN_LIMIT : limit;
   const rows = db.prepare(buildRecallSql()).all(
     ...buildRecallParams(input, now, fetchLimit),
   ) as Row[];
@@ -131,12 +147,19 @@ export async function recallMemoryEntries(
         { name: 'key', weight: 2 },
         { name: 'content', weight: 1 },
       ],
-      threshold: 0.5,
+      threshold: 0.3,
+      ignoreLocation: true,
       includeScore: true,
       minMatchCharLength: 2,
-      shouldSort: true,
+      useTokenSearch: true,
+      tokenize: recallTerms,
     });
-    entries = fuse.search(input.query).slice(0, limit).map((r) => r.item);
+    entries = fuse
+      .search(input.query)
+      // Above 0.9 only one weak word of a longer question matched.
+      .filter((result) => (result.score ?? 0) < 0.9)
+      .slice(0, limit)
+      .map((result) => result.item);
   } else {
     entries = entries
       .sort(
@@ -151,20 +174,6 @@ export async function recallMemoryEntries(
     for (const e of entries) stmt.run(now, e.id);
   }
   return entries;
-}
-
-/**
- * Drop expired memory entries. Best-effort, no return value beyond the count.
- */
-export function deleteExpiredMemoryEntries(db: DbHandle, nowIso: string): number {
-  const result = db
-    .prepare(
-      `DELETE FROM memory_entries
-        WHERE expires_at IS NOT NULL
-          AND expires_at <= ?`,
-    )
-    .run(nowIso);
-  return result.changes ?? 0;
 }
 
 export async function deleteMemoryEntry(

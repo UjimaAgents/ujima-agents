@@ -4,22 +4,16 @@ import {
   SocketEventSchemas,
   type SocketEventName,
 } from "@ujima/shared";
+import type { SocketSubscribe } from "@ujima/api-schema";
 import { daemonBaseUrl, readDaemonBearerToken } from "./ujima-daemon";
 
-interface SocketSubscription {
-  organizationId: string;
-  channelIds: string[];
-  threadIds: string[];
-  memberIds: string[];
-  runIds: string[];
-}
-
 interface SocketEventStreamOptions {
-  subscription: SocketSubscription;
+  subscription: SocketSubscribe;
   events?: readonly SocketEventName[];
   shouldForward?: (event: SocketEventName, payload: unknown) => boolean;
 }
 
+const SUBSCRIBE_TIMEOUT_MS = 5_000;
 const ALL_SOCKET_EVENTS = Object.values(SocketEventNames) as SocketEventName[];
 
 export function createSocketEventStream(
@@ -28,10 +22,10 @@ export function createSocketEventStream(
 ): Response {
   const encoder = new TextEncoder();
   let socket: ReturnType<typeof io> | null = null;
+  let closed = false;
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      let closed = false;
       const send = (envelope: unknown) => {
         if (!closed) {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(envelope)}\n\n`));
@@ -54,8 +48,29 @@ export function createSocketEventStream(
       });
 
       socket.on("connect", () => {
-        socket?.emit("subscribe", options.subscription);
-        send({ type: "ready" });
+        // Ready means that the daemon joined the rooms: whatever a client loads
+        // after this has no gap before the first event.
+        socket
+          ?.timeout(SUBSCRIBE_TIMEOUT_MS)
+          .emit(
+            "subscribe",
+            options.subscription,
+            (error: Error | null, reply?: { ok: boolean; message?: string }) => {
+              if (!error && reply?.ok) send({ type: "ready" });
+              else {
+                send({
+                  type: "error",
+                  message: error?.message ?? reply?.message ?? "Live updates are unavailable.",
+                });
+              }
+            },
+          );
+      });
+
+      // A daemon that stops ends its connections itself, and socket.io then does not
+      // connect again. Without this the page stays open but gets nothing more.
+      socket.on("disconnect", (reason) => {
+        if (reason === "io server disconnect" && !closed) socket?.connect();
       });
 
       for (const eventName of options.events ?? ALL_SOCKET_EVENTS) {
@@ -76,6 +91,8 @@ export function createSocketEventStream(
       });
     },
     cancel() {
+      // Disconnecting answers a pending subscribe with an error; do not send it.
+      closed = true;
       socket?.disconnect();
     },
   });

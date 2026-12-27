@@ -1,6 +1,7 @@
 import type { MessageToolCall } from '@ujima/shared';
 import type { AssistantContent, ModelMessage, ToolResultPart } from 'ai';
 import { toModelToolName } from '../tools/names.js';
+import { capConnectorOutput } from './tool-output.js';
 
 type ToolResultOutput = ToolResultPart['output'];
 
@@ -25,7 +26,7 @@ export function toToolResultOutput(result: unknown, isError: boolean): ToolResul
   if (result && typeof result === 'object') {
     return {
       type: 'json',
-      value: result as Extract<ToolResultOutput, { type: 'json' }>['value'],
+      value: capConnectorOutput(result) as Extract<ToolResultOutput, { type: 'json' }>['value'],
     };
   }
   return { type: 'text', value: String(result ?? '') };
@@ -49,7 +50,6 @@ export function resolveToolCallPayload(call: MessageToolCall): {
 
 export function buildAssistantToolRoundMessages(input: {
   text?: string;
-  reasoning?: string;
   toolCalls: ToolRoundCall[];
   /** One assistant+tool pair per call (run-step resume) vs one combined round (thread history). */
   splitPerCall?: boolean;
@@ -57,12 +57,11 @@ export function buildAssistantToolRoundMessages(input: {
   if (!input.toolCalls.length) return [];
   if (input.splitPerCall) {
     return input.toolCalls.flatMap((call) =>
-      buildSingleToolRoundMessages(call, { text: input.text, reasoning: input.reasoning }),
+      buildSingleToolRoundMessages(call, input.text),
     );
   }
 
   const parts: AssistantContent = [];
-  if (input.reasoning?.trim()) parts.push({ type: 'reasoning', text: input.reasoning.trim() });
   if (input.text?.trim()) parts.push({ type: 'text', text: input.text.trim() });
   for (const call of input.toolCalls) {
     parts.push({
@@ -90,11 +89,10 @@ export function buildAssistantToolRoundMessages(input: {
 
 function buildSingleToolRoundMessages(
   call: ToolRoundCall,
-  preamble?: { text?: string; reasoning?: string },
+  text?: string,
 ): ModelMessage[] {
   const parts: AssistantContent = [];
-  if (preamble?.reasoning?.trim()) parts.push({ type: 'reasoning', text: preamble.reasoning.trim() });
-  if (preamble?.text?.trim()) parts.push({ type: 'text', text: preamble.text.trim() });
+  if (text?.trim()) parts.push({ type: 'text', text: text.trim() });
   parts.push({
     type: 'tool-call',
     toolCallId: call.toolCallId,

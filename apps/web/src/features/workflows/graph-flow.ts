@@ -20,9 +20,38 @@ export function inferPort(sourceKind: WorkflowNodeKind | undefined): WorkflowPor
   return workflowPortForNodeKind(sourceKind);
 }
 
-function edgeStyle(port: WorkflowPort): Edge["style"] {
-  if (port === "main") return { strokeWidth: 2 };
-  return { strokeWidth: 1.5, strokeDasharray: "4 4" };
+/** How an edge is drawn and which handles it joins. */
+export function edgeLook(port: WorkflowPort): Partial<Edge> {
+  const main = port === "main";
+  return {
+    sourceHandle: main ? "main-out" : "cap-out",
+    targetHandle: main ? "main-in" : "cap-in",
+    style: main ? { strokeWidth: 3 } : { strokeWidth: 2, strokeDasharray: "4 4" },
+    data: { port },
+  };
+}
+
+/**
+ * Lays the main flow out from top to bottom, with skills and tools beside their agent.
+ * For graphs that are only read: the saved positions do not change.
+ */
+export function stackNodes(nodes: WorkflowNode[], edges: WorkflowEdge[]): WorkflowNode[] {
+  const kind = new Map(nodes.map((node) => [node.id, node.kind] as const));
+  const main = edges.filter((edge) => workflowPortForNodeKind(kind.get(edge.source)) === "main");
+  const depth = new Map(nodes.map((node) => [node.id, 0]));
+  // As many passes as there are nodes settle the longest path, and end on a loop too.
+  nodes.forEach(() =>
+    main.forEach((edge) => depth.set(edge.target, Math.max(depth.get(edge.target) ?? 0, (depth.get(edge.source) ?? 0) + 1))),
+  );
+  const used = new Map<number, number>();
+  const isMain = (node: WorkflowNode) => workflowPortForNodeKind(node.kind) === "main";
+  return [...nodes].sort((a, b) => Number(isMain(b)) - Number(isMain(a))).map((node) => {
+    const anchor = isMain(node) ? node.id : (edges.find((edge) => edge.source === node.id)?.target ?? node.id);
+    const row = depth.get(anchor) ?? 0;
+    const column = used.get(row) ?? 0;
+    used.set(row, column + 1);
+    return { ...node, position: { x: column * 340, y: row * 104 } };
+  }).sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x);
 }
 
 export function graphToFlow(
@@ -54,17 +83,7 @@ export function graphToFlow(
   }));
   const flowEdges: Edge[] = normalizedEdges.map((edge) => {
     const port = edge.targetPort;
-    const isMain = port === "main";
-    return {
-      id: edge.id,
-      source: edge.source,
-      target: edge.target,
-      sourceHandle: isMain ? "main-out" : "cap-out",
-      targetHandle: isMain ? "main-in" : "cap-in",
-      animated: isMain,
-      style: edgeStyle(port),
-      data: { port },
-    };
+    return { id: edge.id, source: edge.source, target: edge.target, ...edgeLook(port) } as Edge;
   });
   return { flowNodes, flowEdges };
 }

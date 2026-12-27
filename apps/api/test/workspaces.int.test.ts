@@ -1,10 +1,17 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, normalize, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { createBufferLogger, createRuntimeHost, Repository, type RuntimeHost } from '@ujima/runtime-core';
-import { OrganizationSchema } from '@ujima/shared';
+import {
+  connectorSignInKeyRef,
+  createBufferLogger,
+  createRuntimeHost,
+  Repository,
+  type RuntimeHost,
+} from '@ujima/runtime-core';
+import { McpServerSchema, OrganizationSchema } from '@ujima/shared';
 import {
   AuthService,
   BootstrapService,
@@ -14,13 +21,8 @@ import {
   TEAM_CONFIG_SETTING_KEY,
 } from '@ujima/orchestrator';
 import { createTransport, type Transport } from '../src/transport/server.js';
-import type { LLMProvider } from '@ujima/llm/legacy';
 
 const TOKEN = 'c'.repeat(64);
-
-function stubProvider(): LLMProvider {
-  throw new Error('no provider configured');
-}
 
 describe('workspace routes', () => {
   let homeDir: string;
@@ -39,19 +41,7 @@ describe('workspace routes', () => {
 
   beforeAll(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'ujima-workspaces-'));
-    host = await createRuntimeHost(
-      {
-        homeDir,
-        logger: createBufferLogger(),
-        loadAgent: async () => undefined,
-        loadTeam: async () => undefined,
-        resolveMCPDef: async (_w, id) => {
-          throw new Error(`no mcp ${id}`);
-        },
-        getProvider: stubProvider,
-      },
-      {},
-    );
+    host = await createRuntimeHost({ homeDir, logger: createBufferLogger() });
 
     repo = new Repository(host.db.raw);
     const teamStore = createTeamStore();
@@ -72,6 +62,7 @@ describe('workspace routes', () => {
             repo,
             teamStore,
             workspaces: host.workspaces,
+            archiveRoot: homeDir,
             realtime,
             permissions: host.permissions,
             buildPermissionContext: () => ({}),
@@ -127,7 +118,7 @@ describe('workspace routes', () => {
 
   afterAll(async () => {
     if (transport) await transport.close();
-    if (host) await host.shutdown({ drainMs: 500 });
+    if (host) await host.shutdown();
     if (homeDir) {
       try {
         await rm(homeDir, { recursive: true, force: true });
@@ -310,6 +301,24 @@ describe('workspace routes', () => {
   it('duplicates a workspace with agents and provider configuration', async () => {
     const duplicateHome = await mkdtemp(join(tmpdir(), 'ujima-ws-duplicate-'));
     try {
+      const edited = await fetch(`${baseUrl}/api/orgs/${organizationId}/members/frontend-engineer`, {
+        method: 'PATCH',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          name: 'frontend-engineer',
+          roleName: 'frontend-engineer',
+          personalityName: 'direct',
+          role: {
+            name: 'frontend-engineer',
+            title: 'Frontend Engineer',
+            instructions: 'Build the product.',
+            provider: 'openai',
+            withheldTools: ['shell'],
+          },
+        }),
+      });
+      expect(edited.status).toBe(200);
+
       const response = await fetch(`${baseUrl}/api/workspaces`, {
         method: 'POST',
         headers: authHeaders(),
@@ -340,9 +349,10 @@ describe('workspace routes', () => {
       const parsedTeam = JSON.parse(storedTeam!) as {
         agents?: Array<{ name?: string; roleName?: string }>;
         providers?: Record<string, unknown>;
-        roles?: Array<{ name?: string; provider?: string }>;
+        roles?: Array<{ name?: string; provider?: string; withheldTools?: string[] }>;
       };
 
+      expect(parsedTeam.roles?.find((role) => role.name === 'frontend-engineer')?.withheldTools).toEqual(['shell']);
       expect(parsedTeam.providers?.openai).toBeTruthy();
       expect(parsedTeam.roles?.some((role) => role.name === 'frontend-engineer' && role.provider === 'openai')).toBe(true);
       expect(parsedTeam.agents?.some((agent) => agent.name === 'frontend-engineer')).toBe(true);
@@ -368,6 +378,40 @@ describe('workspace routes', () => {
       const created = (await createResponse.json()) as { id: string };
       const createdOrgId = created.id.replace(/^ws_/, '');
 
+      // What the workspace leaves behind in the database, the secret store, and the home folder.
+      const now = new Date().toISOString();
+      repo.saveProviderCredential(createdOrgId, 'openai', 'secret-key');
+      const envKeyRef = repo.writeSecret('{"TOKEN":"secret"}');
+      repo.saveMcpServer(McpServerSchema.parse({
+        id: 'connector-1', organizationId: createdOrgId, name: 'files', transport: 'stdio', command: 'x', args: [],
+        envKeyRef, status: 'active', createdBy: 'owner', createdAt: now, updatedAt: now,
+      }));
+      const signInKeyRef = repo.writeSecret('{"accessToken":"secret"}', connectorSignInKeyRef('connector-1'));
+      repo.saveWorkflowDefinition({
+        id: 'flow', organizationId: createdOrgId, name: 'Flow', description: '', nodes: [], edges: [],
+        version: 1, createdBy: 'owner', createdAt: now, updatedAt: now,
+      });
+      repo.saveWorkflowRun({
+        id: 'flow-run', organizationId: createdOrgId, name: 'Flow', graphSnapshot: '{}', graphSha256: '', status: 'running',
+        initiatedBy: 'owner', channelId: 'general', threadId: 'general', createdAt: now, updatedAt: now,
+      });
+      repo.saveWorkflowNodeRun({ id: 'node-run', workflowRunId: 'flow-run', nodeId: 'a', attempt: 1, kind: 'agent', status: 'running' });
+      const rowsLeft = () =>
+        (host.db.raw.prepare(
+          "SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'organization_id'",
+        ).all() as { name: string }[])
+          .map(({ name }) => name)
+          .filter((name) => host.db.raw.prepare(`SELECT 1 FROM ${name} WHERE organization_id = ?`).get(createdOrgId));
+      expect(rowsLeft()).toEqual(expect.arrayContaining(['mcp_servers', 'provider_credentials', 'workflow_definitions']));
+      vi.stubEnv('UJIMA_HOME', homeDir);
+      const clone = join(homeDir, 'plugins', 'cache', 'tools-1');
+      const folders = [...[createdOrgId, join('agent-generated', createdOrgId)].map((name) => join(homeDir, 'attachments', name)), clone];
+      repo.savePluginInstall({
+        id: 'plugin-1', organizationId: createdOrgId, pluginId: 'tools', pluginName: 'tools', version: '1', sourceUrl: 'x',
+        localPath: join(clone, 'skills'), status: 'installed', createdBy: 'owner', createdAt: now, updatedAt: now,
+      });
+      for (const folder of folders) await mkdir(folder, { recursive: true });
+
       const deleteResponse = await fetch(
         `${baseUrl}/api/workspaces/${encodeURIComponent(created.id)}`,
         {
@@ -380,6 +424,9 @@ describe('workspace routes', () => {
       );
       expect(deleteResponse.status).toBe(200);
       expect(repo.getOrganization(createdOrgId)).toBeNull();
+      expect(rowsLeft()).toEqual([]);
+      expect([envKeyRef, signInKeyRef].map((keyRef) => repo.readSecret(keyRef))).toEqual([null, null]);
+      expect(folders.filter((folder) => existsSync(folder))).toEqual([]);
 
       const recreateResponse = await fetch(`${baseUrl}/api/workspaces`, {
         method: 'POST',
@@ -400,6 +447,7 @@ describe('workspace routes', () => {
       const recreatedOrgId = recreated.id.replace(/^ws_/, '');
       expect(repo.getProviderCredential(recreatedOrgId, 'openai')).toBeNull();
     } finally {
+      vi.unstubAllEnvs();
       await rm(recreateHome, { recursive: true, force: true });
     }
   });

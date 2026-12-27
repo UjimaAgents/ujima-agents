@@ -120,7 +120,7 @@ Critical detail from prompt-engineering review — the scaffold MUST stay last f
 2. LAW (org procedures with enforced: true) — rendered as "LAW (do not violate): <body>"
 3. MEMORY_GUIDANCE / PROCEDURES_GUIDANCE
 4. Procedures section (workspace culture + channel culture + own procedures)
-5. goalSuffix (task-session goal if any)
+5. goalSuffix (active goal, if any)
 6. BASE_WAKE_SCAFFOLD (decision tree — must be last)
 ```
 
@@ -128,7 +128,7 @@ Procedures live in Zone 1 (cacheable) and sort by `name` (not `createdAt`) so an
 
 ## Conflict policy
 
-**Additive, not override.** All applicable scopes' procedures apply simultaneously. If two contradict, the agent treats it as ambiguity and asks via `channel.reply` or `channel.pass(reason: 'needs-clarification')`. The prelude line ("pick the more specific scope and continue") shortcuts the freeze.
+**Additive, not override.** All applicable scopes' procedures apply simultaneously. If two contradict, the agent treats it as ambiguity and asks via `channel.reply` or a `question.ask`. The prelude line ("pick the more specific scope and continue") shortcuts the freeze.
 
 The exception: **org procedures marked `enforced: true` are LAW**. They cannot be violated even if a lower scope's procedure pulls the other way. Rendered at the top of Zone 1 above all other procedures so the model sees them first. Cap at 2-3 per org — reserved for safety / compliance ("never share customer data", "no shell commands without approval").
 
@@ -190,21 +190,21 @@ The Channel Culture tab is the new UI element that changes the product feel. Rig
 Concrete file and route references so engineers can start without re-discovering the layout:
 
 **Workspace Culture** — new tab inside Settings → Organization
-- **Route**: `/settings/organization` (already exists, see [apps/web/src/app/settings/organization/page.tsx](apps/web/src/app/settings/organization/page.tsx))
-- **Tab registration**: extend `SettingsTabId` + `NAV_GROUPS` in [apps/web/src/features/settings/organization/components/organization-settings.tsx](apps/web/src/features/settings/organization/components/organization-settings.tsx) — add `"culture"` to the union, mount it in the existing **Workspace** nav group next to `General` / `Workspaces` / `Policies`
+- **Route**: `/settings/organization` (already exists, see [apps/web/src/app/settings/organization/page.tsx](../apps/web/src/app/settings/organization/page.tsx))
+- **Tab registration**: extend `SettingsTabId` + `NAV_GROUPS` in [apps/web/src/features/settings/organization/components/organization-settings.tsx](../apps/web/src/features/settings/organization/components/organization-settings.tsx) — add `"culture"` to the union, mount it in the existing **Workspace** nav group next to `General` / `Workspaces` / `Policies`
 - **New component**: `apps/web/src/features/settings/organization/components/culture-tab.tsx` — modelled on the existing `policies-tab.tsx` (similar CRUD shape; humans only)
 - **New API routes**: `apps/web/src/app/api/settings/culture/route.ts` (list + create); `apps/web/src/app/api/settings/culture/[name]/route.ts` (read, update, disable, history)
 - **Backend handler**: `apps/api/src/transport/routes/org-culture.ts` (mirrors `channel-tasks.ts` / `channel-goals.ts` pattern), wired in `apps/api/src/transport/server.ts`
 
 **Channel Culture** — new tab in the channel header
-- **Route**: channel view is `/workspace?channelId=...` (already exists, see [apps/web/src/app/workspace/page.tsx](apps/web/src/app/workspace/page.tsx))
-- **Tab registration**: extend `CHANNEL_TABS` in [apps/web/src/features/workspace/components/channel-view.tsx](apps/web/src/features/workspace/components/channel-view.tsx) — add `{ id: "culture", label: "Culture" }` between `Tasks` and `Files`
+- **Route**: channel view is `/workspace?channelId=...` (already exists, see [apps/web/src/app/workspace/page.tsx](../apps/web/src/app/workspace/page.tsx))
+- **Tab registration**: extend `CHANNEL_TABS` in [apps/web/src/features/workspace/components/channel-view.tsx](../apps/web/src/features/workspace/components/channel-view.tsx) — add `{ id: "culture", label: "Culture" }` between `Tasks` and `Files`
 - **New component**: `apps/web/src/features/workspace/components/channel-culture-tab.tsx` — same editor component as Workspace Culture, scoped to one channel id
 - **New API routes**: `apps/web/src/app/api/channels/[id]/culture/route.ts` (list + create); `apps/web/src/app/api/channels/[id]/culture/[name]/route.ts` (read, update, disable, history)
 - **Backend handler**: `apps/api/src/transport/routes/channel-culture.ts` — same shape as the new org route, scoped by channelId
 
 **Agent procedures view** — section on the agent's profile page
-- **Route**: `/profile` for the current human user; agent profiles surface inside the workspace sidebar (see [apps/web/src/features/workspace/components/sidebar/](apps/web/src/features/workspace/components/sidebar))
+- **Route**: `/profile` for the current human user; agent profiles surface inside the workspace sidebar (see [apps/web/src/features/workspace/components/sidebar/](../apps/web/src/features/workspace/components/sidebar))
 - For v1: a read-only "Procedures" section on the human's `/profile` page showing procedures the *agents the human manages* have self-written — keeps it simple. Per-agent profile cards (a click-through from the sidebar's Agents list) can come later.
 - **Reuses**: the same list component the cross-scope `procedure.list` tool returns; no editor UI needed because writes go through `self.procedure.*` tools, not the UI
 

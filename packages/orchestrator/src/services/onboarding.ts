@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { normalizeProviderKey } from '@ujima/framework';
 import {
   AGENT_KIND,
+  PROVIDER_KINDS,
+  defaultModelForProvider,
   ChannelSchema,
   MemberSchema,
   OrganizationSchema,
@@ -19,6 +21,7 @@ import {
   normalizeProjectFolderPath,
   upsertWorkspaceMemberScopes,
 } from './workspace-root.js';
+import { COMPUTER_SKILL_URL, isSkillUsable } from './built-in-skills.js';
 import { reclaimOrphanOrganizationsAtPath } from './workspace-path-claim.js';
 import { persistTeamConfig } from './config-sync.js';
 import { visibleChannelsFromRepo } from './settings.js';
@@ -26,14 +29,16 @@ import { visiblePublicChannels } from './channel-visibility.js';
 import type { PluginRegistryService } from './plugin-registry.js';
 
 /**
- * Skill repos to install automatically for every new organisation.
+ * Skills to install automatically for every new organisation.
  * These are best-effort: a network error or invalid URL is logged and
  * skipped rather than failing the onboarding request.
  */
-export const DEFAULT_SKILL_URLS: readonly string[] = [
+const DEFAULT_SKILL_URLS: readonly string[] = [
+  COMPUTER_SKILL_URL,
   'https://github.com/openai/skills/tree/main/skills/.curated/define-goal',
   'https://github.com/Vincent-presh/whats-next',
 ];
+const SEEDED_SKILLS_KEY = 'seeded_default_skills';
 
 export interface OnboardingInlineTeam {
   name?: string;
@@ -41,6 +46,7 @@ export interface OnboardingInlineTeam {
   roles?: unknown[];
   channels?: unknown[];
   providers?: Record<string, unknown>;
+  fallbackProvider?: unknown;
   organizationChart?: { reportsTo: Record<string, string> };
   policies?: unknown;
 }
@@ -97,6 +103,89 @@ function buildInitialOrganizationChart(
   return { reportsTo };
 }
 
+/** Starter role/agent seeded when onboarding arrives without a team config. */
+export const STARTER_ROLE_NAME = 'senior-engineer';
+export const STARTER_AGENT_NAME = 'Senior Engineer';
+const STARTER_ROLE_TITLE = 'Software Engineer';
+const STARTER_ROLE_INSTRUCTIONS = 'Lead architecture, code quality, and complex implementation.';
+const STARTER_CHANNEL = {
+  id: 'channel-general',
+  name: 'general',
+  kind: 'general',
+  topic: 'General discussions and updates',
+  memberIds: [] as string[],
+};
+
+const PROVIDER_AUTH_MODE_BY_KIND: Record<string, 'chatgpt' | 'claude-code'> = {
+  'openai-codex': 'chatgpt',
+  'anthropic-claude-code': 'claude-code',
+};
+
+function hasRoles(team: OnboardingInlineTeam): boolean {
+  return Array.isArray(team.roles) && team.roles.length > 0;
+}
+
+/**
+ * Mirror of the web wizard's `buildStarterDraft()` → `buildOnboardingRequest()`
+ * payload: one `senior-engineer` role, one "Senior Engineer" agent in
+ * #general reporting to the owner, on the first supplied provider. With no
+ * provider the role is left provider-less; the agent is still created and
+ * its first run fails with the friendly "no model provider" copy until a
+ * provider is added in Settings.
+ */
+export function buildStarterTeam(
+  team: OnboardingInlineTeam,
+  providerKeys: Record<string, string>,
+): OnboardingInlineTeam {
+  const providerNames = [
+    ...Object.keys(providerKeys).map((name) => normalizeProviderKey(name)),
+    ...Object.keys(team.providers ?? {}).map((name) => normalizeProviderKey(name)),
+  ];
+  const provider = providerNames[0];
+  const providers: Record<string, unknown> = { ...(team.providers ?? {}) };
+  for (const name of new Set(Object.keys(providerKeys).map((key) => normalizeProviderKey(key)))) {
+    if (providers[name]) continue;
+    if (!(PROVIDER_KINDS as readonly string[]).includes(name)) {
+      throw new Error(`Unknown provider keys: ${name}`);
+    }
+    providers[name] = {
+      kind: name,
+      ...(PROVIDER_AUTH_MODE_BY_KIND[name] ? { authMode: PROVIDER_AUTH_MODE_BY_KIND[name] } : {}),
+      models: [],
+    };
+  }
+  const model = provider ? defaultModelForProvider(provider) || undefined : undefined;
+  return {
+    ...team,
+    roles: [
+      {
+        kind: AGENT_KIND,
+        name: STARTER_ROLE_NAME,
+        title: STARTER_ROLE_TITLE,
+        description: STARTER_ROLE_TITLE,
+        instructions: STARTER_ROLE_INSTRUCTIONS,
+        ...(provider ? { provider } : {}),
+        ...(model ? { model } : {}),
+        workspaceScopes: [],
+        tools: [],
+        channels: [STARTER_CHANNEL.name],
+        skills: [],
+      },
+    ],
+    agents: [
+      {
+        kind: AGENT_KIND,
+        name: STARTER_AGENT_NAME,
+        roleName: STARTER_ROLE_NAME,
+        personalityName: 'direct',
+      },
+    ],
+    channels: team.channels?.length ? team.channels : [{ ...STARTER_CHANNEL }],
+    providers,
+    organizationChart: { reportsTo: { [STARTER_AGENT_NAME]: '@owner' } },
+  };
+}
+
 export class OnboardingService {
   constructor(
     private readonly repo: ApiRepository,
@@ -131,13 +220,20 @@ export class OnboardingService {
       return ref === 'Owner' || ref === 'owner';
     };
 
-    const inboundReports = input.team.organizationChart?.reportsTo ?? {};
+    // `ujima init` without a ujima.config.ts sends `team: {}`. Seed the same
+    // one-agent starter team the web wizard creates instead of failing the
+    // framework's `roles.min(1)` check.
+    const teamInput = hasRoles(input.team)
+      ? input.team
+      : buildStarterTeam(input.team, input.providerKeys);
+
+    const inboundReports = teamInput.organizationChart?.reportsTo ?? {};
     const agentOnlyReports: Record<string, string> = {};
     const ownerTargetingReports: Record<string, string> = {};
-    // `input.team.agents` is typed `unknown[]` on this loose API surface;
+    // `teamInput.agents` is typed `unknown[]` on this loose API surface;
     // narrow inline before reading `name`.
     const agentNames = new Set(
-      ((input.team.agents ?? []) as { name?: unknown }[])
+      ((teamInput.agents ?? []) as { name?: unknown }[])
         .map((agent) => (typeof agent?.name === 'string' ? agent.name : ''))
         .filter((name) => name.length > 0),
     );
@@ -167,14 +263,15 @@ export class OnboardingService {
     }
 
     const team: AgentTeamHandle = loadAgentTeam({
-      name: input.team.name?.trim() || organizationName,
+      name: teamInput.name?.trim() || organizationName,
       workspace: { root: workspaceRoot },
-      agents: input.team.agents ?? [],
-      roles: input.team.roles ?? [],
-      channels: input.team.channels ?? [],
-      providers: input.team.providers ?? {},
+      agents: teamInput.agents ?? [],
+      roles: teamInput.roles ?? [],
+      channels: teamInput.channels ?? [],
+      providers: teamInput.providers ?? {},
+      fallbackProvider: teamInput.fallbackProvider,
       organizationChart: { reportsTo: agentOnlyReports },
-      policies: input.team.policies,
+      policies: teamInput.policies,
     } as Record<string, unknown>);
 
     const normalizedProviderKeys = Object.fromEntries(
@@ -326,15 +423,24 @@ export class OnboardingService {
     return result;
   }
 
-  /** Install DEFAULT_SKILL_URLS into a freshly-created or existing org. */
+  /**
+   * Installs each default skill once per organization, so that a skill which a person removed stays removed.
+   * One that failed is tried again at the next start.
+   */
   async seedDefaultSkills(
     organizationId: string,
     createdBy: string,
   ): Promise<void> {
     if (!this.pluginRegistry) return;
-    for (const url of DEFAULT_SKILL_URLS) {
+    for (const url of DEFAULT_SKILL_URLS.filter(isSkillUsable)) {
       try {
-        await this.pluginRegistry.installFromUrl({ organizationId, createdBy, sourceUrl: url });
+        // Read inside the try: the daemon can stop, and close the database, during a download.
+        const seeded = JSON.parse(this.repo.getWorkspaceSetting(organizationId, SEEDED_SKILLS_KEY) ?? '[]') as string[];
+        if (seeded.includes(url)) continue;
+        if (!this.repo.getPluginInstallBySourceUrl(organizationId, url)) {
+          await this.pluginRegistry.installFromUrl({ organizationId, createdBy, sourceUrl: url });
+        }
+        this.repo.saveWorkspaceSetting(organizationId, SEEDED_SKILLS_KEY, JSON.stringify([...seeded, url]));
       } catch (err) {
         // best-effort: log and continue — a bad URL or network hiccup
         // should never break org creation or the migration sweep.

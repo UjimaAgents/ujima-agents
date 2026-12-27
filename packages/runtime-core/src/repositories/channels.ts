@@ -7,7 +7,7 @@ import {
   rowString,
 } from './common.js';
 import { cursorWhereClause, decodeCursor, encodeCursor } from '@ujima/shared';
-import { listThreadIdsForChannel } from './threads.js';
+import { getThread } from './threads.js';
 
 type Row = Record<string, unknown>;
 
@@ -15,19 +15,6 @@ export interface PaginatedChannels {
   data: Channel[];
   nextCursor?: string;
   hasMore: boolean;
-}
-
-export interface ListChannelsOptions {
-  cursor?: string;
-  limit?: number;
-  /**
-   * Channel kinds to exclude at the SQL layer. Filtering must happen here
-   * (not after pagination) so `hasMore` / `nextCursor` are computed against
-   * the same result set the caller actually sees. Otherwise — once a `self`
-   * or `dm` channel exists — the cursor can land on a hidden row and the
-   * caller skips visible channels on the next page.
-   */
-  excludeKinds?: readonly ChannelKind[];
 }
 
 export function saveChannel(db: DbHandle, channel: Channel): Channel {
@@ -158,9 +145,21 @@ export function setChannelMembers(
   channelId: string,
   memberIds: string[],
 ): void {
+  // Whoever leaves the channel also leaves its delegate and workflow threads,
+  // because thread members keep access without the channel.
+  const leaveThreads = db.prepare(
+    `DELETE FROM thread_members
+      WHERE organization_id = ? AND member_id = ?
+        AND thread_id IN (SELECT id FROM threads WHERE organization_id = ? AND channel_id = ?)`,
+  );
+  for (const memberId of listChannelMemberIds(db, organizationId, channelId)) {
+    if (memberIds.includes(memberId)) continue;
+    leaveThreads.run(organizationId, memberId, organizationId, channelId);
+  }
   replaceChannelMemberLinks(db, organizationId, channelId, memberIds);
-  for (const threadId of listThreadIdsForChannel(db, organizationId, channelId)) {
-    replaceThreadMemberLinks(db, threadId, memberIds);
+  // Only the channel's own thread shares all its members; see saveThread.
+  if (getThread(db, organizationId, channelId)) {
+    replaceThreadMemberLinks(db, organizationId, channelId, memberIds);
   }
 }
 
@@ -181,47 +180,21 @@ function listChannelMemberIdsForChannelIds(
 ): Map<string, string[]> {
   if (channelIds.length === 0) return new Map();
   const placeholders = channelIds.map(() => '?').join(', ');
-  const membersByChannelId = new Map(channelIds.map((id) => [id, new Set<string>()]));
+  const membersByChannelId = new Map<string, string[]>(channelIds.map((id) => [id, []]));
 
   const rows = db
     .prepare(
       `SELECT channel_id, member_id
          FROM channel_members
         WHERE organization_id = ? AND channel_id IN (${placeholders})
-       UNION
-       SELECT
-         CASE
-           WHEN t.channel_id IN (${placeholders}) THEN t.channel_id
-           ELSE t.id
-         END AS channel_id,
-         tm.member_id
-         FROM thread_members tm
-         JOIN threads t ON t.id = tm.thread_id
-        WHERE t.organization_id = ?
-          AND (t.channel_id IN (${placeholders}) OR t.id IN (${placeholders}))`,
+        ORDER BY member_id ASC`,
     )
-    .all(
-      organizationId,
-      ...channelIds,
-      ...channelIds,
-      organizationId,
-      ...channelIds,
-      ...channelIds,
-    ) as {
-      channel_id: string;
-      member_id: string;
-    }[];
+    .all(organizationId, ...channelIds) as { channel_id: string; member_id: string }[];
 
   for (const row of rows) {
-    membersByChannelId.get(row.channel_id)?.add(row.member_id);
+    membersByChannelId.get(row.channel_id)?.push(row.member_id);
   }
-
-  return new Map(
-    [...membersByChannelId.entries()].map(([channelId, memberIds]) => [
-      channelId,
-      [...memberIds].sort(),
-    ]),
-  );
+  return membersByChannelId;
 }
 
 export function deleteChannel(
@@ -276,25 +249,6 @@ export function getChannelMemberMode(
   return row?.mode as ChannelMemberMode | null;
 }
 
-export function listChannelMemberModes(
-  db: DbHandle,
-  organizationId: string,
-  memberId: string,
-): ChannelMemberSettings[] {
-  const rows = db
-    .prepare(
-      'SELECT channel_id, member_id, mode, updated_at FROM channel_member_modes WHERE organization_id = ? AND member_id = ?',
-    )
-    .all(organizationId, memberId) as { channel_id: string; member_id: string; mode: string; updated_at: string }[];
-
-  return rows.map((row) => ({
-    channelId: row.channel_id,
-    memberId: row.member_id,
-    mode: row.mode as ChannelMemberMode,
-    updatedAt: row.updated_at,
-  }));
-}
-
 export function listChannelMemberModesForChannel(
   db: DbHandle,
   organizationId: string,
@@ -312,15 +266,4 @@ export function listChannelMemberModesForChannel(
     mode: row.mode as ChannelMemberMode,
     updatedAt: row.updated_at,
   }));
-}
-
-export function removeChannelMemberMode(
-  db: DbHandle,
-  organizationId: string,
-  channelId: string,
-  memberId: string,
-): void {
-  db.prepare(
-    'DELETE FROM channel_member_modes WHERE organization_id = ? AND channel_id = ? AND member_id = ?',
-  ).run(organizationId, channelId, memberId);
 }

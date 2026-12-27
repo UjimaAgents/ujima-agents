@@ -1,5 +1,4 @@
 import { DEFAULT_TOOL_CATALOG } from './constants.js';
-import { DEFAULT_ROLE_TOOLS } from './roles/shared.js';
 import { DEPRECATED_TOOL_ALIASES, REMOVED_TOOL_IDS, listCustomRoleToolIds } from '@ujima/shared';
 
 // Bumped from 3 → 4 to trigger the role-class default-fill migration.
@@ -80,8 +79,9 @@ const LEGACY_DEFAULT_ROLE_TOOL_SET = new Set<string>([
   'memory.write',
 ]);
 const REMOVED_CHAT_TOOL_REPLACEMENTS: Record<string, string | null> = {
-  'channel.pass': 'channel.close',
-  'channel.ack': 'channel.close',
+  'channel.close': 'message.react',
+  'channel.pass': 'message.react',
+  'channel.ack': 'message.react',
   'channel.post': null,
   'channel.dm': null,
   'channel.handoff': null,
@@ -110,7 +110,7 @@ export function upgradeLegacyDefaultRoleTools<T extends Record<string, unknown>>
   if (!Array.isArray(role.tools)) return role;
   let tools = [...(role.tools as string[])];
   if (isLegacyDefaultRoleToolList(tools)) {
-    tools = [...DEFAULT_ROLE_TOOLS];
+    tools = [];
   }
   tools = listCustomRoleToolIds(
     [...new Set(tools.map((t) => normalizeToolId(t)).filter((t): t is string => t !== null))],

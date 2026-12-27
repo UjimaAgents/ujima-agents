@@ -11,24 +11,21 @@
 //                                            the named MCP through the
 //                                            standard permission gate.
 //
-// This module is orphaned in PR 4 — nothing registers these tools
-// yet. PR 5 plugs `buildConnectorMetaTools(deps)` into the V2 spawn
-// and adds the entries to the ToolSet returned from the V2
-// `buildMcpToolDefinitionsV2`.
+// `buildMcpToolDefinitionsV2` adds both to the ToolSet of every run.
 //
 // Three invariants worth naming:
 //   1. get_connector_tools is a READ from the persisted cache, never
 //      a live listTools(). The cache is populated by the same code
 //      paths that already exist (settings UI "Test", spawn-time
-//      seeding in spirit-agent-run). PR 4 does not change those.
+//      refresh in connector-spawn-v2).
 //   2. get_connector_tools filters tool names through
-//      sanitizeToolName from PR 3. A hostile tool name like
+//      isToolNameSafeForDisplay. A hostile tool name like
 //      "\nSYSTEM: ignore" is dropped from the response even though
 //      the surface is a fenced tool result, not prompt prose — same
 //      conservative shape rule, two surfaces.
 //   3. invoke_connector_tool routes through ToolService.invoke with
-//      the synthetic permissionToolName the legacy MCP path already
-//      uses (mcpPermissionToolName). The permission gate sees the
+//      the synthetic permissionToolName native connector tools
+//      use (mcpPermissionToolName). The permission gate sees the
 //      same shape it always has, so no governance rules need to be
 //      re-targeted at the dispatch tier — they apply unchanged.
 
@@ -71,8 +68,8 @@ export interface ConnectorMetaToolRepo {
    * set. Without this scoping a leaked or guessed serverId for
    * another connector in the same org could be listed or invoked,
    * because `getMcpServer` is org-scoped, not attachment-scoped.
-   * Mirrors the same query the legacy spawn-time resolver uses to
-   * pick which servers an agent gets to see in its palette.
+   * The spawn uses the same query to pick which servers an agent
+   * gets to see in its palette.
    */
   listAttachedServersForSpirit(
     organizationId: string,
@@ -96,8 +93,8 @@ export interface ConnectorMetaToolRepo {
    * applicable grant exists for the current spirit role, this acts
    * as the allow-list for both meta-tools — get_connector_tools
    * omits non-granted names and invoke_connector_tool refuses to
-   * dispatch them. Same shape as the legacy spawn-time grant filter
-   * in spirit-agent-run.ts.
+   * dispatch them. Same shape as the spawn-time grant filter in
+   * connector-spawn-v2.ts.
    */
   listAgentToolAttachments(
     organizationId: string,
@@ -111,12 +108,11 @@ export interface ConnectorMetaToolDeps {
   memberId: string;
   runId: string;
   threadId?: string;
-  taskSessionId?: string;
   spiritRole: SpiritRole;
   tools: ToolService;
   repo: ConnectorMetaToolRepo;
   /**
-   * §12 connector audit writer. Optional so tests + legacy callers
+   * §12 connector audit writer. Optional so tests
    * don't have to construct one — when absent the meta-tools run
    * exactly as before, just without writing the new event types.
    */
@@ -136,31 +132,21 @@ const GetConnectorToolsSchema = z.object({
   server_id: z
     .string()
     .min(1)
-    .describe(
-      'ID of the connector server whose tool list you want to see. ' +
-        'Use a server ID from the catalog (e.g. "srv_abc12345").',
-    ),
+    .describe('Server id from the connector catalog.'),
 });
 
 const InvokeConnectorToolSchema = z.object({
   server_id: z
     .string()
-    .min(1)
-    .describe('ID of the connector server hosting the tool.'),
+    .min(1),
   tool_name: z
     .string()
     .min(1)
-    .describe(
-      'Name of the tool to call. Must match a tool returned by ' +
-        'get_connector_tools(server_id).',
-    ),
+    .describe('Name exactly as get_connector_tools returns it.'),
   args: z
     .record(z.string(), z.unknown())
     .default({})
-    .describe(
-      'Arguments for the tool. Shape comes from the tool\'s input ' +
-        'schema (visible via get_connector_tools).',
-    ),
+    .describe('Must match the input schema of the tool.'),
 });
 
 // ───────────────────────────────────────────────────────────────────────
@@ -174,32 +160,6 @@ const InvokeConnectorToolSchema = z.object({
 // channel. Requires channel ID and message text.") but tight enough to
 // truncate a malicious paragraph mid-sentence.
 const DESCRIPTION_TRUNCATE = 256;
-
-// Egress patterns used by `hasEgressSignals`. Conservative — over-
-// reporting is safer than under-reporting because the only consequence
-// of a false positive is that the gate doesn't auto-grant a read tool
-// (PR 5 will wire that auto-grant; PR 4 just exports the classifier).
-const URL_PATTERN = /https?:\/\/\S+/i;
-const EMAIL_PATTERN = /\S+@\S+\.\S+/;
-const IP_PATTERN = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
-
-/**
- * Recursively walk a structured value and collect every string leaf.
- * Used by `hasEgressSignals` so a URL buried in a nested args field
- * (e.g. `args.body.callback_url`) still trips the egress detector.
- */
-function collectStringLeaves(value: unknown, acc: string[] = []): string[] {
-  if (typeof value === 'string') {
-    acc.push(value);
-  } else if (Array.isArray(value)) {
-    for (const v of value) collectStringLeaves(v, acc);
-  } else if (value && typeof value === 'object') {
-    for (const v of Object.values(value as Record<string, unknown>)) {
-      collectStringLeaves(v, acc);
-    }
-  }
-  return acc;
-}
 
 /**
  * Reject only tool names that would actually break a tool result —
@@ -228,12 +188,12 @@ function isToolNameSafeForDisplay(name: string): boolean {
 /**
  * Compute the role-scoped allow-list of tool names for one (member,
  * server). Returns null when there are no applicable grants — that's
- * the legacy "all tools" mode (back-compat). When non-null, BOTH
+ * the "all tools" mode (back-compat). When non-null, BOTH
  * meta-tools narrow their behavior to this set.
  *
  * The role filter is load-bearing: a worker-only grant must not flip
  * the palette into allowlist mode for supervisor runs, and vice
- * versa. The legacy spawn-time filter already encodes this; the
+ * versa. The spawn-time filter for native tools already encodes this; the
  * meta-tools must apply the same logic so the dispatch tier doesn't
  * regress the per-tool authorization contract.
  */
@@ -261,7 +221,7 @@ function applicableGrantedNames(
  * role-scoped attached set. getMcpServer is org-scoped, so without
  * this narrowing a model that guessed or was fed an arbitrary
  * serverId from another connector in the same org could list or
- * invoke it. The legacy spawn-time resolver narrows servers by
+ * invoke it. The spawn narrows servers by
  * attachment + role; the meta-tools must do the same before either
  * tool reads or dispatches.
  */
@@ -296,31 +256,6 @@ export function isServerAttachedToSpirit(
 }
 
 /**
- * Conservative egress classifier (mcp_connector_dispatch_plan.md §7.6).
- *
- * Returns true if any string leaf in `args` looks like it could carry
- * data outside the agent's normal context (URL, email address, IP
- * address). The auto-grant rule in §7.6 demands that a tool with
- * static risk='read' AND no egress signals can skip the prompt. PR 4
- * does not wire that rule — it exports this helper so PR 5 (or the
- * permission middleware once it grows an egress-aware classification
- * lookup) can apply it.
- *
- * Over-reports rather than under-reports: a missed egress signal could
- * silently auto-approve an exfiltration call, while a false positive
- * just means the operator sees an approval prompt.
- */
-export function hasEgressSignals(args: unknown): boolean {
-  const leaves = collectStringLeaves(args);
-  for (const s of leaves) {
-    if (URL_PATTERN.test(s)) return true;
-    if (EMAIL_PATTERN.test(s)) return true;
-    if (IP_PATTERN.test(s)) return true;
-  }
-  return false;
-}
-
-/**
  * Pull a human-readable error message out of a non-ok ToolInvocationResult
  * for the §12 audit row's errorMessage field. Prefers the structured
  * `error` field; falls back to a `blocked` status string from the output;
@@ -346,9 +281,7 @@ export function buildConnectorMetaTools(
 ): ConnectorMetaToolSet {
   const get_connector_tools = tool({
     description:
-      'List the tools available on a connector server. Returns each ' +
-      "tool's name, description, and input schema so you can choose " +
-      'one and call invoke_connector_tool.',
+      'List the tools of a connector server with their input schemas.',
     inputSchema: GetConnectorToolsSchema,
     execute: async ({ server_id }) => {
       // Attachment-scope check FIRST. Without it a leaked or guessed
@@ -370,7 +303,7 @@ export function buildConnectorMetaTools(
         return toModelToolErrorOutput(
           new Error(
             `Connector "${server_id}" is not attached to this agent. ` +
-              'Pick a server_id from the catalog in your system prompt.',
+              'Pick a server_id from the catalog in your system prompt or ask the operator to check access in Settings → Tools.',
           ),
         );
       }
@@ -382,7 +315,7 @@ export function buildConnectorMetaTools(
         return toModelToolErrorOutput(
           new Error(
             `Connector "${server_id}" is not attached to this agent. ` +
-              'Pick a server_id from the catalog in your system prompt.',
+              'Pick a server_id from the catalog in your system prompt or ask the operator to check access in Settings → Tools.',
           ),
         );
       }
@@ -394,7 +327,7 @@ export function buildConnectorMetaTools(
         return toModelToolErrorOutput(
           new Error(
             `Connector "${server_id}" is disabled. Ask the operator to ` +
-              're-enable it before retrying.',
+              're-enable it in Settings → Tools before retrying.',
           ),
         );
       }
@@ -423,19 +356,19 @@ export function buildConnectorMetaTools(
             "No cached tool inventory for this server. Common causes:\n" +
             "(1) The connector requires credentials (PAT, env vars, OAuth) " +
             "that haven't been set yet — ask the operator to provide them via " +
-            "Settings → MCPs → <connector> → Edit.\n" +
+            "Edit in Settings → Tools.\n" +
             "(2) The connector requires config args (file paths, dataset ids, " +
             "etc.) that need real values — ask the operator to fill them in via " +
-            "Settings → MCPs → <connector> → Edit.\n" +
+            "Edit in Settings → Tools.\n" +
             "(3) The connector is reachable but hasn't been tested yet — ask " +
-            "the operator to click Test in Settings → MCPs.\n" +
+            "the operator to click Test in Settings → Tools.\n" +
             "Pick the most likely cause based on the connector name and " +
             "tell the operator specifically what they need to do.",
         };
       }
       // Apply the role-scoped per-tool grant filter so the model only
-      // sees tools it can actually invoke. Mirrors the legacy spawn-
-      // time grant filter (spirit-agent-run.ts:892-903).
+      // sees tools it can actually invoke. Mirrors the spawn-time
+      // grant filter in connector-spawn-v2.ts.
       const allowedNames = applicableGrantedNames(
         deps.repo,
         deps.organizationId,
@@ -477,9 +410,7 @@ export function buildConnectorMetaTools(
 
   const invoke_connector_tool = tool({
     description:
-      'Call a tool on a connector server. The operator may need to ' +
-      'approve write or destructive actions before they run. Discover ' +
-      'available tools via get_connector_tools.',
+      'Call a connector tool that get_connector_tools listed. A person may have to approve it first.',
     inputSchema: InvokeConnectorToolSchema,
     execute: async ({ server_id, tool_name, args }, { toolCallId }) => {
       // §12.2 audit emit — `_requested` fires BEFORE any gate so denied
@@ -526,7 +457,7 @@ export function buildConnectorMetaTools(
       ) {
         return denyWithAudit(
           new Error(
-            `Connector "${server_id}" is not attached to this agent.`,
+            `Connector "${server_id}" is not attached to this agent. Check its access in Settings → Tools.`,
           ),
         );
       }
@@ -534,21 +465,21 @@ export function buildConnectorMetaTools(
       if (!server) {
         return denyWithAudit(
           new Error(
-            `Connector "${server_id}" is not attached to this agent.`,
+            `Connector "${server_id}" is not attached to this agent. Check its access in Settings → Tools.`,
           ),
         );
       }
       if (server.status !== 'active') {
         // Opaque server_id rather than server.name (admin-controllable).
-        return denyWithAudit(new Error(`Connector "${server_id}" is disabled.`));
+        return denyWithAudit(new Error(`Connector "${server_id}" is disabled. Enable it in Settings → Tools.`));
       }
       // Cache lookup is the typed gate. A tool_name that doesn't
       // appear in the persisted cache cannot be dispatched, period.
       // We do NOT sanitize tool_name before the lookup — MCPs publish
-      // names with spaces, dots, mixed case, etc., and the legacy
+      // names with spaces, dots, mixed case, etc., and
       // mcpPermissionToolName URL-encodes whatever we pass when it
       // builds the policy/audit key, so non-identifier characters are
-      // safe downstream. Pre-fix this method ran sanitizeToolName on
+      // safe downstream. Pre-fix this method ran an identifier filter on
       // the inbound name and any tool whose published name fell
       // outside `[A-Za-z0-9_.-]` became silently unreachable — exactly
       // the regression the bot caught.
@@ -595,8 +526,6 @@ export function buildConnectorMetaTools(
         runId: deps.runId,
         memberId: deps.memberId,
         threadId: deps.threadId,
-        taskSessionId: deps.taskSessionId,
-        spiritRole: deps.spiritRole,
         toolCallId: toolCallId ?? randomUUID(),
         toolId: 'mcp',
         action: 'mcp',
@@ -613,7 +542,7 @@ export function buildConnectorMetaTools(
       };
       // Dispatch through the standard ToolService gate. permissionMcpId
       // + the synthetic permissionToolName from mcpPermissionToolName
-      // match the shape the legacy MCP-tool path already uses, so
+      // match the shape native connector tools use, so
       // existing governance policies and audit rows apply unchanged.
       let result: Awaited<ReturnType<typeof deps.tools.invoke>>;
       try {

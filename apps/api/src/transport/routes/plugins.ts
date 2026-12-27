@@ -64,7 +64,7 @@ export function registerPluginRoutes(
     response: { 204: z.null(), ...settingsAuthErrors },
     organizationId: (req) => (req.query as { organizationId: string }).organizationId,
     handler: async (req, organizationId) => {
-      pluginRegistry.deleteSkill(organizationId, (req.params as { skillId: string }).skillId);
+      await pluginRegistry.deleteSkill(organizationId, (req.params as { skillId: string }).skillId);
     },
     successStatus: 204,
   });

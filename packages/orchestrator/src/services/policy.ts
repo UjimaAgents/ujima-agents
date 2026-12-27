@@ -1,12 +1,12 @@
-import { relative, sep } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import type { AgentTeamHandle } from '@ujima/framework';
-import type { ShellApprovalMode, ToolAction, SpiritRole, WakeReason } from '@ujima/shared';
+import type { ShellApprovalMode, ToolAction } from '@ujima/shared';
+import { isTeamConfigFile } from '@ujima/runtime-core';
 import { resolveWorkspaceAccess } from '@ujima/shared';
 import { isSensitiveWorkspacePath } from '@ujima/shared/workspace-file-filters';
 import { canonicalWorkspacePath } from '@ujima/shared/workspace';
-import { isInScopeFileTool } from '../path-scoped-tools.js';
+import { isPathScopedToolId } from '../path-scoped-tools.js';
 import { ALWAYS_AVAILABLE_AGENT_TOOLS } from '../tools/index.js';
-import { buildPassDenialReason, resolveWakeReplyPolicy } from '../utils/wake-reply-policy.js';
 
 export interface PolicyResult {
   allowed: boolean;
@@ -39,24 +39,6 @@ export function resolveShellExecutePolicy(
 }
 
 export interface CheckToolPolicyOptions {
-  spiritRole?: SpiritRole;
-  /**
-   * Why the run was woken. When `wakeReason === 'mention'` the
-   * mandatory-reply contract kicks in: `channel.pass` is rejected so
-   * the agent has to call a posting tool.
-   */
-  wakeReason?: WakeReason | null;
-  threadId?: string;
-  /**
-   * Whether the DM peer is another agent, resolved by the caller via
-   * the authoritative `repo.getMember().kind` (the same source the
-   * wake-time palette uses in ai-service.ts / spirit-agent-run.ts).
-   * Resolving it here — rather than from `team.agents` names — keeps
-   * the gate in agreement with the palette even when member ids differ
-   * from configured agent names. Restores `channel.pass` for agent↔agent
-   * DMs; omitted/false keeps the human-DM forced-reply contract.
-   */
-  dmPeerIsAgent?: boolean;
   effectiveShellApprovalMode?: ShellApprovalMode;
 }
 
@@ -88,34 +70,6 @@ export function checkToolPolicy(
     };
   }
 
-  // L3 — wake/DM reply contract (palette + policy share resolveWakeReplyPolicy).
-  // The gate MUST agree with the palette in ai-service.ts / spirit-agent-run.ts
-  // on `suppressPassTool`, or the model is offered a `channel.pass` the gate
-  // then rejects. `dmPeerIsAgent` is resolved by the caller from the
-  // authoritative member roster (`repo.getMember().kind`), the same source the
-  // palette uses, so the two never drift.
-  const wakeReplyPolicy = resolveWakeReplyPolicy({
-    threadId: options.threadId ?? '',
-    wakeReason: options.wakeReason,
-    dmPeerIsAgent: options.dmPeerIsAgent,
-  });
-
-  if (wakeReplyPolicy.suppressPassTool && toolId === 'channel.pass') {
-    return {
-      allowed: false,
-      requiresApproval: false,
-      reason: buildPassDenialReason(wakeReplyPolicy),
-    };
-  }
-
-  // channel.pass is the always-available silent-outcome tool. Every
-  // agent must be able to stand down regardless of role config, so
-  // we don't gate on `role.tools.includes('channel.pass')`. The
-  // mandatory-reply check above already rejects pass for mention runs.
-  if (toolId === 'channel.pass') {
-    return { allowed: true, requiresApproval: false };
-  }
-
   // Posting tools and channel-read tools are baseline conversational
   // primitives that mirror ALWAYS_AVAILABLE_AGENT_TOOLS — every agent
   // gets them in its palette regardless of `role.tools` declarations.
@@ -127,6 +81,7 @@ export function checkToolPolicy(
   // to add finer-grained gating like "junior-qa cannot DM senior-*".
   if (
     toolId === 'channel.reply' ||
+    toolId === 'message.react' ||
     toolId === 'channel.post' ||
     toolId === 'channel.dm' ||
     toolId === 'channel.read' ||
@@ -134,18 +89,6 @@ export function checkToolPolicy(
     toolId === 'message'
   ) {
     return { allowed: true, requiresApproval: false };
-  }
-
-  // Supervisor-only tool families are structurally not a worker surface.
-  if (toolId.startsWith('supervisor.')) {
-    if (options.spiritRole === 'supervisor') {
-      return { allowed: true, requiresApproval: false };
-    }
-    return {
-      allowed: false,
-      requiresApproval: false,
-      reason: `Tool "${toolId}" is supervisor-only — invocation spiritRole is "${options.spiritRole ?? 'worker'}"`,
-    };
   }
 
   if (toolId === 'mcp') {
@@ -188,10 +131,9 @@ export function checkToolPolicy(
     return { allowed: true, requiresApproval: false };
   }
 
-  // Baseline tools (channel primitives, workspace tools,
-  // silent terminators, `schedule`) are available to every role
+  // Baseline tools (channel primitives, workspace tools, `schedule`) are available to every role
   // regardless of `role.tools`. This mirrors the palette assembled by
-  // `resolveToolAllowlist` / `ai-service.ts` so the run-time gate
+  // `ToolPaletteBuilder` so the run-time gate
   // doesn't reject a tool the model just received in its schema.
   const baselineToolIds = ALWAYS_AVAILABLE_AGENT_TOOLS as readonly string[];
   if (!baselineToolIds.includes(toolId) && !role.tools.includes(toolId)) {
@@ -212,7 +154,6 @@ export function checkToolPolicy(
     return { allowed: true, requiresApproval: false };
   }
 
-  let inScopeFileAccess = false;
   if (resourcePath) {
     if (
       (action === 'write' || toolId === 'write' || toolId === 'edit' || toolId === 'multiedit') &&
@@ -234,7 +175,16 @@ export function checkToolPolicy(
         reason: access.reason,
       };
     }
-    const pathForSensitivityCheck = relative(team.workspace.root, access.canonicalPath ?? resourcePath);
+    const target = access.canonicalPath ?? resourcePath;
+    const pathForSensitivityCheck = relative(canonicalWorkspacePath(team.workspace.root, '.'), target);
+    // Ujima runs its team config, and Git runs hooks and commands from `.git`, so a write there is a command.
+    if (action === 'write' && (isTeamConfigFile(target) || /(^|[\\/])\.git([\\/]|$)/i.test(pathForSensitivityCheck))) {
+      return {
+        allowed: true,
+        requiresApproval: true,
+        reason: `Changing "${resourcePath}" requires approval because it can run commands on this computer`,
+      };
+    }
     if (action === 'read' && isSensitiveWorkspacePath(pathForSensitivityCheck)) {
       return {
         allowed: true,
@@ -242,8 +192,6 @@ export function checkToolPolicy(
         reason: `Reading "${resourcePath}" requires approval because it may contain secrets`,
       };
     }
-
-    inScopeFileAccess = isInScopeFileTool(toolId, action);
   }
 
   if (toolId === 'shell' && action === 'execute') {
@@ -256,16 +204,16 @@ export function checkToolPolicy(
   return {
     allowed: true,
     requiresApproval:
-      !inScopeFileAccess &&
-      action !== 'read' &&
-      toolId !== 'write' &&
-      toolId !== 'edit' &&
-      toolId !== 'multiedit',
+      action === 'write' && isPathScopedToolId(toolId)
+        ? team.config.policies.requireApprovalForWrites
+        : action !== 'read',
   };
 }
 
 function isGoalArtifactPath(workspaceRoot: string, resourcePath: string): boolean {
-  const candidate = canonicalWorkspacePath(workspaceRoot, resourcePath);
-  const goalRoot = canonicalWorkspacePath(workspaceRoot, '.ujima-goals');
+  const root = canonicalWorkspacePath(workspaceRoot, '.');
+  const candidate = canonicalWorkspacePath(root, resourcePath);
+  // Not resolved further: a link named .ujima-goals must not exempt the folder it points to.
+  const goalRoot = join(root, '.ujima-goals');
   return candidate === goalRoot || candidate.startsWith(`${goalRoot}${sep}`);
 }

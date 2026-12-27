@@ -5,10 +5,14 @@ import type { Repository } from '@ujima/runtime-core';
 import { AGENT_KIND, ChannelSchema, IdSchema, MemberSchema, MemberShellApprovalModeSchema } from '@ujima/shared';
 import { ensureDirectMessageConversation } from '@ujima/orchestrator';
 import {
+  DecisionModelsResponseSchema,
+  DecisionModelTryRequestSchema,
+  DecisionModelTryResponseSchema,
   ApiErrorSchema,
   ChannelOperationParamsSchema,
   ChannelUpdateSchema,
   DiscoverModelsResponseSchema,
+  ReasoningModesResponseSchema,
   ListOrganizationsResponseSchema,
   OrganizationQuerySchema,
   OrganizationSettingsQuerySchema,
@@ -21,6 +25,7 @@ import {
   ProviderSecretsUpsertSchema,
   ProviderStatusSchema,
   RevokePolicyRuleSchema,
+  TokenUsageResponseSchema,
 } from '@ujima/api-schema';
 import type { AuthService, SettingsService } from '@ujima/orchestrator';
 import { z } from 'zod';
@@ -104,6 +109,28 @@ export function registerSettingsRoutes(
 
   register({
     method: 'get',
+    path: '/settings/token-usage',
+    auth: { kind: 'org-session', organizationId: orgQuery },
+    schema: {
+      description: 'Tokens used per agent and day in the last 30 days',
+      tags: ['Settings'],
+      querystring: OrganizationQuerySchema,
+      response: {
+        200: TokenUsageResponseSchema,
+        401: ApiErrorSchema,
+        403: ApiErrorSchema,
+        503: ApiErrorSchema,
+      },
+    },
+    error: { fallback: 503 },
+    handler: (_req, { organizationId }) => {
+      const since = new Date(Date.now() - 29 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      return { since, usage: repo.listTokenUsage(organizationId, since) };
+    },
+  });
+
+  register({
+    method: 'get',
     path: '/settings/providers',
     auth: { kind: 'org-session', organizationId: orgQuery },
     schema: {
@@ -154,6 +181,7 @@ export function registerSettingsRoutes(
         req.body.providerKeys,
         req.body.providerAuthModes,
         req.body.providerBaseUrls,
+        req.body.providerFallbackModels,
       ),
     }),
   });
@@ -278,9 +306,8 @@ export function registerSettingsRoutes(
       notFound: 'Organization not found',
       fallback: 503,
     },
-    handler: async (req, { organizationId }) => ({
-      models: await settings.discoverModels(organizationId, req.params.providerName),
-    }),
+    handler: async (req, { organizationId }) =>
+      settings.modelPicker(organizationId, req.params.providerName),
   });
 
   register({
@@ -466,7 +493,59 @@ export function registerSettingsRoutes(
         requireApprovalForWrites: req.body.requireApprovalForWrites,
         requireApprovalForShell: req.body.requireApprovalForShell,
         shellApprovalMode: req.body.shellApprovalMode,
+        decider: req.body.decider,
+        voiceModel: req.body.voiceModel,
+        voices: req.body.voices,
       }),
+  });
+
+  register({
+    method: 'get',
+    path: '/settings/reasoning-modes',
+    auth: { kind: 'org-session', organizationId: orgQuery },
+    schema: {
+      description: 'List how much a model can be told to think',
+      tags: ['Settings'],
+      querystring: OrganizationQuerySchema.extend({ provider: z.string().min(1), model: z.string().min(1) }),
+      response: { 200: ReasoningModesResponseSchema, 401: ApiErrorSchema, 403: ApiErrorSchema, 404: ApiErrorSchema },
+    },
+    error: { notFound: 'Organization not found' },
+    handler: async (req, { organizationId }) =>
+      settings.reasoningModes(organizationId, req.query.provider, req.query.model),
+  });
+
+  register({
+    method: 'get',
+    path: '/settings/decision-models',
+    auth: { kind: 'org-session', organizationId: orgQuery },
+    schema: {
+      description: 'Say which model decides who answers a message, and list the models that could',
+      tags: ['Settings'],
+      querystring: OrganizationQuerySchema.extend({ provider: z.string().min(1).optional() }),
+      response: { 200: DecisionModelsResponseSchema, 401: ApiErrorSchema, 403: ApiErrorSchema, 404: ApiErrorSchema },
+    },
+    error: { notFound: 'Organization not found' },
+    handler: async (req, { organizationId }) => settings.decisionModels(organizationId, req.query.provider),
+  });
+
+  register({
+    method: 'post',
+    path: '/settings/decision-models/try',
+    auth: { kind: 'org-session', organizationId: orgBody },
+    schema: {
+      description: 'Ask a model which agents would answer the last message',
+      tags: ['Settings'],
+      body: DecisionModelTryRequestSchema,
+      response: {
+        200: DecisionModelTryResponseSchema,
+        400: ApiErrorSchema,
+        401: ApiErrorSchema,
+        403: ApiErrorSchema,
+        404: ApiErrorSchema,
+      },
+    },
+    error: { notFound: 'Organization not found' },
+    handler: async (req, { organizationId }) => settings.tryDecider(organizationId, req.body.decider),
   });
 
   register({
@@ -474,7 +553,7 @@ export function registerSettingsRoutes(
     path: '/orgs/:orgId/policies/rules',
     auth: { kind: 'org-session', organizationId: orgParams },
     schema: {
-      description: 'List all permanent allow rules from the governance policy',
+      description: 'List every standing "always allow" grant',
       tags: ['Settings'],
       params: OrgIdParamsSchema,
       response: {
@@ -497,7 +576,7 @@ export function registerSettingsRoutes(
     auth: { kind: 'org-session', organizationId: orgParams },
     workspaceRoot: true,
     schema: {
-      description: 'Revoke a permanent allow rule from the governance policy',
+      description: 'Revoke a standing "always allow" grant',
       tags: ['Settings'],
       params: OrgIdParamsSchema,
       body: RevokePolicyRuleSchema,
@@ -511,12 +590,7 @@ export function registerSettingsRoutes(
     },
     error: { notFound: 'Organization not found', workspaceRoot: true },
     handler: async (req, { organizationId }) => {
-      settings.revokeAllowRule(
-        organizationId,
-        req.body.agentId,
-        req.body.mcpId,
-        req.body.toolName,
-      );
+      settings.revokeAllowRule(organizationId, req.body.mcpId, req.body.toolName);
       return { success: true as const };
     },
   });

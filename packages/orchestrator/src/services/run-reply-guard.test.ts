@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   findTerminatingTool,
   findTerminatingToolFromRunSteps,
-  runUsedChannelPass,
   runUsedThreadPublishingTool,
 } from './run-reply-guard.js';
 
@@ -53,14 +52,25 @@ describe('findTerminatingToolFromRunSteps', () => {
 
 });
 
-describe('runUsedChannelPass', () => {
-  it('detects a pass call', () => {
+describe('failed terminating tools', () => {
+  const failed = { status: 'completed', result: { ok: false, message_sent: false, error: 'Attachment not found' } };
+
+  it('does not count a failed reply as the published answer', () => {
     expect(
-      runUsedChannelPass({
-        text: '',
-        toolResults: [],
-        steps: [{ toolCalls: [{ toolName: 'channel.pass' }] }],
+      runUsedThreadPublishingTool({
+        steps: [
+          {
+            toolCalls: [{ toolCallId: 'c1', toolName: 'channel_reply' }],
+            toolResults: [{ toolCallId: 'c1', toolName: 'channel_reply', output: failed }],
+          },
+        ],
       }),
-    ).toBe(true);
+    ).toBe(false);
+  });
+
+  it('skips a saved run step whose reply was not sent', () => {
+    expect(
+      findTerminatingToolFromRunSteps([{ toolId: 'channel.reply', status: 'ok', output: failed.result }]),
+    ).toBeNull();
   });
 });

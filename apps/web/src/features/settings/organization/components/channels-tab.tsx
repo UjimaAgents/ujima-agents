@@ -1,18 +1,15 @@
 "use client";
 
-import { Hash, PencilLine, Plus, Trash2 } from "lucide-react";
+import { AgentFace, agentIndex } from "@/components/ui/agent-face";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { MenuItem, MoreMenu } from "@/components/ui/menu";
+import { Group, Row } from "@/components/ui/parts";
+import { Hash, Plus, Trash2 } from "lucide-react";
 import { useState, useCallback, useMemo, memo } from "react";
 import type { OrganizationSettingsResponse } from "@ujima/api-schema";
 import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
-import { SettingsErrorAlert } from "@/features/settings/shared/settings-alert";
-import {
-  SettingsGhostIconButton,
-  SettingsPrimaryButton,
-  SettingsSecondaryButton,
-} from "@/features/settings/shared/settings-buttons";
-import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-state";
-import { SettingsList, SettingsListRow } from "@/features/settings/shared/settings-list-row";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
 import { ChannelFormModal } from "./channels/channel-form-modal";
 
@@ -20,16 +17,19 @@ type Channel = NonNullable<OrganizationSettingsResponse["channels"]>[number];
 
 export const ChannelsTab = memo(function ChannelsTab({
   orgId,
+  members,
   channels: initialChannels,
   onChannelsChange,
 }: {
   orgId: string;
+  members: NonNullable<OrganizationSettingsResponse["members"]>;
   channels: Channel[];
   onChannelsChange: (channels: Channel[]) => void;
 }) {
   const [channels, setChannels] = useState(initialChannels);
-  const [formMode, setFormMode] = useState<"create" | "edit" | null>(null);
-  const [editingChannel, setEditingChannel] = useState<Channel | null>(null);
+  /** The channel that the dialog edits, or "new". */
+  const [form, setForm] = useState<Channel | "new" | null>(null);
+  const editingChannel = form === "new" ? null : form;
   const [deleteTarget, setDeleteTarget] = useState<Channel | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -95,89 +95,80 @@ export const ChannelsTab = memo(function ChannelsTab({
     }
   }, [deleteTarget, orgId, channels, updateChannels]);
 
+  const addButton = (
+    <Button onClick={() => setForm("new")}>
+      <Plus />
+      New channel
+    </Button>
+  );
+
   return (
     <>
-      <SettingsTabActions>
-        <SettingsPrimaryButton onClick={() => setFormMode("create")}>
-          <Plus className="h-4 w-4" />
-          Add
-        </SettingsPrimaryButton>
-      </SettingsTabActions>
-
-      {error ? <SettingsErrorAlert message={error} /> : null}
+      <SettingsTabActions>{addButton}</SettingsTabActions>
 
       {groupChannels.length === 0 ? (
-          <SettingsEmptyState
-            icon={Hash}
-            title="No channels"
-            description="Create channels for your team to collaborate."
-            action={
-              <SettingsPrimaryButton onClick={() => setFormMode("create")}>
-                <Plus className="h-4 w-4" />
-                Add channel
-              </SettingsPrimaryButton>
-            }
-          />
-        ) : (
-          <SettingsList>
-            {groupChannels.map((channel) => (
-              <SettingsListRow
-                key={channel.id}
-                leading={<Hash className="h-4 w-4 text-zinc-400" />}
-                primary={`#${channel.name}`}
-                secondary={channel.topic || "—"}
-                actions={
-                  <>
-                    <SettingsSecondaryButton
-                      onClick={() => {
-                        setEditingChannel(channel);
-                        setFormMode("edit");
-                      }}
-                    >
-                      <PencilLine className="h-3.5 w-3.5" />
-                      Edit
-                    </SettingsSecondaryButton>
-                    {channel.kind !== "general" ? (
-                      <SettingsGhostIconButton
-                        title="Delete channel"
-                        onClick={() => setDeleteTarget(channel)}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </SettingsGhostIconButton>
-                    ) : null}
-                  </>
-                }
-              />
-            ))}
-          </SettingsList>
-        )}
+        <EmptyState
+          icon={Hash}
+          title="No channels"
+          description="Create channels for your team to work together."
+          action={addButton}
+        />
+      ) : (
+        <Group>
+          {groupChannels.map((channel) => (
+            <Row
+              key={channel.id}
+              className="pl-5"
+              primary={`#${channel.name}`}
+              secondary={channel.topic}
+              actions={
+                <>
+                  <span className="mr-2.5 flex gap-0.75">
+                    {members
+                      .filter((m) => m.kind === "agent" && !m.retiredAt && channel.memberIds.includes(m.id))
+                      .map((m) => (
+                        <AgentFace key={m.id} name={m.name} index={agentIndex(members, m.id)} size={22} />
+                      ))}
+                  </span>
+                  <Button kind="soft" size="sm" aria-label={`Edit ${channel.name}`} onClick={() => setForm(channel)}>
+                    Edit
+                  </Button>
+                  {channel.kind !== "general" ? (
+                    <MoreMenu name={channel.name}>
+                      <MenuItem danger icon={<Trash2 />} onClick={() => setDeleteTarget(channel)}>
+                        Delete channel
+                      </MenuItem>
+                    </MoreMenu>
+                  ) : (
+                    <span className="w-10" />
+                  )}
+                </>
+              }
+            />
+          ))}
+        </Group>
+      )}
 
-      <ChannelFormModal
-        isOpen={formMode === "create"}
-        onClose={() => setFormMode(null)}
-        mode="create"
-        onSubmit={createChannel}
-      />
-
-      <ChannelFormModal
-        isOpen={formMode === "edit" && editingChannel !== null}
-        onClose={() => {
-          setFormMode(null);
-          setEditingChannel(null);
-        }}
-        mode="edit"
-        initialName={editingChannel?.name ?? ""}
-        initialTopic={editingChannel?.topic ?? ""}
-        onSubmit={saveEdit}
-      />
+      {form ? (
+        <ChannelFormModal
+          channel={editingChannel}
+          onClose={() => setForm(null)}
+          onSubmit={editingChannel ? saveEdit : createChannel}
+        />
+      ) : null}
 
       <ConfirmDialog
         isOpen={Boolean(deleteTarget)}
-        onClose={() => setDeleteTarget(null)}
-        title="Delete channel"
-        message={`Delete #${deleteTarget?.name}? This cannot be undone.`}
-        confirmLabel="Delete"
+        onClose={() => {
+          setDeleteTarget(null);
+          setError(null);
+        }}
+        title={`Delete #${deleteTarget?.name}?`}
+        message="The channel and its messages are deleted. You cannot undo this."
+        confirmLabel="Delete channel"
+        danger
         busy={deleting}
+        errorMessage={error ?? undefined}
         onConfirm={deleteChannel}
       />
     </>

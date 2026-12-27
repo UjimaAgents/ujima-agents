@@ -81,6 +81,14 @@ export function findToolInputRequiredError(error: unknown): ToolInputRequiredErr
   return null;
 }
 
+/**
+ * How providers say that the prompt does not fit, in this order: OpenAI (two),
+ * DeepSeek and others (two), Anthropic (two), Gemini. The run then summarizes
+ * the conversation and asks again instead of failing.
+ */
+const CONTEXT_LENGTH_MESSAGE =
+  /context_length_exceeded|exceeds the context window|maximum context length|reduce the length of the (messages|prompt)|prompt is too long|exceed context limit|input token count.*exceeds the maximum/i;
+
 export function classifyModelError(error: unknown): Error | null {
   if (!error || typeof error !== 'object') return null;
   const layers: Record<string, unknown>[] = [];
@@ -105,7 +113,9 @@ export function classifyModelError(error: unknown): Error | null {
     .map((layer) => layer.statusCode)
     .find((value): value is number => typeof value === 'number');
   const hasApiShape = layers.some((layer) => layer.name === 'AI_APICallError') || status !== undefined;
-  const hasKnownProviderMessage = /context_length_exceeded|maximum context length|reduce the length of the (messages|prompt)|too many states for serving|is not found for API version|is not supported for generateContent/i.test(message);
+  const hasKnownProviderMessage =
+    CONTEXT_LENGTH_MESSAGE.test(message) ||
+    /too many states for serving|is not found for API version|is not supported for generateContent/i.test(message);
   const hasKnownProviderCode = layers.some((layer) => layer.code === 'context_length_exceeded');
   const hasClassifiedName = layers.some((layer) => layer.name === 'ContextLengthExceededError');
   if (!hasApiShape && !hasKnownProviderMessage && !hasKnownProviderCode && !hasClassifiedName) return null;
@@ -124,18 +134,7 @@ export function classifyModelError(error: unknown): Error | null {
     return new SchemaTooLargeError(message);
   }
 
-  // Providers phrase this differently: OpenAI uses `context_length_exceeded`
-  // (as a code or folded into the message); deepseek/others say "maximum
-  // context length is N tokens ... reduce the length of the messages".
-  // Recognize each so the compaction-and-retry hook fires instead of the
-  // run just failing.
-  if (
-    hasClassifiedName ||
-    hasKnownProviderCode ||
-    /context_length_exceeded/i.test(message) ||
-    /maximum context length/i.test(message) ||
-    /reduce the length of the (messages|prompt)/i.test(message)
-  ) {
+  if (hasClassifiedName || hasKnownProviderCode || CONTEXT_LENGTH_MESSAGE.test(message)) {
     return new ContextLengthExceededError(message);
   }
 

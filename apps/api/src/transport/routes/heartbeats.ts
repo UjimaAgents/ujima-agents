@@ -6,13 +6,14 @@ import {
   resolveScheduledJobNextRunAt,
   type AuthService,
 } from '@ujima/orchestrator';
-import { ScheduledJobSchema } from '@ujima/shared';
+import { AGENT_KIND, ScheduledJobSchema } from '@ujima/shared';
 import {
-  CreateScheduledJobRequestSchema,
+  CreateHeartbeatRequestSchema,
   CreateScheduledJobResponseSchema,
-  UpdateScheduledJobRequestSchema,
+  UpdateHeartbeatRequestSchema,
 } from '@ujima/api-schema';
 import { httpError } from './route-errors.js';
+import { findJob, mayUseChannel } from './schedules.js';
 import {
   registerRoute,
   type RouteSpec,
@@ -32,6 +33,14 @@ function requireChannelId(channelId?: string): string {
   return channelId;
 }
 
+function requireAgentId(repo: Repository, organizationId: string, memberId?: string): string {
+  const member = memberId ? repo.getMember(organizationId, memberId) : null;
+  if (member?.kind !== AGENT_KIND || member.retiredAt) {
+    throw httpError(400, 'Choose an agent to run this heartbeat.');
+  }
+  return member.id;
+}
+
 export function registerHeartbeatRoutes(api: FastifyInstance, deps: HeartbeatRouteDeps): void {
   const app = api.withTypeProvider<ZodTypeProvider>();
 
@@ -44,10 +53,14 @@ export function registerHeartbeatRoutes(api: FastifyInstance, deps: HeartbeatRou
     schema: {
       description: 'Create a new heartbeat job',
       tags: ['Heartbeats'],
-      body: CreateScheduledJobRequestSchema,
+      body: CreateHeartbeatRequestSchema,
       response: { 201: CreateScheduledJobResponseSchema },
     },
-    handler: async (req, { organizationId, memberId, reply }) => {
+    handler: async (req, { organizationId, memberId: personId, reply }) => {
+      const memberId = requireAgentId(deps.repo, organizationId, req.body.memberId);
+      if (!mayUseChannel(deps.repo, organizationId, req.body.channelId, personId)) {
+        throw httpError(403, 'Forbidden: you do not have access to this conversation');
+      }
       let job;
       try {
         job = createScheduledJobRecord({
@@ -73,15 +86,18 @@ export function registerHeartbeatRoutes(api: FastifyInstance, deps: HeartbeatRou
   register({
     method: 'get',
     path: '/heartbeats',
-    auth: { kind: 'user' },
+    auth: { kind: 'member' },
     schema: {
       description: 'List all heartbeat jobs',
       tags: ['Heartbeats'],
     },
-    handler: async (_req, { organizationId }) => {
+    handler: async (_req, { organizationId, memberId }) => {
       const jobs = deps.repo
         .listScheduledJobs(organizationId)
-        .filter((job) => job.type === HEARTBEAT_TYPE);
+        .filter(
+          (job) =>
+            job.type === HEARTBEAT_TYPE && mayUseChannel(deps.repo, organizationId, job.channelId, memberId),
+        );
       return { jobs };
     },
   });
@@ -89,13 +105,13 @@ export function registerHeartbeatRoutes(api: FastifyInstance, deps: HeartbeatRou
   register({
     method: 'get',
     path: '/heartbeats/:id',
-    auth: { kind: 'user' },
+    auth: { kind: 'member' },
     schema: {
       description: 'Get a single heartbeat job',
       tags: ['Heartbeats'],
     },
-    handler: async (req, { organizationId }) => {
-      const job = deps.repo.getScheduledJob(organizationId, req.params.id);
+    handler: async (req, { organizationId, memberId }) => {
+      const job = findJob(deps.repo, organizationId, req.params.id, memberId);
       if (!job || job.type !== HEARTBEAT_TYPE) {
         throw httpError(404, 'Heartbeat job not found');
       }
@@ -106,21 +122,28 @@ export function registerHeartbeatRoutes(api: FastifyInstance, deps: HeartbeatRou
   register({
     method: 'patch',
     path: '/heartbeats/:id',
-    auth: { kind: 'user' },
+    auth: { kind: 'member' },
     schema: {
       description: 'Update a heartbeat job',
       tags: ['Heartbeats'],
-      body: UpdateScheduledJobRequestSchema,
+      body: UpdateHeartbeatRequestSchema,
     },
-    handler: async (req, { organizationId, reply }) => {
-      const existing = deps.repo.getScheduledJob(organizationId, req.params.id);
+    handler: async (req, { organizationId, memberId, reply }) => {
+      const existing = findJob(deps.repo, organizationId, req.params.id, memberId);
       if (!existing || existing.type !== HEARTBEAT_TYPE) {
         throw httpError(404, 'Heartbeat job not found');
+      }
+      if (!mayUseChannel(deps.repo, organizationId, req.body.channelId, memberId)) {
+        throw httpError(403, 'Forbidden: you do not have access to this conversation');
       }
       const now = new Date();
       const nextRunAt = resolveScheduledJobNextRunAt(existing, req.body, now);
       const cronChanged = req.body.cronExpression !== undefined;
       const activating = (req.body.status ?? existing.status) === 'active' && existing.status !== 'active';
+      const newAgent = req.body.memberId !== undefined;
+      if (newAgent || activating) {
+        requireAgentId(deps.repo, organizationId, req.body.memberId ?? existing.memberId);
+      }
       let channelId: string;
       try {
         channelId = requireChannelId(req.body.channelId ?? existing.channelId);
@@ -142,6 +165,8 @@ export function registerHeartbeatRoutes(api: FastifyInstance, deps: HeartbeatRou
         channelId,
         type: HEARTBEAT_TYPE,
         nextRunAt,
+        // The reason it was paused no longer holds.
+        lastError: newAgent || activating ? undefined : existing.lastError,
         updatedAt: now.toISOString(),
       });
       deps.repo.saveScheduledJob(updated);
@@ -152,14 +177,14 @@ export function registerHeartbeatRoutes(api: FastifyInstance, deps: HeartbeatRou
   register({
     method: 'delete',
     path: '/heartbeats/:id',
-    auth: { kind: 'user' },
+    auth: { kind: 'member' },
     schema: {
       description: 'Delete a heartbeat job',
       tags: ['Heartbeats'],
     },
     successStatus: 204,
-    handler: async (req, { organizationId }) => {
-      const existing = deps.repo.getScheduledJob(organizationId, req.params.id);
+    handler: async (req, { organizationId, memberId }) => {
+      const existing = findJob(deps.repo, organizationId, req.params.id, memberId);
       if (!existing || existing.type !== HEARTBEAT_TYPE) {
         throw httpError(404, 'Heartbeat job not found');
       }

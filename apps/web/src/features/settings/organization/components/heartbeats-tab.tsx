@@ -1,18 +1,16 @@
 "use client";
 
+import { withSettingsLinks } from "@/features/settings/shared/settings-links";
+import { AgentFace, agentIndex } from "@/components/ui/agent-face";
+import { Button, IconButton } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { MenuItem, MoreMenu } from "@/components/ui/menu";
+import { Notice } from "@/components/ui/notice";
+import { Chip, Group, Loading, Row, Toggle } from "@/components/ui/parts";
 import { useCallback, useEffect, useMemo, useRef, useState, memo } from "react";
-import { ArrowUpRight, Clock, PencilLine, Pause, Play, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowUpRight, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
-import { SettingsErrorAlert, SettingsLoading } from "@/features/settings/shared/settings-alert";
-import {
-  SettingsBadge,
-  SettingsGhostIconButton,
-  SettingsPrimaryButton,
-  SettingsSecondaryButton,
-} from "@/features/settings/shared/settings-buttons";
-import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-state";
-import { SettingsList, SettingsListRow, SettingsRowIcon } from "@/features/settings/shared/settings-list-row";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
 import { useSettingsPage } from "@/features/settings/shared/settings-workspace-context";
 import { visibleWorkspaceChannels } from "@/features/workspace/workspace-channels";
@@ -20,6 +18,7 @@ import {
   HeartbeatFormModal,
   type HeartbeatFormValues,
 } from "./heartbeats/heartbeat-form-modal";
+import { cronWords, when } from "./heartbeats/words";
 import { clientFetchJson, clientFetchVoid } from "@/lib/client-api";
 
 interface Heartbeat {
@@ -28,6 +27,7 @@ interface Heartbeat {
   cronExpression: string;
   prompt: string;
   channelId?: string;
+  memberId: string;
   status: "active" | "paused" | "completed" | "failed";
   lastRunAt?: string;
   nextRunAt?: string;
@@ -42,21 +42,9 @@ type HeartbeatFormState =
   | { mode: "edit"; heartbeat: Heartbeat }
   | null;
 
-function formatDate(iso?: string) {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString();
-}
-
-function statusVariant(status: Heartbeat["status"]) {
-  if (status === "active") return "success" as const;
-  if (status === "paused") return "warning" as const;
-  if (status === "failed") return "warning" as const;
-  return "default" as const;
-}
-
 export const HeartbeatsTab = memo(function HeartbeatsTab() {
   const router = useRouter();
-  const { channels } = useSettingsPage();
+  const { channels, members } = useSettingsPage();
   const [heartbeats, setHeartbeats] = useState<Heartbeat[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -67,6 +55,10 @@ export const HeartbeatsTab = memo(function HeartbeatsTab() {
   const availableChannels = useMemo(
     () => visibleWorkspaceChannels(channels).map((channel) => ({ id: channel.id, name: channel.name })),
     [channels],
+  );
+  const agents = useMemo(
+    () => members.filter((m) => m.kind === "agent" && !m.retiredAt).map((m) => ({ id: m.id, name: m.name, face: agentIndex(members, m.id) })),
+    [members],
   );
   const channelNameById = useMemo(
     () => new Map(availableChannels.map((channel) => [channel.id, channel.name])),
@@ -140,129 +132,123 @@ export const HeartbeatsTab = memo(function HeartbeatsTab() {
     }
   }, [deleteTarget, fetchHeartbeats]);
 
-  if (loading) return <SettingsLoading />;
+  if (loading) return <Loading />;
+
+  const addButton = (
+    <Button disabled={availableChannels.length === 0} onClick={() => setFormState({ mode: "create" })}>
+      <Plus aria-hidden="true" />
+      <span>
+        New<span className="max-sm:sr-only"> heartbeat</span>
+      </span>
+    </Button>
+  );
 
   return (
-    <div>
+    <>
       <SettingsTabActions>
-        <SettingsSecondaryButton onClick={() => void fetchHeartbeats()} disabled={loading}>
-          <RefreshCw className="w-4 h-4" />
-          Refresh
-        </SettingsSecondaryButton>
-        <SettingsPrimaryButton
-          disabled={availableChannels.length === 0}
-          onClick={() => setFormState({ mode: "create" })}
-        >
-          <Plus className="w-4 h-4" />
-          Add heartbeat
-        </SettingsPrimaryButton>
+        <IconButton label="Refresh" onClick={() => void fetchHeartbeats()}>
+          <RefreshCw />
+        </IconButton>
+        {heartbeats.length > 0 ? addButton : null}
       </SettingsTabActions>
 
-      {error && <SettingsErrorAlert message={error} onDismiss={() => setError(null)} />}
+      {error && <Notice kind="bad" title={error} onDismiss={() => setError(null)} />}
 
-      {heartbeats.length === 0 && !error ? (
-        <SettingsEmptyState
-          icon={Clock}
-          title="No heartbeats"
-          description="Add a heartbeat to keep an agent checking in on a channel."
-        />
+      {heartbeats.length === 0 ? (
+        error ? null : (
+          <EmptyState
+            picture={<AgentFace name="Agent" index={1} size={80} />}
+            title="No heartbeats yet"
+            description="Let an agent check a channel every hour, every day or every Monday."
+            action={addButton}
+          />
+        )
       ) : (
-        <SettingsList>
+        <Group label="Heartbeats">
           {heartbeats.map((heartbeat) => {
-            const channelName = heartbeat.channelId
-              ? channelNameById.get(heartbeat.channelId) ?? heartbeat.channelId
-              : "—";
+            const agent = agents.find((item) => item.id === heartbeat.memberId);
+            const channelName = heartbeat.channelId ? channelNameById.get(heartbeat.channelId) ?? heartbeat.channelId : "";
+            const runs = [
+              heartbeat.runCount > 0 ? `${heartbeat.runCount} ${heartbeat.runCount === 1 ? "run" : "runs"}` : "",
+              heartbeat.status === "active" && heartbeat.nextRunAt ? `next ${when(heartbeat.nextRunAt)}` : "",
+            ].filter(Boolean);
 
             return (
-              <SettingsListRow
+              <Row
                 key={heartbeat.id}
-                leading={<SettingsRowIcon icon={Clock} />}
+                leading={<AgentFace name={agent?.name ?? "No agent"} index={agentIndex(members, heartbeat.memberId)} size={42} />}
                 primary={heartbeat.name}
-                badge={<SettingsBadge variant={statusVariant(heartbeat.status)}>{heartbeat.status}</SettingsBadge>}
+                badge={heartbeat.status === "failed" || heartbeat.status === "completed" ? (
+                  <Chip tone={heartbeat.status === "failed" ? "bad" : "neutral"}>{heartbeat.status === "failed" ? "Failed" : "Completed"}</Chip>
+                ) : null}
                 secondary={
-                  <div className="space-y-0.5 text-sm text-muted-foreground">
-                    <div className="truncate">{heartbeat.prompt}</div>
-                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-                      <span>Channel: {channelName}</span>
-                      <span>Cron: {heartbeat.cronExpression}</span>
-                      <span>Runs: {heartbeat.runCount}</span>
-                      {heartbeat.nextRunAt && <span>Next: {formatDate(heartbeat.nextRunAt)}</span>}
-                      {heartbeat.lastRunAt && <span>Last: {formatDate(heartbeat.lastRunAt)}</span>}
-                    </div>
-                    {heartbeat.lastError ? (
-                      <div className="truncate text-xs text-destructive" title={heartbeat.lastError}>
-                        Error: {heartbeat.lastError}
-                      </div>
-                    ) : null}
-                  </div>
+                  <>
+                    <span className="block" title={heartbeat.cronExpression}>
+                      {agent?.name ?? "No agent"}, {cronWords(heartbeat.cronExpression).replace(/^E/, "e")}
+                      {channelName ? `, in #${channelName}` : null}
+                    </span>
+                    {heartbeat.lastError ? <span className="block text-small text-bad-ink">Error: {withSettingsLinks(heartbeat.lastError)}</span> : null}
+                  </>
                 }
                 actions={
                   <>
-                    <SettingsGhostIconButton
-                      title="Open trace"
-                      disabled={!heartbeat.channelId}
-                      onClick={() => {
-                        if (!heartbeat.channelId) return;
-                        router.push(`/workspace?channelId=${encodeURIComponent(heartbeat.channelId)}`);
-                      }}
-                    >
-                      <ArrowUpRight className="w-4 h-4" />
-                    </SettingsGhostIconButton>
-                    <SettingsGhostIconButton
-                      title="Edit"
-                      onClick={() => setFormState({ mode: "edit", heartbeat })}
-                    >
-                      <PencilLine className="w-4 h-4" />
-                    </SettingsGhostIconButton>
-                    <SettingsGhostIconButton
-                      title={heartbeat.status === "active" ? "Pause" : "Resume"}
-                      onClick={() => void toggleStatus(heartbeat)}
-                    >
-                      {heartbeat.status === "active" ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                    </SettingsGhostIconButton>
-                    <SettingsGhostIconButton
-                      title="Delete"
-                      onClick={() => setDeleteTarget(heartbeat)}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </SettingsGhostIconButton>
+                    {runs.length > 0 ? <span className="text-sub text-mute">{runs.join(", ")}</span> : null}
+                    <Button kind="soft" size="sm" onClick={() => setFormState({ mode: "edit", heartbeat })}>
+                      Edit
+                    </Button>
+                    <MoreMenu name={heartbeat.name}>
+                      <MenuItem
+                        icon={<ArrowUpRight aria-hidden="true" />}
+                        disabled={!heartbeat.channelId}
+                        description={heartbeat.lastRunAt ? `Last run ${when(heartbeat.lastRunAt)}` : undefined}
+                        onClick={() => router.push(`/workspace?channelId=${encodeURIComponent(heartbeat.channelId ?? "")}`)}
+                      >
+                        Open channel
+                      </MenuItem>
+                      <MenuItem icon={<Trash2 aria-hidden="true" />} danger onClick={() => setDeleteTarget(heartbeat)}>
+                        Delete
+                      </MenuItem>
+                    </MoreMenu>
+                    <Toggle label={heartbeat.name} checked={heartbeat.status === "active"} onChange={() => void toggleStatus(heartbeat)} />
                   </>
                 }
               />
             );
           })}
-        </SettingsList>
+        </Group>
       )}
 
-      <HeartbeatFormModal
-        isOpen={formState !== null}
-        onClose={() => setFormState(null)}
-        mode={formState?.mode ?? "create"}
-        channels={availableChannels}
-        initialValues={
-          formState?.mode === "edit"
-            ? {
-                name: formState.heartbeat.name,
-                cronExpression: formState.heartbeat.cronExpression,
-                prompt: formState.heartbeat.prompt,
-                channelId: formState.heartbeat.channelId ?? "",
-              }
-            : { name: "", cronExpression: "", prompt: "", channelId: "" }
-        }
-        onSubmit={saveHeartbeat}
-      />
-
-      {deleteTarget ? (
-        <ConfirmDialog
-          isOpen
-          title="Delete heartbeat"
-          message={`Are you sure you want to delete "${deleteTarget.name}"?`}
-          confirmLabel="Delete"
-          busy={deleting}
-          onConfirm={() => void deleteHeartbeat()}
-          onClose={() => setDeleteTarget(null)}
+      {formState ? (
+        <HeartbeatFormModal
+          onClose={() => setFormState(null)}
+          mode={formState.mode}
+          agents={agents}
+          channels={availableChannels}
+          initialValues={
+            formState.mode === "edit"
+              ? {
+                  name: formState.heartbeat.name,
+                  cronExpression: formState.heartbeat.cronExpression,
+                  prompt: formState.heartbeat.prompt,
+                  channelId: formState.heartbeat.channelId ?? "",
+                  memberId: formState.heartbeat.memberId,
+                }
+              : { name: "", cronExpression: "", prompt: "", channelId: "", memberId: "" }
+          }
+          onSubmit={saveHeartbeat}
         />
       ) : null}
-    </div>
+
+      <ConfirmDialog
+        isOpen={Boolean(deleteTarget)}
+        title="Delete heartbeat"
+        message={`Delete "${deleteTarget?.name}"?`}
+        confirmLabel="Delete"
+        danger
+        busy={deleting}
+        onConfirm={() => void deleteHeartbeat()}
+        onClose={() => setDeleteTarget(null)}
+      />
+    </>
   );
 });

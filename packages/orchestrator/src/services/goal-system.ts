@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Goal, GoalStatus, GoalTask, GoalTaskStatus, InteractiveQuestion } from '@ujima/shared';
-import { goalTaskColumnLabel } from '@ujima/shared';
+import { MAX_TASK_NUDGES, goalTaskColumnLabel } from '@ujima/shared';
 import type { ApiRepository } from './repository-reader.js';
 import type { ConversationService } from './conversation.js';
+import { buildSystemMessage } from './message-factory.js';
 import { evictStaleTimestamps } from '../utils/ttl-map.js';
 
 export type GoalTaskUpdateResult = GoalTask & { previousStatus?: GoalTaskStatus };
@@ -408,7 +409,8 @@ export class GoalSystemService {
         }
       }
       for (const goal of this.repo.listGoals(org.id)) {
-        if (goal.status !== 'running' && goal.status !== 'planning') continue;
+        // `planning`: nobody has approved the work yet.
+        if (goal.status !== 'running') continue;
         const tasks = this.repo.listGoalTasks(org.id, goal.id);
         const byId = new Map(tasks.map((t) => [t.id, t]));
         for (const t of tasks) {
@@ -541,6 +543,8 @@ export class GoalSystemService {
     if (!goal) return;
     const sender = goal.supervisorId;
     if (sender === task.assigneeId) return;
+    const sent = task.nudgeCount ?? 0;
+    if (sent > MAX_TASK_NUDGES) return;
     const body =
       reason === 'unblocked'
         ? `@${task.assigneeId} task "${task.title}" is now unblocked${completedDependency ? ` (dependency "${completedDependency.title}" completed)` : ''}. You can start when ready. (task_id: ${task.id})`
@@ -548,17 +552,32 @@ export class GoalSystemService {
           ? `@${task.assigneeId} task "${task.title}" has been in progress with no update for a while. Status check — please post progress or flip status if blocked. (task_id: ${task.id})`
           : `@${task.assigneeId} task "${task.title}" is still pending and unblocked. Please proceed when ready. (task_id: ${task.id})`;
     try {
-      this.postNotificationToAssignee({
-        organizationId,
-        goal,
-        task,
-        senderId: sender,
-        body,
-        nudge: {
-          reason,
-          completedDependency,
-        },
-      });
+      if (sent === MAX_TASK_NUDGES) {
+        // Counted like a reminder, so this is said once.
+        this.conversations.publishMessage(
+          buildSystemMessage({
+            organizationId,
+            threadId: goal.channelId,
+            channelId: goal.channelId,
+            content: `Task "${task.title}" did not move after ${MAX_TASK_NUDGES} reminders, so its reminders stopped. Move or reassign the task to start them again.`,
+          }),
+          [],
+          undefined,
+          { wakePolicy: 'never' },
+        );
+      } else {
+        this.postNotificationToAssignee({
+          organizationId,
+          goal,
+          task,
+          senderId: sender,
+          body,
+          nudge: {
+            reason,
+            completedDependency,
+          },
+        });
+      }
       this.lastNudgedAt.set(task.id, now);
       // Persist so the UI countdown survives a daemon restart and
       // so the dedup state isn't lost on process recycle.
@@ -675,17 +694,6 @@ export class GoalSystemService {
     }
 
     return answeredQuestion;
-  }
-
-  supersede(organizationId: string, questionId: string): InteractiveQuestion {
-    const question = this.repo.getInteractiveQuestion(organizationId, questionId);
-    if (!question) throw new Error(`Question not found: ${questionId}`);
-    if (question.status !== 'pending') throw new Error('Question is no longer pending');
-    return this.repo.saveInteractiveQuestion({
-      ...question,
-      status: 'superseded',
-      updatedAt: new Date().toISOString(),
-    });
   }
 
   private syncGoalStatus(organizationId: string, goalId: string): void {

@@ -47,11 +47,21 @@ function rowToWakeIntent(row: Row): WakeIntent {
 export function enqueueWakeIntent(db: DbHandle, input: WakeIntentInput): WakeIntent {
   const now = new Date().toISOString();
   const id = randomUUID();
+  // A wake can find its agent busy again after it was dispatched. It goes back
+  // in the queue, unless a run already took the message.
   db.prepare(
-    `INSERT OR IGNORE INTO wake_intents (
+    `INSERT INTO wake_intents (
       id, organization_id, thread_id, channel_id, member_id, message_id,
       message_created_at, by_member_id, reason, wake_reason, status, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+    ON CONFLICT (organization_id, member_id, message_id) DO UPDATE
+      SET status = 'pending', dispatched_at = NULL
+      WHERE wake_intents.status = 'dispatched' AND NOT EXISTS (
+        SELECT 1 FROM runs
+        WHERE runs.organization_id = excluded.organization_id
+          AND runs.agent_id = excluded.member_id
+          AND runs.source_message_id = excluded.message_id
+      )`,
   ).run(
     id,
     input.organizationId,
@@ -77,13 +87,23 @@ export function enqueueWakeIntent(db: DbHandle, input: WakeIntentInput): WakeInt
 export function listPendingWakeIntents(
   db: DbHandle,
   organizationId: string,
-  threadId: string,
+  threadId?: string,
+  memberId?: string,
 ): WakeIntent[] {
+  const params = [organizationId];
+  let where = "organization_id = ? AND status = 'pending'";
+  if (threadId !== undefined) {
+    where += ' AND thread_id = ?';
+    params.push(threadId);
+  }
+  if (memberId !== undefined) {
+    where += ' AND member_id = ?';
+    params.push(memberId);
+  }
   const rows = db.prepare(
-    `SELECT * FROM wake_intents
-     WHERE organization_id = ? AND thread_id = ? AND status = 'pending'
+    `SELECT * FROM wake_intents WHERE ${where}
      ORDER BY message_created_at ASC, message_id ASC, created_at ASC, id ASC`,
-  ).all(organizationId, threadId) as Row[];
+  ).all(...params) as Row[];
   return rows.map(rowToWakeIntent);
 }
 
@@ -109,31 +129,4 @@ export function markWakeIntentDropped(
        SET status = 'dropped', dropped_at = ?
      WHERE organization_id = ? AND id = ? AND status = 'pending'`,
   ).run(new Date().toISOString(), organizationId, intentId);
-}
-
-export function clearPendingWakeIntents(
-  db: DbHandle,
-  organizationId: string,
-  threadId: string,
-): void {
-  db.prepare(
-    `UPDATE wake_intents
-       SET status = 'dropped', dropped_at = ?
-     WHERE organization_id = ? AND thread_id = ? AND status = 'pending'`,
-  ).run(new Date().toISOString(), organizationId, threadId);
-}
-
-export function hasPendingWakeIntent(
-  db: DbHandle,
-  organizationId: string,
-  memberId: string,
-  threadId: string,
-  messageId: string,
-): boolean {
-  const row = db.prepare(
-    `SELECT id FROM wake_intents
-     WHERE organization_id = ? AND member_id = ? AND thread_id = ? AND message_id = ? AND status = 'pending'
-     LIMIT 1`,
-  ).get(organizationId, memberId, threadId, messageId) as Row | null;
-  return row != null;
 }

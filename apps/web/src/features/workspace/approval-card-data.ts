@@ -1,6 +1,8 @@
 import {
+  computerQuestion,
   parseApprovalDisplayScopesFromReason,
   parseApprovalReasonValue,
+  parseComputerScope,
   type ApprovalRequest,
   type Member,
 } from "@ujima/shared/browser";
@@ -17,13 +19,14 @@ export function approvalToCard(
     filesystem: fsParsed,
     connector: connectorParsed,
   } = parseApprovalDisplayScopesFromReason(approval.reason);
+  const computer = parseComputerScope(parseApprovalReasonValue(approval.reason, "scope"));
   const note = parseApprovalReasonValue(approval.reason, "note");
   const actionLabel = approval.action
     ? `${approval.action}${approval.resourcePath ? ` · \`${approval.resourcePath}\`` : ""}`
     : approval.resourcePath
       ? `\`${approval.resourcePath}\``
       : "";
-  let title = approval.status === "pending" ? "Approve action" : `Approval ${approval.status}`;
+  let title = "Can I do this?";
   const description = note ?? actionLabel;
   let shellScope: ApprovalCardData["shellScope"];
   let filesystemScope: ApprovalCardData["filesystemScope"];
@@ -90,29 +93,19 @@ export function approvalToCard(
   // (or `attachment_request_scope=`) in `reason`. Match the order of
   // the parser so the discriminator is consistent across the codebase.
   if (attachmentRequestScope) {
-    title =
-      approval.status === "pending"
-        ? `Attach ${attachmentRequestScope.serverDisplayName} to ${attachmentRequestScope.targetDisplayName}`
-        : `Attach ${approval.status}`;
+    title = `Can I add ${attachmentRequestScope.serverDisplayName} to ${attachmentRequestScope.targetDisplayName}?`;
+  } else if (computer) {
+    title = computerQuestion(computer);
   } else if (shellParsed) {
-    title = approval.status === "pending" ? "Approve command" : `Command ${approval.status}`;
+    title = "Can I run this command?";
     shellScope = shellParsed;
   } else if (connectorParsed) {
-    // Title reads as the action ("Phoebe wants to run slack.post_message"
-    // in the §5.2 mockup), with the agent name + verb supplied by the
-    // surrounding chat header. We just deliver the action half here.
-    title =
-      approval.status === "pending"
-        ? `Run ${connectorParsed.serverDisplayName}.${connectorParsed.toolName}`
-        : `${connectorParsed.serverDisplayName}.${connectorParsed.toolName} ${approval.status}`;
+    title = `Can I use ${connectorParsed.toolName} in ${connectorParsed.serverDisplayName || connectorParsed.serverId}?`;
     connectorScope = connectorParsed;
   } else if (fsParsed) {
-    title =
-      approval.status === "pending"
-        ? fsParsed.action === "read"
-          ? "Approve read"
-          : "Approve write"
-        : `${fsParsed.action === "read" ? "Read" : "Write"} ${approval.status}`;
+    // A patch from line 0 holds a whole new text, not a change.
+    const verb = fsParsed.action === "read" ? "read" : fsParsed.patch?.includes("\n@@ -0,0 ") ? "write" : "edit";
+    title = `Can I ${verb} ${fsParsed.resourcePath.split("/").pop()}?`;
     filesystemScope = fsParsed;
   }
 
@@ -122,7 +115,14 @@ export function approvalToCard(
     threadId: approval.threadId,
     requestedByMemberId: approval.requestedBy,
     title,
-    description,
+    description: computer ? "" : description,
+    computerScope: computer
+      ? {
+          ...computer,
+          organizationId: approval.organizationId,
+          model: parseApprovalReasonValue(approval.reason, "model") ?? undefined,
+        }
+      : undefined,
     shellScope,
     filesystemScope,
     connectorScope,

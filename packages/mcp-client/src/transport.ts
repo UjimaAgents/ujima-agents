@@ -1,12 +1,15 @@
-import type { MCPDef } from '@ujima/shared';
+import { childProcessEnv, type MCPDef } from '@ujima/shared';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { signedInFetch, type ConnectorAuth } from './oauth';
 
 export interface BuildTransportOptions {
   /** Working directory for stdio child processes. */
   cwd?: string;
+  /** The sign-in of a remote connector. */
+  auth?: ConnectorAuth;
 }
 
 export function buildTransport(
@@ -21,7 +24,7 @@ export function buildTransport(
       return new StdioClientTransport({
         command: def.command,
         args: def.args,
-        env: mergeEnv(def.env),
+        env: { ...childProcessEnv(), ...def.env },
         stderr: 'pipe',
         ...(options.cwd ? { cwd: options.cwd } : {}),
       });
@@ -30,13 +33,13 @@ export function buildTransport(
       if (!def.url) {
         throw new Error(`MCP "${def.id}": sse transport requires a url`);
       }
-      return new SSEClientTransport(new URL(def.url), requestOptions(def.headers));
+      return new SSEClientTransport(new URL(def.url), requestOptions(def, options.auth));
     }
     case 'http-streamable': {
       if (!def.url) {
         throw new Error(`MCP "${def.id}": http-streamable transport requires a url`);
       }
-      return new StreamableHTTPClientTransport(new URL(def.url), requestOptions(def.headers));
+      return new StreamableHTTPClientTransport(new URL(def.url), requestOptions(def, options.auth));
     }
     default: {
       const _exhaustive: never = def.transport;
@@ -45,22 +48,9 @@ export function buildTransport(
   }
 }
 
-function requestOptions(headers: Record<string, string> | undefined):
-  | { requestInit: RequestInit }
-  | undefined {
-  if (!headers || Object.keys(headers).length === 0) return undefined;
-  return { requestInit: { headers } };
-}
-
-function mergeEnv(defEnv: Record<string, string> | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (typeof v === 'string') out[k] = v;
-  }
-  if (defEnv) {
-    for (const [k, v] of Object.entries(defEnv)) {
-      if (typeof v === 'string') out[k] = v;
-    }
-  }
-  return out;
+function requestOptions({ url, headers }: MCPDef, auth: ConnectorAuth | undefined) {
+  return {
+    ...(headers && Object.keys(headers).length > 0 ? { requestInit: { headers } } : {}),
+    ...(url && auth ? { fetch: signedInFetch(url, auth) } : {}),
+  };
 }

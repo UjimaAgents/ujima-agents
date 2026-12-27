@@ -1,16 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { ModelMessage } from 'ai';
 import {
   approvalWaitFromSteps,
-  mergeInterruptMessages,
   stepHasFinalText,
   stepPausesRun,
   stepTerminatesRun,
 } from './agent-loop.js';
 
 describe('stepTerminatesRun', () => {
-  it('stops when the SDK exposes channel.pass as a dynamic call', () => {
-    expect(stepTerminatesRun({ dynamicToolCalls: [{ toolName: 'channel.pass' }] })).toBe(true);
+  it('stops when the SDK exposes message.react as a dynamic call', () => {
+    expect(stepTerminatesRun({ dynamicToolCalls: [{ toolName: 'message.react' }] })).toBe(true);
   });
 
   it('does not stop for ordinary tool results', () => {
@@ -39,37 +37,6 @@ describe('stepHasFinalText', () => {
       }),
     ).toBe(true);
   });
-});
-
-describe('mergeInterruptMessages', () => {
-  it('appends interrupts without duplicating when the SDK reuses the same array', () => {
-    const messages: ModelMessage[] = [
-      { role: 'user', content: 'hello' },
-      {
-        role: 'assistant',
-        content: [
-          { type: 'reasoning', text: 'thinking' },
-          { type: 'text', text: 'reply' },
-        ],
-      },
-    ];
-    const interrupts: ModelMessage[] = [{ role: 'user', content: 'wait, also do this' }];
-
-    mergeInterruptMessages(messages, messages, interrupts);
-
-    expect(messages).toEqual([
-      { role: 'user', content: 'hello' },
-      {
-        role: 'assistant',
-        content: [
-          { type: 'reasoning', text: 'thinking' },
-          { type: 'text', text: 'reply' },
-        ],
-      },
-      { role: 'user', content: 'wait, also do this' },
-    ]);
-  });
-
 });
 
 describe('approval/input wait detection', () => {

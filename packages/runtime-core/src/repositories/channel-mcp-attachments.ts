@@ -123,15 +123,9 @@ export function listChannelMcpAttachments(
 
 // The hot path for the §17.5.3 union step: V2 spawn needs every
 // channel attachment for every channel the spawning agent is a
-// member of. Joining channels (which carries organization_id) →
-// channel_members → channel_mcp_attachments in a single query
-// avoids a round-trip per channel and keeps the effective-set
-// computation O(N=attachments) instead of O(channels × attachments).
-//
-// channel_members has only (channel_id, member_id) — the org scope
-// comes via the channels table. The query still filters
-// channel_mcp_attachments by org explicitly so a member who somehow
-// references a channel from another org doesn't leak attachments.
+// member of. One join avoids a round-trip per channel. Channel and
+// member ids repeat across organizations, so the join must match the
+// organization too.
 export function listChannelMcpAttachmentsForMember(
   db: DbHandle,
   organizationId: string,
@@ -141,14 +135,13 @@ export function listChannelMcpAttachmentsForMember(
     .prepare(
       `SELECT a.*
          FROM channel_mcp_attachments a
-         INNER JOIN channels c ON c.id = a.channel_id
          INNER JOIN channel_members cm
-           ON cm.channel_id = c.id
+           ON cm.organization_id = a.organization_id
+          AND cm.channel_id = a.channel_id
         WHERE a.organization_id = ?
-          AND c.organization_id = ?
           AND cm.member_id = ?
         ORDER BY a.created_at ASC`,
     )
-    .all(organizationId, organizationId, memberId) as Row[];
+    .all(organizationId, memberId) as Row[];
   return rows.map(rowToAttachment);
 }

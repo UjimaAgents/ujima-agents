@@ -54,9 +54,6 @@ logs
 # Vendored CLI binaries (rg, fd) — built by scripts/vendor-binaries.sh / release:dist
 packages/orchestrator/bin/
 
-# VS Code extension build artifacts (rebuild with package script; do not commit binaries)
-*.vsix
-**/.stage/
 ujima_agents_runtime_plan.md
 apps/api/.playwright-mcp/page-2026-05-20T16-55-01-988Z.yml
 apps/api/.playwright-mcp/page-2026-05-20T16-55-23-590Z.yml
@@ -106,3 +103,10 @@ screenshots/test.png
 .claude/
 ujima_selfhost_runbook.pdf
 workflows_plan.md
+
+# Test and tool output
+/diff.txt
+.tmp-vitest-junit.xml
+playwright-report/
+test-results/
+*.timestamp-*.mjs

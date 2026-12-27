@@ -54,10 +54,8 @@ export interface RouteSpec {
   path: string;
   auth: RouteAuth;
   schema?: RouteSchemaSpec;
-  /** Assert workspace-root readiness BEFORE session auth (settings/runs pattern). */
+  /** Assert workspace-root readiness. Runs after auth because its error names the folder on disk. */
   workspaceRoot?: boolean;
-  /** Assert workspace-root readiness AFTER session auth (channel-member-modes pattern). */
-  workspaceRootAfterAuth?: boolean;
   /** Reply status for successful handlers; e.g. 201/204. The body is empty. */
   successStatus?: number;
   /** Custom success serializer, e.g. a 200/502 conditional reply. */
@@ -138,9 +136,6 @@ async function resolveRouteContext(
   if (spec.auth.kind === 'org-session') {
     organizationId = spec.auth.organizationId(req);
   }
-  if (spec.workspaceRoot && deps.repo) {
-    assertReadyWorkspaceRoot(deps.repo, organizationId);
-  }
 
   let authState: AuthState;
   let memberId = '';
@@ -179,7 +174,7 @@ async function resolveRouteContext(
     }
   }
 
-  if (spec.workspaceRootAfterAuth && deps.repo) {
+  if (spec.workspaceRoot && deps.repo) {
     assertReadyWorkspaceRoot(deps.repo, organizationId);
   }
 

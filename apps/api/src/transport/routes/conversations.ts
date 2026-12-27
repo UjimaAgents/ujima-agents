@@ -8,7 +8,13 @@ import {
   PaginationQuerySchema,
   getDirectMessageThreadId,
 } from '@ujima/shared';
-import { ApiErrorSchema, MessageCreateSchema, OrganizationQuerySchema } from '@ujima/api-schema';
+import {
+  ApiErrorSchema,
+  MessageCreateSchema,
+  MessageSearchQuerySchema,
+  MessageSearchResponseSchema,
+  OrganizationQuerySchema,
+} from '@ujima/api-schema';
 import type { Repository } from '@ujima/runtime-core';
 import type { AuthService, AuthState, ConversationService } from '@ujima/orchestrator';
 import { z } from 'zod';
@@ -17,6 +23,7 @@ import {
 } from './workspace-root.js';
 import { readSessionToken } from '../session-token.js';
 import { apiError, errorMessage, routeError } from './route-errors.js';
+import { registerRoute } from './route-registry.js';
 
 const ThreadIdParamsSchema = z.object({ threadId: IdSchema });
 const ConversationArchiveBodySchema = z.object({
@@ -81,7 +88,7 @@ export function registerConversationRoutes(
       params: ThreadIdParamsSchema,
       querystring: OrganizationQuerySchema,
       response: {
-        200: z.object({ ok: z.boolean(), memberIds: z.array(IdSchema), channelIds: z.array(IdSchema) }),
+        200: z.object({ ok: z.literal(true) }),
         400: ApiErrorSchema,
         401: ApiErrorSchema,
         403: ApiErrorSchema,
@@ -98,17 +105,7 @@ export function registerConversationRoutes(
         authState.member.id,
         'read',
       );
-      const thread = repo.getThread(req.query.organizationId, req.params.threadId);
-      const channel = thread?.channelId ? repo.getChannel(req.query.organizationId, thread.channelId) : null;
-      const channelMemberIds =
-        channel && channel.kind !== 'self' && channel.kind !== 'dm' && channel.memberIds.length === 0
-          ? repo.listMembers(req.query.organizationId).map((member) => member.id)
-          : channel?.memberIds ?? [];
-      return {
-        ok: true,
-        memberIds: [...new Set([...(thread?.memberIds ?? []), ...channelMemberIds])],
-        channelIds: channel ? [channel.id] : [],
-      };
+      return { ok: true as const };
     } catch (err) {
       const message = errorMessage(err);
       if (message.startsWith('Forbidden')) {
@@ -192,6 +189,29 @@ export function registerConversationRoutes(
     }
   });
 
+  registerRoute(app, {
+    method: 'get',
+    path: '/messages/search',
+    auth: {
+      kind: 'org-session',
+      organizationId: (req) => (req.query as z.infer<typeof MessageSearchQuerySchema>).organizationId,
+    },
+    schema: {
+      description: 'Search the messages and files the signed-in member can read',
+      tags: ['Conversations'],
+      querystring: MessageSearchQuerySchema,
+      response: {
+        200: MessageSearchResponseSchema,
+        400: ApiErrorSchema,
+        401: ApiErrorSchema,
+        403: ApiErrorSchema,
+      },
+    },
+    error: { fallback: 400 },
+    handler: (req, { organizationId, memberId }) =>
+      conversations.search({ organizationId, memberId, query: req.query.query }),
+  }, { auth, repo });
+
   app.post('/messages', {
     schema: {
       description: 'Send a thread, channel, or direct message',
@@ -208,9 +228,9 @@ export function registerConversationRoutes(
     },
   }, async (req, reply) => {
     try {
-      assertReadyWorkspaceRoot(repo, req.body.organizationId);
       const authState = requireConversationSession(auth, req, reply, req.body.organizationId);
       if ('code' in authState) return authState;
+      assertReadyWorkspaceRoot(repo, req.body.organizationId);
       const senderId = authState.member.id;
       // L10 — client-supplied idempotency key. If the client sent
       // `clientMessageId` and a message with the same thread-scoped

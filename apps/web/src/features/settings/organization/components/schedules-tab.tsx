@@ -1,18 +1,16 @@
 "use client";
 
+import { withSettingsLinks } from "@/features/settings/shared/settings-links";
+import { IconButton } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Notice } from "@/components/ui/notice";
+import { Chip, Group, Loading, Row, Tile, Toggle } from "@/components/ui/parts";
 import { useCallback, useEffect, useRef, useState, memo } from "react";
-import { Clock, Play, Pause, Trash2, RefreshCw } from "lucide-react";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
-import { SettingsErrorAlert, SettingsLoading } from "@/features/settings/shared/settings-alert";
-import {
-  SettingsBadge,
-  SettingsGhostIconButton,
-  SettingsSecondaryButton,
-} from "@/features/settings/shared/settings-buttons";
-import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-state";
-import { SettingsList, SettingsListRow, SettingsRowIcon } from "@/features/settings/shared/settings-list-row";
+import { Clock, MessageSquare, Trash2, RefreshCw } from "lucide-react";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
 import { clientFetchJson, clientFetchVoid } from "@/lib/client-api";
+import { cronWords, when } from "./heartbeats/words";
 
 interface Schedule {
   id: string;
@@ -29,16 +27,11 @@ interface Schedule {
   updatedAt: string;
 }
 
-function formatDate(iso?: string) {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString();
-}
-
-function statusVariant(status: Schedule["status"]) {
-  if (status === "active") return "success" as const;
-  if (status === "paused") return "warning" as const;
-  if (status === "failed") return "warning" as const;
-  return "default" as const;
+function State({ schedule }: { schedule: Schedule }) {
+  if (schedule.status === "failed") return <Chip tone="bad">Failed</Chip>;
+  if (schedule.status === "completed") return <Chip>Completed</Chip>;
+  if (schedule.status === "paused") return <span className="text-sub text-mute">Paused</span>;
+  return schedule.nextRunAt ? <span className="text-sub text-mute">Next: {when(schedule.nextRunAt)}</span> : null;
 }
 
 export const SchedulesTab = memo(function SchedulesTab() {
@@ -80,9 +73,7 @@ export const SchedulesTab = memo(function SchedulesTab() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: nextStatus }),
       }, "Failed to update schedule");
-      setSchedules((prev) =>
-        prev.map((s) => (s.id === schedule.id ? { ...s, status: nextStatus as Schedule["status"] } : s)),
-      );
+      setSchedules((prev) => prev.map((s) => (s.id === schedule.id ? { ...s, status: nextStatus } : s)));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Update failed");
     }
@@ -102,72 +93,62 @@ export const SchedulesTab = memo(function SchedulesTab() {
     }
   }, [deleteTarget]);
 
-  if (loading) return <SettingsLoading label="Loading schedules…" />;
+  if (loading) return <Loading label="Loading schedules…" />;
 
   return (
     <>
       <SettingsTabActions>
-        <SettingsSecondaryButton onClick={() => void fetchSchedules()}>
-          <RefreshCw className="h-3.5 w-3.5" />
-          Refresh
-        </SettingsSecondaryButton>
+        <IconButton label="Refresh" onClick={() => void fetchSchedules()}>
+          <RefreshCw />
+        </IconButton>
       </SettingsTabActions>
 
-      <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
-        Create schedules with <code className="rounded bg-zinc-100 px-1 font-mono text-xs dark:bg-zinc-800">/schedule</code> in chat.
-      </p>
+      {error ? <Notice kind="bad" title={error} /> : null}
 
-      {error ? <SettingsErrorAlert message={error} /> : null}
-
-      {schedules.length === 0 && !error ? (
-          <SettingsEmptyState
-            icon={Clock}
-            title="No schedules"
-            description="Type /schedule in a channel to create one."
-          />
-        ) : (
-          <SettingsList>
-            {schedules.map((schedule) => (
-              <SettingsListRow
-                key={schedule.id}
-                leading={<SettingsRowIcon icon={Clock} />}
-                primary={schedule.name}
-                secondary={
-                  <span className="flex flex-col gap-0.5">
-                    <span className="truncate">{schedule.prompt}</span>
-                    <span className="font-mono text-[11px]">
-                      {schedule.cronExpression} · runs {schedule.runCount} · next {formatDate(schedule.nextRunAt)}
-                    </span>
+      {schedules.length === 0 ? (
+        error ? null : <EmptyState icon={Clock} title="No schedules yet" description="Ujima sends a message for you at the time you choose." />
+      ) : (
+        <Group label="Schedules">
+          {schedules.map((schedule) => (
+            <Row
+              key={schedule.id}
+              leading={<Tile icon={Clock} />}
+              primary={schedule.name}
+              secondary={
+                <>
+                  <span className="block">{schedule.prompt}</span>
+                  <span className="block text-small" title={schedule.cronExpression}>
+                    {cronWords(schedule.cronExpression)}
+                    {schedule.runCount > 0 ? ` · ${schedule.runCount} ${schedule.runCount === 1 ? "run" : "runs"}` : null}
                   </span>
-                }
-                badge={<SettingsBadge variant={statusVariant(schedule.status)}>{schedule.status}</SettingsBadge>}
-                actions={
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => void toggleStatus(schedule)}
-                      disabled={schedule.status === "completed"}
-                      title={schedule.status === "active" ? "Pause" : "Resume"}
-                      className="rounded-lg p-2 text-zinc-400 transition hover:bg-zinc-100 disabled:opacity-40 dark:hover:bg-zinc-800"
-                    >
-                      {schedule.status === "active" ? (
-                        <Pause className="h-4 w-4" />
-                      ) : (
-                        <Play className="h-4 w-4" />
-                      )}
-                    </button>
-                    <SettingsGhostIconButton
-                      title="Delete schedule"
-                      onClick={() => setDeleteTarget(schedule)}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </SettingsGhostIconButton>
-                  </>
-                }
-              />
-            ))}
-          </SettingsList>
-        )}
+                  {schedule.lastError ? <span className="block text-small text-bad-ink">Error: {withSettingsLinks(schedule.lastError)}</span> : null}
+                </>
+              }
+              actions={
+                <>
+                  <State schedule={schedule} />
+                  <IconButton label={`Delete ${schedule.name}`} onClick={() => setDeleteTarget(schedule)}>
+                    <Trash2 />
+                  </IconButton>
+                  <Toggle
+                    label={schedule.name}
+                    checked={schedule.status === "active"}
+                    disabled={schedule.status === "completed"}
+                    onChange={() => void toggleStatus(schedule)}
+                  />
+                </>
+              }
+            />
+          ))}
+        </Group>
+      )}
+
+      <div className="flex items-center gap-3 rounded-3xl bg-fill px-4.5 py-3.5">
+        <MessageSquare className="size-5 shrink-0 text-mute" aria-hidden="true" />
+        <p>
+          To add one, write <code className="rounded-md bg-tint px-1.5 py-0.5 font-mono text-small text-accent-ink">/schedule</code> in a chat and say when.
+        </p>
+      </div>
 
       <ConfirmDialog
         isOpen={Boolean(deleteTarget)}
@@ -175,6 +156,7 @@ export const SchedulesTab = memo(function SchedulesTab() {
         title="Delete schedule"
         message={`Delete "${deleteTarget?.name}"?`}
         confirmLabel="Delete"
+        danger
         busy={deleting}
         onConfirm={deleteSchedule}
       />

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   APICallError,
   type JSONSchema7,
@@ -18,6 +19,7 @@ import {
   type SharedV3Warning,
 } from '@ai-sdk/provider';
 import type {
+  CodexRequestScope,
   OpenAIResponsesAnnotation,
   OpenAIResponsesInputItem,
   OpenAIResponsesOutputItem,
@@ -29,6 +31,7 @@ import type {
   OpenAIResponsesUserContentPart,
   OpenAIResponsesUsage,
 } from './openai-responses-api-types.js';
+import { openAIResponsesErrorMessage } from './openai-responses.js';
 import { clearCodexTurnState, getCodexTurnState, setCodexTurnState } from './codex-turn-state.js';
 
 interface OpenAIResponsesLanguageModelOptions {
@@ -73,46 +76,11 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
       this.supportsMaxOutputTokens,
       this.preserveItemIds,
     );
-    const response = await this.fetchFn(this.url, {
-      method: 'POST',
-      headers: requestHeaders(options.headers),
-      body: JSON.stringify(prepared.body),
-      signal: options.abortSignal,
-    });
-    const headers = responseHeadersRecord(response);
+    const { response, headers, fail } = await this.send(prepared.body, options);
     const rawText = await response.text();
-    if (!response.ok) {
-      throw apiError({
-        message: extractResponseMessage(rawText) ?? `${response.status} ${response.statusText}`,
-        url: this.url,
-        requestBodyValues: prepared.body,
-        statusCode: response.status,
-        responseHeaders: headers,
-        responseBody: rawText,
-      });
-    }
-
     const parsed = parseResponseJson(rawText);
-    if (!parsed) {
-      throw apiError({
-        message: 'Invalid OpenAI Responses JSON response',
-        url: this.url,
-        requestBodyValues: prepared.body,
-        statusCode: response.status,
-        responseHeaders: headers,
-        responseBody: rawText,
-      });
-    }
-    if (parsed.error?.message) {
-      throw apiError({
-        message: parsed.error.message,
-        url: this.url,
-        requestBodyValues: prepared.body,
-        statusCode: response.status,
-        responseHeaders: headers,
-        responseBody: rawText,
-      });
-    }
+    if (!parsed) throw fail('Invalid OpenAI Responses JSON response', rawText);
+    if (parsed.error?.message) throw fail(parsed.error.message, rawText);
 
     const content = responseOutputToContent(parsed.output);
     return {
@@ -140,53 +108,24 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
       this.supportsMaxOutputTokens,
       this.preserveItemIds,
     );
-    const providerOptions = getProviderOptions(options.providerOptions);
-    const headersWithState = { ...options.headers };
-    const conversationKey = providerOptions.conversationKey?.trim() || undefined;
-    const turnState = conversationKey ? getCodexTurnState(conversationKey) : undefined;
-    if (turnState) headersWithState['x-codex-turn-state'] = turnState;
-    const response = await this.fetchFn(this.url, {
-      method: 'POST',
-      headers: requestHeaders(headersWithState),
-      body: JSON.stringify(prepared.body),
-      signal: options.abortSignal,
-    });
-    const headers = responseHeadersRecord(response);
+    const { run } = requestScope(options);
+    const { response, headers, fail } = await this.send(prepared.body, options);
     const responseTurnState = headers['x-codex-turn-state'];
-    if (conversationKey && responseTurnState) setCodexTurnState(conversationKey, responseTurnState);
-    if (!response.ok) {
-      const rawText = await response.text();
-      throw apiError({
-        message: extractResponseMessage(rawText) ?? `${response.status} ${response.statusText}`,
-        url: this.url,
-        requestBodyValues: prepared.body,
-        statusCode: response.status,
-        responseHeaders: headers,
-        responseBody: rawText,
-      });
-    }
-    if (!response.body) {
-      throw apiError({
-        message: 'OpenAI Responses stream body missing',
-        url: this.url,
-        requestBodyValues: prepared.body,
-        statusCode: response.status,
-        responseHeaders: headers,
-      });
-    }
+    if (run && responseTurnState) setCodexTurnState(run, responseTurnState);
+    if (!response.body) throw fail('OpenAI Responses stream body missing');
 
     const body = response.body;
     const stream = new ReadableStream<LanguageModelV3StreamPart>({
       async start(controller) {
         controller.enqueue({ type: 'stream-start', warnings: prepared.warnings });
-        const state = createStreamState(options.includeRawChunks === true, conversationKey);
+        const state = createStreamState(options.includeRawChunks === true, run);
         try {
           for await (const value of streamOpenAIResponsesEvents(body)) {
             handleStreamEvent(value, controller, state);
           }
           flushStreamState(controller, state);
         } catch (error) {
-          if (conversationKey) clearCodexTurnState(conversationKey);
+          if (run) clearCodexTurnState(run);
           controller.error(error instanceof Error ? error : new Error(String(error)));
         } finally {
           state.textOpen.clear();
@@ -200,6 +139,39 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
       request: { body: prepared.body },
       response: { headers },
     };
+  }
+
+  /** Posts the request. A refusal is thrown with the server's status and message. */
+  private async send(body: OpenAIResponsesRequest, options: LanguageModelV3CallOptions) {
+    const { conversation, run } = requestScope(options);
+    const turnState = run && getCodexTurnState(run);
+    const response = await this.fetchFn(this.url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...options.headers,
+        ...(conversation && { 'session-id': conversation }),
+        ...(turnState && { 'x-codex-turn-state': turnState }),
+      } as Record<string, string>,
+      body: JSON.stringify(body),
+      signal: options.abortSignal,
+    });
+    const headers = responseHeadersRecord(response);
+    const fail = (message: string, responseBody?: string) =>
+      new APICallError({
+        message,
+        url: this.url,
+        requestBodyValues: body,
+        statusCode: response.status,
+        responseHeaders: headers,
+        responseBody,
+      });
+    if (!response.ok) {
+      const responseBody = await response.text();
+      const reason = openAIResponsesErrorMessage(parseResponseJson(responseBody)) ?? response.statusText;
+      throw fail(`Codex returned ${response.status}: ${reason}`, responseBody);
+    }
+    return { response, headers, fail };
   }
 }
 
@@ -221,8 +193,9 @@ function prepareRequestBody(
   if (options.stopSequences?.length) warnings.push({ type: 'unsupported', feature: 'stopSequences' });
 
   const input = promptToInput(options.prompt, modelConfig.systemMessageRole, preserveItemIds);
-  const include = new Set(providerOptions.include ?? []);
-  if (hasReasoningInput(input)) include.add('reasoning.encrypted_content');
+  // Codex stores nothing, so the thinking of a step comes back to it only this way.
+  const include = new Set([...(providerOptions.include ?? []), 'reasoning.encrypted_content' as const]);
+  const promptCacheKey = providerOptions.promptCacheKey ?? requestScope(options).conversation;
 
   const body: OpenAIResponsesRequest = {
     model: modelId,
@@ -239,8 +212,8 @@ function prepareRequestBody(
     ...(providerOptions.user ? { user: providerOptions.user } : {}),
     ...(providerOptions.instructions ? { instructions: providerOptions.instructions } : {}),
     ...(providerOptions.serviceTier ? { service_tier: providerOptions.serviceTier } : {}),
-    ...(include.size > 0 ? { include: [...include] } : {}),
-    ...(providerOptions.promptCacheKey ? { prompt_cache_key: providerOptions.promptCacheKey } : {}),
+    include: [...include],
+    ...(promptCacheKey ? { prompt_cache_key: promptCacheKey } : {}),
     ...(providerOptions.safetyIdentifier ? { safety_identifier: providerOptions.safetyIdentifier } : {}),
   };
 
@@ -257,12 +230,11 @@ function prepareRequestBody(
     if (options.topP != null) {
       warnings.push({ type: 'unsupported', feature: 'topP', details: 'topP is not supported for reasoning models' });
     }
-    if (providerOptions.reasoningEffort != null || providerOptions.reasoningSummary != null) {
-      body.reasoning = {
-        ...(providerOptions.reasoningEffort ? { effort: providerOptions.reasoningEffort } : {}),
-        ...(providerOptions.reasoningSummary ? { summary: providerOptions.reasoningSummary } : {}),
-      };
-    }
+    const effort = providerOptions.reasoningEffort;
+    // The Spark models refuse a request that asks for a summary.
+    const thinksAloud = effort !== 'none' && !modelId.includes('spark');
+    const summary = providerOptions.reasoningSummary ?? (thinksAloud ? 'auto' : undefined);
+    if (effort || summary) body.reasoning = { ...(effort && { effort }), ...(summary && { summary }) };
   }
 
   if (options.responseFormat?.type === 'json' || providerOptions.textVerbosity) {
@@ -298,6 +270,13 @@ function getProviderOptions(providerOptions: LanguageModelV3CallOptions['provide
   return options as unknown as OpenAIResponsesProviderOptions;
 }
 
+/** The conversation becomes a hash in the form of an id, so that no name of Ujima leaves the computer. */
+function requestScope({ providerOptions }: LanguageModelV3CallOptions): CodexRequestScope {
+  const { conversation, run } = (providerOptions?.codex ?? {}) as CodexRequestScope;
+  const hex = conversation && createHash('sha256').update(`ujima:${conversation}`).digest('hex');
+  return { run, conversation: hex && hex.replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, '$1-$2-4$3-8$4-$5') };
+}
+
 function promptToInput(
   prompt: LanguageModelV3CallOptions['prompt'],
   systemRole: 'system' | 'developer',
@@ -318,6 +297,7 @@ function promptToInput(
 
     if (message.role === 'assistant') {
       let textParts: LanguageModelV3TextPart[] = [];
+      const thoughts = new Map<string, Extract<OpenAIResponsesInputItem, { type: 'reasoning' }>>();
       const flushText = () => {
         if (textParts.length === 0) return;
         input.push({
@@ -335,15 +315,16 @@ function promptToInput(
         }
         flushText();
         if (part.type === 'reasoning') {
-          const meta = providerMeta(part.providerOptions);
-          if (meta.itemId || meta.reasoningEncryptedContent) {
-            input.push({
-              type: 'reasoning',
-              id: meta.itemId ?? randomId('rs'),
-              encrypted_content: meta.reasoningEncryptedContent ?? null,
-              summary: [{ type: 'summary_text', text: part.text }],
-            });
+          // Each summary of one thought is a part of its own here, and Codex wants the thought back in one piece.
+          const { itemId: id = randomId('rs'), reasoningEncryptedContent: encrypted } = providerMeta(part.providerOptions);
+          let thought = thoughts.get(id);
+          if (!thought) {
+            thought = { type: 'reasoning', id, summary: [] };
+            thoughts.set(id, thought);
+            input.push(thought);
           }
+          if (encrypted) thought.encrypted_content = encrypted;
+          if (part.text) thought.summary.push({ type: 'summary_text', text: part.text });
           continue;
         }
         if (part.type === 'tool-call') {
@@ -387,11 +368,8 @@ function promptToInput(
       }
     }
   }
-  return input;
-}
-
-function hasReasoningInput(input: OpenAIResponsesInputItem[]): boolean {
-  return input.some((item) => 'type' in item && item.type === 'reasoning');
+  // Without its encrypted part a thought means nothing to Codex, for example one of another provider.
+  return input.filter((item) => !('type' in item && item.type === 'reasoning' && !item.encrypted_content));
 }
 
 function userPartToInput(part: LanguageModelV3TextPart | LanguageModelV3FilePart): OpenAIResponsesUserContentPart[] {
@@ -569,7 +547,7 @@ function mapFinishReason(raw: string | undefined, hasToolCall: boolean) {
   return { unified: 'other' as const, raw };
 }
 
-function createStreamState(includeRaw: boolean, conversationKey?: string) {
+function createStreamState(includeRaw: boolean, run?: string) {
   return {
     includeRaw,
     textOpen: new Set<string>(),
@@ -582,7 +560,7 @@ function createStreamState(includeRaw: boolean, conversationKey?: string) {
     responseTimestamp: undefined as Date | undefined,
     serviceTier: undefined as string | undefined,
     hasToolCall: false,
-    conversationKey,
+    run,
   };
 }
 
@@ -594,6 +572,11 @@ function handleStreamEvent(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const current = event as any;
   if (state.includeRaw) controller.enqueue({ type: 'raw', rawValue: event });
+  const openReasoning = (id: string, providerMetadata: SharedV3ProviderMetadata) => {
+    if (state.reasoningOpen.has(id)) return;
+    state.reasoningOpen.add(id);
+    controller.enqueue({ type: 'reasoning-start', id, providerMetadata });
+  };
 
   switch (event.type) {
     case 'response.created':
@@ -610,8 +593,8 @@ function handleStreamEvent(
       return;
     case 'codex.response.metadata': {
       const turnState = current.headers?.['x-codex-turn-state'];
-      if (state.conversationKey && typeof turnState === 'string' && turnState) {
-        setCodexTurnState(state.conversationKey, turnState);
+      if (state.run && typeof turnState === 'string' && turnState) {
+        setCodexTurnState(state.run, turnState);
       }
       return;
     }
@@ -632,28 +615,12 @@ function handleStreamEvent(
       });
       return;
     }
-    case 'response.reasoning_summary_part.added': {
-      const id = `${current.item_id}:${current.summary_index}`;
-      if (!state.reasoningOpen.has(id)) {
-        state.reasoningOpen.add(id);
-        controller.enqueue({
-          type: 'reasoning-start',
-          id,
-          providerMetadata: openaiMeta({ itemId: current.item_id }),
-        });
-      }
+    case 'response.reasoning_summary_part.added':
+      openReasoning(`${current.item_id}:${current.summary_index}`, openaiMeta({ itemId: current.item_id }));
       return;
-    }
     case 'response.reasoning_summary_text.delta': {
       const id = `${current.item_id}:${current.summary_index}`;
-      if (!state.reasoningOpen.has(id)) {
-        state.reasoningOpen.add(id);
-        controller.enqueue({
-          type: 'reasoning-start',
-          id,
-          providerMetadata: openaiMeta({ itemId: current.item_id }),
-        });
-      }
+      openReasoning(id, openaiMeta({ itemId: current.item_id }));
       controller.enqueue({
         type: 'reasoning-delta',
         id,
@@ -676,15 +643,10 @@ function handleStreamEvent(
           providerMetadata: openaiMeta({ itemId: current.item.id }),
         });
       } else if (current.item.type === 'reasoning') {
-        const id = `${current.item.id}:0`;
-        if (!state.reasoningOpen.has(id)) {
-          state.reasoningOpen.add(id);
-          controller.enqueue({
-            type: 'reasoning-start',
-            id,
-            providerMetadata: openaiMeta({ itemId: current.item.id, reasoningEncryptedContent: current.item.encrypted_content ?? null }),
-          });
-        }
+        openReasoning(
+          `${current.item.id}:0`,
+          openaiMeta({ itemId: current.item.id, reasoningEncryptedContent: current.item.encrypted_content ?? null }),
+        );
       }
       return;
     case 'response.function_call_arguments.delta': {
@@ -750,13 +712,15 @@ function handleStreamEvent(
           }
         }
       } else if (current.item.type === 'reasoning') {
-        const id = `${current.item.id}:0`;
-        if (state.reasoningOpen.has(id)) {
-          controller.enqueue({
-            type: 'reasoning-end',
-            id,
-            providerMetadata: openaiMeta({ itemId: current.item.id, reasoningEncryptedContent: current.item.encrypted_content ?? null }),
-          });
+        const providerMetadata = openaiMeta({
+          itemId: current.item.id,
+          reasoningEncryptedContent: current.item.encrypted_content ?? null,
+        });
+        // The encrypted thinking comes only now, so all summaries of the item end here.
+        openReasoning(`${current.item.id}:0`, providerMetadata);
+        for (const id of state.reasoningOpen) {
+          if (!id.startsWith(`${current.item.id}:`)) continue;
+          controller.enqueue({ type: 'reasoning-end', id, providerMetadata });
           state.reasoningOpen.delete(id);
         }
       } else {
@@ -778,15 +742,11 @@ function handleStreamEvent(
       return;
     case 'response.failed':
     case 'error':
-      throw apiError({
-        message:
-          current.error?.message ??
-          current.response?.error?.message ??
-          current.message ??
-          current.error?.code ??
-          'OpenAI Responses stream error',
+      throw new APICallError({
+        message: openAIResponsesErrorMessage(event) ?? 'OpenAI Responses stream error',
         url: DEFAULT_URL,
         requestBodyValues: {},
+        statusCode: [current.status, current.status_code].find((status) => typeof status === 'number'),
       });
     default:
       return;
@@ -805,7 +765,7 @@ function flushStreamState(
     finishReason: mapFinishReason(state.finishRaw, state.hasToolCall),
     providerMetadata: finishProviderMetadata(state.responseId, state.serviceTier),
   });
-  if (state.conversationKey && !state.hasToolCall) clearCodexTurnState(state.conversationKey);
+  if (state.run && !state.hasToolCall) clearCodexTurnState(state.run);
   controller.close();
 }
 
@@ -908,13 +868,6 @@ function finishProviderMetadata(responseId: string | undefined, serviceTier: str
   return { openai };
 }
 
-function requestHeaders(headers: Record<string, string | undefined> | undefined) {
-  return {
-    'content-type': 'application/json',
-    ...headers,
-  };
-}
-
 function responseHeadersRecord(response: Response): Record<string, string> {
   const headers: Record<string, string> = {};
   response.headers.forEach((value, key) => { headers[key] = value; });
@@ -927,11 +880,6 @@ function parseResponseJson(text: string): OpenAIResponsesResponse | null {
   } catch {
     return null;
   }
-}
-
-function extractResponseMessage(text: string): string | null {
-  const parsed = parseResponseJson(text);
-  return parsed?.error?.message ?? null;
 }
 
 function toolResultOutputToString(output: LanguageModelV3ToolResultOutput): string {
@@ -985,17 +933,13 @@ function nonNullJsonValue(value: unknown): NonNullable<JSONValue> {
   return normalized === null ? '' : normalized;
 }
 
-function apiError(input: ConstructorParameters<typeof APICallError>[0]) {
-  return new APICallError({ isRetryable: input.statusCode != null ? input.statusCode >= 500 : false, ...input });
-}
-
 function randomId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
 function getModelConfig(modelId: string): { isReasoningModel: boolean; systemMessageRole: 'system' | 'developer' } {
   if (modelId.startsWith('gpt-5-chat')) return { isReasoningModel: false, systemMessageRole: 'system' };
-  if (modelId.startsWith('o') || modelId.startsWith('gpt-5') || modelId.startsWith('codex-') || modelId.startsWith('computer-use')) {
+  if (modelId.startsWith('o') || /^gpt-([5-9]|\d\d)/.test(modelId) || modelId.startsWith('codex-') || modelId.startsWith('computer-use')) {
     return { isReasoningModel: true, systemMessageRole: 'developer' };
   }
   return { isReasoningModel: false, systemMessageRole: 'system' };

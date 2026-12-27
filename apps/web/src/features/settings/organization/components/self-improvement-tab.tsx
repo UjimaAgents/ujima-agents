@@ -1,15 +1,16 @@
 "use client";
 
+import { AgentFace, agentIndex } from "@/components/ui/agent-face";
+import { IconButton } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Notice } from "@/components/ui/notice";
+import { Loading } from "@/components/ui/parts";
 import { useCallback, useEffect, useRef, useState, memo } from "react";
 import { Sparkles, RefreshCw } from "lucide-react";
-import { SettingsErrorAlert, SettingsLoading } from "@/features/settings/shared/settings-alert";
-import {
-  SettingsSecondaryButton,
-} from "@/features/settings/shared/settings-buttons";
-import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-state";
-import { SettingsList, SettingsListRow, SettingsRowIcon } from "@/features/settings/shared/settings-list-row";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
+import { useSettingsPage } from "@/features/settings/shared/settings-workspace-context";
 import { clientFetchJson } from "@/lib/client-api";
+import { when } from "./heartbeats/words";
 
 interface SelfImprovementReview {
   id: string;
@@ -23,20 +24,12 @@ interface SelfImprovementReview {
   updatedAt: string;
 }
 
-function formatDate(iso?: string) {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString();
-}
+const TRIGGERS = { heartbeat: "after a heartbeat", post_turn: "after a run", manual: "after you asked" } as const;
 
-function triggerLabel(type: SelfImprovementReview["triggerType"]): string {
-  switch (type) {
-    case "heartbeat": return "Heartbeat";
-    case "post_turn": return "Post-Turn";
-    case "manual": return "Manual";
-  }
-}
+const saved = (count: number, one: string, many: string) => (count > 0 ? `Saved ${count} ${count === 1 ? one : many}` : null);
 
 export const SelfImprovementTab = memo(function SelfImprovementTab() {
+  const { members } = useSettingsPage();
   const [reviews, setReviews] = useState<SelfImprovementReview[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -65,50 +58,59 @@ export const SelfImprovementTab = memo(function SelfImprovementTab() {
     void fetchReviews();
   }, [fetchReviews]);
 
-  if (loading) return <SettingsLoading />;
+  if (loading) return <Loading />;
 
   return (
-    <div>
+    <>
       <SettingsTabActions>
-        <SettingsSecondaryButton onClick={() => void fetchReviews()} disabled={loading}>
-          <RefreshCw className="w-4 h-4" />
-          Refresh
-        </SettingsSecondaryButton>
+        <IconButton label="Refresh" onClick={() => void fetchReviews()}>
+          <RefreshCw />
+        </IconButton>
       </SettingsTabActions>
 
-      {error && <SettingsErrorAlert message={error} onDismiss={() => setError(null)} />}
+      {error && <Notice kind="bad" title={error} onDismiss={() => setError(null)} />}
 
-      {reviews.length === 0 && !error ? (
-        <SettingsEmptyState
-          icon={Sparkles}
-          title="No self-improvement reviews yet"
-          description="Self-improvement reviews are automatically created after heartbeat or post-turn runs. They record what your agents learned and changed."
-        />
+      {reviews.length === 0 ? (
+        error ? null : (
+          <EmptyState
+            icon={Sparkles}
+            title="No reviews yet"
+            description="After a run or a heartbeat, agents write here what they learned and what they saved."
+          />
+        )
       ) : (
-        <SettingsList>
-          {reviews.map((review) => (
-            <SettingsListRow
-              key={review.id}
-              leading={<SettingsRowIcon icon={Sparkles} />}
-              primary={
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium uppercase text-muted-foreground">
-                      {triggerLabel(review.triggerType)}
-                    </span>
-                    <span className="text-xs text-muted-foreground">{formatDate(review.createdAt)}</span>
-                  </div>
-                  <div className="text-sm mt-1 line-clamp-2">{review.summary || "No summary"}</div>
-                  <div className="flex gap-4 text-xs text-muted-foreground mt-1">
-                    <span>Memory writes: {review.memoryWrites}</span>
-                    <span>Procedure writes: {review.procedureWrites}</span>
+        <ul className="flex flex-col gap-3">
+          {reviews.map((review) => {
+            const name = members.find((member) => member.id === review.memberId)?.name ?? "An agent";
+            const writes = [
+              saved(review.memoryWrites, "memory", "memories"),
+              saved(review.procedureWrites, "procedure", "procedures"),
+            ].filter((text) => text !== null);
+            return (
+              <li key={review.id} className="flex gap-3.5 rounded-group bg-fill px-4.5 py-3.5">
+                <AgentFace name={name} index={agentIndex(members, review.memberId)} />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sub text-mute">
+                    <strong className="text-ink">{name}</strong> {TRIGGERS[review.triggerType]}, {when(review.createdAt)}
+                  </p>
+                  <p className="break-words">{review.summary || "No summary"}</p>
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {writes.length > 0 ? (
+                      writes.map((text) => (
+                        <span key={text} className="rounded-full bg-card px-2.75 py-1 text-label font-bold text-good-ink">
+                          {text}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-small text-mute">Saved nothing</span>
+                    )}
                   </div>
                 </div>
-              }
-            />
-          ))}
-        </SettingsList>
+              </li>
+            );
+          })}
+        </ul>
       )}
-    </div>
+    </>
   );
 });

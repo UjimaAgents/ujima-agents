@@ -20,7 +20,7 @@ export const CHANNEL_AGENT_TOOLS = [
   'channel.read',
 ] as const;
 
-export function spiritsOnboardTeam(agentNames: string[]): Record<string, unknown> {
+export function spiritsOnboardTeam(agentNames: string[]) {
   return {
     channels: FRONTEND_CHANNELS,
     roles: [

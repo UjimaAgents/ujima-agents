@@ -60,7 +60,7 @@ function makeTools(...names: string[]): McpToolDescriptor[] {
   return names.map((name) => ({ name, description: '' }));
 }
 
-function _makeChannelAttachment(
+function makeChannelAttachment(
   overrides: Partial<ChannelMcpAttachment> = {},
 ): ChannelMcpAttachment {
   return {
@@ -153,6 +153,18 @@ describe('connector-catalog — dispatch substrate invariants', () => {
     expect(resolved.catalogText).not.toContain('Slack');
     expect(resolved.catalogText).not.toContain('messaging');
     expect(resolved.catalogText).not.toContain('GitHub');
+  });
+
+  it('leaves out a channel connector that is turned off', () => {
+    const channelAttachments = ['srv_on', 'srv_off'].map((mcpServerId) => makeChannelAttachment({ mcpServerId }));
+    const repo = stubRepo([], {}, channelAttachments, {
+      srv_on: makeServer({ id: 'srv_on' }),
+      srv_off: makeServer({ id: 'srv_off', status: 'disabled' }),
+    });
+
+    const { dispatchCatalog } = resolveConnectorCatalog(repo, 'org_test', 'mem_test', 'worker');
+
+    expect(dispatchCatalog.map((entry) => entry.serverId)).toEqual(['srv_on']);
   });
 
   it('§17.5.7: a non-registry server with hostile name + description renders as opaque label + count only', () => {

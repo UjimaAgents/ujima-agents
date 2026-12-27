@@ -11,7 +11,6 @@ interface StatementHandle {
 export interface DbHandle {
   prepare(sql: string): StatementHandle;
   exec(sql: string): void;
-  pragma(sql: string): unknown;
   close(): void;
 }
 
@@ -73,10 +72,6 @@ function resolveDatabaseConstructor(): SqliteDatabaseCtor {
 
       exec(sql: string): void {
         this.db.exec(sql);
-      }
-
-      pragma(sql: string): unknown {
-        return this.db.exec(`PRAGMA ${sql}`);
       }
 
       close(): void {
@@ -1772,6 +1767,193 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE workflow_runs ADD COLUMN origin_thread_id TEXT;
     `,
   },
+  {
+    // Machine-readable failure code (`auth`, `rate_limited`, ...) for
+    // failed runs, so clients fetching a run later can branch on it the
+    // same way they do on the live run.completed event.
+    id: "063_run_error_code",
+    up: `
+      ALTER TABLE runs ADD COLUMN error_code TEXT;
+    `,
+  },
+  {
+    // Opening a delegate or workflow thread used to replace its channel's
+    // members. Reads hid that by adding the members of the channel's threads.
+    // Reads now use channel_members alone, so put back whoever is missing from
+    // it. Workspaces shared one thread row per id, so its members may come from
+    // another workspace: ids unknown here are skipped, and a workspace that did
+    // not own the row gets back its people. The second insert returns the agents
+    // of such a workspace from its other threads in the channel. The third returns
+    // people to the channels where they always belong and none is left: the
+    // general channel, and channels that syncing ujima.config.ts emptied.
+    id: "064_restore_channel_members",
+    up: `
+      INSERT OR IGNORE INTO channel_members (organization_id, channel_id, member_id)
+      SELECT c.organization_id, c.id, m.id
+      FROM threads t
+      JOIN thread_members tm ON tm.thread_id = t.id
+      JOIN channels c ON c.id = t.id
+      JOIN members m ON m.organization_id = c.organization_id AND m.id = tm.member_id
+      WHERE t.channel_id = t.id
+        AND (c.organization_id = t.organization_id OR m.kind = 'human');
+
+      INSERT OR IGNORE INTO channel_members (organization_id, channel_id, member_id)
+      SELECT c.organization_id, c.id, m.id
+      FROM channels c
+      JOIN threads t ON t.organization_id = c.organization_id AND t.channel_id = c.id
+      JOIN thread_members tm ON tm.thread_id = t.id
+      JOIN members m ON m.organization_id = c.organization_id AND m.id = tm.member_id
+      WHERE NOT EXISTS (
+        SELECT 1 FROM threads own WHERE own.organization_id = c.organization_id AND own.id = c.id
+      );
+
+      INSERT OR IGNORE INTO channel_members (organization_id, channel_id, member_id)
+      SELECT c.organization_id, c.id, m.id
+      FROM channels c
+      JOIN members m ON m.organization_id = c.organization_id
+        AND m.kind = 'human' AND m.retired_at IS NULL
+      WHERE (c.kind = 'general' OR EXISTS (
+        SELECT 1 FROM config_field_ownership o
+        WHERE o.organization_id = c.organization_id AND o.entity_type = 'channel'
+          AND o.entity_id = c.id AND o.field_name = 'name' AND o.owner = 'config'
+      )) AND NOT EXISTS (
+        SELECT 1 FROM channel_members cm
+        JOIN members person ON person.organization_id = cm.organization_id
+          AND person.id = cm.member_id AND person.kind = 'human'
+        WHERE cm.organization_id = c.organization_id AND cm.channel_id = c.id
+      );
+    `,
+  },
+  {
+    // Every workspace has a "general" channel, so a global thread id let only
+    // one of them own the thread. The others kept their messages without a
+    // thread row and could not open them; give them their rows back.
+    id: "065_threads_org_scope",
+    up: `
+      ALTER TABLE threads RENAME TO threads_old;
+      CREATE TABLE threads (
+        organization_id  TEXT NOT NULL,
+        id               TEXT NOT NULL,
+        channel_id       TEXT,
+        title            TEXT NOT NULL DEFAULT '',
+        created_at       TEXT NOT NULL,
+        updated_at       TEXT NOT NULL,
+        PRIMARY KEY (organization_id, id)
+      );
+      INSERT INTO threads (organization_id, id, channel_id, title, created_at, updated_at)
+      SELECT organization_id, id, channel_id, title, created_at, updated_at
+      FROM threads_old;
+      INSERT INTO threads (organization_id, id, channel_id, title, created_at, updated_at)
+      SELECT m.organization_id, m.thread_id, MAX(m.channel_id), COALESCE(MAX(c.name), ''),
+             MIN(m.created_at), MAX(m.created_at)
+      FROM messages m
+      LEFT JOIN channels c ON c.organization_id = m.organization_id AND c.id = m.channel_id
+      WHERE NOT EXISTS (
+        SELECT 1 FROM threads_old t
+        WHERE t.organization_id = m.organization_id AND t.id = m.thread_id
+      )
+      GROUP BY m.organization_id, m.thread_id;
+
+      ALTER TABLE thread_members RENAME TO thread_members_old;
+      CREATE TABLE thread_members (
+        organization_id  TEXT NOT NULL,
+        thread_id        TEXT NOT NULL,
+        member_id        TEXT NOT NULL,
+        PRIMARY KEY (organization_id, thread_id, member_id)
+      );
+      INSERT INTO thread_members (organization_id, thread_id, member_id)
+      SELECT t.organization_id, tm.thread_id, tm.member_id
+      FROM thread_members_old tm
+      JOIN threads_old t ON t.id = tm.thread_id;
+      INSERT OR IGNORE INTO thread_members (organization_id, thread_id, member_id)
+      SELECT cm.organization_id, cm.channel_id, cm.member_id
+      FROM channel_members cm
+      JOIN threads t ON t.organization_id = cm.organization_id AND t.id = cm.channel_id
+      WHERE t.channel_id = t.id;
+
+      DROP TABLE thread_members_old;
+      DROP TABLE threads_old;
+    `,
+  },
+  {
+    // Channel history had no index and sorted every message of the workspace.
+    // The new indexes start with organization_id, so they also cover the
+    // queries of the two they replace. Most message updates change only
+    // metadata; those no longer rewrite the search entry.
+    id: "066_message_history_indexes",
+    up: `
+      CREATE INDEX IF NOT EXISTS idx_messages_thread_history
+        ON messages(organization_id, thread_id, created_at, id);
+      CREATE INDEX IF NOT EXISTS idx_messages_channel_history
+        ON messages(organization_id, channel_id, created_at, id);
+      DROP INDEX IF EXISTS idx_messages_thread;
+      DROP INDEX IF EXISTS idx_messages_org;
+
+      DROP TRIGGER IF EXISTS messages_fts_au;
+      CREATE TRIGGER messages_fts_au AFTER UPDATE OF content ON messages
+      WHEN old.content IS NOT new.content BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, body) VALUES('delete', old.rowid, old.content);
+        INSERT INTO messages_fts(rowid, body) VALUES (new.rowid, new.content);
+      END;
+    `,
+  },
+  {
+    id: "067_goal_task_nudge_count",
+    up: `
+      ALTER TABLE goal_tasks ADD COLUMN nudge_count INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    // Finds the latest human message of an organization without a full scan.
+    id: "068_messages_org_kind_index",
+    up: `
+      CREATE INDEX IF NOT EXISTS idx_messages_org_kind
+        ON messages(organization_id, kind, created_at);
+    `,
+  },
+  {
+    // Which provider and model took over a run while the member's own was down.
+    id: "069_run_fallback_model",
+    up: (db) => {
+      if (hasTable(db, "runs")) db.exec("ALTER TABLE runs ADD COLUMN fallback_model TEXT");
+    },
+  },
+  {
+    id: "070_message_react_tool",
+    up: migrateStoredTeamConfigTools,
+  },
+  {
+    id: "071_run_lookup_indexes",
+    up: (db) => {
+      if (!hasTable(db, "runs")) return;
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_runs_thread_history
+          ON runs(organization_id, thread_id, started_at, id);
+        CREATE INDEX IF NOT EXISTS idx_runs_active
+          ON runs(organization_id, started_at, id)
+          WHERE status IN ('queued', 'running', 'waiting_for_approval', 'waiting_for_input');
+        CREATE INDEX IF NOT EXISTS idx_runs_active_thread
+          ON runs(organization_id, thread_id, agent_id, started_at)
+          WHERE status IN ('queued', 'running', 'waiting_for_approval', 'waiting_for_input');
+      `);
+      if (!hasTable(db, "run_steps")) return;
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_run_steps_call
+          ON run_steps(organization_id, run_id, tool_call_id);
+        CREATE INDEX IF NOT EXISTS idx_run_steps_tool
+          ON run_steps(organization_id, run_id, tool_id);
+      `);
+    },
+  },
+  {
+    // A run that ends with a tool, such as a reaction, has no message that could hold its tokens.
+    id: "072_run_token_counts",
+    up: (db) => {
+      if (!hasTable(db, "runs")) return;
+      db.exec("ALTER TABLE runs ADD COLUMN input_tokens INTEGER");
+      db.exec("ALTER TABLE runs ADD COLUMN output_tokens INTEGER");
+    },
+  },
 ];
 
 export interface DbOptions {
@@ -1877,6 +2059,13 @@ function runMigrations(db: DbHandle): void {
       insert.run(m.id, Date.now());
       continue;
     }
+    if (
+      m.id === "063_run_error_code" &&
+      (!hasTable(db, "runs") || hasColumn(db, "runs", "error_code"))
+    ) {
+      insert.run(m.id, Date.now());
+      continue;
+    }
     // Renumbered through merges (was 044 before main claimed 044/045).
     // Dev DBs that ran the earlier id already have the column.
     if (
@@ -1921,8 +2110,10 @@ function hasTable(db: DbHandle, table: string): boolean {
 }
 
 const TOOL_ID_REWRITES: Record<string, string | null> = {
-  "channel.pass": "channel.close",
-  "channel.ack": "channel.close",
+  // Replaced by message.react, which every agent has, so nothing is stored for them.
+  "channel.close": null,
+  "channel.pass": null,
+  "channel.ack": null,
   "channel.post": null,
   "channel.dm": null,
   "channel.handoff": null,
@@ -1931,7 +2122,7 @@ const TOOL_ID_REWRITES: Record<string, string | null> = {
 
 const BASELINE_AGENT_TOOL_IDS = new Set([
   "procedure",
-  "channel.close",
+  "message.react",
   "channel.reply",
   "channel.recall",
   "channel.read",

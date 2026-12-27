@@ -22,18 +22,19 @@ import {
   connectMCPWithCacheRecovery,
   parseMCPConfigJSON,
   type CacheRecovery,
+  type ConnectOptions,
   type ConnectResult,
-  type MCPConnection,
 } from '@ujima/mcp-client';
 import type { MCPDef } from '@ujima/shared';
-import { materializeMcpDef } from './mcp-runtime.js';
+import { ConnectorSignIns, connectorAuth, deleteSignIn, signInStatus } from './connector-sign-in.js';
+import { materializeMcpDef, toToolDescriptor, type McpRuntimePool } from './mcp-runtime.js';
 import type { ApiRepository } from './repository-reader.js';
 import { createConnectorAuditWriter } from './connector-audit.js';
 import { errorMessage } from '../utils/error-message.js';
 import { writeSecretMap, readSecretMap, deleteSecretIfPresent } from '../utils/mcp-secrets.js';
 import { validateMcpConnectivity } from '../utils/mcp-validation.js';
 
-type McpConnector = (def: MCPDef) => Promise<ConnectResult>;
+type McpConnector = (def: MCPDef, options?: ConnectOptions) => Promise<ConnectResult>;
 
 // ---------------------------------------------------------------------
 // McpRegistryService — Phase 3 of the MCP integration.
@@ -176,10 +177,15 @@ export interface CatalogResult {
 }
 
 export class McpRegistryService {
+  readonly signIns: ConnectorSignIns;
+
   constructor(
     private readonly repo: ApiRepository,
     private readonly connect: McpConnector = connectMCPWithCacheRecovery,
-  ) {}
+    private readonly pool?: McpRuntimePool,
+  ) {
+    this.signIns = new ConnectorSignIns(repo, (organizationId, serverId) => this.test(organizationId, serverId));
+  }
 
   // ----------------- CRUD -----------------------------------------------
 
@@ -277,6 +283,9 @@ export class McpRegistryService {
     if (input.headers !== undefined && existing.headersKeyRef !== headersKeyRef) {
       deleteSecretIfPresent(this.repo, existing.headersKeyRef);
     }
+    // The tokens belong to the old address, and own headers take their place.
+    if (updated.url !== existing.url || updated.headersKeyRef) deleteSignIn(this.repo, updated.id);
+    if (updated.status !== 'active') this.stop(updated.id);
     return this.toPublic(updated);
   }
 
@@ -284,7 +293,14 @@ export class McpRegistryService {
     const existing = this.requireServer(organizationId, serverId);
     if (existing.envKeyRef) this.repo.deleteSecret(existing.envKeyRef);
     if (existing.headersKeyRef) this.repo.deleteSecret(existing.headersKeyRef);
+    deleteSignIn(this.repo, serverId);
     this.repo.deleteMcpServer(organizationId, serverId);
+    this.stop(serverId);
+  }
+
+  /** Ends the connector's processes and connections, for a connector that is already deleted. */
+  stop(serverId: string): void {
+    this.pool?.closeOne?.(serverId);
   }
 
   list(organizationId: string): McpServerPublic[] {
@@ -392,133 +408,68 @@ export class McpRegistryService {
    */
   async test(organizationId: string, serverId: string): Promise<TestMcpResult> {
     const server = this.requireServer(organizationId, serverId);
-    const def = this.toMcpDef(server);
     const testedAt = new Date().toISOString();
-    let connection: MCPConnection | undefined;
-    // Two-phase: (1) live fetch isolated in its own try; (2) post-fetch
-    // persistence writes isolated. Pre-fix a single try wrapped both,
-    // so a transient cache/seed/server-row write failure dumped into
-    // the catch and rewrote the cache with `existingCache?.tools ?? []`
-    // — turning a successful listTools result into an empty inventory
-    // on first-ever test of a server. The split mirrors the wake-run
-    // path in spirit-agent-run.ts.
-    let descriptors: McpToolDescriptor[];
+    let tools: McpToolDescriptor[] | undefined;
     let recovery: CacheRecovery | undefined;
+    let error: string | undefined;
     try {
-      const result = await this.connect(def);
-      connection = result.connection;
+      const result = await this.connect(this.toMcpDef(server), { auth: connectorAuth(this.repo, server) });
       recovery = result.recovery;
-      const tools = await connection.listTools();
-      descriptors = tools.map((tool) => {
-        // Carry the server-declared destructive intent through so the
-        // classifier honours it before the verb heuristic kicks in.
-        // Pre-fix this hint was dropped at the descriptor boundary and
-        // every reclassification went straight to verb-based inference.
-        const declared =
-          typeof (tool as { destructive?: boolean }).destructive === 'boolean'
-            ? (tool as { destructive?: boolean }).destructive
-            : undefined;
-        return {
-          name: tool.name,
-          description: tool.description ?? '',
-          inputSchema:
-            tool.inputSchema && typeof tool.inputSchema === 'object'
-              ? (tool.inputSchema as Record<string, unknown>)
-              : undefined,
-          ...(declared !== undefined ? { destructive: declared } : {}),
-        };
-      });
-    } catch (err) {
-      const message = errorMessage(err);
-      // Live fetch genuinely failed — preserve the previous cache
-      // (this is the legacy "transient outage" behaviour).
-      const existingCache = this.repo.getMcpToolCache(organizationId, server.id);
-      this.repo.saveMcpToolCache({
-        mcpServerId: server.id,
-        organizationId,
-        tools: existingCache?.tools ?? [],
-        fetchedAt: existingCache?.fetchedAt ?? testedAt,
-        error: message,
-      });
-      this.repo.saveMcpServer({
-        ...server,
-        lastTestedAt: testedAt,
-        lastTestError: message,
-        updatedAt: testedAt,
-      });
-      if (connection) {
-        try { await connection.close(); } catch { /* ignore */ }
+      try {
+        tools = (await result.connection.listTools()).map(toToolDescriptor);
+      } finally {
+        await result.connection.close().catch(() => undefined);
       }
-      return {
-        ok: false,
-        tools: existingCache?.tools ?? [],
-        error: message,
-        testedAt,
-      };
+    } catch (err) {
+      error = errorMessage(err);
     }
+
+    // A first start can take minutes, and the owner can change or delete the connector meanwhile.
+    const current = this.repo.getMcpServer(organizationId, serverId);
+    if (!current) {
+      return { ok: false, tools: [], error: 'The connector was deleted during the test.', testedAt };
+    }
+    const known = this.repo.getMcpToolCache(organizationId, serverId);
     try {
       this.repo.saveMcpToolCache({
-        mcpServerId: server.id,
+        mcpServerId: serverId,
         organizationId,
-        tools: descriptors,
-        fetchedAt: testedAt,
+        // An outage keeps the tools of the last test that worked.
+        ...(tools
+          ? { tools, fetchedAt: testedAt }
+          : { tools: known?.tools ?? [], fetchedAt: known?.fetchedAt ?? testedAt, error }),
       });
-      const seedEntries = descriptors.map((d) => {
-        const out = classifyTool({
-          name: d.name,
-          description: d.description,
-          category: server.category,
-          declaredDestructive: d.destructive,
-        });
-        return {
-          toolName: d.name,
-          risk: out.risk,
-          needsReview: out.needsReview,
-          reason: out.reason,
-        };
-      });
-      this.repo.seedInferredClassifications(organizationId, server.id, seedEntries);
-      this.repo.saveMcpServer({
-        ...server,
-        lastTestedAt: testedAt,
-        lastTestError: undefined,
-        updatedAt: testedAt,
-      });
-      return { ok: true, tools: descriptors, testedAt, ...(recovery ? { recovery } : {}) };
+      if (tools) {
+        this.repo.seedInferredClassifications(
+          organizationId,
+          serverId,
+          tools.map(({ name, description, destructive }) => {
+            const { risk, needsReview, reason } = classifyTool({
+              name,
+              description,
+              category: current.category,
+              declaredDestructive: destructive,
+            });
+            return { toolName: name, risk, needsReview, reason };
+          }),
+        );
+      }
     } catch (err) {
-      const message = errorMessage(err);
-      // Persistence write failed AFTER a successful live fetch. Surface
-      // the error in the server row but keep the freshly fetched
-      // descriptors in the response so the UI shows the real tool
-      // inventory instead of an empty list. Don't overwrite the cache:
-      // either the saveMcpToolCache itself failed and there's nothing
-      // we can do, or a later step did and the cache is already
-      // up-to-date with the live tools.
-      try {
-        this.repo.saveMcpServer({
-          ...server,
-          lastTestedAt: testedAt,
-          lastTestError: message,
-          updatedAt: testedAt,
-        });
-      } catch {
-        // best-effort
-      }
-      return {
-        ok: false,
-        tools: descriptors,
-        error: message,
-        testedAt,
-      };
-    } finally {
-      if (connection) {
-        try {
-          await connection.close();
-        } catch {
-          // Closing a dead connection is best-effort.
-        }
-      }
+      error ??= errorMessage(err);
     }
+    this.repo.saveMcpServer({
+      ...current,
+      lastTestedAt: testedAt,
+      lastTestError: error,
+      updatedAt: new Date().toISOString(),
+    });
+    return {
+      ok: error === undefined,
+      tools: tools ?? known?.tools ?? [],
+      testedAt,
+      ...(error === undefined ? {} : { error }),
+      ...(recovery ? { recovery } : {}),
+    };
   }
 
   /**
@@ -792,7 +743,7 @@ export class McpRegistryService {
   }): { attachment: AgentToolAttachment } {
     const server = this.requireServer(input.organizationId, input.mcpServerId);
     if (server.status === 'disabled') {
-      throw new Error(`MCP server "${server.name}" is disabled`);
+      throw new Error(`MCP server "${server.name}" is disabled. Enable it in Settings → Tools.`);
     }
     // Reject phantom tool names BEFORE any persistence. A typo could
     // otherwise persist a grant that doesn't match any live tool,
@@ -848,9 +799,8 @@ export class McpRegistryService {
           memberId: input.memberId,
           mcpServerId: input.mcpServerId,
           scope,
-          // Legacy attachment-creation path. 'native' preserves the pre-V2
-          // behavior exactly (full schemas in palette at spawn). Dispatch-tier
-          // attachments arrive via the V2 paths landing in later PRs.
+          // An operator picked this connector for this agent, so its tools go
+          // straight into the palette. The tier toggle moves it to dispatch.
           tier: 'native',
           createdAt: now,
           updatedAt: now,
@@ -979,7 +929,7 @@ export class McpRegistryService {
     this.requireOrganization(input.organizationId);
     const server = this.requireServer(input.organizationId, input.mcpServerId);
     if (server.status === 'disabled') {
-      throw new Error(`MCP server "${server.name}" is disabled`);
+      throw new Error(`MCP server "${server.name}" is disabled. Enable it in Settings → Tools.`);
     }
     const member = this.repo.getMember(input.organizationId, input.memberId);
     if (!member) {
@@ -993,16 +943,34 @@ export class McpRegistryService {
     }
 
     const now = new Date().toISOString();
-    this.repo.saveAgentMcpAttachment({
-      id: randomUUID(),
-      organizationId: input.organizationId,
-      memberId: input.memberId,
-      mcpServerId: input.mcpServerId,
-      scope: input.scope ?? 'worker',
-      // Legacy attachment-creation path; see grantToolToAgent comment above.
-      tier: 'native',
-      createdAt: now,
-      updatedAt: now,
+    const scope = input.scope ?? 'worker';
+    const existing = this.repo
+      .listAgentMcpAttachments(input.organizationId, input.memberId)
+      .find((row) => row.mcpServerId === input.mcpServerId);
+    this.repo.transaction(() => {
+      this.repo.saveAgentMcpAttachment({
+        id: randomUUID(),
+        organizationId: input.organizationId,
+        memberId: input.memberId,
+        mcpServerId: input.mcpServerId,
+        scope,
+        // See grantToolToAgent comment above.
+        tier: existing?.tier ?? 'native',
+        createdAt: now,
+        updatedAt: now,
+      });
+      if (existing?.scope !== 'supervisor' || scope === 'supervisor') return;
+      // Move the tool list with the attachment. Left behind, it would no longer
+      // match and the agent would get every tool on the server.
+      for (const grant of this.repo.listAgentToolAttachments(
+        input.organizationId,
+        input.memberId,
+        input.mcpServerId,
+      )) {
+        if (grant.scope === 'supervisor') {
+          this.repo.saveAgentToolAttachment({ ...grant, scope, updatedAt: now });
+        }
+      }
     });
   }
 
@@ -1022,9 +990,7 @@ export class McpRegistryService {
 
   /**
    * Flip the tier of an existing (member, server) attachment row.
-   * Mirrors the §13.3 rollback contract: tier='dispatch' rows are
-   * harmless metadata when the V2 spawn flag is off (the legacy path
-   * is tier-blind). Wraps PR 1's `repo.updateAttachmentTier`.
+   * Wraps PR 1's `repo.updateAttachmentTier`.
    *
    * Validates org + server + member up front so a missing row, a
    * disabled server, or a retired agent throws cleanly instead of
@@ -1039,7 +1005,7 @@ export class McpRegistryService {
     this.requireOrganization(input.organizationId);
     const server = this.requireServer(input.organizationId, input.mcpServerId);
     if (server.status === 'disabled') {
-      throw new Error(`MCP server "${server.name}" is disabled`);
+      throw new Error(`MCP server "${server.name}" is disabled. Enable it in Settings → Tools.`);
     }
     const member = this.repo.getMember(input.organizationId, input.memberId);
     if (!member) {
@@ -1109,11 +1075,8 @@ export class McpRegistryService {
    * Attach an MCP server to a channel. Every agent in the channel
    * inherits this attachment via the §17.5.3 union step in V2 spawn.
    *
-   * Default tier is 'dispatch' when the dispatch flag is on for this
-   * org (per the schema default). Operators can promote to native via
-   * `updateChannelAttachmentTier`. With the flag off the new row is
-   * still safely written — legacy spawn never reads channel
-   * attachments, and the row stays harmless metadata.
+   * Default tier is 'dispatch' (per the schema default). Operators can
+   * promote to native via `updateChannelAttachmentTier`.
    */
   attachServerToChannel(input: {
     organizationId: string;
@@ -1124,7 +1087,7 @@ export class McpRegistryService {
     this.requireOrganization(input.organizationId);
     const server = this.requireServer(input.organizationId, input.mcpServerId);
     if (server.status === 'disabled') {
-      throw new Error(`MCP server "${server.name}" is disabled`);
+      throw new Error(`MCP server "${server.name}" is disabled. Enable it in Settings → Tools.`);
     }
     // Validate the channel — without this, an UPSERT against a
     // non-existent channelId would succeed and produce attachment
@@ -1136,6 +1099,9 @@ export class McpRegistryService {
       throw new Error(`Channel not found: ${input.channelId}`);
     }
     const now = new Date().toISOString();
+    const existing = this.repo
+      .listChannelMcpAttachments(input.organizationId, input.channelId)
+      .find((row) => row.mcpServerId === input.mcpServerId);
     return this.repo.saveChannelMcpAttachment({
       id: randomUUID(),
       organizationId: input.organizationId,
@@ -1145,7 +1111,7 @@ export class McpRegistryService {
       // Defaults to 'dispatch' per the Zod schema default — channel
       // attachments lean dispatch to keep the §17.5.3 native-balloon
       // surface narrow.
-      tier: 'dispatch',
+      tier: existing?.tier ?? 'dispatch',
       createdAt: now,
       updatedAt: now,
     });
@@ -1182,7 +1148,7 @@ export class McpRegistryService {
     this.requireOrganization(input.organizationId);
     const server = this.requireServer(input.organizationId, input.mcpServerId);
     if (server.status === 'disabled') {
-      throw new Error(`MCP server "${server.name}" is disabled`);
+      throw new Error(`MCP server "${server.name}" is disabled. Enable it in Settings → Tools.`);
     }
     const channel = this.repo.getChannel(input.organizationId, input.channelId);
     if (!channel) {
@@ -1240,6 +1206,7 @@ export class McpRegistryService {
       hasHeaders: Object.keys(headers).length > 0,
       envKeys: Object.keys(env).sort(),
       headerKeys: Object.keys(headers).sort(),
+      signIn: signInStatus(this.repo, server),
       lastTestedAt: server.lastTestedAt,
       lastTestError: server.lastTestError,
       createdBy: server.createdBy,
@@ -1268,7 +1235,7 @@ export class McpRegistryService {
   // Validates the tool exists in the *current* cached inventory. The
   // cache is the source of truth for "is this tool live right now":
   // both McpRegistryService.test() and the runtime spawn path
-  // (buildMcpToolDefinitions) populate it from a fresh listTools, so
+  // (buildMcpToolDefinitionsV2) populate it from a fresh listTools, so
   // any cache row reflects a tool the MCP just confirmed exists.
   //
   // Classification rows are NOT accepted as proof of existence:

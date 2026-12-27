@@ -1,7 +1,16 @@
 #!/usr/bin/env node
-import { main } from './main.js';
+import { formatCliError, nodeVersionError } from './cli-guard.js';
 
-void main().catch((err: unknown) => {
-  process.stderr.write(`ujima: ${err instanceof Error ? err.message : String(err)}\n`);
+const versionError = nodeVersionError();
+if (versionError) {
+  process.stderr.write(`${versionError}\n`);
   process.exit(1);
-});
+}
+
+// Loaded lazily so the version check runs before the rest of the CLI is evaluated.
+void import('./main.js')
+  .then(({ main }) => main())
+  .catch((err: unknown) => {
+    process.stderr.write(`${formatCliError(err)}\n`);
+    process.exit(1);
+  });

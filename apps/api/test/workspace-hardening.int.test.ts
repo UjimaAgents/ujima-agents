@@ -17,15 +17,13 @@ import {
   type PermissionContextBuilder,
 } from '@ujima/orchestrator';
 import { Repository, createBufferLogger, createRuntimeHost, type RuntimeHost } from '@ujima/runtime-core';
-import { MemberSchema, OrganizationSchema, type AgentDef, type MCPDef, type TeamDef } from '@ujima/shared';
-import type { LanguageModel } from 'ai';
+import { MemberSchema, OrganizationSchema } from '@ujima/shared';
 import { createTransport, type Transport } from '../src/transport/server';
 
 /** POSIX-only assumptions (`sh`, `cat`) or symlink privileges differ on Windows. */
 const skipIfWin32 = process.platform === 'win32';
 
 const TOKEN = 'b'.repeat(64);
-const stubLanguageModel = {} as unknown as LanguageModel;
 
 function createNoopRealtime() {
   return {
@@ -76,25 +74,14 @@ describe('workspace-root REST gating', () => {
   let repo: Repository;
   let baseUrl: string;
   let organizationId: string;
+  let gatedOwnerSessionToken: string;
   let readyOrganizationId: string;
   let readyOwnerSessionToken: string;
   let otherOwnerSessionToken: string;
 
   beforeAll(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'ujima-workspace-gate-'));
-    host = await createRuntimeHost(
-      {
-        homeDir,
-        logger: createBufferLogger(),
-        loadAgent: async () => undefined as AgentDef | undefined,
-        loadTeam: async () => undefined as TeamDef | undefined,
-        resolveMCPDef: async (_workspaceId, id) => {
-          throw new Error(`no mcp ${id}`);
-        },
-        getModel: () => stubLanguageModel,
-      },
-      {},
-    );
+    host = await createRuntimeHost({ homeDir, logger: createBufferLogger() });
 
     repo = new Repository(host.db.raw);
     const teamStore = createTeamStore();
@@ -204,6 +191,12 @@ describe('workspace-root REST gating', () => {
     );
 
     const auth = new AuthService(repo);
+    gatedOwnerSessionToken = auth.registerOwnerAccount({
+      organizationId,
+      memberId: 'owner-1',
+      email: 'gated-owner@example.com',
+      password: 'password',
+    }).sessionToken;
     readyOwnerSessionToken = auth.registerOwnerAccount({
       organizationId: readyOrganizationId,
       memberId: 'ready-owner',
@@ -221,25 +214,14 @@ describe('workspace-root REST gating', () => {
       const teamConfig = teamStore.getTeam();
       const member = repo.getMember(input.organizationId, input.memberId);
       const role = teamConfig && member ? teamConfig.getRole(member.roleName) : undefined;
-      const agentConfig = teamConfig
-        ? (teamConfig.getAgent(input.memberId) ??
-          (member ? teamConfig.getAgent(member.name) : undefined))
-        : undefined;
 
       return {
         agent: {
           id: input.memberId,
-          name: agentConfig?.name ?? input.memberId,
-          persona: agentConfig?.personalityName ?? '',
-          model: role?.model ?? '',
-          mcp: input.permissionMcpId ?? input.toolId,
           permissions: {
             allowed_tools: [...new Set([...(role?.tools ?? []), ...ALWAYS_AVAILABLE_AGENT_TOOLS])],
             blocked_tools: [],
-            rate_limit: { max_session_tokens: 100_000 },
           },
-          communication: { publishes: [], subscribes: [] },
-          escalation: { conditions: [], escalate_to: 'human' },
         },
         mcp: { id: input.permissionMcpId ?? input.toolId },
         toolName: input.permissionToolName ?? input.toolId,
@@ -274,7 +256,7 @@ describe('workspace-root REST gating', () => {
 
   afterAll(async () => {
     await transport.close();
-    await host.shutdown({ drainMs: 500 });
+    await host.shutdown();
     await rm(homeDir, { recursive: true, force: true });
   });
 
@@ -343,6 +325,7 @@ describe('workspace-root REST gating', () => {
         method: check.method,
         headers: {
           authorization: `Bearer ${TOKEN}`,
+          'x-ujima-session': gatedOwnerSessionToken,
           ...(check.body ? { 'content-type': 'application/json' } : {}),
         },
         ...(check.body ? { body: JSON.stringify(check.body) } : {}),
@@ -350,6 +333,202 @@ describe('workspace-root REST gating', () => {
       const payload = (await response.json()) as { code: string; message: string };
       expect(response.status, `${check.method} ${check.url}`).toBe(409);
       expect(payload.code, `${check.method} ${check.url}`).toBe('ERR_NO_WORKSPACE_ROOT');
+
+      // The 409 names the folder on disk, so the session check comes first.
+      const outsider = await fetch(check.url, {
+        method: check.method,
+        headers: {
+          authorization: `Bearer ${TOKEN}`,
+          'x-ujima-session': otherOwnerSessionToken,
+          ...(check.body ? { 'content-type': 'application/json' } : {}),
+        },
+        ...(check.body ? { body: JSON.stringify(check.body) } : {}),
+      });
+      expect(outsider.status, `${check.method} ${check.url}`).toBe(403);
+    }
+  });
+
+  // The web app forwards these requests without an organization check of its
+  // own, so each route has to refuse another organization itself.
+  it('keeps every organization route closed to signed-out callers and other organizations', async () => {
+    seedReadyOrganizationRecords(repo, readyOrganizationId);
+    const org = readyOrganizationId;
+    const query = `organizationId=${org}`;
+    const inOrg = { organizationId: org };
+    const memberBody = memberUpdateBody();
+    // Another organization gets 403 or 404, or the status named here where the
+    // route answers a delete of an unknown record the same way as a real one.
+    const routes: [method: string, path: string, body?: object, outsiderStatus?: number][] = [
+      ['GET', `/runs?${query}`],
+      ['GET', `/runs/ready-run?${query}`],
+      ['GET', `/threads/ready-thread/traces?${query}`],
+      ['GET', `/approvals?${query}`],
+      ['POST', '/runs/ready-run/cancel', inOrg],
+      ['GET', `/runs/ready-run/screens?${query}`],
+      ['GET', `/runs/ready-run/jobs?${query}`],
+      ['GET', `/runs/ready-run/jobs/job-1?${query}`],
+      ['POST', '/runs/ready-run/jobs/job-1/terminate', inOrg],
+      ['POST', '/approvals/ready-approval-1/resolve', { ...inOrg, resolution: 'reject' }],
+      ['GET', `/threads/ready-thread/verify?${query}`],
+      ['GET', `/threads/ready-thread/messages?${query}`],
+      ['POST', `/threads/ready-thread/read?${query}`],
+      ['POST', '/threads/ready-thread/archive', { ...inOrg, mode: 'clear' }],
+      ['POST', '/messages', { ...inOrg, threadId: 'ready-thread', senderId: 'ready-owner', content: 'hello' }],
+      ['GET', `/messages/search?${query}&query=hello`],
+      ['GET', `/attachments/ready-attachment?${query}`],
+      ['GET', `/attachments/ready-attachment/thumbnail?${query}`],
+      ['GET', `/org/culture?${query}`],
+      ['GET', `/org/culture/notes?${query}`],
+      ['POST', '/org/culture', { ...inOrg, name: 'notes', description: 'Notes', body: 'Text' }],
+      ['DELETE', `/org/culture/notes?${query}`],
+      ['GET', `/channels/general/culture?${query}`],
+      ['GET', `/channels/general/culture/notes?${query}`],
+      ['POST', '/channels/general/culture', { ...inOrg, name: 'notes', description: 'Notes', body: 'Text' }],
+      ['DELETE', `/channels/general/culture/notes?${query}`],
+      ['GET', '/goals/ready-goal'],
+      ['POST', '/goals/ready-goal/implement'],
+      ['PATCH', '/goal-tasks/ready-task', { title: 'Taken' }],
+      ['PATCH', '/goal-tasks/ready-task/status', { status: 'completed' }],
+      ['GET', '/questions?threadId=ready-thread'],
+      ['POST', '/questions/ready-question/answer', { selectedOption: 'Yes' }],
+      ['GET', '/schedules/ready-schedule'],
+      ['PATCH', '/schedules/ready-schedule', { status: 'paused' }],
+      ['DELETE', '/schedules/ready-schedule', undefined, 204],
+      ['GET', '/heartbeats/ready-heartbeat'],
+      ['PATCH', '/heartbeats/ready-heartbeat', { status: 'paused' }],
+      ['DELETE', '/heartbeats/ready-heartbeat'],
+      ['PATCH', '/notifications/channels/ready-notifications', { enabled: false }],
+      ['DELETE', '/notifications/channels/ready-notifications', undefined, 204],
+      ['GET', '/workflows/ready-workflow'],
+      ['PUT', '/workflows/ready-workflow', { name: 'Taken', nodes: [], edges: [] }],
+      ['DELETE', '/workflows/ready-workflow', undefined, 204],
+      ['POST', '/workflows/ready-workflow/run', { channelId: 'ready-channel', threadId: 'ready-thread' }],
+      ['GET', '/workflow-runs/ready-workflow-run'],
+      ['GET', '/workflow-runs/ready-workflow-run/artifact?path=notes.md'],
+      ['POST', '/workflow-runs/ready-workflow-run/transition', { action: 'approve', idempotency_key: 'key-1' }],
+      ['DELETE', `/workspaces/${org}`, undefined, 400],
+      ['GET', `/settings/team?${query}`],
+      ['GET', `/settings/token-usage?${query}`],
+      ['GET', `/settings/organization?${query}`],
+      ['PATCH', '/settings/organization', { ...inOrg, organizationName: 'Taken' }],
+      ['GET', `/settings/providers?${query}`],
+      ['POST', '/settings/providers', { ...inOrg, providerKeys: {} }],
+      ['DELETE', `/settings/providers/openai?${query}`],
+      ['POST', `/settings/providers/openai/test?${query}`],
+      ['GET', `/settings/providers/openai/models?${query}`],
+      ['POST', '/settings/plugins/install', { ...inOrg, createdBy: 'other-owner', sourceUrl: 'https://example.com/plugin' }],
+      ['GET', `/settings/skills/skill-1?${query}`],
+      ['DELETE', `/settings/skills/skill-1?${query}`],
+      ['GET', `/settings/governance/policy?${query}`],
+      ['PATCH', '/settings/governance/policy/risk-defaults', { ...inOrg, riskDefaults: { read: 'allow' } }],
+      ['PATCH', '/settings/governance/policy/tool-rule', { ...inOrg, mcpId: 'm', toolName: 't', state: 'allow' }],
+      ['GET', `/settings/mcps?${query}`],
+      ['POST', '/settings/mcps', { ...inOrg, createdBy: 'other-owner', name: 'mcp', transport: 'stdio', command: 'true' }],
+      ['POST', '/settings/mcps/import', { ...inOrg, createdBy: 'other-owner', json: '{}' }],
+      ['GET', `/settings/mcps/catalog?${query}`],
+      ['PATCH', '/settings/mcps/mcp-1', { ...inOrg, status: 'disabled' }],
+      ['DELETE', `/settings/mcps/mcp-1?${query}`],
+      ['POST', `/settings/mcps/mcp-1/test?${query}`],
+      ['GET', `/settings/mcps/mcp-1/tools?${query}`],
+      ['PATCH', '/settings/mcps/mcp-1/tools/t/classification', { ...inOrg, risk: 'read' }],
+      ['DELETE', `/settings/mcps/mcp-1/tools/t/classification?${query}`],
+      ['GET', `/settings/mcps/tier-curation-suggestions?${query}`],
+      ['POST', '/settings/mcps/tier-curation-suggestions/refresh', inOrg],
+      ['PATCH', '/settings/mcps/tier-curation-suggestions/s-1', { ...inOrg, status: 'dismissed' }],
+      ['GET', `/settings/agents/ready-agent/mcps?${query}`],
+      ['POST', '/settings/agents/ready-agent/mcps', { ...inOrg, mcpServerId: 'mcp-1' }],
+      ['DELETE', `/settings/agents/ready-agent/mcps/mcp-1?${query}`],
+      ['PATCH', '/settings/agents/ready-agent/mcps/mcp-1/tier', { ...inOrg, tier: 'native' }],
+      ['GET', `/settings/agents/ready-agent/tools?${query}`],
+      ['PUT', '/settings/agents/ready-agent/tools/mcp-1/t', inOrg],
+      ['DELETE', `/settings/agents/ready-agent/tools/mcp-1/t?${query}`],
+      ['GET', `/settings/channels/general/mcps?${query}`],
+      ['POST', '/settings/channels/general/mcps', { ...inOrg, mcpServerId: 'mcp-1' }],
+      ['DELETE', `/settings/channels/general/mcps/mcp-1?${query}`],
+      ['PATCH', '/settings/channels/general/mcps/mcp-1/tier', { ...inOrg, tier: 'native' }],
+      ['POST', `/orgs/${org}/members`, { name: 'New', kind: 'agent', roleName: 'frontend-engineer' }],
+      ['PATCH', `/orgs/${org}/members/ready-agent`, memberBody],
+      ['DELETE', `/orgs/${org}/members/ready-agent`],
+      ['PATCH', `/orgs/${org}/members/ready-agent/preferences`, { model: 'other' }],
+      ['POST', `/orgs/${org}/channels`, { name: 'taken' }],
+      ['PATCH', `/orgs/${org}/channels/general`, { name: 'taken' }],
+      ['DELETE', `/orgs/${org}/channels/general`],
+      ['GET', `/orgs/${org}/channels/general/modes`],
+      ['PUT', `/orgs/${org}/channels/general/modes`, { memberId: 'ready-agent', mode: 'active' }],
+      ['PATCH', `/orgs/${org}/policies`, { ...inOrg, requireApprovalForWrites: false }],
+      ['GET', `/orgs/${org}/policies/rules`],
+      ['DELETE', `/orgs/${org}/policies/rules`, { agentId: 'a', mcpId: 'm', toolName: 't' }],
+    ];
+    const call = async ([method, path, body]: (typeof routes)[number], sessionToken?: string) => {
+      const response = await fetch(`${baseUrl}/api${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${TOKEN}`,
+          ...(sessionToken ? { 'x-ujima-session': sessionToken } : {}),
+          ...(body ? { 'content-type': 'application/json' } : {}),
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      return response.status;
+    };
+
+    const open: string[] = [];
+    for (const route of routes) {
+      const signedOut = await call(route);
+      const outsider = await call(route, otherOwnerSessionToken);
+      const refused = route[3] ? outsider === route[3] : outsider === 403 || outsider === 404;
+      if (signedOut !== 401 || !refused) {
+        open.push(`${route[0]} ${route[1]}: signed out ${signedOut}, other organization ${outsider}`);
+      }
+    }
+    expect(open).toEqual([]);
+    expect(repo.getScheduledJob(org, 'ready-schedule')).not.toBeNull();
+    expect(repo.getNotificationChannel(org, 'ready-notifications')).not.toBeNull();
+    expect(repo.getWorkflowDefinition(org, 'ready-workflow')).not.toBeNull();
+    expect(repo.getOrganization(org)).not.toBeNull();
+
+    // These routes take no organization or record id: they use the session's.
+    const job = { name: 'Daily', prompt: 'Report', cronExpression: '0 9 * * *' };
+    const ownRoutes: [method: string, path: string, body?: object][] = [
+      ['GET', '/workspaces'],
+      ['POST', '/workspaces', { label: 'Signed out', root_path: homeDir }],
+      ['GET', '/workspaces/search?q=a'],
+      ['GET', '/workspaces/assets'],
+      ['GET', '/workspaces/suggestions'],
+      ['GET', '/goals'],
+      ['GET', '/schedules'],
+      ['POST', '/schedules', job],
+      ['GET', '/heartbeats'],
+      ['POST', '/heartbeats', { ...job, channelId: 'ready-channel' }],
+      ['GET', '/self-improvement/reviews'],
+      ['GET', '/notifications/channels'],
+      ['POST', '/notifications/channels', { provider: 'webhook', config: {} }],
+      ['GET', '/workflows'],
+      ['POST', '/workflows', {}],
+      ['GET', '/workflow-approvals'],
+      ['GET', '/workflow-catalog'],
+      ['GET', '/workflow-runs'],
+    ];
+    for (const route of ownRoutes) {
+      expect(await call(route), `${route[0]} ${route[1]}`).toBe(401);
+    }
+
+    // Naming their own organization must not open a run of another one.
+    expect(await call(['GET', '/runs/ready-run?organizationId=org-other-authz'], otherOwnerSessionToken)).toBe(404);
+    for (const path of ['/runs', '/runs/ready-run', '/threads/ready-thread/traces', '/approvals']) {
+      expect(await call(['GET', `${path}?${query}`], readyOwnerSessionToken), path).toBe(200);
+    }
+  });
+
+  // The cookie that holds the token is hidden from scripts, and the web app
+  // passes these answers to the browser as they are.
+  it('never repeats the session token in an answer', async () => {
+    for (const path of ['/auth/session', '/auth/orgs', '/bootstrap']) {
+      const response = await fetch(`${baseUrl}/api${path}`, {
+        headers: { authorization: `Bearer ${TOKEN}`, 'x-ujima-session': readyOwnerSessionToken },
+      });
+      expect(response.status, path).toBe(200);
+      expect(await response.text(), path).not.toContain(readyOwnerSessionToken);
     }
   });
 
@@ -590,6 +769,121 @@ function memberUpdateBody(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** One record of every kind that a route reaches by record id alone. */
+function seedReadyOrganizationRecords(repo: Repository, organizationId: string): void {
+  const now = new Date().toISOString();
+  const stamps = { organizationId, createdAt: now, updatedAt: now };
+  const job = {
+    ...stamps,
+    name: 'Job',
+    cronExpression: '0 9 * * *',
+    prompt: 'Work',
+    channelId: 'ready-channel',
+    memberId: 'ready-agent',
+    status: 'active' as const,
+    runCount: 0,
+  };
+  repo.saveChannel({
+    id: 'ready-channel',
+    organizationId,
+    name: 'ready',
+    kind: 'group',
+    topic: '',
+    memberIds: ['ready-owner', 'ready-agent'],
+  });
+  repo.ensureThread({
+    id: 'ready-thread',
+    organizationId,
+    channelId: 'ready-channel',
+    title: 'Ready',
+    memberIds: ['ready-owner', 'ready-agent'],
+    createdAt: now,
+  });
+  repo.saveRun({
+    id: 'ready-run',
+    organizationId,
+    agentId: 'ready-agent',
+    threadId: 'ready-thread',
+    status: 'running',
+    step: 'running',
+    summary: 'run',
+    startedAt: now,
+  });
+  repo.saveAttachment({
+    id: 'ready-attachment',
+    organizationId,
+    filename: 'a.png',
+    mimeType: 'image/png',
+    category: 'image',
+    sizeBytes: 1,
+    storagePath: 'a.png',
+    uploadedBy: 'ready-owner',
+    createdAt: now,
+  });
+  repo.saveGoal({
+    ...stamps,
+    id: 'ready-goal',
+    channelId: 'ready-channel',
+    title: 'Goal',
+    status: 'running',
+    supervisorId: 'ready-agent',
+    planMarkdown: '',
+    planVersion: 1,
+  });
+  repo.saveGoalTask({
+    ...stamps,
+    id: 'ready-task',
+    goalId: 'ready-goal',
+    title: 'Task',
+    description: '',
+    status: 'pending',
+    assigneeId: 'ready-agent',
+    createdBy: 'ready-agent',
+  });
+  repo.saveInteractiveQuestion({
+    ...stamps,
+    id: 'ready-question',
+    channelId: 'ready-channel',
+    questionText: 'Continue?',
+    options: ['Yes'],
+    status: 'pending',
+  });
+  repo.saveScheduledJob({ ...job, id: 'ready-schedule', type: 'schedule' });
+  repo.saveScheduledJob({ ...job, id: 'ready-heartbeat', type: 'heartbeat' });
+  repo.saveNotificationChannel({
+    ...stamps,
+    id: 'ready-notifications',
+    provider: 'webhook',
+    configJson: '{}',
+    enabled: true,
+    notifyMessages: true,
+    notifyApprovals: true,
+  });
+  repo.saveSelfImprovementReview({
+    ...stamps,
+    id: 'ready-review',
+    runId: 'ready-run',
+    memberId: 'ready-agent',
+    triggerType: 'manual',
+    summary: '',
+    memoryWrites: 0,
+    procedureWrites: 0,
+  });
+  repo.saveWorkflowDefinition({ ...stamps, id: 'ready-workflow', name: 'Flow', nodes: [], edges: [], version: 1 });
+  repo.saveWorkflowRun({
+    ...stamps,
+    id: 'ready-workflow-run',
+    definitionId: 'ready-workflow',
+    name: 'Flow',
+    graphSnapshot: '{"nodes":[],"edges":[]}',
+    graphSha256: 'x',
+    status: 'running',
+    initiatedBy: 'ready-owner',
+    channelId: 'ready-channel',
+    threadId: 'ready-thread',
+  });
+}
+
 describe('workspace path hardening', () => {
   const tempDirs: string[] = [];
 
@@ -626,6 +920,9 @@ describe('workspace path hardening', () => {
         stopDelegate: async () => ({ stopped: false }),
         readDelegateThread: async () => [],
         sendToDelegate: async () => ({ sent: false, messageId: '' }),
+        cancelRun: () => {
+          throw new Error('not wired in this fixture');
+        },
       },
       new ApprovedRunScopeTracker(),
     );

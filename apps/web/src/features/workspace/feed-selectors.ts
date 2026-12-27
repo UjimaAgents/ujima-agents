@@ -14,46 +14,12 @@ export function isLiveRun(run: RunState): boolean {
   );
 }
 
-export function countSemanticActivityEvents(activity: ActivityEvent[]): number {
-  let count = 0;
-  for (const event of activity) {
-    if (isSidebarActivityEvent(event)) count += 1;
-  }
-  return count;
-}
-
 export function countMessageAttachments(messages: ChatMessageData[]): number {
   let count = 0;
   for (const message of messages) {
     count += message.attachments?.length ?? 0;
   }
   return count;
-}
-
-export function buildTabCounts(input: {
-  activityCount?: number;
-  approvals: { status: string }[];
-  attachmentCount?: number;
-  messages?: ChatMessageData[];
-  runs: RunState[];
-}) {
-  let approvals = 0;
-  let tasks = 0;
-  for (const approval of input.approvals) {
-    if (approval.status === "pending") approvals += 1;
-  }
-  for (const run of input.runs) {
-    if (isLiveRun(run)) tasks += 1;
-  }
-  const files =
-    input.attachmentCount ??
-    (input.messages ? countMessageAttachments(input.messages) : 0);
-  return {
-    approvals,
-    tasks,
-    activity: input.activityCount ?? 0,
-    files,
-  };
 }
 
 export function collectConversationAttachments(messages: ChatMessageData[]) {
@@ -78,29 +44,4 @@ export function collectConversationAttachments(messages: ChatMessageData[]) {
     }
   }
   return attachments;
-}
-
-export function collectBlockedRunReasons(activity: ActivityEvent[]): Map<string, string> {
-  const reasons = new Map<string, string>();
-  for (const event of activity) {
-    if (event.type !== "tool_result") continue;
-    const body = event.payload as {
-      runId?: string;
-      toolResult?: { isError?: boolean; result?: unknown };
-    };
-    if (!body.runId || !body.toolResult?.isError) continue;
-    const reason = toolErrorText(body.toolResult.result);
-    if (!reason || reasons.has(body.runId)) continue;
-    reasons.set(body.runId, reason);
-  }
-  return reasons;
-}
-
-function toolErrorText(result: unknown): string | undefined {
-  if (typeof result === "string") return result;
-  if (!result || typeof result !== "object") return undefined;
-  const record = result as { error?: unknown; reason?: unknown };
-  if (typeof record.error === "string") return record.error;
-  if (typeof record.reason === "string") return record.reason;
-  return undefined;
 }

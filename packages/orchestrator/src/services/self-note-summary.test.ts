@@ -110,10 +110,12 @@ describe('conversation-summary', () => {
         status: 'ok',
         createdAt: '2026-05-08T09:41:01.000Z',
       }],
+      speakerNames: new Map([['agent-1', 'Ada']]),
     });
 
     const prompt = vi.mocked(generateText).mock.calls[0]?.[0].prompt;
-    expect(prompt).toContain('filesystem.read');
+    expect(prompt).toContain('[Ada] Working on billing.');
+    expect(prompt).toContain('[tool:Ada] filesystem.read');
     expect(prompt).toContain('BillingService');
   });
 

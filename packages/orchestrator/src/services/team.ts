@@ -1,6 +1,6 @@
 import { normalizeProviderKey, type AgentTeamHandle } from '@ujima/framework';
-import type { ProviderAuthMode } from '@ujima/shared';
-import { hasCodexAccessToken } from '../utils/codex-auth.js';
+import { isKeylessProviderKind, type ProviderAuthMode } from '@ujima/shared';
+import { hasCodexLogin } from '../utils/codex-auth.js';
 import { hasClaudeCodeLogin } from '../utils/claude-code-auth.js';
 
 export interface TeamSummary {
@@ -26,11 +26,17 @@ export interface ProviderStatus {
   hasKey: boolean;
   authMode?: ProviderAuthMode;
   baseUrl?: string;
+  /** Set on the provider that takes over when another one is down. */
+  fallbackModel?: string;
 }
 
 function providerAuthMode(team: AgentTeamHandle, providerName: string): ProviderAuthMode | undefined {
   const provider = team.providers[providerName];
   return provider?.authMode ?? (providerName === 'openai-codex' ? 'chatgpt' as ProviderAuthMode : providerName === 'anthropic-claude-code' ? 'claude-code' as ProviderAuthMode : undefined);
+}
+
+function isKeylessProvider(team: AgentTeamHandle, providerName: string): boolean {
+  return isKeylessProviderKind(team.providers[providerName]?.kind ?? providerName);
 }
 
 export function listProviderStatuses(
@@ -45,15 +51,17 @@ export function listProviderStatuses(
   for (const name of Object.keys(team.providers)) {
     const authMode = providerAuthMode(team, name);
     const baseUrl = team.providers[name]?.baseUrl;
+    const fallback = team.config.fallbackProvider;
     providers.push({
       name,
       hasKey: authMode === 'chatgpt'
-        ? hasCodexAccessToken()
+        ? hasCodexLogin()
         : (authMode as string) === 'claude-code'
           ? hasClaudeCodeLogin()
-          : normalizedCredentials.has(normalizeProviderKey(name)),
+          : isKeylessProvider(team, name) || normalizedCredentials.has(normalizeProviderKey(name)),
       authMode,
       ...(baseUrl ? { baseUrl } : {}),
+      ...(fallback?.provider === name ? { fallbackModel: fallback.model } : {}),
     });
   }
 
@@ -77,7 +85,7 @@ export function validateProviderKeys(
   const missingProviders: string[] = [];
   for (const role of team.roles) {
     const provider = role.provider;
-    if (!provider || provider === 'ollama') {
+    if (!provider || isKeylessProvider(team, provider)) {
       continue;
     }
     const authMode = providerAuthMode(team, provider);

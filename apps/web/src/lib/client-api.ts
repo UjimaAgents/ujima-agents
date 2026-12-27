@@ -9,7 +9,7 @@ export class ClientApiError extends Error {
   }
 }
 
-function messageFromBody(body: unknown, fallback: string): string {
+export function messageFromBody(body: unknown, fallback: string): string {
   if (body && typeof body === "object") {
     const record = body as Record<string, unknown>;
     if (typeof record.message === "string") return record.message;

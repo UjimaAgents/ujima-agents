@@ -45,13 +45,6 @@ export function listMessageMentions(
   return rows.map(rowToMessageMention);
 }
 
-export function deleteMessageMentions(
-  db: DbHandle,
-  messageId: string,
-): void {
-  db.prepare('DELETE FROM message_mentions WHERE message_id = ?').run(messageId);
-}
-
 function rowToMessageMention(row: Row): MessageMention {
   return MessageMentionSchema.parse({
     id: rowString(row, 'id'),

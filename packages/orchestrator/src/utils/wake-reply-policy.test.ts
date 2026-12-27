@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  filterToolsForWakeReplyPolicy,
   isAgentOnlyDmThread,
   resolveWakeReplyPolicy,
 } from './wake-reply-policy.js';
@@ -24,72 +23,27 @@ describe('isAgentOnlyDmThread', () => {
   });
 });
 
-describe('resolveWakeReplyPolicy — suppressPassTool matrix', () => {
-  it('channel wake never suppresses pass', () => {
-    expect(resolveWakeReplyPolicy({ threadId: CHANNEL_THREAD }).suppressPassTool).toBe(false);
-  });
-
+describe('resolveWakeReplyPolicy', () => {
   it('channel scaffold allows brief replies to greetings even under backpressure', () => {
     const policy = resolveWakeReplyPolicy({ threadId: CHANNEL_THREAD });
     expect(policy.scaffoldBlock).toContain('general greeting');
     expect(policy.scaffoldBlock).toContain('brief response');
   });
 
-  it('@mention always suppresses pass (even agent DM)', () => {
-    expect(
-      resolveWakeReplyPolicy({
-        threadId: DM_THREAD,
-        wakeReason: 'mention',
-        dmPeerIsAgent: true,
-      }).suppressPassTool,
-    ).toBe(true);
-  });
-
-  it('human DM suppresses pass (forced reply contract)', () => {
-    const policy = resolveWakeReplyPolicy({ threadId: DM_THREAD, dmPeerIsAgent: false });
-    expect(policy.suppressPassTool).toBe(true);
-  });
-
-  it('human DM scaffold tells agents to do required work before final reply/close', () => {
+  it('human DM scaffold tells agents to do required work before the final reply or reaction', () => {
     const policy = resolveWakeReplyPolicy({ threadId: DM_THREAD, dmPeerIsAgent: false });
     expect(policy.scaffoldBlock).toContain('If you still need tools or verification');
-    expect(policy.scaffoldBlock).toContain('Do not call channel.reply or channel.close as your first tool');
+    expect(policy.scaffoldBlock).toContain('Do not call channel.reply or message.react as your first tool');
   });
 
-  it('agent↔agent DM uses channel.close so the loop can terminate', () => {
+  it('agent↔agent DM uses message.react so the loop can end', () => {
     const policy = resolveWakeReplyPolicy({ threadId: DM_THREAD, dmPeerIsAgent: true });
-    expect(policy.suppressPassTool).toBe(false);
-    expect(policy.scaffoldBlock).toContain('channel.close');
+    expect(policy.scaffoldBlock).toContain('message.react');
     expect(policy.scaffoldBlock).toContain('ANOTHER AGENT');
   });
 
   it('private task command thread uses DM semantics', () => {
-    const policy = resolveWakeReplyPolicy({ threadId: 'task:run-1:p' });
-    expect(policy.conversationKind).toBe('dm');
-    expect(policy.suppressPassTool).toBe(true);
-  });
-
-  it('omitting dmPeerIsAgent preserves the legacy human-DM behaviour', () => {
-    expect(resolveWakeReplyPolicy({ threadId: DM_THREAD }).suppressPassTool).toBe(true);
-  });
-});
-
-describe('filterToolsForWakeReplyPolicy', () => {
-  const palette = ['channel.reply', 'channel.dm', 'channel.close', 'view'];
-
-  it('strips channel.dm on a channel wake (keep conversations in the channel)', () => {
-    const policy = resolveWakeReplyPolicy({ threadId: CHANNEL_THREAD });
-    expect(filterToolsForWakeReplyPolicy(palette, policy)).not.toContain('channel.dm');
-  });
-
-  it('keeps channel.dm on a DM wake', () => {
-    const policy = resolveWakeReplyPolicy({ threadId: DM_THREAD, dmPeerIsAgent: true });
-    expect(filterToolsForWakeReplyPolicy(palette, policy)).toContain('channel.dm');
-  });
-
-  it('keeps channel.close in DMs', () => {
-    const policy = resolveWakeReplyPolicy({ threadId: DM_THREAD, dmPeerIsAgent: true });
-    expect(filterToolsForWakeReplyPolicy(palette, policy)).toContain('channel.close');
+    expect(resolveWakeReplyPolicy({ threadId: 'task:run-1:p' }).conversationKind).toBe('dm');
   });
 });
 

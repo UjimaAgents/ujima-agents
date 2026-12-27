@@ -1,13 +1,13 @@
 import { z } from 'zod';
 import {
   ApprovalRequestSchema,
+  CallRecordSchema,
   ChannelSchema,
   IdSchema,
-  MemberSchema,
+  MessageReactionSchema,
+  MessageTakenBySchema,
   MessageSchema,
-  PresenceStateSchema,
   RunStateSchema,
-  SpiritSchema,
   TimestampSchema,
   ToolCallSchema,
   ToolResultSchema,
@@ -17,31 +17,23 @@ import {
   WorkflowRunSchema,
 } from './workflows.js';
 
-export function orgRoom(organizationId: string) {
-  return `org:${organizationId}`;
+interface InThread {
+  threadId?: string;
 }
 
-export function channelRoom(channelId: string) {
-  return `channel:${channelId}`;
-}
-
-export function threadRoom(threadId: string) {
-  return `thread:${threadId}`;
-}
-
-export function memberRoom(memberId: string) {
-  return `member:${memberId}`;
-}
-
-export function runRoom(runId: string) {
-  return `run:${runId}`;
+/** The conversation an event belongs to. Events name it in different places. */
+export function eventThreadId(payload: unknown): string | undefined {
+  const event = payload as InThread & { message?: InThread; run?: InThread; approval?: InThread };
+  return event.threadId ?? event.message?.threadId ?? event.run?.threadId ?? event.approval?.threadId;
 }
 
 export const SocketEventNames = Object.freeze({
   channelMessage: 'channel:message',
-  channelPresence: 'channel:presence',
   threadMessage: 'thread:message',
   dmMessage: 'dm:message',
+  messageReaction: 'message:reaction',
+  messageTaken: 'message:taken',
+  callUpdated: 'call:updated',
   approvalRequested: 'approval:requested',
   approvalResolved: 'approval:resolved',
   runStarted: 'run:started',
@@ -51,30 +43,16 @@ export const SocketEventNames = Object.freeze({
   workflowNodeUpdated: 'workflow:node_updated',
   runChunk: 'run:chunk',
   runTokens: 'run:tokens',
-  memberUpdated: 'member:updated',
   memberAlerted: 'member.alerted',
   memberAlertFailed: 'member.alert_failed',
   memberMustReplyFailed: 'member.must_reply_failed',
   channelArchived: 'channel.archived',
   toolCalled: 'tool:called',
   toolResult: 'tool:result',
-  spiritStarted: 'spirit:started',
-  spiritUpdated: 'spirit:updated',
-  spiritCompleted: 'spirit:completed',
-  spiritRetired: 'spirit:retired',
-  spiritDispatch: 'spirit:dispatch',
-  supervisorReplied: 'supervisor:replied',
-  scheduledJobExecuted: 'schedule:executed',
-  agentPassed: 'agent:passed',
-  agentPassedWithText: 'agent:passed_with_text',
-  agentAck: 'agent:ack',
-  decisionVerification: 'decision:verification_result',
-  agentHandoff: 'agent:handoff',
   wakeSuppressed: 'wake:suppressed',
   runSilentCompletion: 'run:silent_completion',
   runEmptyCompletion: 'run:empty_completion',
   mirrorSuppressed: 'agent:mirror_suppressed',
-  echoSuppressed: 'agent:echo_suppressed',
 });
 
 export type SocketEventName = (typeof SocketEventNames)[keyof typeof SocketEventNames];
@@ -95,11 +73,8 @@ export const WorkflowNodeUpdatedEventSchema = z.object({
 export type WorkflowNodeUpdatedEvent = z.infer<typeof WorkflowNodeUpdatedEventSchema>;
 
 /**
- * Why an agent was woken. Drives mandatory-reply enforcement
- * (`channel.pass` is stripped from the tool
- * palette when `wakeReason === 'mention'`, so the model
- * structurally cannot opt out of replying) and observability
- * events.
+ * Why an agent was woken. Drives the reply rules in the prompt and
+ * observability events.
  *
  * `@all` expansions count as `mention` — the user opted into
  * "everyone respond" by typing `@all`. To reach this agent
@@ -137,13 +112,56 @@ export const DMMessageEventSchema = z.object({
 });
 export type DMMessageEvent = z.infer<typeof DMMessageEventSchema>;
 
-export const ChannelPresenceEventSchema = z.object({
+export const MessageReactionEventSchema = z.object({
   organizationId: IdSchema,
-  channelId: IdSchema,
-  memberId: IdSchema,
-  state: PresenceStateSchema,
+  threadId: IdSchema,
+  channelId: IdSchema.optional(),
+  messageId: IdSchema,
+  /** All reactions on the message, not only the new one. */
+  reactions: z.array(MessageReactionSchema),
 });
-export type ChannelPresenceEvent = z.infer<typeof ChannelPresenceEventSchema>;
+export type MessageReactionEvent = z.infer<typeof MessageReactionEventSchema>;
+
+export const MessageTakenEventSchema = z.object({
+  organizationId: IdSchema,
+  threadId: IdSchema,
+  channelId: IdSchema.optional(),
+  messageId: IdSchema,
+  takenBy: MessageTakenBySchema,
+});
+export type MessageTakenEvent = z.infer<typeof MessageTakenEventSchema>;
+
+/** A call that goes on. Each event has the whole state, so a lost event does no harm. */
+export const CallSchema = z.object({
+  id: IdSchema,
+  threadId: IdSchema,
+  /** The agent, or nothing for a call with a channel. */
+  agentId: IdSchema.optional(),
+  personId: IdSchema,
+  startedAt: TimestampSchema,
+  /** What was said last, by everybody. The text of the newest line still grows, and is empty when somebody just starts. */
+  lines: z.array(z.object({ memberId: IdSchema, text: z.string(), /** The number of the line in this call. */ at: z.number().int() })),
+  /** What the call cost so far, in US cents. */
+  cents: z.number().optional(),
+  /** The agents that work on an answer. */
+  working: z.array(IdSchema),
+  /** What the agents of a channel say, in order. The page plays the sound of each. The text of the newest one can still grow. */
+  speech: z.array(z.object({ id: IdSchema, memberId: IdSchema, text: z.string() })),
+  /** The agent that gets the next words, because the person pressed its face. */
+  askNext: IdSchema.optional(),
+  /** Why nobody answers the last words: they were for somebody else, or no decision was made. */
+  unanswered: z.object({ problem: z.string().optional(), undecided: z.boolean() }).optional(),
+  /** Set when the call is over. */
+  ended: CallRecordSchema.omit({ lines: true }).optional(),
+});
+export type Call = z.infer<typeof CallSchema>;
+
+export const CallUpdatedEventSchema = z.object({
+  organizationId: IdSchema,
+  threadId: IdSchema,
+  call: CallSchema,
+});
+export type CallUpdatedEvent = z.infer<typeof CallUpdatedEventSchema>;
 
 export const ApprovalRequestedEventSchema = z.object({
   organizationId: IdSchema,
@@ -172,6 +190,8 @@ export const RunChunkEventSchema = z.object({
   agentId: IdSchema,
   kind: z.enum(['text', 'reasoning']),
   delta: z.string(),
+  /** The step starts again. Discard the live text of this run. */
+  restart: z.boolean().optional(),
 });
 export type RunChunkEvent = z.infer<typeof RunChunkEventSchema>;
 
@@ -191,12 +211,6 @@ export const RunTokenUsageEventSchema = z.object({
 });
 export type RunTokenUsageEvent = z.infer<typeof RunTokenUsageEventSchema>;
 
-export const MemberUpdatedEventSchema = z.object({
-  organizationId: IdSchema,
-  member: MemberSchema,
-});
-export type MemberUpdatedEvent = z.infer<typeof MemberUpdatedEventSchema>;
-
 export const MemberAlertedEventSchema = z.object({
   organizationId: IdSchema,
   memberId: IdSchema,
@@ -209,7 +223,6 @@ export const MemberAlertedEventSchema = z.object({
 export type MemberAlertedEvent = z.infer<typeof MemberAlertedEventSchema>;
 
 export const MemberAlertFailureStageSchema = z.enum([
-  'supervisor_dispatch',
   'run_create',
   'run_failed',
 ]);
@@ -226,6 +239,7 @@ export const MemberAlertFailedEventSchema = z.object({
   stage: MemberAlertFailureStageSchema,
   runId: IdSchema.optional(),
   error: z.string().min(1),
+  errorCode: z.string().optional(),
   occurredAt: z.string().datetime({ offset: true }),
 });
 export type MemberAlertFailedEvent = z.infer<typeof MemberAlertFailedEventSchema>;
@@ -254,87 +268,11 @@ export const ToolResultEventSchema = z.object({
 });
 export type ToolResultEvent = z.infer<typeof ToolResultEventSchema>;
 
-export const SpiritEventSchema = z.object({
-  organizationId: IdSchema,
-  spirit: SpiritSchema,
-});
-export type SpiritEvent = z.infer<typeof SpiritEventSchema>;
-
-export const SupervisorRepliedEventSchema = z.object({
-  organizationId: IdSchema,
-  taskSessionId: IdSchema,
-  memberId: IdSchema,
-  message: MessageSchema,
-  reason: z.string().min(1),
-});
-export type SupervisorRepliedEvent = z.infer<typeof SupervisorRepliedEventSchema>;
-
 /**
  * Read-all-speak-when-useful runtime events. See ujima_agents_runtime_plan.md.
  */
-export const ChannelPassReasonSchema = z.enum([
-  'not_addressed_to_me',
-  'already_handled',
-  'awaiting_human',
-  'out_of_scope',
-  'duplicate_reply',
-]);
-export type ChannelPassReason = z.infer<typeof ChannelPassReasonSchema>;
-
-export const AgentPassedEventSchema = z.object({
-  organizationId: IdSchema,
-  channelId: IdSchema.optional(),
-  threadId: IdSchema.optional(),
-  memberId: IdSchema,
-  runId: IdSchema,
-  reason: ChannelPassReasonSchema,
-  note: z.string().optional(),
-  occurredAt: TimestampSchema,
-});
-export type AgentPassedEvent = z.infer<typeof AgentPassedEventSchema>;
-
-export const AgentPassedWithTextEventSchema = z.object({
-  organizationId: IdSchema,
-  channelId: IdSchema.optional(),
-  threadId: IdSchema.optional(),
-  memberId: IdSchema,
-  runId: IdSchema,
-  droppedText: z.string(),
-  occurredAt: TimestampSchema,
-});
-export type AgentPassedWithTextEvent = z.infer<typeof AgentPassedWithTextEventSchema>;
-
-export const AgentHandoffEventSchema = z.object({
-  organizationId: IdSchema,
-  channelId: IdSchema.optional(),
-  threadId: IdSchema.optional(),
-  fromMemberId: IdSchema,
-  toMemberId: IdSchema,
-  runId: IdSchema,
-  messageId: IdSchema,
-  complete: z.boolean(),
-  reason: z.string().min(1),
-  occurredAt: TimestampSchema,
-});
-export type AgentHandoffEvent = z.infer<typeof AgentHandoffEventSchema>;
-
-// `channel.ack` — silent terminator the agent calls when @mentioned
-// but has nothing new to add. Satisfies the mandatory-reply contract
-// without producing a wake-able channel message.
-export const AgentAckEventSchema = z.object({
-  organizationId: IdSchema,
-  channelId: IdSchema.optional(),
-  threadId: IdSchema.optional(),
-  memberId: IdSchema,
-  runId: IdSchema,
-  note: z.string().optional(),
-  occurredAt: TimestampSchema,
-});
-export type AgentAckEvent = z.infer<typeof AgentAckEventSchema>;
-
 // Mirror-loop guard tripped: model was about to repeat the prior
-// turn near-verbatim. Reply suppressed, run terminates as
-// channel.pass with reason=`mirror_chain_detected`. UI surfaces
+// turn near-verbatim. Reply suppressed, the run ends without a message. UI surfaces
 // "Agent X was about to repeat itself — silenced".
 export const MirrorSuppressedEventSchema = z.object({
   organizationId: IdSchema,
@@ -348,20 +286,6 @@ export const MirrorSuppressedEventSchema = z.object({
 });
 export type MirrorSuppressedEvent = z.infer<typeof MirrorSuppressedEventSchema>;
 
-// Per-pair back-pressure tripped: A→B has bounced too many
-// vacuous-mention wakes in a short window. Next wake demoted to
-// channel-read so the counterparty can `channel.pass` cleanly.
-export const EchoSuppressedEventSchema = z.object({
-  organizationId: IdSchema,
-  channelId: IdSchema.optional(),
-  threadId: IdSchema.optional(),
-  fromMemberId: IdSchema,
-  toMemberId: IdSchema,
-  countInWindow: z.number().int().nonnegative(),
-  occurredAt: TimestampSchema,
-});
-export type EchoSuppressedEvent = z.infer<typeof EchoSuppressedEventSchema>;
-
 export const WakeSuppressedReasonSchema = z.enum([
   'roster',
   'self-channel',
@@ -374,6 +298,8 @@ export const WakeSuppressedReasonSchema = z.enum([
   'cross-org',
   'mode-blocked',
   'mode-passive',
+  /** A decision model picked other agents for this message. */
+  'not-chosen',
 ]);
 export type WakeSuppressedReason = z.infer<typeof WakeSuppressedReasonSchema>;
 
@@ -387,22 +313,6 @@ export const WakeSuppressedEventSchema = z.object({
   occurredAt: TimestampSchema,
 });
 export type WakeSuppressedEvent = z.infer<typeof WakeSuppressedEventSchema>;
-
-export const SpiritDispatchKindSchema = z.enum([
-  'replied',
-  'no-active-spirit',
-  'debounced',
-]);
-export type SpiritDispatchKind = z.infer<typeof SpiritDispatchKindSchema>;
-
-export const SpiritDispatchEventSchema = z.object({
-  organizationId: IdSchema,
-  memberId: IdSchema,
-  taskSessionId: IdSchema.optional(),
-  kind: SpiritDispatchKindSchema,
-  occurredAt: TimestampSchema,
-});
-export type SpiritDispatchEvent = z.infer<typeof SpiritDispatchEventSchema>;
 
 export const RunSilentCompletionEventSchema = z.object({
   organizationId: IdSchema,
@@ -422,40 +332,6 @@ export const RunEmptyCompletionEventSchema = z.object({
 });
 export type RunEmptyCompletionEvent = z.infer<typeof RunEmptyCompletionEventSchema>;
 
-/**
- * Shadow-mode verification result for a `channel.pass` decision.
- * Emitted alongside every pass so we can collect a labeled dataset
- * (verified=true vs verified=false) BEFORE enforcing — Google
- * engineer principle: instrument first, then act. No runtime
- * action is taken on `verified=false` until the data justifies it.
- */
-export const DecisionVerificationFailureSchema = z.enum([
-  'not_addressed_to_me_but_self_was_mentioned',
-  'not_addressed_to_me_but_name_referenced',
-  'not_addressed_to_me_in_direct_message',
-  'already_handled_but_no_prior_responder',
-  'already_handled_cited_message_not_found',
-  'already_handled_quoted_text_not_present',
-  'duplicate_reply_but_no_prior_self_message',
-  'duplicate_reply_cited_message_not_found',
-  'awaiting_human_but_last_message_was_human',
-]);
-export type DecisionVerificationFailure = z.infer<typeof DecisionVerificationFailureSchema>;
-
-export const DecisionVerificationEventSchema = z.object({
-  organizationId: IdSchema,
-  channelId: IdSchema.optional(),
-  threadId: IdSchema.optional(),
-  memberId: IdSchema,
-  runId: IdSchema,
-  decision: z.enum(['channel.pass']),
-  claimedReason: z.string().min(1),
-  verified: z.boolean(),
-  failureKinds: z.array(DecisionVerificationFailureSchema).default([]),
-  occurredAt: TimestampSchema,
-});
-export type DecisionVerificationEvent = z.infer<typeof DecisionVerificationEventSchema>;
-
 export const MemberMustReplyFailedEventSchema = z.object({
   organizationId: IdSchema,
   runId: IdSchema,
@@ -468,20 +344,13 @@ export const MemberMustReplyFailedEventSchema = z.object({
 });
 export type MemberMustReplyFailedEvent = z.infer<typeof MemberMustReplyFailedEventSchema>;
 
-export const ScheduledJobExecutedEventSchema = z.object({
-  organizationId: IdSchema,
-  jobName: z.string().min(1),
-  channelId: IdSchema.optional(),
-  prompt: z.string(),
-  jobType: z.string().default('schedule'),
-});
-export type ScheduledJobExecutedEvent = z.infer<typeof ScheduledJobExecutedEventSchema>;
-
 export const SocketEventSchemas = Object.freeze({
   [SocketEventNames.channelMessage]: ChannelMessageEventSchema,
-  [SocketEventNames.channelPresence]: ChannelPresenceEventSchema,
   [SocketEventNames.threadMessage]: ThreadMessageEventSchema,
   [SocketEventNames.dmMessage]: DMMessageEventSchema,
+  [SocketEventNames.messageReaction]: MessageReactionEventSchema,
+  [SocketEventNames.messageTaken]: MessageTakenEventSchema,
+  [SocketEventNames.callUpdated]: CallUpdatedEventSchema,
   [SocketEventNames.approvalRequested]: ApprovalRequestedEventSchema,
   [SocketEventNames.approvalResolved]: ApprovalResolvedEventSchema,
   [SocketEventNames.runStarted]: RunEventSchema,
@@ -491,28 +360,14 @@ export const SocketEventSchemas = Object.freeze({
   [SocketEventNames.workflowNodeUpdated]: WorkflowNodeUpdatedEventSchema,
   [SocketEventNames.runChunk]: RunChunkEventSchema,
   [SocketEventNames.runTokens]: RunTokenUsageEventSchema,
-  [SocketEventNames.memberUpdated]: MemberUpdatedEventSchema,
   [SocketEventNames.memberAlerted]: MemberAlertedEventSchema,
   [SocketEventNames.memberAlertFailed]: MemberAlertFailedEventSchema,
   [SocketEventNames.memberMustReplyFailed]: MemberMustReplyFailedEventSchema,
   [SocketEventNames.channelArchived]: ChannelUpdatedEventSchema,
   [SocketEventNames.toolCalled]: ToolCalledEventSchema,
   [SocketEventNames.toolResult]: ToolResultEventSchema,
-  [SocketEventNames.spiritStarted]: SpiritEventSchema,
-  [SocketEventNames.spiritUpdated]: SpiritEventSchema,
-  [SocketEventNames.spiritCompleted]: SpiritEventSchema,
-  [SocketEventNames.spiritRetired]: SpiritEventSchema,
-  [SocketEventNames.spiritDispatch]: SpiritDispatchEventSchema,
-  [SocketEventNames.supervisorReplied]: SupervisorRepliedEventSchema,
-  [SocketEventNames.scheduledJobExecuted]: ScheduledJobExecutedEventSchema,
-  [SocketEventNames.agentPassed]: AgentPassedEventSchema,
-  [SocketEventNames.agentPassedWithText]: AgentPassedWithTextEventSchema,
-  [SocketEventNames.agentAck]: AgentAckEventSchema,
-  [SocketEventNames.decisionVerification]: DecisionVerificationEventSchema,
-  [SocketEventNames.agentHandoff]: AgentHandoffEventSchema,
   [SocketEventNames.wakeSuppressed]: WakeSuppressedEventSchema,
   [SocketEventNames.runSilentCompletion]: RunSilentCompletionEventSchema,
   [SocketEventNames.runEmptyCompletion]: RunEmptyCompletionEventSchema,
   [SocketEventNames.mirrorSuppressed]: MirrorSuppressedEventSchema,
-  [SocketEventNames.echoSuppressed]: EchoSuppressedEventSchema,
 });

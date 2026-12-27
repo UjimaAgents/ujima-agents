@@ -1,22 +1,25 @@
 "use client";
 
-import { Pencil, Plus, Server, Trash2 } from "lucide-react";
+import { withSettingsLinks } from "@/features/settings/shared/settings-links";
+import { useSearchParams } from "next/navigation";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { MenuItem, MoreMenu } from "@/components/ui/menu";
+import { Notice } from "@/components/ui/notice";
+import { Chip, Group, Row, Tile } from "@/components/ui/parts";
+import { KeyRound, Plus, Server, Trash2 } from "lucide-react";
 import { useState, useCallback, useMemo, memo } from "react";
 import type { ProviderSecretsUpsertResponse, ProviderStatus } from "@ujima/api-schema";
 import { settingsFetch } from "@/features/settings/shared/settings-api";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
-import { SettingsErrorAlert } from "@/features/settings/shared/settings-alert";
-import {
-  SettingsBadge,
-  SettingsGhostIconButton,
-  SettingsPrimaryButton,
-  SettingsSecondaryButton,
-} from "@/features/settings/shared/settings-buttons";
-import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-state";
-import { SettingsList, SettingsListRow, SettingsRowIcon } from "@/features/settings/shared/settings-list-row";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
-import { normalizeProviderKey, providerLabelFromToken } from "@/features/providers/catalog";
+import { useSettingsPage } from "@/features/settings/shared/settings-workspace-context";
+import { PROVIDER_OPTIONS, normalizeProviderKey, providerLabelFromToken, resolveUiProviderToken } from "@/features/providers/catalog";
 import { credentialStatusLabel } from "@/features/providers/provider-status-copy";
+import { agentIndex } from "@/components/ui/agent-face";
+import { creditUrl } from "@/features/decisions/decision-model";
+import { DeciderRow } from "@/features/decisions/decider-row";
+import { useDecisionModels } from "@/features/decisions/use-decision-models";
 import { ProviderFormModal } from "./providers/provider-form-modal";
 
 export const ProvidersTab = memo(function ProvidersTab({
@@ -28,21 +31,47 @@ export const ProvidersTab = memo(function ProvidersTab({
   providers: ProviderStatus[];
   onProvidersChange: (providers: ProviderStatus[]) => void;
 }) {
-  const [showAdd, setShowAdd] = useState(false);
-  const [editTarget, setEditTarget] = useState<ProviderStatus | null>(null);
+  const params = useSearchParams();
+  const adding = params.get("add") === "1";
+  const requested = normalizeProviderKey(params.get("provider") ?? "");
+  const uiToken = resolveUiProviderToken(requested);
+  const initial = PROVIDER_OPTIONS.some((option) => option.token === uiToken) ? requested : undefined;
+  const existing = adding ? undefined : providers.find((item) => normalizeProviderKey(item.name) === requested);
+  const [showAdd, setShowAdd] = useState(adding || Boolean(initial && !existing));
+  const [initialName, setInitialName] = useState(initial);
+  const [editTarget, setEditTarget] = useState<ProviderStatus | null>(existing ?? null);
   const [testingName, setTestingName] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{ name: string; ok: boolean; message: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const { members, teamSettings } = useSettingsPage();
+  const agents = members.filter((member) => member.kind === "agent" && !member.retiredAt);
+  /** The agents that run on a provider, by their own choice or that of their role, and whether it decides who answers. */
+  const usedBy = (name: string) => {
+    const names = agents
+      .filter((member) => {
+        const llm = member.llm ?? teamSettings?.roles.find((role) => role.name === member.roleName)?.provider;
+        return llm && normalizeProviderKey(llm) === normalizeProviderKey(name);
+      })
+      .map((member) => member.name);
+    const decides = deciding?.decider?.provider === name;
+    if (names.length === 0) return decides ? "Decides who answers" : "Not used by an agent";
+    return `Used by ${new Intl.ListFormat("en-GB").format(names)}${decides ? ". Also decides who answers" : ""}`;
+  };
+
   const configured = useMemo(() => providers.filter((p) => p.hasKey), [providers]);
+  const connected = configured.map(({ name }) => name);
+  const [saves, setSaves] = useState(0);
+  // One agent answers everything, so there is nothing to decide.
+  const deciding = useDecisionModels(agents.length > 1 ? orgId : undefined, undefined, `${saves} ${connected}`);
   const usedNames = useMemo(
     () => new Set(configured.map((p) => normalizeProviderKey(p.name))),
     [configured],
   );
 
-  const saveProvider = useCallback(async (name: string, apiKey: string, authMode: "apikey" | "codex" | "claude-code", baseUrl: string) => {
+  const saveProvider = useCallback(async (name: string, apiKey: string, authMode: "apikey" | "codex" | "claude-code", baseUrl: string, fallbackModel: string) => {
     if (!orgId) return;
     const normalizedName = normalizeProviderKey(name);
     const backendAuthMode = authMode === "codex" ? "chatgpt" : authMode === "claude-code" ? "claude-code" : "apikey";
@@ -56,6 +85,7 @@ export const ProvidersTab = memo(function ProvidersTab({
           providerKeys: apiKey ? { [normalizedName]: apiKey } : {},
           providerAuthModes: { [normalizedName]: backendAuthMode },
           providerBaseUrls: { [normalizedName]: baseUrl },
+          providerFallbackModels: { [normalizedName]: fallbackModel },
         }),
       },
       "Failed to save provider.",
@@ -99,83 +129,95 @@ export const ProvidersTab = memo(function ProvidersTab({
     }
   }, [orgId]);
 
+  const addButton = (
+    <Button onClick={() => setShowAdd(true)}>
+      <Plus />
+      Add provider
+    </Button>
+  );
+
   return (
     <>
-      <SettingsTabActions>
-        <SettingsPrimaryButton onClick={() => setShowAdd(true)}>
-          <Plus className="h-4 w-4" />
-          Add
-        </SettingsPrimaryButton>
-      </SettingsTabActions>
+      <SettingsTabActions>{addButton}</SettingsTabActions>
 
-      {error ? <SettingsErrorAlert message={error} /> : null}
-      {testResult ? (
-        <p
-          className={`text-sm ${testResult.ok ? "text-emerald-600 dark:text-emerald-400" : "text-zinc-600 dark:text-zinc-400"}`}
-        >
-          {testResult.ok ? `${providerLabelFromToken(testResult.name)}: Connected` : testResult.message}
-        </p>
-      ) : null}
+      {error ? <Notice kind="bad" title={error} /> : null}
 
       {configured.length === 0 ? (
-        <SettingsEmptyState
+        <EmptyState
           icon={Server}
-          title="No providers configured"
-          description="Add credentials for the LLM providers used by your team."
-          action={
-            <SettingsPrimaryButton onClick={() => setShowAdd(true)}>
-              <Plus className="h-4 w-4" />
-              Add provider
-            </SettingsPrimaryButton>
-          }
+          title="No providers"
+          description="Add the service where the models of your agents run."
+          action={addButton}
         />
       ) : (
-        <SettingsList>
-          {configured.map((provider) => {
-            const statusLabel = credentialStatusLabel(provider.name, provider.hasKey, provider.authMode);
-            const secondary = provider.baseUrl ? `${statusLabel} · ${provider.baseUrl}` : statusLabel;
-            return (
-              <SettingsListRow
-                key={provider.name}
-                leading={<SettingsRowIcon icon={Server} />}
-                primary={providerLabelFromToken(provider.name)}
-                secondary={secondary}
-                badge={
-                  <SettingsBadge variant={provider.hasKey ? "success" : "warning"}>
-                    {provider.hasKey ? (provider.authMode === "chatgpt" ? "Codex" : "Active") : "Needs login"}
-                  </SettingsBadge>
-                }
-                actions={
-                  <>
-                    <SettingsSecondaryButton
-                      disabled={testingName === provider.name}
-                      onClick={() => void testProvider(provider.name)}
-                    >
-                      {testingName === provider.name ? "…" : "Test"}
-                    </SettingsSecondaryButton>
-                    <SettingsGhostIconButton
-                      title="Edit provider"
-                      onClick={() => setEditTarget(provider)}
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </SettingsGhostIconButton>
-                    <SettingsGhostIconButton
-                      title="Remove provider"
-                      onClick={() => setDeleteTarget(provider.name)}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </SettingsGhostIconButton>
-                  </>
-                }
-              />
-            );
-          })}
-        </SettingsList>
+        <>
+          <Group label="Providers">
+            {configured.map((provider) => {
+              const label = providerLabelFromToken(provider.name);
+              const result = testResult?.name === provider.name ? testResult : null;
+              const credit = result && !result.ok && creditUrl(result.message);
+              const status = credentialStatusLabel(provider.name, provider.hasKey, provider.authMode);
+              return (
+                <Row
+                  key={provider.name}
+                  leading={<Tile icon={Server} />}
+                  primary={label}
+                  badge={
+                    result && !result.ok ? <Chip tone="bad">Test failed</Chip> : <Chip tone="good">Connected</Chip>
+                  }
+                  secondary={
+                    <>
+                      <p>{provider.baseUrl ? `${provider.baseUrl} · ${status}` : status}</p>
+                      <p>{usedBy(provider.name)}</p>
+                      {provider.fallbackModel ? (
+                        <p>Takes over with {provider.fallbackModel} when another provider does not answer</p>
+                      ) : null}
+                      <p role="status" className={result?.ok ? "text-good-ink" : "text-bad-ink"}>
+                        {result ? (result.ok ? "Test passed" : withSettingsLinks(result.message)) : null}
+                      </p>
+                    </>
+                  }
+                  actions={
+                    <>
+                      {credit && <Button kind="card" size="sm" href={credit}>Add credit</Button>}
+                      <Button kind="soft" size="sm"
+                        busy={testingName === provider.name}
+                        onClick={() => void testProvider(provider.name)}
+                      >
+                        Test
+                      </Button>
+                      <Button kind="soft" size="sm" onClick={() => setEditTarget(provider)}>
+                        Edit
+                      </Button>
+                      <MoreMenu name={label}>
+                        <MenuItem danger icon={<Trash2 />} onClick={() => setDeleteTarget(provider.name)}>
+                          Delete provider
+                        </MenuItem>
+                      </MoreMenu>
+                    </>
+                  }
+                />
+              );
+            })}
+          </Group>
+          {deciding ? (
+            <DeciderRow
+              orgId={orgId}
+              agents={agents.map(({ id, name }) => ({ id, name, face: agentIndex(members, id) }))}
+              connected={connected}
+              deciding={deciding}
+              onSaved={() => setSaves((count) => count + 1)}
+            />
+          ) : null}
+          <Notice icon={KeyRound} title="Keys stay with Ujima on this computer." />
+        </>
       )}
 
       <ProviderFormModal
         isOpen={showAdd}
-        onClose={() => setShowAdd(false)}
+        orgId={orgId}
+        initialName={initialName}
+        onClose={() => { setShowAdd(false); setInitialName(undefined); }}
         usedProviderNames={usedNames}
         onSave={saveProvider}
         mode="add"
@@ -183,20 +225,23 @@ export const ProvidersTab = memo(function ProvidersTab({
 
       <ProviderFormModal
         isOpen={Boolean(editTarget)}
+        orgId={orgId}
         onClose={() => setEditTarget(null)}
         usedProviderNames={usedNames}
         onSave={saveProvider}
         mode="update"
         initialName={editTarget?.name ?? ""}
         initialBaseUrl={editTarget?.baseUrl ?? ""}
+        initialFallbackModel={editTarget?.fallbackModel ?? ""}
       />
 
       <ConfirmDialog
         isOpen={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
-        title="Remove provider"
-        message={`Remove ${deleteTarget ? providerLabelFromToken(deleteTarget) : "this"} credential?`}
-        confirmLabel="Remove"
+        title="Delete provider"
+        message={`Delete the ${deleteTarget ? providerLabelFromToken(deleteTarget) : ""} key and settings from Ujima.`}
+        confirmLabel="Delete"
+        danger
         busy={deleting}
         onConfirm={deleteProvider}
       />

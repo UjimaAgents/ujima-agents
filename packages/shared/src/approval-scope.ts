@@ -366,6 +366,42 @@ export function buildConnectorScope(input: ParsedConnectorScope): string {
   })}`;
 }
 
+/** What an agent asks for before it uses an app on this computer, or presses something important in it. */
+export interface ComputerScope {
+  kind: 'app' | 'press';
+  /** Each agent asks for itself. */
+  memberId: string;
+  bundleId: string;
+  /** The app, as a person knows it. */
+  name: string;
+  /** Work in this app can reach everything on the computer: a terminal, an editor, a browser, an assistant. */
+  powerful?: true;
+  /** For a press: what is pressed, where, what the window shows, and a mark of the whole window. A changed window asks again. */
+  label?: string;
+  window?: string;
+  shows?: string[];
+  seen?: string;
+}
+
+/** The question for a person, in the words of the agent. */
+export function computerQuestion({ kind, name, label, powerful }: ComputerScope): string {
+  return kind === 'app' ? `Can I use ${name}?${powerful ? ' There I can run commands or act in your accounts.' : ''}` : `Can I press “${label}” in ${name}?`;
+}
+
+export function buildComputerScope(scope: ComputerScope): string {
+  return `computer:${JSON.stringify(scope)}`;
+}
+
+export function parseComputerScope(scope: string | null | undefined): ComputerScope | null {
+  if (!scope?.startsWith('computer:')) return null;
+  try {
+    const parsed = JSON.parse(scope.slice('computer:'.length)) as ComputerScope;
+    return (parsed.kind === 'app' || parsed.kind === 'press') && parsed.bundleId && parsed.memberId ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function canonicalizeApprovalGrantScope(scope: string): string {
   return canonicalizeApprovalScope(scope, false);
 }
@@ -417,20 +453,21 @@ export function approvalPersistedGrantMatches(
   grantReason: string,
   storedScope: string,
   requestedScope: string,
+  familyOnly = false,
 ): boolean {
   const mode = persistedGrantMode(grantReason);
   const persistedCanonical =
     mode === 'family'
       ? canonicalizeApprovalFamilyScope(storedScope)
       : canonicalizeApprovalGrantScope(storedScope);
-  if (approvalScopeMatchesPersisted(requestedScope, persistedCanonical, mode)) {
+  if (
+    (mode === 'family' || !familyOnly) &&
+    approvalScopeMatchesPersisted(requestedScope, persistedCanonical, mode)
+  ) {
     return true;
   }
   // Legacy allow_family rows used grant:always_allow: with a family-shaped canonical scope.
-  if (
-    mode === 'grant' &&
-    canonicalizeApprovalFamilyScope(storedScope) === canonicalizeApprovalGrantScope(storedScope)
-  ) {
+  if (mode === 'grant' && canonicalizeApprovalFamilyScope(storedScope) === storedScope) {
     return approvalScopeMatchesPersisted(
       requestedScope,
       canonicalizeApprovalFamilyScope(storedScope),
@@ -559,17 +596,23 @@ function parseWorkspaceWriteScope(scope: string): ParsedFilesystemScope | null {
  * - Paths are posix-normalized; legacy write:/edit: shapes map to filesystem grants.
  */
 function canonicalizeApprovalScope(scope: string, family: boolean): string {
+  if (scope.startsWith('computer:')) return scope;
+
   const shell = parseShellScope(scope);
   if (shell) {
     return `shell:${JSON.stringify({
       cwd: normalizeApprovalPath(shell.cwd),
       command: shell.command,
-      ...(family || !shell.args?.length ? {} : { args: shell.args }),
+      // An empty list marks an exact grant for a bare command; a family has no list at all.
+      ...(family ? {} : { args: shell.args ?? [] }),
     })}`;
   }
 
   const filesystem = parseFilesystemScope(scope) ?? parseWorkspaceWriteScope(scope);
   if (filesystem) {
+    // A stored exact grant is already canonical. Reading it again would drop its
+    // details and turn "this exact edit" into "any edit to this file".
+    if (!family && scope.startsWith('filesystem:') && scope.includes('"details":')) return scope;
     const operation = scope.startsWith('write:')
       ? 'write'
       : scope.startsWith('edit:')
@@ -649,10 +692,6 @@ function canonicalizeApprovalScope(scope: string, family: boolean): string {
     }
   }
 
-  if (scope.startsWith('job_kill:')) {
-    return 'job_kill';
-  }
-
   if (scope.startsWith('fetch:')) {
     const payload = scope.slice('fetch:'.length);
     if (payload.startsWith('{')) {
@@ -706,73 +745,6 @@ function normalizeApprovalPath(value: string): string {
   const joined = stack.join('/');
   if (absolute) return `/${joined}`;
   return joined || '.';
-}
-
-const RELAY_FS_WRITE_BODY_MAX = 4000;
-
-function relayShellPlain(shell: ParsedShellScope): string {
-  const cmd = shellInvocationDisplayLine(shell);
-  return [`[Approval needed] Shell`, `Cwd: ${shell.cwd}`, `Command: ${cmd}`].join('\n');
-}
-
-function relayFilesystemPlain(fs: ParsedFilesystemScope): string {
-  const lines = [`[Approval needed] Filesystem ${fs.action}`, `Path: ${fs.resourcePath}`];
-  if (fs.action === 'read' && (fs.offset !== undefined || fs.limit !== undefined)) {
-    lines.push(
-      `Window: offset=${fs.offset ?? 1}, limit=${fs.limit ?? 20}`,
-    );
-  }
-  if (fs.action === 'write') {
-    const writeBody =
-      fs.patch !== undefined && fs.patch.length > 0
-        ? fs.patch
-        : fs.content !== undefined && fs.content.length > 0
-          ? fs.content
-          : undefined;
-    if (writeBody !== undefined) {
-      const body =
-        writeBody.length > RELAY_FS_WRITE_BODY_MAX
-          ? `${writeBody.slice(0, RELAY_FS_WRITE_BODY_MAX)}\n… (truncated)`
-          : writeBody;
-      lines.push('Patch:', body);
-    }
-  }
-  return lines.join('\n');
-}
-
-/**
- * Plain-text body when an approval is relayed (e.g. owner DM).
- * Intentionally avoids fenced blocks that mirror in-app tool UI so history
- * does not train the model to paste fake tool transcripts.
- */
-export function formatApprovalRelayMarkdown(approval: {
-  action: string;
-  resourcePath: string;
-  reason: string;
-}): string {
-  const { shell, filesystem, connector } = parseApprovalDisplayScopesFromReason(approval.reason);
-  if (shell) {
-    return relayShellPlain(shell);
-  }
-  if (filesystem) {
-    return relayFilesystemPlain(filesystem);
-  }
-  if (connector) {
-    return relayConnectorPlain(connector);
-  }
-  return `\`${approval.action}\` · \`${approval.resourcePath}\``;
-}
-
-function relayConnectorPlain(connector: ParsedConnectorScope): string {
-  const lines = [
-    `[Approval needed] Connector action`,
-    `Server: ${connector.serverDisplayName || connector.serverId}`,
-    `Tool: ${connector.toolName}`,
-  ];
-  if (connector.argsPreview.length > 0) {
-    lines.push(`Arguments:\n${connector.argsPreview}`);
-  }
-  return lines.join('\n');
 }
 
 function parseLegacyArgs(value: string | undefined): string[] | undefined {

@@ -11,9 +11,8 @@ import {
 } from '@ujima/shared/workspace';
 import { DEFAULT_TOOL_CATALOG } from './constants.js';
 import { normalizeAgents, type AgentConfig } from './agents.js';
-import { normalizeProviders } from './providers.js';
+import { normalizeProviderKey, normalizeProviders } from './providers.js';
 import { createOrganizationChart } from './organization-chart.js';
-import { DEFAULT_ROLE_CHANNELS, DEFAULT_ROLE_TOOLS } from './roles/shared.js';
 import { defineRole, listStarterRolePresets, normalizeRoles } from './roles.js';
 import { migrateAgentTeamConfig, TEAM_CONFIG_VERSION } from './team-config-migrations.js';
 import {
@@ -154,7 +153,7 @@ export function createStarterAgentTeamConfig({
     channels: normalizeChannels([DEFAULT_GENERAL_CHANNEL]),
     tools: normalizeTools(tools),
     policies: PolicySchema.parse({
-      requireApprovalForWrites: true,
+      requireApprovalForWrites: false,
       shellApprovalMode: 'always_review',
       workspaceBoundaryMode: 'hard',
     }),
@@ -168,8 +167,8 @@ const EMPTY_WORKSPACE_PLACEHOLDER_ROLE = defineRole({
   instructions:
     'Work within the workspace boundary. Prefer minimal, correct changes and clear communication.',
   workspaceScopes: ['.'],
-  tools: [...DEFAULT_ROLE_TOOLS],
-  channels: [...DEFAULT_ROLE_CHANNELS],
+  tools: [],
+  channels: ['general'],
   kind: 'agent',
   id: 'agent',
 });
@@ -202,7 +201,7 @@ export function createEmptyWorkspaceTeamConfig({
     channels: normalizeChannels([DEFAULT_GENERAL_CHANNEL]),
     tools: normalizeTools(tools),
     policies: PolicySchema.parse({
-      requireApprovalForWrites: true,
+      requireApprovalForWrites: false,
       shellApprovalMode: 'always_review',
       workspaceBoundaryMode: 'hard',
     }),
@@ -229,6 +228,13 @@ export function normalizeAgentTeamConfig(config: unknown): NormalizedAgentTeamCo
   const roles = normalizeRoles(parsed.roles, workspaceRoot);
   const agents = normalizeAgents(parsed.agents, roles);
   const providers = normalizeProviders(parsed.providers);
+  const fallbackProvider = parsed.fallbackProvider && {
+    ...parsed.fallbackProvider,
+    provider: normalizeProviderKey(parsed.fallbackProvider.provider),
+  };
+  if (fallbackProvider && !providers[fallbackProvider.provider]) {
+    throw new Error(`fallbackProvider references unknown provider "${fallbackProvider.provider}"`);
+  }
   const roleScopes =
     Object.keys(parsed.workspace.roleScopes).length > 0
       ? normalizeRoleScopes(parsed.workspace.roleScopes, workspaceRoot)
@@ -248,14 +254,11 @@ export function normalizeAgentTeamConfig(config: unknown): NormalizedAgentTeamCo
     organizationChart,
     agents,
     providers,
+    fallbackProvider,
     roles,
     channels,
     tools,
   };
-}
-
-export function validateAgentTeamConfig(config: unknown): NormalizedAgentTeamConfig {
-  return normalizeAgentTeamConfig(config);
 }
 
 export function AgentTeam(config: AgentTeamConfig | Record<string, unknown>): AgentTeamHandle {
@@ -275,7 +278,9 @@ export function AgentTeam(config: AgentTeamConfig | Record<string, unknown>): Ag
       return normalized.agents.find((agent) => agent.name === name);
     },
     getRole(name: string): RoleConfig | undefined {
-      return normalized.roles.find((role) => role.name === name || role.id === name);
+      // A renamed role keeps its id, which another role can have as its name.
+      const { roles } = normalized;
+      return roles.find((role) => role.name === name) ?? roles.find((role) => role.id === name);
     },
     getChannel(name: string): Channel | undefined {
       return normalized.channels.find(

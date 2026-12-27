@@ -3,35 +3,30 @@
 import Link from "next/link";
 import { Trash2 } from "lucide-react";
 import type { WorkflowNode, WorkflowNodeKind } from "@ujima/shared";
+import { AgentFace } from "@/components/ui/agent-face";
+import { Button, IconButton } from "@/components/ui/button";
 import { FieldShell, TextArea, TextInput } from "@/components/ui/form-fields";
-import { NODE_KIND_STYLES } from "./nodes";
+import { Select, type SelectOption } from "@/components/ui/select";
+import { StepFace, stepTitle } from "./nodes";
 import type { WorkflowCatalog } from "./use-workflows";
 
-const SELECT_CLASS =
-  "w-full rounded-lg border border-zinc-200 bg-white px-4 py-2.5 text-sm text-zinc-900 outline-none transition focus:border-violet-500 disabled:opacity-60 disabled:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:disabled:bg-zinc-900";
-
-/** Short explanation of what each node type does + how it works. */
-const NODE_HELP: Record<WorkflowNodeKind, string> = {
-  trigger:
-    "The entry point. The workflow starts here when you run it (channel Run button or @workflow). Whatever you type as input flows in as {{input}}.",
-  agent:
-    "A step run by an agent. It reads the upstream documents, does the work, saves a file, then hands off to the next step.",
-  approval:
-    "A gate. The workflow pauses here until it's approved. By default a human approves in the run view; pick an Approver agent to have an agent review the upstream output and approve/reject automatically.",
-  goal_handoff:
-    "Terminal step. Creates a goal from the workflow's output, then the goal system takes over the follow-up work.",
-  skill:
-    "A skill capability attached to an agent (dashed link) — the agent may use it while running its step. It is not a step on its own.",
-  tool:
-    "A tool capability attached to an agent (dashed link) — the agent may call it while running its step. It is not a step on its own.",
-  output:
-    "Declares the output format for the step feeding into it. The upstream agent is told to write its document in this format (and at this path), then it's passed to the next step.",
+/** What each kind of step is, in one line. */
+const STEP_HELP: Record<WorkflowNodeKind, string> = {
+  trigger: "the run begins here",
+  agent: "an agent does it",
+  approval: "the run waits for an OK",
+  goal_handoff: "the result becomes a goal",
+  skill: "an agent may use this skill",
+  tool: "an agent may use this tool",
+  output: "it sets the form of a file",
 };
 
 interface Props {
   node: WorkflowNode | null;
+  /** The place of the step in the run, from 1. Skills and tools have none. */
+  number?: number;
   catalog: WorkflowCatalog;
-  nodes?: WorkflowNode[];
+  nodes: WorkflowNode[];
   readOnly?: boolean;
   onChange: (next: WorkflowNode) => void;
   onDelete: () => void;
@@ -42,387 +37,218 @@ function patch(node: WorkflowNode, config: Record<string, unknown>): WorkflowNod
   return { ...node, config: { ...node.config, ...config } } as WorkflowNode;
 }
 
-function TokenHelper({
-  node,
-  nodes,
-  onInsert,
-  readOnly,
+/** A labelled list. A saved value that is no longer offered stays visible. */
+function Pick({
+  id,
+  label,
+  hint,
+  value,
+  options,
+  disabled,
+  onChange,
 }: {
-  node: WorkflowNode;
-  nodes?: WorkflowNode[];
-  onInsert: (token: string) => void;
-  readOnly?: boolean;
+  id: string;
+  label: string;
+  hint?: React.ReactNode;
+  value: string;
+  options: SelectOption[];
+  disabled?: boolean;
+  onChange: (value: string) => void;
 }) {
-  if (readOnly) return null;
-  const upstreamNodes = (nodes ?? []).filter((n) => n.id !== node.id && n.kind === "agent");
-
+  const missing = value && !options.some((option) => option.value === value);
   return (
-    <div className="mt-1.5 flex flex-wrap gap-1 text-[11px]">
-      <span className="self-center font-medium text-zinc-400">Insert token:</span>
-      <button
-        type="button"
-        onClick={() => onInsert("{{input}}")}
-        className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
-      >
-        {"{{input}}"}
-      </button>
-      <button
-        type="button"
-        onClick={() => onInsert("{{node.output}}")}
-        className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
-      >
-        {"{{node.output}}"}
-      </button>
-      <button
-        type="button"
-        onClick={() => onInsert("{{workflow_run_id}}")}
-        className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
-      >
-        {"{{workflow_run_id}}"}
-      </button>
-      {upstreamNodes.map((n) => (
-        <button
-          key={n.id}
-          type="button"
-          onClick={() => onInsert(`{{nodes.${n.id}.output}}`)}
-          className="rounded bg-violet-50 px-1.5 py-0.5 font-mono text-violet-700 hover:bg-violet-100 dark:bg-violet-950/40 dark:text-violet-300 dark:hover:bg-violet-900/60"
-        >
-          {`{{nodes.${n.id}.output}}`}
-        </button>
-      ))}
-    </div>
+    <FieldShell label={label} htmlFor={id} hint={hint}>
+      <Select
+        id={id}
+        ariaLabel={label}
+        placeholder="Choose one"
+        value={value}
+        options={missing ? [...options, { value, label: `${value} (current)` }] : options}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </FieldShell>
   );
 }
 
-export function NodeInspector({ node, catalog, nodes, readOnly, onChange, onDelete }: Props) {
+export function NodeInspector({ node, number, catalog, nodes, readOnly, onChange, onDelete }: Props) {
   if (!node) {
     return (
-      <div className="flex h-full items-center justify-center p-6 text-center text-xs text-zinc-500 dark:text-zinc-400">
-        Select a node to edit it, or drag one in from the palette.
-      </div>
+      <p className="m-auto max-w-70 text-center text-sub text-mute">
+        Choose a step to change it. Drag from a dot to connect two steps. Skills and tools connect to the side of an agent.
+      </p>
     );
   }
 
-  const style = NODE_KIND_STYLES[node.kind];
-  const Icon = style.icon;
-
-  const insertPromptToken = (token: string) => {
-    if (node.kind === "agent") {
-      const current = node.config.prompt ?? "";
-      onChange(patch(node, { prompt: current ? `${current} ${token}` : token }));
-    }
+  /** One text field bound to a config key. An empty optional value is removed. */
+  const text = (key: string, label: string, value: string | undefined, options: { placeholder?: string; rows?: number; hint?: string; optional?: boolean } = {}) => {
+    const id = `step-${key}`;
+    const Field = options.rows ? TextArea : TextInput;
+    return (
+      <FieldShell label={label} htmlFor={id} hint={options.hint}>
+        <Field
+          id={id}
+          rows={options.rows}
+          value={value ?? ""}
+          placeholder={options.placeholder}
+          disabled={readOnly}
+          className={key === "outputPath" ? "font-mono text-small" : ""}
+          onChange={(e: { target: { value: string } }) =>
+            onChange(patch(node, { [key]: options.optional ? e.target.value || undefined : e.target.value }))
+          }
+        />
+      </FieldShell>
+    );
   };
+  const pick = (key: string, label: string, value: string, options: SelectOption[], hint?: React.ReactNode) => (
+    <Pick
+      id={`step-${key}`}
+      label={label}
+      hint={hint}
+      value={value}
+      options={options}
+      disabled={readOnly}
+      onChange={(next) => onChange(patch(node, { [key]: next || undefined }))}
+    />
+  );
+  const agents = catalog.agents.map((agent, index) => ({
+    value: agent.id,
+    label: `${agent.name}, ${agent.role.replaceAll("-", " ")}`,
+    leading: <AgentFace name={agent.name} index={index} size={24} />,
+  }));
+
+  const insert = (token: string) => {
+    if (node.kind !== "agent") return;
+    onChange(patch(node, { prompt: node.config.prompt ? `${node.config.prompt} ${token}` : token }));
+  };
+  const tokens = [
+    ["Input", "{{input}}"],
+    ["This step's file", "{{node.output}}"],
+    ["Run ID", "{{workflow_run_id}}"],
+    ...nodes.filter((n) => n.id !== node.id && n.kind === "agent").map((n) => [`Result of ${stepTitle(n)}`, `{{nodes.${n.id}.output}}`]),
+  ];
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
-        <div className="flex items-center gap-2">
-          <span className={`flex h-7 w-7 items-center justify-center rounded-lg ${style.iconWrap}`}>
-            <Icon className="h-4 w-4" />
-          </span>
-          <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{style.label}</span>
+    <>
+      <header className="flex items-center gap-3">
+        <StepFace node={node} />
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-section">{stepTitle(node)}</h2>
+          <p className="text-sub text-mute">{number ? `Step ${number}, ${STEP_HELP[node.kind]}` : STEP_HELP[node.kind]}</p>
         </div>
-        {!readOnly && (
-          <button
-            type="button"
-            onClick={onDelete}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/10"
-            aria-label="Delete node"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
+        {readOnly ? null : (
+          <IconButton label="Delete this step" onClick={onDelete}>
+            <Trash2 />
+          </IconButton>
         )}
-      </div>
+      </header>
 
-      <p className="border-b border-zinc-200 px-4 py-2.5 text-xs leading-5 text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
-        {NODE_HELP[node.kind]}
-      </p>
+      <FieldShell label="Name" htmlFor="step-label">
+        <TextInput
+          id="step-label"
+          value={node.label ?? ""}
+          placeholder={stepTitle(node)}
+          disabled={readOnly}
+          onChange={(e) => onChange({ ...node, label: e.target.value })}
+        />
+      </FieldShell>
 
-      <div className="flex-1 space-y-5 overflow-y-auto p-4">
-        <FieldShell label="Label" htmlFor="node-label" hint="Optional display name for this node.">
-          <TextInput
-            id="node-label"
-            value={node.label ?? ""}
-            placeholder={style.label}
+      {node.kind === "trigger"
+        ? pick("source", "Started by", node.config.source, [
+            { value: "manual", label: "You, by hand" },
+            { value: "mention", label: "A @workflow mention" },
+            { value: "tool", label: "An agent, with its tool" },
+          ])
+        : null}
+
+      {node.kind === "agent" ? (
+        <>
+          {pick("agentId", "Agent", node.config.agentId, agents)}
+          <div>
+            {text("prompt", "Instructions", node.config.prompt, { rows: 6, placeholder: "Write a short brief for {{input}}." })}
+            {readOnly ? null : (
+              <div role="group" aria-label="Insert a value from the run" className="mt-2 flex flex-wrap gap-1.5">
+                {tokens.map(([label, token]) => (
+                  <Button key={token} kind="soft" size="xs" title={token} onClick={() => insert(token!)}>
+                    {label}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </div>
+          {text("outputPath", "Output file", node.config.outputPath, {
+            placeholder: "docs/{{workflow_run_id}}/brief.md",
+            hint: "Where the agent saves its work",
+            optional: true,
+          })}
+        </>
+      ) : null}
+
+      {node.kind === "skill" ? (
+        catalog.skills.length > 0 ? (
+          pick("skillName", "Skill", node.config.skillName, catalog.skills.map((s) => ({ value: s.name, label: s.name })))
+        ) : (
+          <>
+            {text("skillName", "Skill", node.config.skillName, { placeholder: "brief" })}
+            <p className="text-sub text-mute">
+              No skill is installed yet.{" "}
+              <Link href="/settings/organization?tab=plugins" className="font-bold text-accent-ink underline">
+                Install skills in Settings
+              </Link>
+            </p>
+          </>
+        )
+      ) : null}
+
+      {node.kind === "tool"
+        ? pick("toolId", "Tool", node.config.toolId, catalog.tools.map((t) => ({ value: t.id, label: `${t.label} (${t.group})` })))
+        : null}
+
+      {node.kind === "approval" ? (
+        <>
+          <Pick
+            id="step-approver"
+            label="Approver"
+            hint="An agent reads the work before it and decides by itself"
+            value={node.config.approverAgentId ?? ""}
+            options={[{ value: "", label: "You, or another person" }, ...agents]}
             disabled={readOnly}
-            onChange={(e) => onChange({ ...node, label: e.target.value })}
+            onChange={(next) => onChange(patch(node, { approverAgentId: next || undefined }))}
           />
-        </FieldShell>
+          {text("prompt", "Question", node.config.prompt, { rows: 4, placeholder: "Can engineering start?", optional: true })}
+        </>
+      ) : null}
 
-        {node.kind === "trigger" && (
-          <FieldShell label="Source" htmlFor="trigger-source" hint="How this workflow is started.">
-            <select
-              id="trigger-source"
-              className={SELECT_CLASS}
-              value={node.config.source}
-              disabled={readOnly}
-              onChange={(e) => onChange(patch(node, { source: e.target.value }))}
-            >
-              <option value="manual">Manual</option>
-              <option value="mention">@workflow mention</option>
-              <option value="tool">Tool (workflow.run)</option>
-            </select>
-          </FieldShell>
-        )}
+      {node.kind === "goal_handoff" ? (
+        <>
+          {text("titleTemplate", "Goal title", node.config.titleTemplate, { placeholder: "{{input}}" })}
+          {pick("tasksFrom", "Tasks from", node.config.tasksFrom, [
+            { value: "json", label: "The step before (JSON)" },
+            { value: "template", label: "A list you write (JSON)" },
+          ])}
+          {node.config.tasksFrom === "template"
+            ? text("tasksTemplate", "Tasks", node.config.tasksTemplate, { rows: 5, placeholder: '[{"title": "Build sign in"}]', optional: true })
+            : null}
+        </>
+      ) : null}
 
-        {node.kind === "agent" && (
-          <>
-            <FieldShell label="Agent" htmlFor="agent-id" hint="The agent that runs this step.">
-              <select
-                id="agent-id"
-                className={SELECT_CLASS}
-                value={node.config.agentId}
-                disabled={readOnly}
-                onChange={(e) => onChange(patch(node, { agentId: e.target.value }))}
-              >
-                <option value="">Select an agent…</option>
-                {catalog.agents.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name} — {a.role}
-                  </option>
-                ))}
-                {node.config.agentId && !catalog.agents.some((a) => a.id === node.config.agentId) && (
-                  <option value={node.config.agentId}>{node.config.agentId} (current)</option>
-                )}
-              </select>
-            </FieldShell>
-            <FieldShell
-              label="Prompt"
-              htmlFor="agent-prompt"
-              hint="Tokens: {{input}}, {{workflow_run_id}}, {{node.output}}, {{nodes.<id>.output|summary|json}}."
-            >
-              <TextArea
-                id="agent-prompt"
-                rows={6}
-                value={node.config.prompt}
-                placeholder="Write a BRD for {{input}}. Save it to {{node.output}}."
-                disabled={readOnly}
-                onChange={(e) => onChange(patch(node, { prompt: e.target.value }))}
-              />
-              <TokenHelper node={node} nodes={nodes} onInsert={insertPromptToken} readOnly={readOnly} />
-            </FieldShell>
-            <FieldShell
-              label="Output path"
-              htmlFor="agent-output"
-              hint="Where the agent saves its document. Defaults to workflows/<run>/<node>.md."
-            >
-              <TextInput
-                id="agent-output"
-                value={node.config.outputPath ?? ""}
-                placeholder="docs/{{workflow_run_id}}/brd.md"
-                disabled={readOnly}
-                onChange={(e) => onChange(patch(node, { outputPath: e.target.value || undefined }))}
-              />
-            </FieldShell>
-          </>
-        )}
-
-        {node.kind === "skill" && (
-          <FieldShell
-            label="Skill"
-            htmlFor="skill-name"
-            hint={
-              catalog.skills.length > 0 ? (
-                "Attached to an agent as an ai_skill capability."
-              ) : (
-                <span>
-                  No installed skills found.{" "}
-                  <Link href="/settings/organization?tab=mcps" className="text-violet-600 underline hover:text-violet-700">
-                    Install skills in Settings
-                  </Link>
-                  .
-                </span>
-              )
-            }
-          >
-            {catalog.skills.length > 0 ? (
-              <select
-                id="skill-name"
-                className={SELECT_CLASS}
-                value={node.config.skillName}
-                disabled={readOnly}
-                onChange={(e) => onChange(patch(node, { skillName: e.target.value }))}
-              >
-                <option value="">Select a skill…</option>
-                {catalog.skills.map((s) => (
-                  <option key={s.name} value={s.name}>
-                    {s.name}
-                  </option>
-                ))}
-                {node.config.skillName && !catalog.skills.some((s) => s.name === node.config.skillName) && (
-                  <option value={node.config.skillName}>{node.config.skillName} (current)</option>
-                )}
-              </select>
-            ) : (
-              <TextInput
-                id="skill-name"
-                value={node.config.skillName}
-                placeholder="e.g. brd"
-                disabled={readOnly}
-                onChange={(e) => onChange(patch(node, { skillName: e.target.value }))}
-              />
-            )}
-          </FieldShell>
-        )}
-
-        {node.kind === "tool" && (
-          <FieldShell label="Tool" htmlFor="tool-id" hint="Attached to an agent as an ai_tool capability.">
-            <select
-              id="tool-id"
-              className={SELECT_CLASS}
-              value={node.config.toolId}
-              disabled={readOnly}
-              onChange={(e) => onChange(patch(node, { toolId: e.target.value }))}
-            >
-              <option value="">Select a tool…</option>
-              {Object.entries(
-                catalog.tools.reduce<Record<string, typeof catalog.tools>>((acc, t) => {
-                  (acc[t.group] ??= []).push(t);
-                  return acc;
-                }, {}),
-              ).map(([group, tools]) => (
-                <optgroup key={group} label={group}>
-                  {tools.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.label}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-              {node.config.toolId && !catalog.tools.some((t) => t.id === node.config.toolId) && (
-                <option value={node.config.toolId}>{node.config.toolId} (current)</option>
-              )}
-            </select>
-          </FieldShell>
-        )}
-
-        {node.kind === "approval" && (
-          <>
-            <FieldShell
-              label="Approver"
-              htmlFor="approver"
-              hint="Who resolves this gate. An agent reviews the upstream output and approves/rejects automatically."
-            >
-              <select
-                id="approver"
-                className={SELECT_CLASS}
-                value={node.config.approverAgentId ?? ""}
-                disabled={readOnly}
-                onChange={(e) => onChange(patch(node, { approverAgentId: e.target.value || undefined }))}
-              >
-                <option value="">Human (approve in the run view)</option>
-                {catalog.agents.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name} — {a.role}
-                  </option>
-                ))}
-                {node.config.approverAgentId && !catalog.agents.some((a) => a.id === node.config.approverAgentId) && (
-                  <option value={node.config.approverAgentId}>{node.config.approverAgentId} (current)</option>
-                )}
-              </select>
-            </FieldShell>
-            <FieldShell label="Prompt" htmlFor="approval-prompt" hint="Optional note shown on the approval card / given to the approver.">
-              <TextArea
-                id="approval-prompt"
-                rows={4}
-                value={node.config.prompt ?? ""}
-                placeholder="Approve the BRD before engineering starts?"
-                disabled={readOnly}
-                onChange={(e) => onChange(patch(node, { prompt: e.target.value || undefined }))}
-              />
-            </FieldShell>
-          </>
-        )}
-
-        {node.kind === "goal_handoff" && (
-          <>
-            <FieldShell label="Goal title" htmlFor="goal-title" hint="Supports tokens like {{input}}.">
-              <TextInput
-                id="goal-title"
-                value={node.config.titleTemplate}
-                placeholder="{{input}}"
-                disabled={readOnly}
-                onChange={(e) => onChange(patch(node, { titleTemplate: e.target.value }))}
-              />
-            </FieldShell>
-            <FieldShell label="Tasks from" htmlFor="goal-tasks-from" hint="Where the goal's tasks come from.">
-              <select
-                id="goal-tasks-from"
-                className={SELECT_CLASS}
-                value={node.config.tasksFrom}
-                disabled={readOnly}
-                onChange={(e) => onChange(patch(node, { tasksFrom: e.target.value }))}
-              >
-                <option value="json">Upstream node json</option>
-                <option value="template">Template (JSON)</option>
-              </select>
-            </FieldShell>
-            {node.config.tasksFrom === "template" && (
-              <FieldShell label="Tasks template" htmlFor="goal-tasks-template" hint="A JSON array of tasks.">
-                <TextArea
-                  id="goal-tasks-template"
-                  rows={5}
-                  value={node.config.tasksTemplate ?? ""}
-                  placeholder='[{"title": "Build auth"}]'
-                  disabled={readOnly}
-                  onChange={(e) => onChange(patch(node, { tasksTemplate: e.target.value || undefined }))}
-                />
-              </FieldShell>
-            )}
-          </>
-        )}
-
-        {node.kind === "output" && (
-          <>
-            <FieldShell
-              label="Format"
-              htmlFor="output-format"
-              hint="The agent feeding this node is told to produce its output in this format."
-            >
-              <select
-                id="output-format"
-                className={SELECT_CLASS}
-                value={node.config.format}
-                disabled={readOnly}
-                onChange={(e) => onChange(patch(node, { format: e.target.value }))}
-              >
-                <option value="markdown">Markdown</option>
-                <option value="text">Plain text</option>
-                <option value="table">Table (Markdown)</option>
-                <option value="json">JSON</option>
-                <option value="csv">CSV</option>
-              </select>
-            </FieldShell>
-            <FieldShell
-              label="Format details"
-              htmlFor="output-instructions"
-              hint="Optional. Describe the exact shape, e.g. a table with columns Name | URL | Status."
-            >
-              <TextArea
-                id="output-instructions"
-                rows={4}
-                value={node.config.instructions ?? ""}
-                placeholder="A table with columns: Topic | Note"
-                disabled={readOnly}
-                onChange={(e) => onChange(patch(node, { instructions: e.target.value || undefined }))}
-              />
-            </FieldShell>
-            <FieldShell
-              label="Output path"
-              htmlFor="output-path"
-              hint="Where the formatted file is written. Defaults to the upstream agent's path."
-            >
-              <TextInput
-                id="output-path"
-                value={node.config.outputPath ?? ""}
-                placeholder="workflows/{{workflow_run_id}}/report.md"
-                disabled={readOnly}
-                onChange={(e) => onChange(patch(node, { outputPath: e.target.value || undefined }))}
-              />
-            </FieldShell>
-          </>
-        )}
-      </div>
-    </div>
+      {node.kind === "output" ? (
+        <>
+          {pick("format", "Format", node.config.format, [
+            { value: "markdown", label: "Markdown" },
+            { value: "text", label: "Plain text" },
+            { value: "table", label: "Table (Markdown)" },
+            { value: "json", label: "JSON" },
+            { value: "csv", label: "CSV" },
+          ])}
+          {text("instructions", "Format details", node.config.instructions, { rows: 4, placeholder: "A table with columns: Topic, Note", optional: true })}
+          {text("outputPath", "Output file", node.config.outputPath, {
+            placeholder: "workflows/{{workflow_run_id}}/report.md",
+            hint: "Empty means the file of the agent before",
+            optional: true,
+          })}
+        </>
+      ) : null}
+    </>
   );
 }

@@ -105,11 +105,23 @@ describe('ujima-runtime daemon', () => {
       await waitFor(() => !existsSync(join(home, DIRTY_FLAG)), 15_000);
       expect(existsSync(join(home, DIRTY_FLAG))).toBe(false);
     } finally {
-      if (!child.killed) child.kill('SIGKILL');
-      await rm(home, { recursive: true, force: true });
+      child.kill('SIGKILL');
+      await rm(home, { recursive: true, force: true, maxRetries: 5 });
     }
   },
   );
+
+  it.skipIf(process.platform === 'win32')('stops cleanly after its terminal is gone', async () => {
+    const { home, child } = await startDaemon();
+    try {
+      child.stderr!.destroy();
+      child.kill('SIGTERM');
+      expect(await waitForExit(child, 15_000)).toMatchObject({ code: 143, timedOut: false });
+    } finally {
+      child.kill('SIGKILL');
+      await rm(home, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
 
   it('detects a prior dirty shutdown and logs a warning', async () => {
     if (process.platform === 'win32') {
@@ -137,7 +149,8 @@ describe('ujima-runtime daemon', () => {
     } finally {
       child.kill('SIGTERM');
       await waitForExit(child, 5_000);
-      await rm(home, { recursive: true, force: true });
+      child.kill('SIGKILL');
+      await rm(home, { recursive: true, force: true, maxRetries: 5 });
     }
   });
 });

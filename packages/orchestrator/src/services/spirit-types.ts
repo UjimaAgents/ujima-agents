@@ -1,27 +1,23 @@
 import type { LanguageModel } from 'ai';
+import type { FallbackProvider } from '@ujima/framework';
 import type {
   ApprovalRequest,
-  MCPDef,
-  Message,
   ReasoningEffort,
-  RunState,
-  RunStep,
-  Spirit,
-  SpiritRole,
   WakeReason,
 } from '@ujima/shared';
-import type { ActiveSpiritRegistry } from './active-spirit-registry.js';
 import type { AttachmentCaptureClosure } from './agent-attachment-closure.js';
 import type { ConversationService } from './conversation.js';
 import type { McpRuntimePool } from './mcp-runtime.js';
-import type { ApiRepository } from './repository-reader.js';
 import type { AttachmentApprovalRequest } from '../tools/discovery-tools.js';
 
 export interface ModelResolverInput {
   organizationId: string;
   memberId: string;
-  role: SpiritRole;
   reasoningEffort?: ReasoningEffort;
+  /** Summaries and reviews: prefer a cheap model from the same provider. */
+  background?: boolean;
+  /** Use this provider and model instead of the member's own. */
+  fallback?: FallbackProvider;
 }
 
 export type ModelResolver = (input: ModelResolverInput) => LanguageModel | Promise<LanguageModel>;
@@ -31,16 +27,12 @@ export interface SpiritServiceOptions {
   maxOutputTokens?: number;
   temperature?: number;
   modelResolver?: ModelResolver;
-  registry?: ActiveSpiritRegistry;
   conversations?: ConversationService;
   mcpPool?: SpiritMcpPool;
-  mcpResolver?: SpiritMcpResolver;
-  supervisorDebounceMs?: number;
-  supervisorTurnCapPerSession?: number;
   /**
    * PR 11 — direct approval-request callback used by the V2 spawn's
    * discovery tools (`request_attachment`). Wired from the active
-   * ApprovalService. Optional so tests + legacy callers don't need
+   * ApprovalService. Optional so tests don't need
    * to provide one; the discovery tools detect its absence and
    * disable `request_attachment` rather than throwing.
    */
@@ -57,25 +49,6 @@ export interface SpiritServiceOptions {
 
 export type SpiritMcpPool = McpRuntimePool;
 
-export type SpiritMcpResolver = (input: {
-  organizationId: string;
-  memberId: string;
-  role: SpiritRole;
-}) => Promise<SpiritMcpResolution[]>;
-
-export interface SpiritMcpResolution {
-  def: MCPDef;
-  serverId: string;
-  serverName: string;
-}
-
-export interface SpawnSpiritInput {
-  organizationId: string;
-  taskSessionId: string;
-  memberId: string;
-  role?: SpiritRole;
-}
-
 export interface CreateRunInput {
   organizationId: string;
   agentId: string;
@@ -91,75 +64,3 @@ export interface CreateRunInput {
    */
   runId?: string;
 }
-
-export interface RunSpiritInput {
-  organizationId: string;
-  taskSessionId: string;
-  memberId: string;
-  extraPrompt?: string;
-  systemPromptSuffix?: string;
-  /** Goal/schedule suffixes use this message instead of the task-session origin. */
-  promptMessageContent?: string | null;
-  promptGoalMode?: boolean;
-  promptScheduleMode?: boolean;
-  maxIterations?: number;
-  toolAllowlist?: readonly string[];
-  role?: SpiritRole;
-}
-
-export interface RunSpiritOutcome {
-  spirit: Spirit;
-  finalText: string;
-  iterations: number;
-  toolCalls: number;
-  tokensUsed: number;
-  /** Publishing/pass terminators; null when the run ended without one. */
-  terminatingTool: string | null;
-}
-
-export interface RunDetailAggregate {
-  count: number;
-  pending: number;
-}
-
-export interface RunTraceDetail {
-  run: RunState;
-  approvals: ReturnType<ApiRepository['listPendingApprovals']>;
-  messages: Message[];
-  steps: RunStep[];
-  message?: Message;
-}
-
-export interface RunDetail {
-  run: RunState;
-  approvals: ReturnType<ApiRepository['listPendingApprovals']>;
-  messages: ReturnType<ApiRepository['listMessages']>['data'];
-  steps: RunStep[];
-  message?: Message;
-  activeAgents: { memberId: string; statusLabel: string }[];
-  tokens: { perMemberId: Record<string, number> };
-  tools: Record<string, RunDetailAggregate>;
-}
-
-export interface SpiritAlertInput {
-  organizationId: string;
-  memberId: string;
-  channelId?: string;
-  messageId: string;
-  threadId: string;
-  byMemberId: string;
-  reason: string;
-  wakeReason?: WakeReason;
-}
-
-export interface SpiritSupervisorReplyOutcome {
-  taskSessionId: string;
-  message: Message | null;
-  fallback: boolean;
-  reason: string;
-}
-
-export type SpiritAlertDispatchResult =
-  | { kind: 'replied'; outcome: SpiritSupervisorReplyOutcome }
-  | { kind: 'no-active-spirit' }
-  | { kind: 'debounced' };

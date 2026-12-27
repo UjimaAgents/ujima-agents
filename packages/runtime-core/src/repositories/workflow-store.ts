@@ -27,42 +27,8 @@ function optionalRowNumber(row: Row, key: string): number | undefined {
   return typeof value === 'number' ? value : undefined;
 }
 
-/**
- * Narrow port for workflow definitions + run/node-run state. The engine owns
- * the state machine (idempotency, status guards) via `repository.transaction`;
- * this store is plain CRUD.
- */
-export interface WorkflowStore {
-  saveWorkflowDefinition(def: WorkflowDefinition): WorkflowDefinition;
-  getWorkflowDefinition(organizationId: string, id: string): WorkflowDefinition | null;
-  getWorkflowDefinitionByName(
-    organizationId: string,
-    name: string,
-  ): WorkflowDefinition | null;
-  listWorkflowDefinitions(organizationId: string): WorkflowDefinition[];
-  /** Workflows runnable in a channel: channel-scoped to it + org-wide (null channel). */
-  listWorkflowDefinitionsForChannel(
-    organizationId: string,
-    channelId: string,
-  ): WorkflowDefinition[];
-  deleteWorkflowDefinition(organizationId: string, id: string): void;
-
-  saveWorkflowRun(run: WorkflowRun): WorkflowRun;
-  getWorkflowRun(organizationId: string, runId: string): WorkflowRun | null;
-  listWorkflowRuns(organizationId: string, status?: string): WorkflowRun[];
-  listWorkflowRunsByStatus(organizationId: string, statuses: string[]): WorkflowRun[];
-
-  saveWorkflowNodeRun(nodeRun: WorkflowNodeRun): WorkflowNodeRun;
-  getWorkflowNodeRun(workflowRunId: string, id: string): WorkflowNodeRun | null;
-  getWorkflowNodeRunByNode(
-    workflowRunId: string,
-    nodeId: string,
-    attempt: number,
-  ): WorkflowNodeRun | null;
-  /** Reverse lookup: the node run whose agent child run is `childRunId`. */
-  getWorkflowNodeRunByChildRun(childRunId: string): WorkflowNodeRun | null;
-  listWorkflowNodeRuns(workflowRunId: string): WorkflowNodeRun[];
-}
+// Plain CRUD for workflow definitions and run/node-run state. The engine owns
+// the state machine (idempotency, status guards) via `repository.transaction`.
 
 // -- Definitions -----------------------------------------------------------
 
@@ -366,20 +332,6 @@ export function getWorkflowNodeRun(
   const row = db
     .prepare('SELECT * FROM workflow_node_runs WHERE workflow_run_id = ? AND id = ?')
     .get(workflowRunId, id) as Row | null;
-  return row ? rowToNodeRun(row) : null;
-}
-
-export function getWorkflowNodeRunByNode(
-  db: DbHandle,
-  workflowRunId: string,
-  nodeId: string,
-  attempt: number,
-): WorkflowNodeRun | null {
-  const row = db
-    .prepare(
-      'SELECT * FROM workflow_node_runs WHERE workflow_run_id = ? AND node_id = ? AND attempt = ?',
-    )
-    .get(workflowRunId, nodeId, attempt) as Row | null;
   return row ? rowToNodeRun(row) : null;
 }
 

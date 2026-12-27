@@ -42,7 +42,7 @@ Primary target: find and fix **bugs in the Ujima harness** — the agent runtime
    - **Stale agent selection**: the agent never woke (no loop files at all). Bootstrap returned an agent but the wake message didn't trigger a run.
 
 5. **Patch the bug** in Ujima code:
-   - Start at the causal file: `packages/agent-runtime/src/ai-sdk-loop.ts`, `packages/llm/src/codex-responses.ts`, `packages/llm/src/select.ts`, `packages/orchestrator/src/services/approval.ts`, `packages/orchestrator/src/debug/agent-loop-logger.ts`, `packages/shared/src/approval-scope.ts`, or the bridge/tool router.
+   - Start at the causal file: `packages/agent-core/src/loop.ts`, `packages/llm/src/codex-responses.ts`, `packages/llm/src/select.ts`, `packages/orchestrator/src/services/approval.ts`, `packages/orchestrator/src/debug/agent-loop-logger.ts`, `packages/shared/src/approval-scope.ts`, or the bridge/tool router.
    - Patch the smallest causal path. Remove dead fallback/duplication when touched.
    - Add a focused unit test that locks the fix.
    - Do not add broad safety layers, speculative fallbacks, or new abstractions.
@@ -71,7 +71,7 @@ The prompt sent by `agent-loop-smoke.ts` should be tuned to the harness area you
 | Error recovery | Invalid operations mixed with valid | "Read missing.txt, then read package.json, then delete missing2.txt, then write report.md" |
 | Wake reliability | DM to agent, check if turn 0 appears | Any prompt, check for 0 loop files |
 | Approval scoping | Nested or sequential approvals | "Create file A, then modify file A, then create file B" |
-| Bridge reliability | Many rapid tool calls | "Read every .ts file in packages/agent-runtime/src" |
+| Bridge reliability | Many rapid tool calls | "Read every .ts file in packages/agent-core/src" |
 
 ## Approval Bug Hunt
 

@@ -41,6 +41,7 @@ const toTask = (row: Row): GoalTask =>
     createdAt: rowString(row, 'created_at'),
     updatedAt: rowString(row, 'updated_at'),
     lastNudgedAt: optionalRowString(row, 'last_nudged_at'),
+    nudgeCount: Number(row.nudge_count),
   });
 
 const toQuestion = (row: Row): InteractiveQuestion =>
@@ -144,6 +145,7 @@ export function saveGoalTask(db: DbHandle, task: GoalTask): GoalTask {
       description = excluded.description,
       status = excluded.status,
       assignee_id = excluded.assignee_id,
+      nudge_count = CASE WHEN assignee_id = excluded.assignee_id THEN nudge_count ELSE 0 END,
       depends_on_task_id = excluded.depends_on_task_id,
       handover_summary = excluded.handover_summary,
       updated_at = excluded.updated_at`,
@@ -228,7 +230,7 @@ export function updateGoalTaskStatus(
   const now = new Date().toISOString();
   db.prepare(
     `UPDATE goal_tasks
-       SET status = ?, handover_summary = COALESCE(?, handover_summary), updated_at = ?
+       SET status = ?, handover_summary = COALESCE(?, handover_summary), updated_at = ?, nudge_count = 0
      WHERE organization_id = ? AND id = ?`,
   ).run(status, options.handoverSummary ?? null, now, organizationId, taskId);
   if (status === 'completed') {
@@ -272,8 +274,8 @@ export function updateGoalTaskStatus(
 }
 
 // One-line writer used by GoalSystemService.nudgeAssignee. Kept
-// separate from saveGoalTask so the sweeper only touches the one
-// column it owns (avoids racing the agent's own updates).
+// separate from saveGoalTask so the sweeper only touches the two
+// columns it owns (avoids racing the agent's own updates).
 export function setGoalTaskLastNudgedAt(
   db: DbHandle,
   organizationId: string,
@@ -281,7 +283,7 @@ export function setGoalTaskLastNudgedAt(
   isoTimestamp: string,
 ): void {
   db.prepare(
-    'UPDATE goal_tasks SET last_nudged_at = ? WHERE organization_id = ? AND id = ?',
+    'UPDATE goal_tasks SET last_nudged_at = ?, nudge_count = nudge_count + 1 WHERE organization_id = ? AND id = ?',
   ).run(isoTimestamp, organizationId, taskId);
 }
 
@@ -327,15 +329,16 @@ export function getInteractiveQuestion(
 export function listPendingInteractiveQuestions(
   db: DbHandle,
   organizationId: string,
-  channelId: string,
+  /** Without it, the questions of every channel. */
+  channelId?: string,
 ): InteractiveQuestion[] {
   return (db
     .prepare(
       `SELECT * FROM interactive_questions
-       WHERE organization_id = ? AND channel_id = ? AND status = 'pending'
+       WHERE organization_id = ? AND channel_id = COALESCE(?, channel_id) AND status = 'pending'
        ORDER BY created_at ASC`,
     )
-    .all(organizationId, channelId) as Row[]).map(toQuestion);
+    .all(organizationId, channelId ?? null) as Row[]).map(toQuestion);
 }
 
 export function listInteractiveQuestionsByRunId(

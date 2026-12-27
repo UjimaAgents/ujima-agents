@@ -120,73 +120,31 @@ export function listOrganizationsWithSignIn(db: DbHandle): Organization[] {
   return result;
 }
 
-/** Removes org data created during onboarding when credential registration fails afterward. */
+/** Deletes every row of an organization. `Repository` also deletes the secrets that these rows point to. */
 export function deleteOrganizationData(db: DbHandle, organizationId: string): void {
-  const run = (sql: string, ...params: unknown[]) => {
-    db.prepare(sql).run(...params);
-  };
+  // Read from the database, so that a new table cannot be forgotten here.
+  const tables = db
+    .prepare(
+      `SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c
+       WHERE m.type = 'table' AND c.name = 'organization_id'`,
+    )
+    .all() as { name: string }[];
+  const run = (sql: string, id = organizationId) => db.prepare(sql).run(id);
 
   db.exec('BEGIN');
   try {
-    run('DELETE FROM auth_sessions WHERE organization_id = ?', organizationId);
-    run('DELETE FROM auth_users WHERE organization_id = ?', organizationId);
-    run('DELETE FROM conversation_reads WHERE organization_id = ?', organizationId);
-    run('DELETE FROM interactive_questions WHERE organization_id = ?', organizationId);
-    run('DELETE FROM goal_tasks WHERE organization_id = ?', organizationId);
-    run('DELETE FROM goals WHERE organization_id = ?', organizationId);
-    run('DELETE FROM channel_members WHERE organization_id = ?', organizationId);
-    run('DELETE FROM channel_member_modes WHERE organization_id = ?', organizationId);
-    run('DELETE FROM channels WHERE organization_id = ?', organizationId);
-    run(
-      'DELETE FROM thread_members WHERE thread_id IN (SELECT id FROM threads WHERE organization_id = ?)',
-      organizationId,
-    );
-    run('DELETE FROM threads WHERE organization_id = ?', organizationId);
-    run(
-      'DELETE FROM message_attachments WHERE message_id IN (SELECT id FROM messages WHERE organization_id = ?)',
-      organizationId,
-    );
-    run(
-      'DELETE FROM message_mentions WHERE message_id IN (SELECT id FROM messages WHERE organization_id = ?)',
-      organizationId,
-    );
-    run('DELETE FROM messages WHERE organization_id = ?', organizationId);
-    run('DELETE FROM runs WHERE organization_id = ?', organizationId);
-    run('DELETE FROM run_steps WHERE organization_id = ?', organizationId);
-    run('DELETE FROM approvals WHERE organization_id = ?', organizationId);
-    run('DELETE FROM audit_events WHERE organization_id = ?', organizationId);
-    run('DELETE FROM memory_entries WHERE organization_id = ?', organizationId);
-    run('DELETE FROM tool_activity WHERE organization_id = ?', organizationId);
-    run('DELETE FROM todos WHERE organization_id = ?', organizationId);
-    run('DELETE FROM provider_bindings WHERE organization_id = ?', organizationId);
-    run('DELETE FROM task_sessions WHERE organization_id = ?', organizationId);
-    run('DELETE FROM spirits WHERE organization_id = ?', organizationId);
-    run('DELETE FROM attachments WHERE organization_id = ?', organizationId);
-    run('DELETE FROM mcp_servers WHERE organization_id = ?', organizationId);
-    run('DELETE FROM agent_mcp_attachments WHERE organization_id = ?', organizationId);
-    run('DELETE FROM mcp_tool_cache WHERE organization_id = ?', organizationId);
-    run('DELETE FROM scheduled_jobs WHERE organization_id = ?', organizationId);
-    run('DELETE FROM self_improvement_reviews WHERE organization_id = ?', organizationId);
-    run('DELETE FROM workspace_files WHERE organization_id = ?', organizationId);
-    run('DELETE FROM decision_log WHERE organization_id = ?', organizationId);
-    run('DELETE FROM procedure_revisions WHERE organization_id = ?', organizationId);
-    run('DELETE FROM run_procedures_applied WHERE organization_id = ?', organizationId);
-    run('DELETE FROM workspace_members WHERE organization_id = ?', organizationId);
-    run('DELETE FROM members WHERE organization_id = ?', organizationId);
-    run('DELETE FROM provider_credentials WHERE organization_id = ?', organizationId);
-    // Governance tables are org-scoped but have no FK cascade, so the
-    // cleanup must reach them explicitly. Without these, a re-used
-    // org id would resurface stale per-tool grants / classifications
-    // straight into the runtime palette and the catalog UI.
-    run('DELETE FROM agent_tool_attachments WHERE organization_id = ?', organizationId);
-    run('DELETE FROM mcp_tool_classifications WHERE organization_id = ?', organizationId);
-    run('DELETE FROM agent_mcp_attachments WHERE organization_id = ?', organizationId);
-    run('DELETE FROM mcp_tool_cache WHERE organization_id = ?', organizationId);
-    run('DELETE FROM mcp_servers WHERE organization_id = ?', organizationId);
-    run('DELETE FROM workspace_settings WHERE organization_id = ?', organizationId);
-    run('DELETE FROM config_field_ownership WHERE organization_id = ?', organizationId);
+    // Foreign keys are checked at the end, so the order of the tables does not matter.
+    db.exec('PRAGMA defer_foreign_keys = ON');
+    for (const [table, column, parent] of [
+      ['message_attachments', 'message_id', 'messages'],
+      ['message_mentions', 'message_id', 'messages'],
+      ['workflow_node_runs', 'workflow_run_id', 'workflow_runs'],
+    ]) {
+      run(`DELETE FROM ${table} WHERE ${column} IN (SELECT id FROM ${parent} WHERE organization_id = ?)`);
+    }
+    for (const { name } of tables) run(`DELETE FROM "${name}" WHERE organization_id = ?`);
     run('DELETE FROM workspaces WHERE id = ?', `ws_${organizationId}`);
-    run('DELETE FROM organizations WHERE id = ?', organizationId);
+    run('DELETE FROM organizations WHERE id = ?');
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');

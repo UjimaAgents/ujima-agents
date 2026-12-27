@@ -20,9 +20,8 @@ export interface RegistryEntry {
   // nature without forcing settings code to inspect the nested MCPDef.
   transportKind?: RegistryTransportKind;
   // What auth scheme the vendor ships. 'oauth' entries authorize via
-  // the OAuth 2.1 + PKCE flow in ./oauth.ts (token stored through the
-  // secret-backed headersKeyRef); 'pat' uses the existing secret-backed
-  // headers/env map; 'none' is the no-auth case (Context7, the
+  // the OAuth 2.1 + PKCE flow in ./oauth.ts, started from the settings
+  // UI; 'pat' uses the existing secret-backed headers/env map; 'none' is the no-auth case (Context7, the
   // reference stdio servers).
   authMode?: RegistryAuthMode;
   // Vendor doc URL where the user fetches the PAT (or learns about
@@ -417,9 +416,7 @@ export const CURATED_REGISTRY: RegistryEntry[] = [
 
   // ─────────────────────────────────────────────────────────────────────
   // Track A — remote OAuth-only entries.
-  // Authorize via the OAuth 2.1 + PKCE flow in ./oauth.ts; the bearer
-  // token is stored through the secret-backed headersKeyRef so
-  // `materializeMcpDef` attaches it at connection time.
+  // Authorize via the OAuth 2.1 + PKCE flow in ./oauth.ts.
   // ─────────────────────────────────────────────────────────────────────
 
   {
@@ -613,89 +610,6 @@ export const CURATED_REGISTRY: RegistryEntry[] = [
   },
 ];
 
-export function listRegistry(): RegistryEntry[] {
-  return CURATED_REGISTRY;
-}
-
 export function findRegistryEntry(id: string): RegistryEntry | undefined {
   return CURATED_REGISTRY.find((e) => e.id === id);
-}
-
-export function searchRegistry(q: string): RegistryEntry[] {
-  const needle = q.trim().toLowerCase();
-  if (!needle) return CURATED_REGISTRY;
-  return CURATED_REGISTRY.filter((e) => {
-    const hay = [e.id, e.name, e.description, e.category, ...e.tags].join(' ').toLowerCase();
-    return hay.includes(needle);
-  });
-}
-
-export interface InstantiateOptions {
-  overrideId?: string;
-  overrideName?: string;
-  argSubstitutions?: Record<string, string>;
-  envOverrides?: Record<string, string>;
-}
-
-export function instantiateFromRegistry(
-  entryId: string,
-  options: InstantiateOptions = {},
-): MCPDef {
-  const entry = findRegistryEntry(entryId);
-  if (!entry) {
-    throw new Error(`Unknown registry entry: "${entryId}"`);
-  }
-
-  const subs = options.argSubstitutions ?? {};
-  const args = entry.defaults.args.map((arg) => substitute(arg, subs));
-  const env = { ...entry.defaults.env, ...(options.envOverrides ?? {}) };
-
-  if (entry.authMode === 'oauth') {
-    // OAuth entries instantiate like any other remote connector: the
-    // MCPDef carries the resource URL, and the bearer token rides the
-    // secret-backed headersKeyRef (populated by runConnectorOAuthFlow
-    // in ./oauth.js). Without a stored token the connection fails with
-    // a 401 at first use — surfaces as "connector needs authorization"
-    // in the settings UI rather than a hard instantiation error.
-    return {
-      ...entry.defaults,
-      id: options.overrideId ?? entry.id,
-      name: options.overrideName ?? entry.name,
-      args,
-      env,
-    };
-  }
-
-  // Substitute headers from the resolved env map so PAT-auth remote
-  // entries like `Bearer ${GITHUB_TOKEN}` become `Bearer ghp_actual_…`
-  // when the caller supplies the token via envOverrides. Without this,
-  // buildTransport (transport.ts:requestOptions) forwards the literal
-  // placeholder as the Authorization header and the vendor's API
-  // returns 401 with no clue that a substitution was expected.
-  // Placeholders that aren't in env fall through unchanged — same
-  // semantics as the args substitution above. The caller is responsible
-  // for supplying every value its chosen entry's `requires.envVars`
-  // declares; the instantiate path doesn't enforce that, but settings
-  // forms should validate before instantiating.
-  const headers = entry.defaults.headers
-    ? Object.fromEntries(
-        Object.entries(entry.defaults.headers).map(([k, v]) => [k, substitute(v, env)]),
-      )
-    : undefined;
-
-  return {
-    ...entry.defaults,
-    id: options.overrideId ?? entry.id,
-    name: options.overrideName ?? entry.name,
-    args,
-    env,
-    ...(headers !== undefined ? { headers } : {}),
-  };
-}
-
-function substitute(template: string, subs: Record<string, string>): string {
-  return template.replace(/\$\{(\w+)\}/g, (match, key: string) => {
-    const v = subs[key];
-    return v === undefined ? match : v;
-  });
 }

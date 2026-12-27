@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChannelSchema, OrganizationSchema } from '@ujima/shared';
 import { openDatabase } from '@ujima/context-store';
 import { Repository } from '@ujima/runtime-core';
@@ -647,5 +647,54 @@ describe('GoalSystemService.updateTask', () => {
       handoverSummary: 'Step 1 done; Step 2 inputs ready.',
     });
     expect(posts).toHaveLength(1);
+  });
+
+  describe('reminders', () => {
+    const TEN_MINUTES = 11 * 60 * 1000;
+    afterEach(() => vi.useRealTimers());
+
+    function idleGoal(status: 'planning' | 'running') {
+      vi.useFakeTimers({ now: new Date('2026-01-05T09:00:00.000Z') });
+      const { repo, orgId } = bootstrap();
+      const reminders: string[] = [];
+      const notices: string[] = [];
+      const conversations = {
+        sendDirectMessage: (args: { content: string }) => void reminders.push(args.content),
+        publishMessage: (message: { content: string }) => void notices.push(message.content),
+      };
+      // A new service each time, as after a restart of the daemon.
+      const sweep = () => {
+        vi.advanceTimersByTime(TEN_MINUTES);
+        new GoalSystemService(repo, undefined, conversations as never).sweepAllPendingTasks();
+      };
+      const goals = new GoalSystemService(repo, undefined, conversations as never);
+      const { goal, tasks } = goals.start({
+        organizationId: orgId,
+        channelId: 'channel-idle',
+        supervisorId: 'supervisor-1',
+        title: 'Idle',
+        planMarkdown: '## Plan',
+        tasks: [{ title: 'Step 1', assigneeId: 'agent-a' }],
+      });
+      repo.saveGoal({ ...goal, status });
+      return { repo, orgId, goals, task: tasks[0]!, reminders, notices, sweep };
+    }
+
+    it('does not remind anyone before the plan is approved', () => {
+      const { reminders, sweep } = idleGoal('planning');
+      sweep();
+      expect(reminders).toEqual([]);
+    });
+
+    it('stops after three reminders, says so once, and starts again when the task moves', () => {
+      const { orgId, goals, task, reminders, notices, sweep } = idleGoal('running');
+      for (let round = 0; round < 6; round += 1) sweep();
+      expect(reminders).toHaveLength(3);
+      expect(notices).toEqual([expect.stringContaining('"Step 1"')]);
+
+      goals.updateTask({ organizationId: orgId, taskId: task.id, status: 'in_progress' });
+      sweep();
+      expect(reminders).toHaveLength(4);
+    });
   });
 });

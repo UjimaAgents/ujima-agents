@@ -2,24 +2,6 @@ import type { SqliteDbHandle as DbHandle } from '@ujima/context-store';
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 
-export const ERR_NO_WORKSPACE_ROOT = 'ERR_NO_WORKSPACE_ROOT';
-
-/**
- * Thrown by `RuntimeHost.startTask` (and anything else that requires a ready
- * workspace) when the target workspace row exists but has no `root_path`, or
- * the configured root does not exist on disk. Surfaces the onboarding gate
- * described in evolution.md Epic 12.9a.
- */
-export class NoWorkspaceRootError extends Error {
-  readonly code = ERR_NO_WORKSPACE_ROOT;
-  readonly workspaceId: string;
-  constructor(workspaceId: string, reason: string) {
-    super(`workspace "${workspaceId}" is not ready: ${reason}`);
-    this.name = 'NoWorkspaceRootError';
-    this.workspaceId = workspaceId;
-  }
-}
-
 export interface Workspace {
   id: string;
   root_path: string | null;
@@ -41,13 +23,6 @@ export interface WorkspaceStore {
   create(input: WorkspaceInsert): Workspace;
   update(id: string, patch: Partial<Pick<Workspace, 'root_path' | 'label'>>): Workspace;
   remove(id: string): boolean;
-  /**
-   * Returns the workspace if it exists and has a non-empty `root_path`.
-   * Otherwise throws {@link NoWorkspaceRootError}. Does NOT verify the path
-   * exists on disk — that's the caller's job (usually PathResolver's
-   * realpath resolution).
-   */
-  requireReady(id: string): Workspace;
 }
 
 function normalizeWorkspaceRootPath(rootPath: string | null | undefined): string | null {
@@ -128,14 +103,6 @@ export function createWorkspaceStore(raw: DbHandle): WorkspaceStore {
     remove(id: string): boolean {
       const result = removeStmt.run(id);
       return result.changes > 0;
-    },
-    requireReady(id: string): Workspace {
-      const ws = rowToWorkspace(getStmt.get(id));
-      if (!ws) throw new NoWorkspaceRootError(id, 'workspace does not exist');
-      if (!ws.root_path || ws.root_path.trim() === '') {
-        throw new NoWorkspaceRootError(id, 'root_path is not set — complete onboarding first');
-      }
-      return ws;
     },
   };
 }

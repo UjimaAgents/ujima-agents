@@ -5,10 +5,9 @@ import {
   resolveScheduledJobNextRunAt,
   SchedulerService,
 } from './scheduler.js';
-import { channelRoom, orgRoom, SocketEventNames } from '@ujima/shared';
+import type { ScheduledJob } from '@ujima/shared';
 import type { ApiRepository } from './repository-reader.js';
 import type { ConversationService } from './conversation.js';
-import type { RealtimeService } from './context.js';
 
 describe('parseCronExpression', () => {
   it('returns null for invalid field count', () => {
@@ -28,9 +27,44 @@ describe('parseCronExpression', () => {
     expect(parseCronExpression('* * * * abc')).toBeNull();
   });
 
+  it.each([
+    ['*/30 * * * *', [0, 30]],
+    ['10-40/15 * * * *', [10, 25, 40]],
+    ['0-10/5,45 * * * *', [0, 5, 10, 45]],
+    ['50-52 * * * *', [50, 51, 52]],
+  ])('matches the minutes of %s', (expression, minutes) => {
+    const next = parseCronExpression(expression)!;
+    const matched = Array.from({ length: 60 }, (_, minute) => new Date(2025, 0, 15, 10, minute))
+      .filter((date) => next(date)?.getTime() === date.getTime())
+      .map((date) => date.getMinutes());
+    expect(matched).toEqual(minutes);
+  });
+
+  it.each(['*/0', '*/x', '*/', '5/10', '1-5/2/3', '9-3', '1,', '1.5', '-5'])('rejects the field %s', (field) => {
+    expect(parseCronExpression(`${field} * * * *`)).toBeNull();
+  });
+
 });
 
 describe('computeNextCronRun', () => {
+  // 15 January 2025 is a Wednesday.
+  it.each([
+    ['0 9 * * 7', '2025-01-19'],
+    ['0 9 * * 0', '2025-01-19'],
+    ['0 9 * * 5-7', '2025-01-17'],
+    ['0 9 1 * 1', '2025-01-20'],
+    ['0 9 16 * 1', '2025-01-16'],
+    ['0 9 1 * *', '2025-02-01'],
+    ['0 9 */2 * 1', '2025-01-27'],
+    ['0 9 1 */3 *', '2025-04-01'],
+  ])('runs %s next on %s', (expression, date) => {
+    expect(computeNextCronRun(expression, new Date('2025-01-15T10:00:00'))).toEqual(new Date(`${date}T09:00:00`));
+  });
+
+  it('runs a range that ends on weekday 7 also on Sunday', () => {
+    expect(computeNextCronRun('0 9 * * 6-7', new Date('2025-01-18T10:00:00'))).toEqual(new Date('2025-01-19T09:00:00'));
+  });
+
   it('returns the next cron boundary strictly after the reference time', () => {
     const next = computeNextCronRun('0 9 * * *', new Date('2025-01-15T08:30:00'));
     expect(next).not.toBeNull();
@@ -68,7 +102,6 @@ describe('resolveScheduledJobNextRunAt', () => {
 describe('SchedulerService', () => {
   let mockRepo: ApiRepository;
   let mockConversations: ConversationService;
-  let mockRealtime: RealtimeService;
   let scheduler: SchedulerService;
   let onHeartbeat: ReturnType<typeof vi.fn>;
   let onSelfImprovement: ReturnType<typeof vi.fn>;
@@ -78,15 +111,13 @@ describe('SchedulerService', () => {
     members = new Map();
     mockRepo = {
       listDueJobsGlobally: vi.fn().mockReturnValue([]),
-      saveScheduledJob: vi.fn(),
-      getScheduledJob: vi.fn(),
+      saveScheduledJob: vi.fn((job: ScheduledJob) => job),
+      getScheduledJob: vi.fn(() => vi.mocked(mockRepo.saveScheduledJob).mock.calls.at(-1)?.[0] ?? null),
       getChannel: vi.fn(),
       setChannelMembers: vi.fn(),
       setChannelMemberMode: vi.fn(),
       getChannelMemberMode: vi.fn().mockReturnValue(null),
-      listChannelMemberModes: vi.fn().mockReturnValue([]),
       listChannelMemberModesForChannel: vi.fn().mockReturnValue([]),
-      deleteChannelMemberMode: vi.fn(),
       getMember: vi.fn((organizationId: string, memberId: string) =>
         members.get(`${organizationId}:${memberId}`) ?? {
           id: memberId,
@@ -107,13 +138,9 @@ describe('SchedulerService', () => {
       publishMessage: vi.fn().mockReturnValue(undefined),
     } as unknown as ConversationService;
 
-    mockRealtime = {
-      emit: vi.fn(),
-    } as unknown as RealtimeService;
-
     onHeartbeat = vi.fn().mockResolvedValue(undefined);
     onSelfImprovement = vi.fn().mockResolvedValue(undefined);
-    scheduler = new SchedulerService(mockRepo, mockConversations, mockRealtime, {
+    scheduler = new SchedulerService(mockRepo, mockConversations, {
       pollIntervalMs: 5000,
       onHeartbeat,
       onSelfImprovement,
@@ -163,15 +190,6 @@ describe('SchedulerService', () => {
         }),
       );
     }, { timeout: 2000 });
-    expect(mockRealtime.emit).toHaveBeenCalledWith(
-      SocketEventNames.scheduledJobExecuted,
-      expect.objectContaining({
-        organizationId: 'org-1',
-        jobName: 'Standup',
-        channelId: 'channel-1',
-      }),
-      [orgRoom('org-1'), channelRoom('channel-1')],
-    );
     scheduler.stop();
   });
 
@@ -277,6 +295,83 @@ describe('SchedulerService', () => {
     scheduler.stop();
   });
 
+  describe('while a job is still running', () => {
+    const slot = '2025-01-15T09:00:00.000Z';
+    const longJob = {
+      id: 'long',
+      organizationId: 'org-1',
+      name: 'Long job',
+      cronExpression: '*/5 * * * *',
+      prompt: 'Take your time',
+      channelId: 'channel-1',
+      memberId: 'member-1',
+      status: 'active' as const,
+      type: 'heartbeat' as const,
+      nextRunAt: slot,
+      runCount: 0,
+      createdAt: slot,
+      updatedAt: slot,
+    };
+    let jobs: Map<string, ScheduledJob>;
+    let onTick: ReturnType<typeof vi.fn>;
+    let fail: (error: Error) => void;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(slot));
+      jobs = new Map([
+        ['long', longJob],
+        ['other', { ...longJob, id: 'other' }],
+      ]);
+      Object.assign(mockRepo, {
+        listDueJobsGlobally: () =>
+          [...jobs.values()].filter((job) => job.status === 'active' && job.nextRunAt! <= new Date().toISOString()),
+        getScheduledJob: (_: string, id: string) => jobs.get(id) ?? null,
+        saveScheduledJob: (job: ScheduledJob) => jobs.set(job.id, job),
+      });
+      onTick = vi.fn();
+      onHeartbeat.mockImplementation((job: ScheduledJob) =>
+        job.id === 'long' ? new Promise((_, reject) => (fail = reject)) : undefined,
+      );
+      scheduler = new SchedulerService(mockRepo, mockConversations, { pollIntervalMs: 30_000, onHeartbeat, onTick });
+      scheduler.start();
+    });
+    afterEach(() => vi.useRealTimers());
+
+    const startsOf = (id: string) => onHeartbeat.mock.calls.filter(([job]) => job.id === id).length;
+
+    it('goes on with the other jobs and sweeps, and does not start the same job twice', async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(startsOf('other')).toBe(1);
+      expect(onTick).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(startsOf('other')).toBe(3);
+      expect(startsOf('long')).toBe(1);
+    });
+
+    it('has saved the next slot, so a crash does not repeat the job', async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(jobs.get('long')).toMatchObject({ nextRunAt: '2025-01-15T09:05:00.000Z', lastRunAt: slot, runCount: 1 });
+    });
+
+    it('keeps a pause and an edit made meanwhile', async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      jobs.set('long', { ...jobs.get('long')!, status: 'paused', prompt: 'Edited' });
+      fail(new Error('model error'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(jobs.get('long')).toMatchObject({ status: 'paused', prompt: 'Edited', lastError: 'model error' });
+    });
+
+    it('does not bring back a job deleted meanwhile', async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      jobs.delete('long');
+      fail(new Error('model error'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(jobs.has('long')).toBe(false);
+    });
+  });
+
   it('does not throw from errors in listDueJobsGlobally', async () => {
     mockRepo.listDueJobsGlobally = vi.fn().mockImplementation(() => {
       throw new Error('DB error');
@@ -370,32 +465,13 @@ describe('SchedulerService', () => {
       expect(mockConversations.sendMessage).not.toHaveBeenCalled();
     });
 
-    it('emits scheduledJobExecuted with the correct jobType', async () => {
-      mockRepo.listDueJobsGlobally = vi.fn().mockReturnValue([heartbeatJob]);
-      scheduler.start();
-
-      await vi.waitFor(() => {
-        expect(mockRealtime.emit).toHaveBeenCalled();
-      }, { timeout: 2000 });
-      scheduler.stop();
-
-      const realtimeCall = vi.mocked(mockRealtime.emit).mock.calls.find(
-        ([event]) => event === SocketEventNames.scheduledJobExecuted,
-      );
-      expect(realtimeCall).toBeDefined();
-      expect(realtimeCall![1]).toMatchObject({
-        jobType: 'heartbeat',
-        jobName: 'Daily Check',
-      });
-    });
-
     it('handles overdue heartbeat without a channel (no sendMessage)', async () => {
       const noChannelJob = { ...heartbeatJob, channelId: undefined };
       mockRepo.listDueJobsGlobally = vi.fn().mockReturnValue([noChannelJob]);
       scheduler.start();
 
       await vi.waitFor(() => {
-        expect(mockRealtime.emit).toHaveBeenCalled();
+        expect(onHeartbeat).toHaveBeenCalledWith(noChannelJob);
       }, { timeout: 2000 });
       scheduler.stop();
 

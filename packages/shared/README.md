@@ -1,53 +1,13 @@
 # @ujima/shared
 
-Shared contracts for Ujima Agents — the framework for Slack-like teams of AI agents with roles and workspace-bounded execution.
+Schemas, realtime event contracts, and workspace path checks shared by the API, web UI, CLI, and framework. Internal package, not published to npm.
 
-## What It Does
+- `@ujima/shared`: Zod schemas and types
+- `@ujima/shared/browser`: the subset that is safe in a browser
+- `@ujima/shared/workspace`: path helpers such as `resolveWorkspacePath`
 
-- validates organization, member, channel, message, run, approval, and governance data
-- defines realtime socket event contracts
-- keeps workspace path checks strict
-- shares small helpers across the API, UI, CLI, and framework
-
-## Why It Exists
-
-If the apps disagree about shape, everything gets brittle. `@ujima/shared` keeps the data model explicit so the rest of the stack can move without drifting apart.
-
-## Install
+Keep this package independent of any framework, and keep the path checks strict.
 
 ```bash
-bun add @ujima/shared
+bun run --cwd packages/shared build
 ```
-
-In this monorepo:
-
-```bash
-bun install
-```
-
-## Public API
-
-```ts
-import {
-  UJIMA_VERSION,
-  OrganizationSchema,
-  SocketEventSchemas,
-  EMPTY_ACTIVITY_FILTER,
-} from "@ujima/shared";
-
-import { resolveWorkspacePath } from "@ujima/shared/workspace";
-```
-
-The package also exposes the `@ujima/shared/workspace` subpath for workspace helpers.
-
-## Build
-
-```bash
-bun --cwd packages/shared run build
-```
-
-## Notes
-
-- Keep this package framework-agnostic.
-- Keep schemas explicit and small.
-- Keep workspace boundary checks strict.

@@ -1,6 +1,7 @@
 # ADR 0002 — Adopt the `ujima-agents-main` philosophy as authoritative; preserve task mode inside it
 
 - **Status:** Accepted (2026-04-20)
+- **Amended:** 2026-12-25, task mode removed (see the amendment at the end)
 - **Supersedes:** portions of `evolution.md` (see §Resequencing)
 - **Related:** ADR 0001 (AI SDK adoption), `ujima-agents-main/ujima_agents_plan.md`, `evolution.md`, `tasks.md`
 
@@ -126,3 +127,13 @@ Rough order: **M1** AgentTeam + AI SDK + org/member schema → **M2** channels/D
 - Read `evolution-main.md` (forthcoming in the follow-up restructure). That is the live plan going forward.
 - `evolution.md` becomes a historical reference. Anything not re-stated in `evolution-main.md` is either shipped (phase 0) or deferred (phase 2+).
 - `tasks.md` remains the MVP historical record. Superseded markers already in place (21.9, 22.6, 26.7, 27.7) carry over.
+
+## Amendment (2026-12-25): task mode is removed
+
+The task-mode runtime that this ADR preserved is deleted: `runTask` and its wave scheduler, `@ujima/agent-runtime`, `@ujima/event-bus`, `@ujima/llm/legacy`, `@ujima/client-sdk` and the `/api/tasks` routes.
+
+Its only callers were the VS Code extension, which was never released, and a client package that only a test used. Coordinated work now runs through channels, goals and workflows. The rest of the decision stands: org-first, `AgentTeam({...})` config, the AI SDK for the inner loop, and permission checks with an audit log.
+
+Existing databases keep the old task tables. Agent turns still use one of them: `task_audit_events` records permission checks. The others are no longer read or written.
+
+The answers to open questions 3, 4 and 6 to 10 describe task runs and no longer apply. There is one kind of agent turn, without a supervisor and a worker ([ADR 0004](0004-agent-turn-module.md)). A message that arrives while an agent works is shown to that agent at its next step.

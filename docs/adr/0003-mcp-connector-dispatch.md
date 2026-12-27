@@ -1,6 +1,6 @@
 # ADR 0003 — MCP connector dispatch: native + dispatch tiers, V2 spawn strangler
 
-- **Status:** Accepted (2026-06-08), in dogfood
+- **Status:** Accepted (2026-06-08), amended (2026-12-25)
 - **Supersedes:** none
 - **Related:** `mcp_connector_dispatch_plan.md` (the working spec), ADR 0002 (philosophy)
 
@@ -63,3 +63,7 @@ The signals we'll review at end of dogfood week to decide whether to widen the r
 - **No regressions on the legacy path.** Orgs not in the allowlist see identical behaviour to pre-PR-1.
 
 If any of these fail, the kill switch flips and we revisit before widening the rollout. The flag-only design exists for exactly this.
+
+## Amendment (2026-12-25): the legacy path is gone
+
+V2 became the default for every organization with the last rollout step, so the deferred deletion (PR 12) is done. `UJIMA_MCP_DISPATCH`, `UJIMA_MCP_DISPATCH_ORG_ALLOWLIST` and the first `buildMcpToolDefinitions` no longer exist, and setting the variables does nothing. V2 reads the same agent attachments and per-tool grants, plus channel attachments, so no connector lost its tools. The rollback steps above no longer apply: a V2 regression needs a release. `buildMcpToolDefinitionsRouted`, which ADR 0004 names, went with the routing.

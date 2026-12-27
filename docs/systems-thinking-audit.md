@@ -27,8 +27,6 @@ The database owns these major aggregates:
 | Members, roles, channels, threads, messages | `members`, `channels`, `channel_members`, `threads`, `messages`, `message_mentions` | `ConversationService`, `SettingsService` |
 | Runs and tool traces | `runs`, `run_steps`, `audit_events` | `SpiritService`, `ToolServiceImpl` |
 | Approvals | `approvals` plus persisted grants | `ApprovalService`, `ToolServiceImpl` |
-| Task sessions and spirits | `task_sessions`, `spirits` | `TaskSessionService`, `SpiritService`, `ActiveSpiritRegistry` |
-| Todos and commitments | `todos` | `SupervisorTodoService`, `CommitmentService` |
 | Scheduled work | `scheduled_jobs` | `SchedulerService` |
 | Memory, workspace file index, decisions | `memory_entries`, `workspace_files`, `decision_log` | memory tools, workspace tools, decision extractor |
 | MCP and plugins | `mcp_servers`, `agent_mcp_attachments`, `mcp_tool_cache`, `plugin_installs`, `organization_skill_installs` | `McpRegistryService`, `PluginRegistryService` |
@@ -58,9 +56,9 @@ Rule of thumb: if a secret is visible in API responses, audit rows, or realtime 
 
 Some state is intentionally live-only:
 
-- `RuntimeHost` active task map
-- `ActiveSpiritRegistry`, hydrated from persisted spirits on startup
-- Per-member/channel wake throttles in `ConversationService`
+- The agents that are taking a turn, and the wakes that wait for them
+- The count of turns that agents took in a thread without a message from a person
+- Compaction locks and retry delays in `ConversationService`
 - Per-run approval scope tracker in the tool service
 - Web UI cache in `apps/web/src/features/workspace/workspace-store.ts`
 - Socket/EventSource subscriptions
@@ -84,9 +82,8 @@ High-signal events include:
 - tool lifecycle: `tool:called`, `tool:result`
 - approval lifecycle: `approval:requested`, `approval:resolved`
 - wake lifecycle: `member.alerted`, `member.alert_failed`, `wake:suppressed`, `member.must_reply_failed`
-- loop guards: `agent:mirror_suppressed`, `agent:echo_suppressed`, `agent:ack`, `agent:passed`
-- task/worker lifecycle: `spirit:*`, `supervisor:replied`
-- commitments and schedules: `commitment:*`, `schedule:executed`
+- loop guards: `agent:mirror_suppressed`, `message:reaction`
+- workflow lifecycle: `workflow:run_updated`, `workflow:node_updated`
 
 ### Audit and Trace Feedback
 
@@ -119,9 +116,7 @@ Rule of thumb: Zustand is a projection, not the truth. If browser state disagree
 
 Several side effects are explicitly best-effort and currently do not always surface failure:
 
-- Task promotion after a human message can fail without failing message publish.
 - `ConversationService` post-publish hooks swallow failures.
-- Commitment sweeper ticks catch and return silently.
 - Trajectory recording catches and drops errors.
 - Some route-level catches return client errors without structured logging.
 
@@ -132,19 +127,15 @@ That tradeoff protects the main user workflow, but it creates a systems-thinking
 | Component | What It Owns | Delete / Break Blast Radius |
 | --- | --- | --- |
 | `packages/shared` | Canonical schemas, socket events, policy helpers, shared runtime types | Breaks API schemas, web parsing, realtime validation, repositories, orchestrator, and tests. Changes must be additive unless an ADR says otherwise. |
-| `packages/api-schema` | HTTP request/response contracts | Breaks API route validation, Next.js proxy routes, client SDK, web app fetch parsing. |
+| `packages/api-schema` | HTTP request/response contracts | Breaks API route validation, Next.js proxy routes, web app fetch parsing. |
 | `packages/context-store` | SQLite schema, migrations, low-level task/audit/context stores | Breaks durable state, migrations, runtime boot, repository facade, tests. |
-| `packages/runtime-core` | Runtime host, DB/repository construction, workspace store, secret store, MCP path sanitation | Breaks API daemon boot, CLI/runtime startup, old task path, workspace root enforcement, secret handling. |
+| `packages/runtime-core` | Runtime host, DB/repository construction, workspace store, secret store | Breaks API daemon boot, CLI/runtime startup, workspace root enforcement, secret handling. |
 | `packages/orchestrator` | Application service layer: conversations, runs, tools, approvals, schedules, spirits, settings | Breaks almost every user workflow while leaving raw DB and API shell behind. |
-| `apps/api` | Fastify HTTP API, Socket.IO server, daemon startup, auth token enforcement | Web/SDK/CLI surfaces cannot talk to the runtime. Some internal services still exist but have no product-facing transport. |
+| `apps/api` | Fastify HTTP API, Socket.IO server, daemon startup, auth token enforcement | Web and CLI surfaces cannot talk to the runtime. Some internal services still exist but have no product-facing transport. |
 | `apps/web` | Next.js UI, local cache projection, stream handling, settings and workspace UX | Daemon can still run, but the primary browser product surface is gone. |
 | `packages/ujima` (`@ujima/framework`) | Public team config, roles, prompts, provider/model config | Config sync, role policies, prompt building, and onboarding lose their canonical team shape. |
 | `packages/permissions` | Policy evaluation and legacy permission middleware | Tool safety checks lose a key gate; approvals and audit semantics drift. |
 | `packages/mcp-client` | MCP connection pool and registry parsing | MCP settings and tool execution degrade or fail. |
-| `packages/event-bus` | Local event bus and replay for legacy task/event flow | Runtime host task events and older task-mode paths break. |
-| `packages/agent-runtime` | Legacy/concurrent task execution primitives | Older task-mode, VS Code task runner, and runtime-host `startTask` path break. |
-| `packages/client-sdk` | External SDK wrappers | External consumers lose a stable client surface; product internals mostly survive. |
-| `apps/vscode-extension` and `packages/webview` | Editor product surface | Web/API continue, but editor workflows and governance panels break. |
 
 ## Current Assessment
 

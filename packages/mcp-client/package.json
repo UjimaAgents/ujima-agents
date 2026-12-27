@@ -1,6 +1,6 @@
 {
   "name": "@ujima/mcp-client",
-  "version": "0.0.72",
+  "version": "0.1.0",
   "private": true,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -17,7 +17,6 @@
   },
   "dependencies": {
     "@ujima/shared": "workspace:*",
-    "@ujima/permissions": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.0.0"
   },
   "devDependencies": {

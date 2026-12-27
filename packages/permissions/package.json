@@ -1,6 +1,6 @@
 {
   "name": "@ujima/permissions",
-  "version": "0.0.72",
+  "version": "0.1.0",
   "private": true,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -17,7 +17,6 @@
   },
   "dependencies": {
     "@ujima/shared": "workspace:*",
-    "@ujima/context-store": "workspace:*",
-    "@ujima/event-bus": "workspace:*"
+    "@ujima/context-store": "workspace:*"
   }
 }

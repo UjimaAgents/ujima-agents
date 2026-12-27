@@ -10,7 +10,6 @@ export default tseslint.config(
       '**/.vite/**',
       '**/node_modules/**',
       '**/coverage/**',
-      '**/*.vsix',
       '**/.turbo/**',
     ],
   },

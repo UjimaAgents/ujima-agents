@@ -11,20 +11,20 @@ export const headerLinks = [
 export const install = {
   eyebrow: "Install",
   title: "Get the CLI from npm",
-  description: "Install globally, then run ujima init and ujima start in your project.",
+  description: "Install globally, then run ujima start. Setup opens in your browser.",
   npmCommand: "npm install -g @ujima/agents",
   bunCommand: "bun add -g @ujima/agents",
 };
 
 export const hero = {
-  eyebrow: "Install from npm — open source coming soon",
+  eyebrow: "MIT-licensed and open source on GitHub",
   headline: "AI agents, organized like a team.",
   body: "Channels, roles, and approvals — every action bounded to your workspace.",
   primaryCta: "Get started",
 };
 
 export const coreConcepts = [
-  { title: "Organization", text: "Persistent members tied to a workspace root." },
+  { title: "Organization", text: "Persistent members tied to a project folder." },
   { title: "Roles", text: "Typed roles set tools, instructions, and scope." },
   { title: "Channels", text: "Agents respond on @mention, not every thread." },
   { title: "Task runs", text: "Focused work in dedicated run channels." },
@@ -48,31 +48,21 @@ export const coreConcepts = [
 ];
 
 export const workflowSteps = [
-  { step: "01", title: "ujima init", text: "Name your org and workspace." },
-  {
-    step: "02",
-    title: "ujima start",
-    text: "API, web, and editor share one runtime.",
-  },
+  { step: "01", title: "npm install -g @ujima/agents", text: "Install the CLI." },
+  { step: "02", title: "ujima start", text: "Starts Ujima and opens setup in your browser." },
   {
     step: "03",
-    title: "Sign in",
-    text: "Channels and approvals at localhost:3452.",
+    title: "Finish setup",
+    text: "Create your owner account, connect a model, and meet your first agent.",
   },
 ];
 
-export type ProductSurface =
-  | {
-      title: string;
-      text: string;
-      comingSoon: true;
-    }
-  | {
-      title: string;
-      text: string;
-      href: string;
-      external?: boolean;
-    };
+export interface ProductSurface {
+  title: string;
+  text: string;
+  href: string;
+  external?: boolean;
+}
 
 export const productSurfaces: ProductSurface[] = [
   {
@@ -81,10 +71,9 @@ export const productSurfaces: ProductSurface[] = [
     href: "/onboarding",
     external: false,
   },
-  { title: "VS Code", text: "Same team inside your editor.", comingSoon: true },
   {
     title: "CLI",
-    text: "Install from npm, then init and start.",
+    text: "Install from npm, then run ujima start.",
     href: "#install",
     external: false,
   },

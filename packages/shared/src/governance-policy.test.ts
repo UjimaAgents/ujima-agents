@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   GovernancePolicy,
-  buildToolCatalog,
   emptyGovernancePolicy,
   evaluatePolicy,
   matchRule,
@@ -324,41 +323,5 @@ describe('policy mutators', () => {
     });
     expect(a.agents['x']).toBeUndefined();
     expect(b.agents['x']).toHaveLength(1);
-  });
-});
-
-describe('buildToolCatalog', () => {
-  it('joins agents, mcps and tools into a flat sorted catalog', () => {
-    const catalog = buildToolCatalog({
-      agents: [
-        { id: 'designer-1', mcp: 'figma' },
-        { id: 'engineer-1', mcp: 'fs' },
-        { id: 'engineer-2', mcp: 'fs' },
-      ],
-      mcps: [
-        {
-          id: 'fs',
-          name: 'Filesystem',
-          tools: [
-            { name: 'read_file', description: 'read' },
-            { name: 'write_file' },
-          ],
-          destructiveTools: ['write_file'],
-        },
-        {
-          id: 'figma',
-          name: 'Figma',
-          tools: [{ name: 'get_file' }],
-        },
-      ],
-    });
-    expect(catalog.map((e) => `${e.mcp_id}:${e.tool_name}`)).toEqual([
-      'figma:get_file',
-      'fs:read_file',
-      'fs:write_file',
-    ]);
-    const write = catalog.find((e) => e.tool_name === 'write_file');
-    expect(write?.destructive).toBe(true);
-    expect(write?.agents).toEqual(['engineer-1', 'engineer-2']);
   });
 });

@@ -1,6 +1,6 @@
 {
   "name": "@ujima/orchestrator",
-  "version": "0.0.72",
+  "version": "0.1.0",
   "private": true,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -8,7 +8,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && bun native/computer/build.ts",
     "dev": "tsc -p tsconfig.json --watch --preserveWatchOutput",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src",
@@ -16,23 +16,19 @@
     "clean": "rm -rf dist .turbo *.tsbuildinfo"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^3.0.71",
-    "@ai-sdk/google": "^3.0.64",
-    "@ai-sdk/openai": "^3.0.53",
     "@ujima/agent-core": "workspace:*",
-    "@ujima/agent-runtime": "workspace:*",
-    "@ujima/context-store": "workspace:*",
-    "@ujima/event-bus": "workspace:*",
     "@ujima/framework": "workspace:*",
     "@ujima/llm": "workspace:*",
     "@ujima/mcp-client": "workspace:*",
     "@ujima/permissions": "workspace:*",
+    "@ujima/runtime-core": "workspace:*",
     "@ujima/shared": "workspace:*",
     "ai": "^6.0.168",
     "diff": "^9.0.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {
+    "@ai-sdk/provider": "^3.0.8",
     "@types/diff": "^8.0.0"
   }
 }

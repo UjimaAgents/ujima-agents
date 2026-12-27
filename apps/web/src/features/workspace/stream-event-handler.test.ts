@@ -57,11 +57,11 @@ function makeActions() {
   const calls: string[] = [];
   const actions: StreamEventActions = {
     appendActivity: (event: ActivityEvent) => calls.push(`activity:${event.type}`),
-    appendMember: (member: Member) => calls.push(`member:${member.id}`),
     appendRunChunk: (chunk) => calls.push(`chunk:${chunk.kind}:${chunk.delta ?? ""}`),
     flushRunChunks: (key) => calls.push(`flush:${key}`),
     receiveMessage: (tempId, message) => calls.push(`message:${tempId ?? "-"}:${message.id}`),
     removeMessage: (id) => calls.push(`remove:${id}`),
+    patchMessage: (id, patch) => calls.push(`${Object.keys(patch).join()}:${id}`),
     setConversationError: (message) => calls.push(`error:${message ?? "-"}`),
     setLoading: (loading) => calls.push(`loading:${loading}`),
     setMemberActivity: (memberId, activity) => calls.push(`memberActivity:${memberId}:${activity}`),
@@ -89,6 +89,37 @@ describe("handleStreamEvent", () => {
       actions,
     );
     expect(calls).toEqual(["flush:org:thread", "message:-:m1", "error:-"]);
+  });
+
+  it("sets the reactions of a message without receiving a message", () => {
+    const { actions, calls } = makeActions();
+    handleStreamEvent(
+      {
+        type: "socket",
+        event: "message:reaction",
+        payload: {
+          organizationId: "org",
+          threadId: "thread",
+          messageId: "m1",
+          reactions: [{ emoji: "👍", memberId: "ava", at: "2026-08-21T00:00:00.000Z" }],
+        },
+      },
+      actions,
+    );
+    expect(calls).toEqual(["flush:org:thread", "reactions:m1"]);
+  });
+
+  it("shows who takes a message", () => {
+    const { actions, calls } = makeActions();
+    handleStreamEvent(
+      {
+        type: "socket",
+        event: "message:taken",
+        payload: { organizationId: "org", threadId: "thread", messageId: "m1", takenBy: { memberIds: ["ava"] } },
+      },
+      actions,
+    );
+    expect(calls).toEqual(["flush:org:thread", "takenBy:m1"]);
   });
 
   it("upserts approvals from approval events", () => {
@@ -122,6 +153,49 @@ describe("handleStreamEvent", () => {
     expect(calls).toContain("error:boom");
   });
 
+  it("passes run id, agent and error code with a failed run, with fallback copy", () => {
+    const { actions } = makeActions();
+    const errors: Array<[string | undefined, unknown]> = [];
+    actions.setConversationError = (message, detail) => errors.push([message, detail]);
+    handleStreamEvent(
+      {
+        type: "socket",
+        event: "run:completed",
+        payload: { run: makeRun({ status: "failed", summary: "", errorCode: "auth" }) },
+      },
+      actions,
+    );
+    expect(errors).toEqual([
+      [
+        "The agent stopped before finishing. Retry, or check the logs in your terminal.",
+        { runId: "run-1", agentId: "ava", errorCode: "auth" },
+      ],
+    ]);
+  });
+
+  it("keeps the reason of the failure when the alert about it follows the run", () => {
+    const { actions } = makeActions();
+    const details: unknown[] = [];
+    actions.setConversationError = (_message, detail) => details.push(detail);
+    const run = makeRun({ status: "failed", summary: "boom", errorCode: "not_configured" });
+    const alert = {
+      organizationId: "org",
+      memberId: "ava",
+      messageId: "m1",
+      byMemberId: "owner",
+      reason: "mention",
+      stage: "run_failed",
+      runId: "run-1",
+      error: "boom",
+      errorCode: "not_configured",
+      occurredAt: "2026-08-21T00:00:00.000Z",
+    };
+    handleStreamEvent({ type: "socket", event: "run:completed", payload: { run } }, actions);
+    handleStreamEvent({ type: "socket", event: "member.alert_failed", payload: alert }, actions);
+    expect(details).toHaveLength(2);
+    expect(details[1]).toEqual(details[0]);
+  });
+
   it("batches run chunks without flushing first", () => {
     const { actions, calls } = makeActions();
     handleStreamEvent(
@@ -140,6 +214,16 @@ describe("handleStreamEvent", () => {
       actions,
     );
     expect(calls).toEqual(["chunk:text:hi"]);
+  });
+
+  it("removes the live text of a run whose step starts again", () => {
+    const { actions, calls } = makeActions();
+    const payload = { organizationId: "org", runId: "run-1", threadId: "thread", agentId: "ava" };
+    handleStreamEvent(
+      { type: "socket", event: "run:chunk", payload: { ...payload, kind: "text", delta: "", restart: true } },
+      actions,
+    );
+    expect(calls).toEqual(["flush:org:thread", "remove:stream:run-1:ava"]);
   });
 
   it("records token usage", () => {

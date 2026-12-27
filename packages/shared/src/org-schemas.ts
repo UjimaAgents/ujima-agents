@@ -61,13 +61,6 @@ export const ToolActionSchema = z.enum([
 ]);
 export type ToolAction = z.infer<typeof ToolActionSchema>;
 
-export const ProviderScopeSchema = z.enum([
-  "organization",
-  "workspace",
-  "member",
-]);
-export type ProviderScope = z.infer<typeof ProviderScopeSchema>;
-
 export const ConfigOwnerSchema = z.enum(["config", "dashboard"]);
 export type ConfigOwner = z.infer<typeof ConfigOwnerSchema>;
 
@@ -91,16 +84,6 @@ export const RunStatusSchema = z.enum([
   "cancelled",
 ]);
 export type RunStatus = z.infer<typeof RunStatusSchema>;
-
-// Task sessions reuse the same status alphabet as runs — a session is the
-// parent aggregate over its workers, but its lifecycle states map 1:1
-// onto the run vocabulary so dashboards / activity streams don't need a
-// second enum.
-export const TaskSessionStatusSchema = RunStatusSchema;
-export type TaskSessionStatus = z.infer<typeof TaskSessionStatusSchema>;
-
-export const TaskExecutionModeSchema = z.enum(["concurrent", "slim"]);
-export type TaskExecutionMode = z.infer<typeof TaskExecutionModeSchema>;
 
 export const MessageKindSchema = z.enum(["human", "agent", "system"]);
 export type MessageKind = z.infer<typeof MessageKindSchema>;
@@ -130,6 +113,7 @@ export const ResourceTypeSchema = z.enum([
   "goal_task",
   "question",
   "skill",
+  "app",
 ]);
 export type ResourceType = z.infer<typeof ResourceTypeSchema>;
 
@@ -290,13 +274,6 @@ export const AgentAttachmentSchema = z.object({
 });
 export type AgentAttachment = z.infer<typeof AgentAttachmentSchema>;
 
-export const MessageAttachmentSchema = z.object({
-  messageId: IdSchema,
-  attachmentId: IdSchema,
-  sortOrder: z.number().int().nonnegative().default(0),
-});
-export type MessageAttachment = z.infer<typeof MessageAttachmentSchema>;
-
 export const HandoffMetadataSchema = z.object({
   from: IdSchema,
   to: IdSchema,
@@ -305,13 +282,8 @@ export const HandoffMetadataSchema = z.object({
 });
 export type HandoffMetadata = z.infer<typeof HandoffMetadataSchema>;
 
-export const ReasoningEffortSchema = z.enum([
-  "none",
-  "low",
-  "medium",
-  "high",
-  "extra_high",
-]);
+/** The name that the provider gives a level, such as "xhigh". Each model has its own, and new ones come. */
+export const ReasoningEffortSchema = z.string().regex(/^[a-z_-]{1,32}$/);
 export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
 
 export const WorkflowRunMarkerSchema = z.object({
@@ -320,6 +292,38 @@ export const WorkflowRunMarkerSchema = z.object({
   phase: z.enum(["started", "completed", "failed"]),
 });
 export type WorkflowRunMarker = z.infer<typeof WorkflowRunMarkerSchema>;
+
+export const MessageReactionSchema = z.object({
+  emoji: z.string().min(1),
+  memberId: IdSchema,
+  at: TimestampSchema,
+});
+
+export const MessageTakenBySchema = z.object({
+  memberIds: z.array(IdSchema),
+  /** Why no decision was made. Then every agent answers. */
+  problem: z.string().optional(),
+});
+export type MessageTakenBy = z.infer<typeof MessageTakenBySchema>;
+
+/** What was said on a call, by whom, in order. */
+export const CallLineSchema = z.object({ memberId: IdSchema, text: z.string() });
+export type CallLine = z.infer<typeof CallLineSchema>;
+
+/** A call that ended. One message in the chat carries it. */
+export const CallRecordSchema = z.object({
+  id: IdSchema,
+  /** The agent, or nothing for a call with a channel. */
+  agentId: IdSchema.optional(),
+  personId: IdSchema,
+  seconds: z.number().nonnegative(),
+  /** What the voice cost in US cents, when known. */
+  cents: z.number().nonnegative().optional(),
+  /** Why it ended, when nobody ended it. */
+  problem: z.string().optional(),
+  lines: z.array(CallLineSchema),
+});
+export type CallRecord = z.infer<typeof CallRecordSchema>;
 
 export const MessageMetadataSchema = z
   .object({
@@ -339,6 +343,8 @@ export const MessageMetadataSchema = z
         parentChannelId: IdSchema.optional(),
         /** Guards the in-channel completion marker so it fires exactly once. */
         markerPosted: z.boolean().optional(),
+        /** The agent that delegated has the result, so it is not handed back again. */
+        returned: z.boolean().optional(),
         kind: z.enum(["worker", "explorer"]).optional(),
         index: z.number().int().nonnegative().optional(),
         status: z
@@ -355,6 +361,8 @@ export const MessageMetadataSchema = z
             "cancelled",
           ])
           .optional(),
+        /** Why the delegate could not be started. */
+        error: z.string().optional(),
       })
       .optional(),
     /**
@@ -399,6 +407,15 @@ export const MessageMetadataSchema = z
     stoppedTrace: z.boolean().optional(),
     traceOnly: z.boolean().optional(),
     compactedInto: IdSchema.optional(),
+    /** Compaction sends the tool output of this message to the model in a short form. */
+    toolOutputShortened: z.boolean().optional(),
+    /** Emoji that members put on this message with `message.react`. They are added, never removed. */
+    reactions: z.array(MessageReactionSchema).optional(),
+    /** The agents that a decision model picked to answer this message. */
+    takenBy: MessageTakenBySchema.optional(),
+    /** The person said this on a call, and the answer is read aloud. */
+    onCall: z.boolean().optional(),
+    call: CallRecordSchema.optional(),
     taskNudge: z
       .object({
         taskId: IdSchema,
@@ -414,6 +431,7 @@ export const MessageMetadataSchema = z
   })
   .optional();
 export type MessageMetadata = z.infer<typeof MessageMetadataSchema>;
+export type MessageReaction = z.infer<typeof MessageReactionSchema>;
 
 export const MessageSchema = z.object({
   id: IdSchema,
@@ -455,14 +473,6 @@ export const MessageMentionSchema = z.object({
   createdAt: TimestampSchema.optional(),
 });
 export type MessageMention = z.infer<typeof MessageMentionSchema>;
-
-export const ProviderBindingSchema = z.object({
-  provider: z.string().min(1),
-  model: z.string().min(1),
-  apiKeyRef: z.string().min(1).optional(),
-  scope: ProviderScopeSchema.default("workspace"),
-});
-export type ProviderBinding = z.infer<typeof ProviderBindingSchema>;
 
 export const ToolCapabilitySchema = z.object({
   id: IdSchema,
@@ -524,9 +534,8 @@ export const RunStateSchema = z.object({
   summary: z.string().default(""),
   startedAt: TimestampSchema,
   endedAt: TimestampSchema.optional(),
-  // Why this run was created. Drives mandatory-reply enforcement and
-  // observability. `mention` runs cannot terminate via `channel.pass`
-  // (policy rejects it). Persisted as a string so a
+  // Why this run was created. Drives the reply rules in the prompt and
+  // observability. Persisted as a string so a
   // future enum value doesn't break the schema parser on old rows.
   wakeReason: z.string().nullable().optional(),
   // The terminating tool the run ended with. One of the entries in
@@ -535,13 +544,21 @@ export const RunStateSchema = z.object({
   // terminatingTool x wakeReason to compute pass-rate / reply-rate.
   terminatingTool: z.string().nullable().optional(),
   // The message id that triggered this wake. Optional because programmatic
-  // run creation (task-sessions, debugging) need not carry one.
+  // run creation (workflows, debugging) need not carry one.
   sourceMessageId: z.string().nullable().optional(),
   // Who triggered the wake (the human or agent who tagged this agent).
   // Required for accurate attribution on `member.must_reply_failed` —
   // without it, the failure event always points back at the agent
   // itself, which makes triage useless.
   byMemberId: z.string().nullable().optional(),
+  // Machine code for a failed run (`auth`, `unreachable`, `rate_limited`,
+  // `model_not_found`, `not_configured`, ...). `summary` carries the
+  // user-facing copy; this lets clients branch without parsing it.
+  // Carried on the realtime run event and persisted on runs.error_code.
+  errorCode: z.string().optional(),
+  // `provider/model` of the fallback that took over because the member's own
+  // provider was down. Unset when the member's own provider did all the work.
+  fallbackModel: z.string().optional(),
 });
 export type RunState = z.infer<typeof RunStateSchema>;
 
@@ -563,85 +580,8 @@ export const RunStepSchema = z.object({
 });
 export type RunStep = z.infer<typeof RunStepSchema>;
 
-// -----------------------------------------------------------------------
-// Task session aggregate (Phase 1 of the unified task shell)
-// -----------------------------------------------------------------------
-//
-// A `TaskSession` is the parent record for a piece of work. Each session
-// owns:
-//   * exactly one `task-run` channel (1:1 with `channel_id`)
-//   * a deterministic `slug` (unique within the org)
-//   * a team of member ids who actually do the work
-//   * an `origin` reference back to the channel/message that prompted
-//     the session, when applicable (slash command, promoter decision)
-// `RunState` rows become per-agent worker children that link back to a
-// session (added in Phase 2 when the worker loop lands).
-
-export const TaskSessionOriginSchema = z.object({
-  threadId: IdSchema.optional(),
-  channelId: IdSchema.optional(),
-  messageId: IdSchema.optional(),
-});
-export type TaskSessionOrigin = z.infer<typeof TaskSessionOriginSchema>;
-
-export const TaskSessionSchema = z.object({
-  id: IdSchema,
-  organizationId: IdSchema,
-  slug: z.string().min(1),
-  channelId: IdSchema,
-  requestedBy: IdSchema,
-  executionMode: TaskExecutionModeSchema.default("concurrent"),
-  status: TaskSessionStatusSchema.default("queued"),
-  prompt: z.string().default(""),
-  summary: z.string().default(""),
-  teamMemberIds: z.array(IdSchema).default([]),
-  origin: TaskSessionOriginSchema.default({}),
-  promotionMetadata: z.record(z.string(), z.unknown()).default({}),
-  supervisorTurnCount: z.number().int().min(0).default(0),
-  createdAt: TimestampSchema,
-  updatedAt: TimestampSchema,
-  completedAt: TimestampSchema.optional(),
-});
-export type TaskSession = z.infer<typeof TaskSessionSchema>;
-
 export const DelegateKindSchema = z.enum(["worker", "explorer"]);
 export type DelegateKind = z.infer<typeof DelegateKindSchema>;
-
-// -----------------------------------------------------------------------
-// Child task (first-class delegation record)
-// -----------------------------------------------------------------------
-//
-// A `ChildTask` is the first-class record for every `agent.delegate.start`
-// or `agent.delegate.start_many` invocation. It replaces the old
-// message-metadata-based delegation with a proper tracked entity that has
-// its own status lifecycle, thread identity, and result/error fields.
-// Temp-agent lifetime is scoped to the child task by default.
-
-export const ChildTaskWaitModeSchema = z.enum(["detach", "wait", "wait_all", "wait_any"]);
-export type ChildTaskWaitMode = z.infer<typeof ChildTaskWaitModeSchema>;
-
-export const ChildTaskStatusSchema = RunStatusSchema;
-export type ChildTaskStatus = z.infer<typeof ChildTaskStatusSchema>;
-
-export const ChildTaskSchema = z.object({
-  id: IdSchema,
-  organizationId: IdSchema,
-  parentRunId: IdSchema,
-  parentMemberId: IdSchema,
-  targetAgentId: IdSchema,
-  targetAgentKind: DelegateKindSchema.default("worker"),
-  threadId: IdSchema,
-  status: ChildTaskStatusSchema.default("queued"),
-  waitMode: ChildTaskWaitModeSchema.default("wait"),
-  label: z.string().default(""),
-  result: z.string().default(""),
-  error: z.string().default(""),
-  keepAgent: z.boolean().default(false),
-  createdAt: TimestampSchema,
-  updatedAt: TimestampSchema,
-  completedAt: TimestampSchema.optional(),
-});
-export type ChildTask = z.infer<typeof ChildTaskSchema>;
 
 export const CronExpressionSchema = z
   .string()
@@ -788,46 +728,8 @@ export const ToolResultSchema = z.object({
 });
 export type ToolResult = z.infer<typeof ToolResultSchema>;
 
-// -----------------------------------------------------------------------
-// Spirit (Phase 2 of the unified task shell)
-// -----------------------------------------------------------------------
-//
-// A `Spirit` is the per-{task_session_id, member_id, role} runtime
-// instance that drives an agent through a task session.
-//
-//   * role='worker'      — the multi-turn AI SDK loop that owns the work.
-//   * role='supervisor'  — the lazy, low-cost DM/@mention answerer. Runs
-//                          a single turn on a cheaper-tier model and exits.
-//
-// Spirit rows are sticky to the (session, member, role) triple: the same
-// row is reused across starts/resumes/restarts. Tokens + iteration count
-// accumulate; status tracks lifecycle. The "spirit" name is deliberate —
-// it's the runtime presence of the agent on a specific task, distinct
-// from the persistent `members` row that owns the agent's identity.
-
 export const SpiritRoleSchema = z.enum(["worker", "supervisor"]);
 export type SpiritRole = z.infer<typeof SpiritRoleSchema>;
-
-export const SpiritStatusSchema = RunStatusSchema;
-export type SpiritStatus = z.infer<typeof SpiritStatusSchema>;
-
-export const SpiritSchema = z.object({
-  id: IdSchema,
-  organizationId: IdSchema,
-  taskSessionId: IdSchema,
-  memberId: IdSchema,
-  role: SpiritRoleSchema.default("worker"),
-  runId: IdSchema.optional(),
-  status: SpiritStatusSchema.default("queued"),
-  iteration: z.number().int().min(0).default(0),
-  tokensUsed: z.number().int().min(0).default(0),
-  lastMessageId: IdSchema.optional(),
-  lastError: z.string().optional(),
-  createdAt: TimestampSchema,
-  updatedAt: TimestampSchema,
-  endedAt: TimestampSchema.optional(),
-});
-export type Spirit = z.infer<typeof SpiritSchema>;
 
 // -----------------------------------------------------------------------
 // Memory KV — Bet 5
@@ -886,46 +788,6 @@ export const WorkspaceFileSchema = z.object({
   updatedAt: TimestampSchema,
 });
 export type WorkspaceFile = z.infer<typeof WorkspaceFileSchema>;
-
-export const WorkspaceFileNodeSchema = z.lazy(
-  (): z.ZodType<WorkspaceFileNode> =>
-    z.object({
-      kind: z.enum(["file", "folder"]),
-      name: z.string().min(1),
-      path: z.string().min(1),
-      children: z.array(WorkspaceFileNodeSchema),
-    })
-);
-export interface WorkspaceFileNode {
-  kind: "file" | "folder";
-  name: string;
-  path: string;
-  children: WorkspaceFileNode[];
-}
-
-// -----------------------------------------------------------------------
-// Decision log — Bet 6
-//
-// Append-only record of channel decisions, harvested from messages
-// by the same regex pattern the existing compaction extractor uses
-// at conversation-summary.ts:216. Survives L1 compaction so the
-// load-bearing "we decided X" lines can never be lost to summariser
-// drift. `supersedesId` lets a later decision shadow an earlier one
-// without delete.
-// -----------------------------------------------------------------------
-
-export const DecisionLogEntrySchema = z.object({
-  id: IdSchema,
-  organizationId: IdSchema,
-  channelId: IdSchema,
-  decidedAt: TimestampSchema,
-  decidedBy: IdSchema,
-  decisionText: z.string().min(1),
-  sourceMessageId: IdSchema,
-  supersedesId: IdSchema.optional(),
-  createdAt: TimestampSchema,
-});
-export type DecisionLogEntry = z.infer<typeof DecisionLogEntrySchema>;
 
 // -----------------------------------------------------------------------
 // Procedures as Culture (docs/procedures-as-culture.md)
@@ -1127,11 +989,8 @@ export type SelfImprovementReview = z.infer<typeof SelfImprovementReviewSchema>;
 // rows, or realtime events.
 //
 // `AgentMcpAttachment` is the access grant: which agent can call which
-// MCP, and at which spirit-role scope. Worker spirits inherit
-// `scope='worker'|'both'` MCPs; supervisor spirits only inherit
-// `scope='supervisor'|'both'` MCPs. The default `'worker'` matches
-// the architecture rule: supervisors never automatically inherit
-// worker MCPs.
+// MCP. Agents use rows with `scope='worker'|'both'`. No agent uses a
+// `'supervisor'` row: the role is gone, and old rows must not widen access.
 
 export const McpTransportSchema = z.enum(["stdio", "sse", "http-streamable"]);
 export type McpTransport = z.infer<typeof McpTransportSchema>;
@@ -1151,15 +1010,10 @@ export type McpAttachmentScope = z.infer<typeof McpAttachmentScopeSchema>;
 
 // Connector dispatch tier (mcp_connector_dispatch_plan.md §7.1, §17.5).
 // 'native'   — full typed schemas injected into the model's tool palette
-//              at spawn. Best ergonomics; what every existing attachment
-//              currently behaves like.
+//              at spawn. Best ergonomics; the default for an agent.
 // 'dispatch' — catalog entry only; reached at runtime through the
 //              invoke_connector_tool meta-tool. Zero per-tool palette
 //              cost. The lossless overflow valve.
-//
-// The flag UJIMA_MCP_DISPATCH gates whether the V2 spawn path reads
-// `tier` at all. Legacy spawn is tier-blind by design; default 'native'
-// means flag-off and tier='dispatch' rows still behave exactly as today.
 export const McpAttachmentTierSchema = z.enum(["native", "dispatch"]);
 export type McpAttachmentTier = z.infer<typeof McpAttachmentTierSchema>;
 
@@ -1216,6 +1070,8 @@ export const McpServerPublicSchema = z.object({
   hasHeaders: z.boolean(),
   envKeys: z.array(z.string()),
   headerKeys: z.array(z.string()),
+  /** Absent for a connector that never asked for sign-in. */
+  signIn: z.enum(["needed", "signed_in"]).optional(),
   lastTestedAt: TimestampSchema.optional(),
   lastTestError: z.string().optional(),
   createdBy: IdSchema,

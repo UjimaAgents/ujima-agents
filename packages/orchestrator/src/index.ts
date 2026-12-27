@@ -1,24 +1,3 @@
-export { runTask } from './run-task';
-export { resolveManualTeam, groupAgentsByMCP } from './manual-mode';
-export type { ManualTeamResolution } from './manual-mode';
-export { wireApprovalsGate } from './approvals-gate';
-export type { ApprovalsGateInputs, ApprovalsGateHandle } from './approvals-gate';
-export { synthesizeTask } from './synthesis';
-export type { SynthesizeInputs } from './synthesis';
-export { planAssignments } from './plan';
-export type { PlanAssignment, PlanInputs, PlanResult } from './plan';
-export {
-  ORCHESTRATOR_EVENT_CHANNEL,
-  type OrchestratorDeps,
-  type RunTaskInputs,
-  type RunTaskResult,
-  type SessionHandle,
-  type TaskStatus,
-  type TaskSynthesis,
-  type OrchestratorEvent,
-  type OrchestratorEventType,
-} from './types';
-
 export { AiService } from './ai-service.js';
 export {
   WorkflowEngineService,
@@ -59,7 +38,6 @@ export {
   isProceduresPath,
   isValidProcedureName,
   listProceduresByScope,
-  PROCEDURE_BUDGETS,
   PROCEDURE_LAW_HARD_CAP,
   proceduresDirFor,
   removeProcedure,
@@ -77,7 +55,6 @@ export type {
 export {
   ALWAYS_AVAILABLE_AGENT_TOOLS,
   ORCHESTRATOR_TOOLS,
-  SUPERVISOR_TOOL_ALLOWLIST,
   listBackgroundJobs,
   terminateBackgroundJob,
   peekBackgroundJob,
@@ -85,13 +62,23 @@ export {
 export type { BackgroundJobSnapshot } from './tools/index.js';
 export type { OrchestratorTool, ToolExecutionContext } from './tools/index.js';
 export {
-  ActiveSpiritRegistry,
   ApprovalService,
   AuthService,
+  PasswordResetError,
+  MIN_PASSWORD_LENGTH,
+  probeProviderConnection,
+  type ProviderProbeCode,
+  type ProviderProbeInput,
+  type ProviderProbeResult,
+  buildStarterTeam,
   BootstrapService,
-  ChannelRetentionService,
   ConfigSyncService,
+  canReadThread,
+  answerDecider,
+  publicDecisionModels,
+  CallService,
   ConversationService,
+  threadReaders,
   OnboardingService,
   SettingsService,
   applyDashboardTeamOverrides,
@@ -108,31 +95,33 @@ export {
   computeNextCronRun,
   parseCronExpression,
   resolveScheduledJobNextRunAt,
-  TaskSessionService,
   GoalSystemService,
   IMPLEMENT_QUESTION_OPTION,
   IMPLEMENT_QUESTION_REJECT_OPTION,
   IMPLEMENT_QUESTION_TEXT,
   publishGoalTaskUpdatedCard,
-  taskRunChannelId,
   ApprovedRunScopeTracker,
   ToolServiceImpl,
   createApiServices,
   createPermissionGatedToolService,
   createTeamStore,
-  isAliveStatus,
-  pickProviderModel,
   ERR_NO_WORKSPACE_ROOT,
   WorkspaceRootRequiredError,
-  isWorkspaceRootRequiredError,
   requireOrganizationWorkspaceRoot,
   listProviderStatuses,
   summarizeTeam,
   validateProviderKeys,
 } from './services/index.js';
-export { DEFAULT_SKILL_URLS } from './services/index.js';
+export { computerAccess, computerScreens, pauseComputer, type ComputerScreen } from './services/computer.js';
 export { materializeMcpDef } from './services/mcp-runtime.js';
 export { createSpiritModelResolver } from './utils/create-spirit-model-resolver.js';
+export {
+  describeRunFailure,
+  friendlyProviderErrorMessage,
+  runFailureContextForMember,
+  type RunFailure,
+  type RunFailureContext,
+} from './utils/error-message.js';
 export {
   NotificationService,
   resolveApprovalFromTelegram,
@@ -147,7 +136,6 @@ export {
   assertGrantableOwnerFromParentOrg,
   copyProviderCredentials,
   grantOrganizationAccessForMember,
-  grantWorkspaceOwnerForMember,
   grantWorkspaceOwnerFromParentOrg,
   WORKSPACE_OWNER_MEMBER_ID,
   orgWorkspaceId,
@@ -171,35 +159,22 @@ export type {
   ApprovalRequestInput,
   ApprovalResolveInput,
   BootstrapResponse,
-  BootstrapSnapshot,
-  ConversationRepository,
   CreateRunInput,
   OnboardingInlineTeam,
   OnboardingInput,
   OnboardingResult,
   OrganizationSettingsResponse,
-  PaginatedChannels,
-  PaginatedMessages,
-  PaginatedRuns,
   PermissionContextBuilder,
   RealtimeService,
   ReconcileTeamConfigInput,
   ReconcileTeamConfigResult,
   ReconcileTeamConfigStats,
-  RepositoryReader,
   ResumeRun,
   RegisterOwnerAuthInput,
-  CreateTaskSessionInput,
-  TaskSessionDetail,
   ParsedPlanTask,
   GoalTaskUpdateResult,
-  PaginatedTaskSessions,
-  ActiveSpiritEntry,
   ModelResolver,
   ModelResolverInput,
-  RunSpiritInput,
-  RunSpiritOutcome,
-  SpawnSpiritInput,
   SpiritServiceOptions,
   SchedulerServiceOptions,
   AttachMcpInput,
@@ -220,5 +195,13 @@ export type {
   UpdateOrganizationInput,
 } from './services/index.js';
 
-export { hasCodexAccessToken, readCodexAccessToken } from './utils/codex-auth.js';
+export {
+  CODEX_CLIENT_ID,
+  OPENAI_AUTH_ISSUER,
+  hasCodexLogin,
+  saveCodexTokens,
+  saveUjimaCodexLogin,
+  type CodexTokens,
+} from './utils/codex-auth.js';
 export { hasClaudeCodeLogin } from './utils/claude-code-auth.js';
+export { verifyChatGPTLogin } from './services/provider-probe.js';

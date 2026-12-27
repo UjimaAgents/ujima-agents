@@ -143,8 +143,20 @@ export function updateMessage(db: DbHandle, message: Message): Message {
   // blob on update, matching the saveMessage path. Without this,
   // any edit / re-publish / compaction strips the idempotency
   // token and a subsequent retry would no longer dedupe.
+  // Reactions are only added. Keep those that the caller's older copy does not have.
+  const stored = getMessage(db, payload.organizationId, payload.id)?.metadata;
+  const reactions = [...(stored?.reactions ?? [])];
+  for (const added of payload.metadata?.reactions ?? []) {
+    if (!reactions.some((r) => r.memberId === added.memberId && r.emoji === added.emoji)) reactions.push(added);
+  }
+  const takenBy = payload.metadata?.takenBy ?? stored?.takenBy;
+  const metadata = {
+    ...payload.metadata,
+    ...(reactions.length ? { reactions } : {}),
+    ...(takenBy ? { takenBy } : {}),
+  };
   const metadataBlob: Record<string, unknown> = {
-    ...(payload.metadata ?? {}),
+    ...metadata,
     ...(payload.clientMessageId ? { clientMessageId: payload.clientMessageId } : {}),
   };
 
@@ -186,7 +198,7 @@ export function updateMessage(db: DbHandle, message: Message): Message {
     payload.id,
   );
 
-  return payload;
+  return { ...payload, metadata };
 }
 
 export function getMessage(
@@ -281,6 +293,71 @@ export function listMessages(
   return messagePage(db, rows, limit);
 }
 
+// Trace records and compacted sources are hidden from unread counts.
+const VISIBLE_MESSAGE = `COALESCE(json_extract(metadata, '$.traceOnly'), 0) = 0
+    AND json_extract(metadata, '$.compactedInto') IS NULL`;
+
+/** Use each thread's read cursor as the lower bound of its history index scan. */
+export function countUnreadByThread(
+  db: DbHandle,
+  organizationId: string,
+  memberId: string,
+  threadIds: readonly string[],
+): Map<string, number> {
+  if (!threadIds.length) return new Map();
+  const rows = db.prepare(
+    `SELECT requested.value AS thread_id,
+       (SELECT COUNT(*) FROM messages
+        WHERE organization_id = ? AND thread_id = requested.value
+          AND created_at > COALESCE(r.last_read_at, '')
+          AND sender_id <> ? AND ${VISIBLE_MESSAGE}) AS unread
+     FROM json_each(?) AS requested
+     LEFT JOIN conversation_reads AS r
+       ON r.organization_id = ? AND r.member_id = ? AND r.thread_id = requested.value`,
+  ).all(organizationId, memberId, JSON.stringify(threadIds), organizationId, memberId) as {
+    thread_id: string; unread: number;
+  }[];
+  return new Map(rows.map(({ thread_id, unread }) => [thread_id, unread]));
+}
+
+/** The newest message people see in each thread. */
+export function lastMessageByThread(
+  db: DbHandle,
+  organizationId: string,
+  threadIds: readonly string[],
+): Map<string, { senderId: string; content: string }> {
+  const rows = db.prepare(
+    `SELECT requested.value AS thread_id, m.sender_id, m.content
+     FROM json_each(?) AS requested
+     JOIN messages AS m ON m.rowid = (
+       SELECT rowid FROM messages
+        WHERE organization_id = ? AND thread_id = requested.value
+          AND kind <> 'system' AND content <> '' AND ${VISIBLE_MESSAGE}
+        ORDER BY created_at DESC, id DESC LIMIT 1)`,
+  ).all(JSON.stringify(threadIds), organizationId) as { thread_id: string; sender_id: string; content: string }[];
+  return new Map(rows.map((row) => [row.thread_id, { senderId: row.sender_id, content: row.content }]));
+}
+
+/** Files whose name has every term, newest first, each with the last message that carries it. */
+export function searchThreadFiles(
+  db: DbHandle,
+  organizationId: string,
+  threadIds: readonly string[],
+  terms: readonly string[],
+  limit: number,
+): { id: string; filename: string; messageId: string; threadId: string; senderId: string; createdAt: string }[] {
+  return db.prepare(
+    `SELECT a.id, a.filename, m.id AS messageId, m.thread_id AS threadId, m.sender_id AS senderId,
+            MAX(m.created_at) AS createdAt
+     FROM attachments AS a
+     JOIN message_attachments AS ma ON ma.attachment_id = a.id
+     JOIN messages AS m ON m.id = ma.message_id
+     WHERE a.organization_id = ? AND m.thread_id IN (SELECT value FROM json_each(?)) AND ${VISIBLE_MESSAGE}
+       ${terms.map(() => 'AND instr(lower(a.filename), ?) > 0').join(' ')}
+     GROUP BY a.id ORDER BY createdAt DESC LIMIT ?`,
+  ).all(organizationId, JSON.stringify(threadIds), ...terms, limit) as never;
+}
+
 export function countMessagesSince(
   db: DbHandle,
   organizationId: string,
@@ -291,7 +368,8 @@ export function countMessagesSince(
   } = {},
 ): number {
   const params: (string | number)[] = [organizationId, threadId];
-  let query = 'SELECT COUNT(*) AS count FROM messages WHERE organization_id = ? AND thread_id = ?';
+  let query = `SELECT COUNT(*) AS count FROM messages WHERE organization_id = ? AND thread_id = ?
+    AND ${VISIBLE_MESSAGE}`;
 
   if (input.since) {
     query += ' AND created_at > ?';
@@ -306,21 +384,81 @@ export function countMessagesSince(
   return typeof row?.count === 'number' ? row.count : 0;
 }
 
+/** The messages of a thread or channel that no summary has replaced, oldest first. */
+export function listUncompactedMessages(
+  db: DbHandle,
+  organizationId: string,
+  scope: { threadId: string } | { channelId: string },
+): Message[] {
+  const [column, id] = 'threadId' in scope ? ['thread_id', scope.threadId] : ['channel_id', scope.channelId];
+  const rows = db.prepare(
+    `SELECT * FROM messages
+     WHERE organization_id = ?
+       AND ${column} = ?
+       AND json_extract(metadata, '$.compactedInto') IS NULL
+     ORDER BY created_at ASC, id ASC`,
+  ).all(organizationId, id) as Row[];
+  return messagePage(db, rows, rows.length).data;
+}
+
+export interface TokenUsageRow {
+  memberId: string;
+  /** UTC date, YYYY-MM-DD. */
+  day: string;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/**
+ * Tokens of the runs since `since`, per member and day, newest day first.
+ * Older runs have no tokens of their own, so theirs come from their messages.
+ */
+export function listTokenUsage(db: DbHandle, organizationId: string, since: string): TokenUsageRow[] {
+  return db.prepare(
+    `WITH used AS (
+       SELECT agent_id AS member_id, started_at AS at, input_tokens, output_tokens
+         FROM runs
+        WHERE organization_id = ? AND started_at >= ? AND output_tokens IS NOT NULL
+       UNION ALL
+       SELECT sender_id, created_at, input_tokens, output_tokens
+         FROM messages
+        WHERE organization_id = ? AND created_at >= ?
+          AND COALESCE(input_tokens, output_tokens) IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM runs
+             WHERE runs.id = json_extract(messages.metadata, '$.runId') AND runs.output_tokens IS NOT NULL
+          )
+     )
+     SELECT member_id AS memberId,
+            substr(at, 1, 10) AS day,
+            SUM(COALESCE(input_tokens, 0)) AS inputTokens,
+            SUM(COALESCE(output_tokens, 0)) AS outputTokens
+       FROM used
+      GROUP BY day, member_id
+      ORDER BY day DESC, member_id`,
+  ).all(organizationId, since, organizationId, since) as TokenUsageRow[];
+}
+
+/** Size of the messages that no summary has replaced, with the tool work of their runs. */
 export function countUncompactedMessageChars(
   db: DbHandle,
   organizationId: string,
   threadId: string,
 ): number {
   const row = db.prepare(
-    `SELECT COALESCE(SUM(LENGTH(content)), 0) AS count
-     FROM messages
-     WHERE organization_id = ?
-       AND thread_id = ?
-       AND json_extract(metadata, '$.compactedInto') IS NULL
-       AND content NOT LIKE '[[CONVERSATION_SUMMARY_%'
-       AND content NOT LIKE '[[CONVERSATION_COMPACTED_%'
-       AND content NOT LIKE '[[CONVERSATION_ARCHIVE_%'`,
-  ).get(organizationId, threadId) as { count?: number } | undefined;
+    `WITH visible AS (
+       SELECT LENGTH(content) + LENGTH(tool_calls) AS chars, json_extract(metadata, '$.runId') AS run_id
+       FROM messages
+       WHERE organization_id = ?
+         AND thread_id = ?
+         AND json_extract(metadata, '$.compactedInto') IS NULL
+     )
+     SELECT
+       (SELECT COALESCE(SUM(chars), 0) FROM visible)
+       + (SELECT COALESCE(SUM(LENGTH(input) + LENGTH(COALESCE(output, ''))), 0)
+          FROM run_steps
+          WHERE organization_id = ? AND run_id IN (SELECT run_id FROM visible)) AS count`,
+  ).get(organizationId, threadId, organizationId) as { count?: number } | undefined;
   return typeof row?.count === 'number' ? row.count : 0;
 }
 
@@ -357,28 +495,42 @@ export function listChannelMessages(
   return messagePage(db, rows, limit);
 }
 
+/** One channel with all its threads, or a set of threads. */
+export type MessageSearchScope = string | { threadIds: readonly string[] };
+
+export interface MessageSearchOptions {
+  cursor?: string;
+  since?: string;
+  limit?: number;
+  ranked?: boolean;
+  /** Also match words that only start with a search term. */
+  prefix?: boolean;
+}
+
+function searchScopeClause(scope: MessageSearchScope): { sql: string; param: string } {
+  return typeof scope === 'string'
+    ? { sql: 'channel_id = ?', param: scope }
+    : { sql: 'thread_id IN (SELECT value FROM json_each(?))', param: JSON.stringify(scope.threadIds) };
+}
+
 export function searchChannelMessages(
   db: DbHandle,
   organizationId: string,
-  channelId: string,
+  scope: MessageSearchScope,
   queryText: string,
-  options: {
-    cursor?: string;
-    since?: string;
-    limit?: number;
-    ranked?: boolean;
-  } = {},
+  options: MessageSearchOptions = {},
 ): PaginatedMessages {
   const limit = options.limit ?? 50;
   const terms = normalizeSearchTerms(queryText);
-  const safeFtsQuery = buildSafeFtsQuery(terms);
-  const params: (string | number)[] = [organizationId, channelId, safeFtsQuery];
+  const safeFtsQuery = buildSafeFtsQuery(terms, options.prefix);
+  const scopeClause = searchScopeClause(scope);
+  const params: (string | number)[] = [organizationId, scopeClause.param, safeFtsQuery];
   let innerQuery = `
     SELECT m.*, bm25(messages_fts) AS search_rank
       FROM messages_fts f
       JOIN messages m ON m.rowid = f.rowid
      WHERE m.organization_id = ?
-       AND m.channel_id = ?
+       AND m.${scopeClause.sql}
        AND messages_fts MATCH ?
   `;
 
@@ -429,7 +581,7 @@ export function searchChannelMessages(
   } catch {
     // User-entered search text can contain broken FTS syntax like unmatched
     // quotes. Fall back to substring search instead of surfacing an SQL error.
-    return searchChannelMessagesBySubstring(db, organizationId, channelId, terms, options);
+    return searchChannelMessagesBySubstring(db, organizationId, scope, terms, options);
   }
 }
 
@@ -438,18 +590,6 @@ function rowSearchRank(row: Row | undefined): number {
   const raw = row['search_rank'];
   const rank = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
   return Number.isFinite(rank) ? rank : Number.POSITIVE_INFINITY;
-}
-
-export function deleteMessages(
-  db: DbHandle,
-  organizationId: string,
-  messageIds: string[],
-): void {
-  if (messageIds.length === 0) return;
-  const del = db.prepare('DELETE FROM messages WHERE organization_id = ? AND id = ?');
-  for (const messageId of messageIds) {
-    del.run(organizationId, messageId);
-  }
 }
 
 function rowToMessage(row: Row, attachments: Attachment[] = []): Message {
@@ -538,27 +678,27 @@ function normalizeSearchTerms(queryText: string): string[] {
     .split(/\s+/)
     .map((term) => term.trim())
     .filter(Boolean);
+  // The index holds words only: a lone "&" or emoji would match nothing.
+  const words = terms.filter((term) => /[\p{L}\p{N}]/u.test(term));
+  if (words.length > 0) return words;
   return terms.length > 0 ? terms : [queryText.trim()];
 }
 
-function buildSafeFtsQuery(terms: string[]): string {
-  return terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(' AND ');
+function buildSafeFtsQuery(terms: string[], prefix = false): string {
+  return terms.map((term) => `"${term.replaceAll('"', '""')}"${prefix ? '*' : ''}`).join(' AND ');
 }
 
 function searchChannelMessagesBySubstring(
   db: DbHandle,
   organizationId: string,
-  channelId: string,
+  scope: MessageSearchScope,
   terms: string[],
-  options: {
-    cursor?: string;
-    since?: string;
-    limit?: number;
-  },
+  options: MessageSearchOptions,
 ): PaginatedMessages {
   const limit = options.limit ?? 50;
-  const params: (string | number)[] = [organizationId, channelId];
-  let innerQuery = 'SELECT * FROM messages WHERE organization_id = ? AND channel_id = ?';
+  const scopeClause = searchScopeClause(scope);
+  const params: (string | number)[] = [organizationId, scopeClause.param];
+  let innerQuery = `SELECT * FROM messages WHERE organization_id = ? AND ${scopeClause.sql}`;
 
   for (const term of terms) {
     innerQuery += " AND lower(content) LIKE ? ESCAPE '\\'";

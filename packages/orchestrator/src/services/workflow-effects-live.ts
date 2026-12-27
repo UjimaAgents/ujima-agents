@@ -3,17 +3,14 @@ import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import {
   SocketEventNames,
-  channelRoom,
-  orgRoom,
-  threadRoom,
-  type RunState,
 } from '@ujima/shared';
 import type { ApiRepository } from './repository-reader.js';
 import type { ConversationService } from './conversation.js';
 import type { GoalSystemService, ParsedPlanTask } from './goal-system.js';
-import type { CreateRunInput } from './spirit-types.js';
+import type { SpiritService } from './spirit.js';
 import type { RealtimeService } from './context.js';
 import { buildSystemMessage } from './message-factory.js';
+import { loadSkill } from './plugin-registry.js';
 import type {
   NotifyInitiatorInput,
   PostRunCardInput,
@@ -45,7 +42,7 @@ export interface LiveWorkflowEffectsDeps {
   repo: ApiRepository;
   conversations: Pick<ConversationService, 'publishMessage'>;
   goals: Pick<GoalSystemService, 'start'>;
-  spirits: { createRun(input: CreateRunInput): Promise<RunState> };
+  spirits: Pick<SpiritService, 'createRun' | 'cancelRun'>;
   /** Resolve the workspace filesystem root for an org (for output verification). */
   getWorkspaceRoot(organizationId: string): string | undefined;
   realtime?: Pick<RealtimeService, 'emit'>;
@@ -131,37 +128,13 @@ export class LiveWorkflowEffects implements WorkflowEffects {
     organizationId: string,
     skills: { skillName: string; arguments?: Record<string, unknown> }[],
   ): string[] {
-    if (!skills || skills.length === 0) return [];
-    const installed = this.deps.repo.listOrganizationSkillInstalls?.(organizationId) ?? [];
-    const blocks: string[] = [];
-    for (const ref of skills) {
-      const skill = installed.find((s) => s.commandName === ref.skillName);
-      if (!skill) continue;
-      const plugin = this.deps.repo.getPluginInstall?.(organizationId, skill.pluginInstallId);
-      if (!plugin) continue;
-      let markdown: string | null = null;
-      try {
-        markdown = readFileSync(resolve(plugin.localPath, skill.skillPath), 'utf8');
-      } catch {
-        markdown = null;
-      }
-      if (!markdown) continue;
-      const argsText =
-        ref.arguments && Object.keys(ref.arguments).length > 0 ? JSON.stringify(ref.arguments) : '';
-      blocks.push(
-        [
-          '<loaded_skill>',
-          `  <name>${skill.commandName}</name>`,
-          `  <description>${skill.description}</description>`,
-          `  <arguments>${argsText}</arguments>`,
-          '  <instructions>',
-          markdown.trim(),
-          '  </instructions>',
-          '</loaded_skill>',
-        ].join('\n'),
-      );
-    }
-    return blocks;
+    if (skills.length === 0) return [];
+    const installed = this.deps.repo.listOrganizationSkillInstalls(organizationId);
+    return skills.flatMap(({ skillName, arguments: args }) => {
+      const skill = installed.find((s) => s.commandName === skillName);
+      const hasArguments = args && Object.keys(args).length > 0;
+      return (skill && loadSkill(this.deps.repo, skill, hasArguments ? JSON.stringify(args) : '')) ?? [];
+    });
   }
 
   async raiseApproval(_input: RaiseApprovalInput): Promise<{ approvalRequestId: string }> {
@@ -213,6 +186,8 @@ export class LiveWorkflowEffects implements WorkflowEffects {
       if (relativePath.startsWith('..') || isAbsolute(relativePath)) return null;
       const stat = statSync(abs);
       if (!stat.isFile()) return null;
+      // The change time also moves when a file is renamed. Clocks of file systems lag a little.
+      if (input.since && stat.ctimeMs < Date.parse(input.since) - 1000) return null;
       const realRoot = realpathSync(rootPath);
       const realPath = realpathSync(abs);
       if (realPath !== realRoot && !realPath.startsWith(`${realRoot}${sep}`)) return null;
@@ -230,6 +205,12 @@ export class LiveWorkflowEffects implements WorkflowEffects {
     return this.deps.repo.getRun(input.organizationId, input.runId)?.status ?? null;
   }
 
+  cancelRun(input: { organizationId: string; runId: string }): void {
+    // A child run that failed to start has no row to cancel.
+    if (!this.deps.repo.getRun(input.organizationId, input.runId)) return;
+    this.deps.spirits.cancelRun(input.organizationId, input.runId, 'Workflow aborted');
+  }
+
   publishRunUpdated(input: WorkflowRunLiveUpdate): void {
     if (!this.deps.realtime) return;
     this.deps.realtime.emit(
@@ -239,11 +220,6 @@ export class LiveWorkflowEffects implements WorkflowEffects {
         run: input.run,
         nodeRuns: input.nodeRuns,
       },
-      [
-        orgRoom(input.organizationId),
-        channelRoom(input.run.channelId),
-        threadRoom(input.run.threadId),
-      ],
     );
   }
 

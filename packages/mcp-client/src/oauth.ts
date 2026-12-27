@@ -1,394 +1,233 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { createServer, type Server } from 'node:http';
+// Sign-in for remote connectors: OAuth 2.1 with PKCE, on top of the MCP SDK.
+//
+// The transport does not get the SDK's own `authProvider`. With that, a failed
+// refresh starts a whole new sign-in in the middle of a run, and requests that
+// run side by side each spend the same refresh token, which providers that
+// rotate it treat as theft. The caller owns the tokens instead (`ConnectorAuth`).
 
-/**
- * OAuth 2.1 + PKCE authorization-code flow for remote MCP connectors:
- * protected-resource discovery (origin fallback), AS metadata,
- * RFC 7591 dynamic client registration, S256 PKCE against a loopback
- * callback server, then token exchange/refresh. Tokens never touch
- * disk here — callers persist them through the secret store
- * (headersKeyRef on the mcp_servers row).
- */
+import {
+  discoverOAuthServerInfo,
+  exchangeAuthorization,
+  refreshAuthorization,
+  registerClient,
+  startAuthorization,
+} from '@modelcontextprotocol/sdk/client/auth.js';
+import {
+  InvalidClientError,
+  InvalidGrantError,
+  OAuthError,
+  UnauthorizedClientError,
+} from '@modelcontextprotocol/sdk/server/auth/errors.js';
+import type {
+  AuthorizationServerMetadata,
+  OAuthClientInformationFull,
+  OAuthTokens,
+} from '@modelcontextprotocol/sdk/shared/auth.js';
+import { checkResourceAllowed } from '@modelcontextprotocol/sdk/shared/auth-utils.js';
 
-export interface PkcePair {
-  verifier: string;
-  challenge: string;
+const PROVIDER_TIMEOUT_MS = 15_000;
+
+/** What a run, a Test and the settings page say about a connector that answers 401. */
+export const SIGN_IN_NEEDED =
+  'This connector needs sign-in. The owner can sign in under Settings → Tools.';
+
+/** Safe to show: never holds an answer from the provider, which could contain a token. */
+export class SignInError extends Error {}
+
+/** Everything a token request needs, fixed when the sign-in starts, so that tokens only ever go where it began. */
+interface SignInProvider {
+  connectorUrl: string;
+  authorizationServerUrl: string;
+  metadata: AuthorizationServerMetadata;
+  client: OAuthClientInformationFull;
+  resource?: string;
 }
 
-export interface AuthorizationServerMetadata {
-  issuer: string;
-  authorization_endpoint: string;
-  token_endpoint: string;
-  registration_endpoint?: string;
-  scopes_supported?: string[];
-  code_challenge_methods?: string[];
+export interface PendingSignIn extends SignInProvider {
+  redirectUrl: string;
+  codeVerifier: string;
 }
 
-export interface RegisteredClient {
-  clientId: string;
-}
-
-export interface OAuthTokenSet {
+export interface ConnectorSignIn extends SignInProvider {
   accessToken: string;
   refreshToken?: string;
-  /** Epoch ms. Absent when the AS did not send `expires_in`. */
+  /** Milliseconds since the epoch. Absent when the provider does not say. */
   expiresAt?: number;
-  tokenType?: string;
-  scope?: string;
 }
 
-export class OAuthFlowError extends Error {
-  readonly status?: number;
-  constructor(message: string, status?: number) {
-    super(message);
-    this.name = 'OAuthFlowError';
-    this.status = status;
-  }
+/** Gives a connection its access token. The connection never sees the refresh token. */
+export interface ConnectorAuth {
+  /** Differs for every sign-in, so that a connection is not reused for another account. */
+  id: string | undefined;
+  token(): Promise<string | undefined>;
+  /** The connector refused this token, or asked for one. Undefined when only a new sign-in helps. */
+  renew(refused: string | undefined): Promise<string | undefined>;
 }
 
-function pkceChallenge(verifier: string): string {
-  return createHash('sha256').update(verifier).digest('base64url');
+export function isLoopbackHost(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
 }
 
-export function createPkcePair(): PkcePair {
-  const verifier = randomBytes(32).toString('base64url');
-  return { verifier, challenge: pkceChallenge(verifier) };
-}
-
-function joinUrl(base: string, path: string): string {
-  return `${base.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
-}
-
-async function fetchJson(url: string, init?: RequestInit): Promise<unknown> {
-  const res = await fetch(url, init);
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new OAuthFlowError(
-      `oauth: ${init?.method ?? 'GET'} ${url} failed (${res.status})${body ? `: ${body.slice(0, 200)}` : ''}`,
-      res.status,
-    );
-  }
-  return res.json();
-}
-
-/**
- * Resolve the authorization-server issuer for an MCP resource URL per
- * the protected-resource metadata spec. Falls back to the resource
- * origin when the well-known document is absent (404), which is what
- * several vendors shipped before publishing metadata.
- */
-export async function discoverAuthorizationServer(resourceUrl: string): Promise<string> {
-  const url = new URL(resourceUrl);
-  const wellKnown = joinUrl(url.origin, '/.well-known/oauth-protected-resource');
-  try {
-    const doc = (await fetchJson(wellKnown)) as { authorization_servers?: string[] };
-    const first = doc.authorization_servers?.[0];
-    if (first) return first;
-  } catch (err) {
-    // 404 → no metadata document; fall through to origin fallback.
-    // Any other failure is a real discovery error worth surfacing.
-    if (!(err instanceof OAuthFlowError && err.status === 404)) throw err;
-  }
-  return url.origin;
-}
-
-const AUTH_METADATA_PATHS = [
-  '/.well-known/oauth-authorization-server',
-  '/.well-known/openid-configuration',
-];
-
-export async function fetchAuthorizationServerMetadata(
-  issuer: string,
-): Promise<AuthorizationServerMetadata> {
-  let lastError: unknown;
-  for (const path of AUTH_METADATA_PATHS) {
-    try {
-      return (await fetchJson(joinUrl(issuer, path))) as AuthorizationServerMetadata;
-    } catch (err) {
-      lastError = err;
+/** Finds the connector's provider, registers Ujima there, and returns the page the owner must open. */
+export async function beginSignIn(input: {
+  connectorUrl: string;
+  redirectUrl: string;
+  state: string;
+}): Promise<{ authorizationUrl: string; pending: PendingSignIn }> {
+  const { connectorUrl, redirectUrl, state } = input;
+  const fetchFn = providerFetch(connectorUrl);
+  return asSignInError(async () => {
+    const { authorizationServerUrl, authorizationServerMetadata: metadata, resourceMetadata } =
+      await discoverOAuthServerInfo(connectorUrl, { fetchFn });
+    if (!metadata) throw new SignInError('This connector does not offer sign-in.');
+    if (!metadata.registration_endpoint) {
+      throw new SignInError('The provider does not let apps register themselves. Use an access token in the headers instead.');
     }
-  }
-  // RFC 8414 path-inserted form for issuers that live under a path
-  // (`https://auth.example.com/tenant1` →
-  // `/.well-known/oauth-authorization-server/tenant1`).
-  try {
-    const issuerUrl = new URL(issuer);
-    if (issuerUrl.pathname && issuerUrl.pathname !== '/') {
-      return (await fetchJson(
-        joinUrl(
-          issuerUrl.origin,
-          `/.well-known/oauth-authorization-server${issuerUrl.pathname.replace(/\/+$/, '')}`,
-        ),
-      )) as AuthorizationServerMetadata;
+    if (!metadata.code_challenge_methods_supported?.includes('S256')) {
+      throw new SignInError('The provider does not support PKCE, which keeps a sign-in from being stolen.');
     }
-  } catch (err) {
-    lastError = err;
+    const resource = resourceMetadata?.resource;
+    if (resource && !checkResourceAllowed({ requestedResource: connectorUrl, configuredResource: resource })) {
+      throw new SignInError('The connector describes a sign-in for another address.');
+    }
+    assertProviderUrl(metadata.authorization_endpoint, connectorUrl);
+
+    const scope = resourceMetadata?.scopes_supported?.join(' ') || undefined;
+    const client = await registerClient(authorizationServerUrl, {
+      metadata,
+      clientMetadata: {
+        client_name: 'Ujima',
+        redirect_uris: [redirectUrl],
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+        token_endpoint_auth_method: 'none',
+      },
+      scope,
+      fetchFn,
+    });
+    const { authorizationUrl, codeVerifier } = await startAuthorization(authorizationServerUrl, {
+      metadata,
+      clientInformation: client,
+      redirectUrl,
+      scope,
+      state,
+      resource: resource ? new URL(resource) : undefined,
+    });
+    return {
+      authorizationUrl: authorizationUrl.href,
+      pending: { connectorUrl, authorizationServerUrl, metadata, client, resource, redirectUrl, codeVerifier },
+    };
+  });
+}
+
+/** Trades the code from the callback for tokens. `issuer` is the callback's `iss`, when it has one. */
+export async function finishSignIn(
+  { redirectUrl, codeVerifier, ...provider }: PendingSignIn,
+  callback: { code: string; issuer?: string },
+): Promise<ConnectorSignIn> {
+  // A code from another provider must not reach this one (RFC 9207).
+  if (callback.issuer !== undefined && callback.issuer !== provider.metadata.issuer) {
+    throw new SignInError('The answer came from another provider than the one we asked.');
   }
-  throw new OAuthFlowError(
-    `oauth: authorization server metadata not found for ${issuer}: ${
-      lastError instanceof Error ? lastError.message : String(lastError)
-    }`,
+  return asSignInError(async () =>
+    withTokens(
+      provider,
+      await exchangeAuthorization(provider.authorizationServerUrl, {
+        ...tokenRequest(provider),
+        authorizationCode: callback.code,
+        codeVerifier,
+        redirectUri: redirectUrl,
+      }),
+    ),
   );
 }
 
-export async function registerDynamicClient(
-  metadata: AuthorizationServerMetadata,
-  redirectUris: string[],
-  clientName = 'Ujima Agents',
-): Promise<RegisteredClient> {
-  if (!metadata.registration_endpoint) {
-    throw new OAuthFlowError(
-      'oauth: authorization server does not advertise a dynamic registration endpoint',
-    );
-  }
-  const doc = (await fetchJson(metadata.registration_endpoint, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      client_name: clientName,
-      redirect_uris: redirectUris,
-      grant_types: ['authorization_code', 'refresh_token'],
-      response_types: ['code'],
-      token_endpoint_auth_method: 'none',
-    }),
-  })) as { client_id?: string };
-  if (!doc.client_id) {
-    throw new OAuthFlowError('oauth: dynamic registration response missing client_id');
-  }
-  return { clientId: doc.client_id };
-}
-
-export function buildAuthorizationUrl(input: {
-  metadata: AuthorizationServerMetadata;
-  clientId: string;
-  redirectUri: string;
-  verifier: string;
-  state: string;
-  resource: string;
-  scope?: string;
-}): string {
-  const url = new URL(input.metadata.authorization_endpoint);
-  url.searchParams.set('response_type', 'code');
-  url.searchParams.set('client_id', input.clientId);
-  url.searchParams.set('redirect_uri', input.redirectUri);
-  url.searchParams.set('state', input.state);
-  url.searchParams.set('code_challenge', pkceChallenge(input.verifier));
-  url.searchParams.set('code_challenge_method', 'S256');
-  if (input.scope) url.searchParams.set('scope', input.scope);
-  // RFC 8706 resource indicator — MCP servers validate the audience.
-  url.searchParams.set('resource', input.resource);
-  return url.toString();
-}
-
-interface TokenResponseDoc {
-  access_token?: string;
-  refresh_token?: string;
-  expires_in?: number;
-  token_type?: string;
-  scope?: string;
-  error?: string;
-  error_description?: string;
-}
-
-function toTokenSet(doc: TokenResponseDoc): OAuthTokenSet {
-  if (!doc.access_token) {
-    throw new OAuthFlowError(
-      `oauth: token endpoint returned no access_token${
-        doc.error ? ` (${doc.error}${doc.error_description ? `: ${doc.error_description}` : ''})` : ''
-      }`,
-    );
-  }
-  return {
-    accessToken: doc.access_token,
-    ...(doc.refresh_token ? { refreshToken: doc.refresh_token } : {}),
-    ...(typeof doc.expires_in === 'number'
-      ? { expiresAt: Date.now() + doc.expires_in * 1000 }
-      : {}),
-    ...(doc.token_type ? { tokenType: doc.token_type } : {}),
-    ...(doc.scope ? { scope: doc.scope } : {}),
-  };
-}
-
-async function postTokenForm(
-  tokenEndpoint: string,
-  form: Record<string, string>,
-): Promise<OAuthTokenSet> {
-  const res = await fetch(tokenEndpoint, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams(form).toString(),
-  });
-  const doc = (await res.json().catch(() => ({}))) as TokenResponseDoc;
-  if (!res.ok) {
-    throw new OAuthFlowError(
-      `oauth: token request failed (${res.status})${
-        doc.error ? `: ${doc.error}${doc.error_description ? ` — ${doc.error_description}` : ''}` : ''
-      }`,
-      res.status,
-    );
-  }
-  return toTokenSet(doc);
-}
-
-export function exchangeAuthorizationCode(input: {
-  metadata: AuthorizationServerMetadata;
-  code: string;
-  verifier: string;
-  redirectUri: string;
-  clientId: string;
-  resource: string;
-}): Promise<OAuthTokenSet> {
-  return postTokenForm(input.metadata.token_endpoint, {
-    grant_type: 'authorization_code',
-    code: input.code,
-    code_verifier: input.verifier,
-    redirect_uri: input.redirectUri,
-    client_id: input.clientId,
-    resource: input.resource,
-  });
-}
-
-export function refreshAccessToken(input: {
-  metadata: AuthorizationServerMetadata;
-  refreshToken: string;
-  clientId: string;
-  resource: string;
-}): Promise<OAuthTokenSet> {
-  return postTokenForm(input.metadata.token_endpoint, {
-    grant_type: 'refresh_token',
-    refresh_token: input.refreshToken,
-    client_id: input.clientId,
-    resource: input.resource,
-  });
-}
-
-export function isTokenExpired(tokens: OAuthTokenSet, skewMs = 30_000): boolean {
-  if (!tokens.expiresAt) return false;
-  return Date.now() >= tokens.expiresAt - skewMs;
-}
-
-export interface LoopbackCallback {
-  redirectUri: string;
-  waitForCallback(timeoutMs?: number): Promise<URLSearchParams>;
-  close(): Promise<void>;
-}
-
-/**
- * Binds an ephemeral 127.0.0.1 listener and resolves the vendor's
- * redirect. The redirect URI is therefore an exact
- * `http://127.0.0.1:<port>/callback` — safe to hand to dynamic
- * registration and the authorize request.
- */
-export async function startLoopbackCallback(): Promise<LoopbackCallback> {
-  let settle: ((params: URLSearchParams) => void) | undefined;
-  const server: Server = createServer((req, res) => {
-    const parsed = new URL(req.url ?? '/', 'http://127.0.0.1');
-    res.writeHead(200, { 'content-type': 'text/html' });
-    res.end(
-      '<!DOCTYPE html><html><body style="font-family:system-ui;padding:2rem">' +
-        '<h2>Ujima connector authorized</h2><p>You can close this tab.</p></body></html>',
-      () => {
-        const resolveRef = settle;
-        settle = undefined;
-        resolveRef?.(parsed.searchParams);
-      },
-    );
-  });
-  const actualPort = await new Promise<number>((resolveListen, rejectListen) => {
-    server.once('error', rejectListen);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      resolveListen(typeof address === 'object' && address ? address.port : 0);
-    });
-  });
-  return {
-    redirectUri: `http://127.0.0.1:${actualPort}/callback`,
-    waitForCallback(timeoutMs = 5 * 60_000) {
-      return new Promise<URLSearchParams>((resolvePromise, rejectPromise) => {
-        const timer = setTimeout(() => {
-          settle = undefined;
-          rejectPromise(new OAuthFlowError('oauth: timed out waiting for the provider callback'));
-        }, timeoutMs);
-        settle = (params) => {
-          clearTimeout(timer);
-          settle = undefined;
-          resolvePromise(params);
-        };
-      });
-    },
-    close() {
-      return new Promise((resolveClose) => server.close(() => resolveClose()));
-    },
-  };
-}
-
-export interface ConnectorOAuthResult {
-  tokens: OAuthTokenSet;
-  /** `Authorization: Bearer <accessToken>` header map for headersKeyRef. */
-  headers: Record<string, string>;
-  metadata: AuthorizationServerMetadata;
-  client: RegisteredClient;
-}
-
-/**
- * Full flow: discovery → registration → local loopback listener → user
- * visits the authorize URL in their browser → code exchange. Returns
- * ready-to-store bearer headers.
- */
-export async function runConnectorOAuthFlow(input: {
-  resourceUrl: string;
-  scope?: string;
-  /** Called with the authorization URL so the host can open a browser. */
-  openAuthorizeUrl?: (url: string) => void;
-  timeoutMs?: number;
-}): Promise<ConnectorOAuthResult> {
-  const resource = new URL(input.resourceUrl).toString();
-  const issuer = await discoverAuthorizationServer(resource);
-  const metadata = await fetchAuthorizationServerMetadata(issuer);
-  const cb = await startLoopbackCallback();
-  try {
-    const client = await registerDynamicClient(metadata, [cb.redirectUri]);
-    const verifier = createPkcePair();
-    const state = randomUUID();
-    const authorizeUrl = buildAuthorizationUrl({
-      metadata,
-      clientId: client.clientId,
-      redirectUri: cb.redirectUri,
-      verifier: verifier.verifier,
-      state,
-      resource,
-      ...(input.scope !== undefined ? { scope: input.scope } : {}),
-    });
-    input.openAuthorizeUrl?.(authorizeUrl);
-    const params = await cb.waitForCallback(input.timeoutMs);
-    const error = params.get('error');
-    if (error) {
-      throw new OAuthFlowError(
-        `oauth: provider returned "${error}"${
-          params.get('error_description') ? `: ${params.get('error_description')}` : ''
-        }`,
-      );
+/** Null when the provider no longer accepts this sign-in. Throws when it could not be asked. */
+export async function refreshSignIn(signIn: ConnectorSignIn): Promise<ConnectorSignIn | null> {
+  const { refreshToken } = signIn;
+  if (!refreshToken) return null;
+  return asSignInError(async () => {
+    try {
+      const tokens = await refreshAuthorization(signIn.authorizationServerUrl, { ...tokenRequest(signIn), refreshToken });
+      return withTokens(signIn, tokens);
+    } catch (error) {
+      if (
+        error instanceof InvalidGrantError ||
+        error instanceof InvalidClientError ||
+        error instanceof UnauthorizedClientError
+      ) {
+        return null;
+      }
+      throw error;
     }
-    const code = params.get('code');
-    if (!code) throw new OAuthFlowError('oauth: callback missing "code" parameter');
-    if (params.get('state') !== state) {
-      throw new OAuthFlowError('oauth: state mismatch — possible CSRF, aborting');
-    }
-    const tokens = await exchangeAuthorizationCode({
-      metadata,
-      code,
-      verifier: verifier.verifier,
-      redirectUri: cb.redirectUri,
-      clientId: client.clientId,
-      resource,
-    });
-    return {
-      tokens,
-      headers: { Authorization: `Bearer ${tokens.accessToken}` },
-      metadata,
-      client,
+  });
+}
+
+/** Sends the access token with every request to the connector, and once more with a new one after a 401. */
+export function signedInFetch(connectorUrl: string, auth: ConnectorAuth) {
+  const { origin } = new URL(connectorUrl);
+  return async (input: string | URL, init?: RequestInit): Promise<Response> => {
+    if (new URL(input).origin !== origin) return fetch(input, init);
+    const send = (token: string | undefined) => {
+      const headers = new Headers(init?.headers);
+      if (token) headers.set('authorization', `Bearer ${token}`);
+      return fetch(input, { ...init, headers });
     };
-  } finally {
-    await cb.close();
+    const token = await auth.token();
+    const response = await send(token);
+    if (response.status !== 401) return response;
+    const renewed = await auth.renew(token);
+    if (!renewed) return response;
+    await response.body?.cancel();
+    return send(renewed);
+  };
+}
+
+function withTokens(provider: SignInProvider, tokens: OAuthTokens): ConnectorSignIn {
+  return {
+    ...provider,
+    accessToken: tokens.access_token,
+    refreshToken: tokens.refresh_token,
+    expiresAt: tokens.expires_in === undefined ? undefined : Date.now() + tokens.expires_in * 1000,
+  };
+}
+
+function tokenRequest({ connectorUrl, metadata, client, resource }: SignInProvider) {
+  return {
+    metadata,
+    clientInformation: client,
+    resource: resource ? new URL(resource) : undefined,
+    fetchFn: providerFetch(connectorUrl),
+  };
+}
+
+/** Discovery lets a connector name any address. Only a connector on this machine may name one on this machine. */
+function assertProviderUrl(address: string | URL, connectorUrl: string): void {
+  const { protocol, hostname, origin } = new URL(address);
+  const allowed = isLoopbackHost(hostname)
+    ? isLoopbackHost(new URL(connectorUrl).hostname)
+    : protocol === 'https:';
+  if (!allowed) throw new SignInError(`Sign-in through ${origin} is not safe, so it was not started.`);
+}
+
+function providerFetch(connectorUrl: string) {
+  return async (address: string | URL, init?: RequestInit): Promise<Response> => {
+    assertProviderUrl(address, connectorUrl);
+    // A redirect would leave the address that was just checked.
+    return fetch(address, { ...init, redirect: 'error', signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS) });
+  };
+}
+
+/** The SDK quotes a malformed answer in its errors, and that may hold a token. */
+async function asSignInError<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof SignInError) throw error;
+    throw new SignInError(
+      error instanceof OAuthError
+        ? `The provider refused the sign-in (${error.errorCode}).`
+        : 'The provider did not answer as expected. Try again later.',
+    );
   }
 }

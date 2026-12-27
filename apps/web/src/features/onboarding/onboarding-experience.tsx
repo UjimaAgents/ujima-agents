@@ -1,45 +1,46 @@
 "use client";
 
 import { normalizeOrgShellApprovalMode } from "@ujima/shared";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import Link from "next/link";
-import { Home, Sparkles } from "lucide-react";
-import { isProviderDraftComplete, normalizeProviderName } from "./api-contract";
+import type { OnboardingTestProviderResponse } from "@ujima/api-schema";
+import { useCallback, useEffect, useState } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { MIN_TEAM_AGENTS, buildOnboardingRequest } from "./api-contract";
-import { clientFetchJson } from "@/lib/client-api";
-import { ActivationOnboardingForm } from "./components/activation-onboarding-form";
-import { OnboardingStepper, OnboardingStepProgress } from "./components/onboarding-stepper";
+import { Logo } from "@/components/ui/agent-face";
+import { loadPresetInstructions } from "@/features/team/role-instructions";
+import { ClientApiError, clientFetchJson } from "@/lib/client-api";
+import { useIsHydrated } from "@/lib/use-is-hydrated";
+import { buildOnboardingRequest, normalizeProviderName } from "./api-contract";
+import { ActivationOnboardingForm, type OnboardingSubmitError } from "./components/activation-onboarding-form";
+import { OnboardingStage } from "./components/onboarding-stage";
+import { StepDots } from "./components/step-dots";
+import {
+  IDLE_PROVIDER_TEST,
+  applyTestedModels,
+  canOpenStep,
+  currentProviderTest,
+  getStepCompletion,
+  providerSignature,
+  providerUsesServerUrl,
+  resolveResumeStep,
+  withPresetInstructions,
+  type ProviderTestState,
+} from "./step-logic";
 import {
   INITIAL_DRAFT,
   ONBOARDING_STEPS,
-  defaultModelForProvider,
-  getModelOptionsForProvider,
   type OnboardingDraft,
   type OnboardingStepId,
   type RolePresetTemplate,
-  type TeamTabId,
 } from "./types";
 
-const TEAM_TABS: TeamTabId[] = ["agents", "channels", "org-chart", "policies", "providers"];
 const ONBOARDING_STORAGE_KEY = "ujima-web-onboarding-session-v3";
 
 interface PersistedOnboardingState {
   activeStep: OnboardingStepId;
-  activeTeamTab: TeamTabId;
   draft: OnboardingDraft;
-}
-
-function subscribe() {
-  return () => undefined;
 }
 
 function isStepId(value: unknown): value is OnboardingStepId {
   return typeof value === "string" && ONBOARDING_STEPS.some((step) => step.id === value);
-}
-
-function isTeamTabId(value: unknown): value is TeamTabId {
-  return typeof value === "string" && TEAM_TABS.includes(value as TeamTabId);
 }
 
 function normalizeDraft(raw: unknown, baseline: OnboardingDraft): OnboardingDraft {
@@ -63,11 +64,6 @@ function normalizeDraft(raw: unknown, baseline: OnboardingDraft): OnboardingDraf
           const rawLlm = typeof (item as { llm?: unknown }).llm === "string" ? (item as { llm: string }).llm : "";
           const llm = (rawLlm.trim() ? normalizeProviderName(rawLlm) : null) ?? fallbackRole?.llm ?? "";
           const model = typeof (item as { model?: unknown }).model === "string" ? (item as { model: string }).model : fallbackRole?.model ?? "";
-          const modelOptions = getModelOptionsForProvider(llm);
-          const repairedModel = modelOptions.some((option) => option.value === model)
-            ? model
-            : defaultModelForProvider(llm);
-
           return {
             id,
             name:
@@ -87,7 +83,7 @@ function normalizeDraft(raw: unknown, baseline: OnboardingDraft): OnboardingDraf
                 ? (item as { instructions: string }).instructions
                 : fallbackRole?.instructions ?? "",
             llm,
-            model: repairedModel,
+            model: model.trim(),
             channelIds: Array.isArray((item as { channelIds?: unknown }).channelIds)
               ? ((item as { channelIds: unknown[] }).channelIds.filter((channelId): channelId is string => typeof channelId === "string"))
               : fallbackRole?.channelIds ?? [],
@@ -96,9 +92,7 @@ function normalizeDraft(raw: unknown, baseline: OnboardingDraft): OnboardingDraf
       : baseline.roles.map((role) => ({
           ...role,
           llm: normalizeProviderName(role.llm) ?? role.llm,
-          model: getModelOptionsForProvider(role.llm).some((option) => option.value === role.model)
-            ? role.model
-            : defaultModelForProvider(role.llm),
+          model: role.model,
         })),
     channels: Array.isArray(source.channels)
       ? source.channels.map((channel, index) => {
@@ -140,6 +134,9 @@ function normalizeDraft(raw: unknown, baseline: OnboardingDraft): OnboardingDraf
                 ? normalizeProviderName((item as { name: string }).name) ?? ""
                 : "",
             apiKey: "",
+            ...(typeof (item as { baseUrl?: unknown }).baseUrl === "string"
+              ? { baseUrl: (item as { baseUrl: string }).baseUrl }
+              : {}),
           };
         })
       : baseline.providers,
@@ -157,39 +154,54 @@ function normalizeDraft(raw: unknown, baseline: OnboardingDraft): OnboardingDraf
           })
         : baseline.policies.shellApprovalMode,
       workspaceBoundaryMode: "hard",
+      ...(source.policies?.decider?.model ? { decider: source.policies.decider } : {}),
     },
   };
 }
 
+
 function getDefaultSession(baseline: OnboardingDraft = INITIAL_DRAFT): PersistedOnboardingState {
-  return {
-    activeStep: "owner",
-    activeTeamTab: "agents",
-    draft: baseline,
-  };
+  // Only a tested provider can suggest a model. Restored drafts keep explicit choices.
+  const roles = baseline.roles.map((role, index) => index === 0 ? { ...role, model: "" } : role);
+  return { activeStep: "owner", draft: { ...baseline, roles } };
 }
 
-function readPersistedSession(baseline: OnboardingDraft = INITIAL_DRAFT): PersistedOnboardingState {
+interface RestoredSession {
+  session: PersistedOnboardingState;
+  /** Secrets the user had entered before a reload; they are never persisted. */
+  droppedSecrets: { password: boolean; apiKey: boolean };
+}
+
+const NO_DROPPED_SECRETS = { password: false, apiKey: false };
+
+function readPersistedSession(baseline: OnboardingDraft = INITIAL_DRAFT): RestoredSession {
   if (typeof window === "undefined") {
-    return getDefaultSession(baseline);
+    return { session: getDefaultSession(baseline), droppedSecrets: NO_DROPPED_SECRETS };
   }
 
   try {
     const rawValue = window.localStorage.getItem(ONBOARDING_STORAGE_KEY);
 
     if (!rawValue) {
-      return getDefaultSession(baseline);
+      return { session: getDefaultSession(baseline), droppedSecrets: NO_DROPPED_SECRETS };
     }
 
     const parsed = JSON.parse(rawValue) as Partial<PersistedOnboardingState>;
+    const draft = normalizeDraft(parsed.draft, baseline);
+    const activeStep = isStepId(parsed.activeStep) ? parsed.activeStep : "owner";
+    const stepIndex = (id: OnboardingStepId) => ONBOARDING_STEPS.findIndex((step) => step.id === id);
 
     return {
-      activeStep: isStepId(parsed.activeStep) ? parsed.activeStep : "organization",
-      activeTeamTab: isTeamTabId(parsed.activeTeamTab) ? parsed.activeTeamTab : "agents",
-      draft: normalizeDraft(parsed.draft, baseline),
+      session: { activeStep, draft },
+      droppedSecrets: {
+        // The user got past the owner step, so they had typed a password.
+        password: stepIndex(activeStep) > stepIndex("owner"),
+        // The user got past the provider step, so they had typed a key (if the provider needs one).
+        apiKey: stepIndex(activeStep) > stepIndex("provider"),
+      },
     };
   } catch {
-    return getDefaultSession(baseline);
+    return { session: getDefaultSession(baseline), droppedSecrets: NO_DROPPED_SECRETS };
   }
 }
 
@@ -207,43 +219,14 @@ function createAttemptId(): string {
   }
 }
 
-function isOrganizationStepComplete(draft: OnboardingDraft) {
-  return Boolean(draft.organizationName.trim() && draft.workspaceRoot.trim());
-}
-
-function isOwnerStepComplete(draft: OnboardingDraft) {
-  return Boolean(
-    draft.ownerName.trim() &&
-      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(draft.ownerEmail.trim()) &&
-      draft.ownerPassword.trim().length >= 8 &&
-      draft.ownerPassword === draft.ownerPasswordConfirmation,
-  );
-}
-
-function isTeamStepComplete(draft: OnboardingDraft) {
-  if (draft.roles.length < MIN_TEAM_AGENTS) {
-    return false;
-  }
-
-  const agentNames = new Set<string>();
-  const hasRoles = draft.roles.every((role) => {
-    const roleName = role.name.trim();
-    const agentName = role.agentName.trim();
-
-    if (!roleName || !agentName || !role.llm.trim() || role.channelIds.length === 0 || agentNames.has(agentName)) {
-      return false;
-    }
-
-    agentNames.add(agentName);
-    return true;
-  });
-  const hasChannels = draft.channels.every((channel) => channel.name.trim() && channel.description.trim());
-  const hasReports = draft.organizationReports.every(
-    (report) => report.subjectName.trim() && report.managerName.trim(),
-  );
-  const hasProviders = draft.providers.every(isProviderDraftComplete);
-
-  return hasRoles && hasChannels && hasReports && hasProviders;
+/** Restore the saved draft and resume at the earliest incomplete step — once, on first load. */
+function initialSessionState(baseline: OnboardingDraft): RestoredSession {
+  const { session, droppedSecrets } = readPersistedSession(baseline);
+  const completion = getStepCompletion(session.draft, IDLE_PROVIDER_TEST);
+  return {
+    session: { ...session, activeStep: resolveResumeStep(session.activeStep, completion) },
+    droppedSecrets,
+  };
 }
 
 export function OnboardingExperience({
@@ -253,13 +236,15 @@ export function OnboardingExperience({
   starterDraft?: OnboardingDraft;
   roleTemplates?: RolePresetTemplate[];
 }) {
-  const isHydrated = useSyncExternalStore(subscribe, () => true, () => false);
-  const [session, setSession] = useState<PersistedOnboardingState>(() => readPersistedSession(starterDraft));
+  const isHydrated = useIsHydrated();
+  const [initial] = useState(() => initialSessionState(starterDraft));
+  const [session, setSession] = useState<PersistedOnboardingState>(initial.session);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [providerReady, setProviderReady] = useState(false);
+  const [submitError, setSubmitError] = useState<OnboardingSubmitError | null>(null);
+  const [providerTestState, setProviderTestState] = useState<ProviderTestState>(IDLE_PROVIDER_TEST);
   const [attemptId] = useState(() => (typeof window === "undefined" ? "pending" : createAttemptId()));
   const { activeStep, draft } = session;
+  const providerTest = currentProviderTest(providerTestState, draft);
 
   useEffect(() => {
     if (!isHydrated) {
@@ -280,74 +265,66 @@ export function OnboardingExperience({
     );
   }, [isHydrated, session]);
 
-  const stepIndex = useMemo(
-    () => ONBOARDING_STEPS.findIndex((step) => step.id === activeStep),
-    [activeStep],
-  );
+  const stepIndex = ONBOARDING_STEPS.findIndex((step) => step.id === activeStep);
   const activeStepConfig = ONBOARDING_STEPS[stepIndex];
+  const completion = getStepCompletion(draft, providerTest);
 
-  const navigateStep = (offset: 1 | -1) => {
-    const nextIndex = Math.min(Math.max(stepIndex + offset, 0), ONBOARDING_STEPS.length - 1);
-    const nextStepId = ONBOARDING_STEPS[nextIndex].id;
-    setSession((current) => ({
-      ...current,
-      activeStep: nextStepId,
-      activeTeamTab: current.activeTeamTab,
-    }));
+  const goToStep = (stepId: OnboardingStepId) => {
+    setSession((current) => ({ ...current, activeStep: stepId }));
   };
 
   const handleNext = () => {
-    navigateStep(1);
+    const next = ONBOARDING_STEPS[stepIndex + 1];
+    if (next) goToStep(next.id);
   };
 
   const handleBack = () => {
-    navigateStep(-1);
+    const previous = ONBOARDING_STEPS[stepIndex - 1];
+    if (previous) goToStep(previous.id);
   };
-
-  const accessibleSteps = useMemo(() => {
-    const accessMap: Record<OnboardingStepId, boolean> = {
-      owner: true,
-      organization: isOwnerStepComplete(draft),
-      provider: isOwnerStepComplete(draft) && isOrganizationStepComplete(draft),
-      agent:
-        isOwnerStepComplete(draft) &&
-        isOrganizationStepComplete(draft) &&
-        providerReady &&
-        draft.providers.every(isProviderDraftComplete),
-      review:
-        isOwnerStepComplete(draft) &&
-        isOrganizationStepComplete(draft) &&
-        providerReady &&
-        draft.providers.every(isProviderDraftComplete) &&
-        isTeamStepComplete(draft),
-    };
-
-    return accessMap;
-  }, [draft, providerReady]);
-
-  useEffect(() => {
-    const firstIncomplete = ONBOARDING_STEPS.find((step) =>
-      step.id === "provider" ? !providerReady : !accessibleSteps[step.id],
-    );
-    if (!firstIncomplete || (accessibleSteps[activeStep] && firstIncomplete.id !== "provider")) return;
-    if (firstIncomplete.id === activeStep) return;
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (cancelled) return;
-      setSession((current) => ({ ...current, activeStep: firstIncomplete.id }));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [accessibleSteps, activeStep, providerReady]);
 
   const handleStepClick = (stepId: OnboardingStepId) => {
-    if (!accessibleSteps[stepId]) {
-      return;
-    }
-
-    setSession((current) => ({ ...current, activeStep: stepId }));
+    if (canOpenStep(stepId, completion)) goToStep(stepId);
   };
+
+  const handleTestProvider = async (provider = draft.providers[0]) => {
+    if (!provider) return;
+    const signature = providerSignature(provider);
+    setProviderTestState({ status: "testing", signature });
+    try {
+      const result = await clientFetchJson<OnboardingTestProviderResponse>(
+        "/api/onboarding/test-provider",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            provider: provider.name,
+            apiKey: provider.apiKey.trim() || undefined,
+            baseUrl: providerUsesServerUrl(provider.name) ? provider.baseUrl?.trim() || undefined : undefined,
+          }),
+        },
+        "Unable to test the connection right now.",
+      );
+      if (result.ok) {
+        setProviderTestState({ status: "success", signature, models: result.models });
+        setSession((current) => ({ ...current, draft: applyTestedModels(current.draft, signature, result.models) }));
+      } else {
+        setProviderTestState({ status: "error", signature, message: result.message });
+      }
+    } catch (error) {
+      setProviderTestState({
+        status: "error",
+        signature,
+        message: error instanceof Error ? error.message : "Unable to test the connection right now.",
+      });
+    }
+  };
+
+  // Subscription providers (Codex / Claude Code) have their own connect flow;
+  // a confirmed login counts as a passed test for that exact provider.
+  const handleSubscriptionStatus = useCallback((signature: string, connected: boolean) => {
+    setProviderTestState(connected ? { status: "success", signature } : IDLE_PROVIDER_TEST);
+  }, []);
 
   const handleSubmit = async (currentDraft: OnboardingDraft) => {
     if (isSubmitting) {
@@ -358,22 +335,30 @@ export function OnboardingExperience({
     setIsSubmitting(true);
 
     try {
+      const request = buildOnboardingRequest(
+        await withPresetInstructions(currentDraft, loadPresetInstructions),
+        attemptId,
+      );
       const body = await clientFetchJson<{
         auth?: { authenticated?: boolean };
       }>("/api/onboarding", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(buildOnboardingRequest(currentDraft, attemptId)),
+        body: JSON.stringify(request),
       }, "Unable to complete onboarding right now.");
 
       if (
         !body ||
         body.auth?.authenticated !== true
       ) {
-        setSubmitError("Onboarding finished without a signed-in session. Try again or sign in if your organization was created.");
+        setSubmitError({
+          message: "Setup finished but you're not signed in yet. Sign in with the owner email and password you just chose.",
+          showSignIn: true,
+        });
         return;
       }
 
+      // Only a successful setup clears the saved draft; failures keep it so nothing is retyped.
       window.localStorage.removeItem(ONBOARDING_STORAGE_KEY);
       // Full navigation ensures the session cookie from Set-Cookie is sent on the next request.
       const agentId = currentDraft.roles[0]?.agentName.trim();
@@ -381,7 +366,11 @@ export function OnboardingExperience({
       if (agentId) query.set("agent", agentId);
       window.location.replace(`/workspace?${query.toString()}`);
     } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : "Unable to complete onboarding right now.");
+      setSubmitError({
+        message: error instanceof Error ? error.message : "Unable to complete onboarding right now.",
+        // 409: this Ujima already has an organization — the way forward is signing in.
+        showSignIn: error instanceof ClientApiError && error.status === 409,
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -390,65 +379,75 @@ export function OnboardingExperience({
     return null;
   }
 
-  const stepperProps = {
-    steps: ONBOARDING_STEPS,
-    activeStep,
-    isStepAccessible: (stepId: OnboardingStepId) => accessibleSteps[stepId],
-    onStepClick: handleStepClick,
-  };
+  const dots = (
+    <StepDots
+      activeStep={activeStep}
+      isStepAccessible={(stepId) => canOpenStep(stepId, completion)}
+      onStepClick={handleStepClick}
+    />
+  );
+  const extras = (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <ThemeToggle />
+      <a
+        href="https://x.com/vincent_presh"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="p-2.5 text-sub text-mute hover:text-ink hover:underline"
+      >
+        Need help?
+      </a>
+    </div>
+  );
 
   return (
-    <main className="flex h-full min-h-0 flex-col bg-[#fafafa] p-2 dark:bg-[#050816] sm:p-3 md:p-4">
-      <div className="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-[0_8px_30px_rgba(15,23,42,0.05)] dark:border-zinc-800 dark:bg-zinc-950 md:rounded-[20px]">
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-zinc-200 px-3 py-3 dark:border-zinc-800 sm:px-4 md:px-5 md:py-3.5">
-          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-violet-600 text-white sm:h-8 sm:w-8">
-              <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-            </div>
-            <p className="truncate text-base font-semibold text-zinc-950 dark:text-zinc-50 sm:text-lg">Ujima Agents</p>
-          </div>
+    <main className="flex min-h-dvh flex-col bg-ground text-ink md:h-dvh md:flex-row md:overflow-hidden">
+      <header className="flex items-center gap-3 px-3.5 pt-3 md:hidden">
+        <Logo size={30} />
+        {dots}
+        <span className="ml-auto text-sub text-mute" aria-hidden="true">
+          {stepIndex + 1} of {ONBOARDING_STEPS.length}
+        </span>
+      </header>
 
-          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            <ThemeToggle />
-            <Link
-              href="/"
-              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 py-1.5 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 sm:gap-2 sm:px-4 sm:py-2"
-            >
-              <Home className="h-4 w-4" />
-              <span className="hidden sm:inline">Go home</span>
-              <span className="sr-only sm:hidden">Go home</span>
-            </Link>
+      <aside aria-label="Your team" className="flex shrink-0 px-3.5 pt-3 md:w-90 md:py-4 md:pr-2 md:pl-4 lg:w-108">
+        <div className="flex min-w-0 flex-1 flex-col rounded-3xl bg-tint-strong p-4 md:overflow-y-auto md:rounded-[36px] md:px-8 md:pt-6.5">
+          <div className="flex items-center gap-2.5 text-section font-black max-md:hidden">
+            <Logo size={34} />
+            Ujima
           </div>
-        </header>
-
-        <div className="lg:hidden">
-          <OnboardingStepProgress {...stepperProps} />
+          <OnboardingStage step={activeStep} draft={draft} providerTest={providerTest} />
+          <div className="max-md:hidden">{extras}</div>
         </div>
+      </aside>
 
-        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-          <div className="hidden w-52 shrink-0 overflow-y-auto lg:block xl:w-60">
-            <OnboardingStepper {...stepperProps} />
-          </div>
-
-          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-white dark:bg-zinc-950">
-            <ActivationOnboardingForm
-              key={activeStepConfig.id}
-              step={activeStepConfig}
-              draft={draft}
-              roleTemplates={roleTemplates}
-              onChange={(nextDraft) => setSession((current) => ({ ...current, draft: nextDraft }))}
-              canGoBack={stepIndex > 0}
-              onBack={handleBack}
-              onNext={handleNext}
-              onSubmit={() => void handleSubmit(draft)}
-              isSubmitting={isSubmitting}
-              submitError={submitError}
-              isStepAccessible={accessibleSteps[activeStep]}
-              providerReady={providerReady}
-              onProviderReady={setProviderReady}
-            />
-          </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-5 px-3.5 pt-4 pb-4 md:overflow-y-auto md:pt-9 md:pr-12 md:pb-7 md:pl-10">
+        <div className="flex items-center gap-4 max-md:hidden">
+          {dots}
+          <span className="text-sub text-mute" aria-hidden="true">
+            Step {stepIndex + 1} of {ONBOARDING_STEPS.length}
+          </span>
         </div>
+        <ActivationOnboardingForm
+          key={activeStepConfig.id}
+          step={activeStepConfig}
+          draft={draft}
+          roleTemplates={roleTemplates}
+          onChange={(nextDraft) => setSession((current) => ({ ...current, draft: nextDraft }))}
+          canGoBack={stepIndex > 0}
+          onBack={handleBack}
+          onNext={handleNext}
+          onEditStep={goToStep}
+          onSubmit={() => void handleSubmit(draft)}
+          isSubmitting={isSubmitting}
+          submitError={submitError}
+          droppedSecrets={initial.droppedSecrets}
+          canCreate={ONBOARDING_STEPS.every((step) => step.id === "review" || completion[step.id])}
+          providerTest={providerTest}
+          onTestProvider={(provider) => void handleTestProvider(provider)}
+          onSubscriptionStatus={handleSubscriptionStatus}
+        />
+        <div className="md:hidden">{extras}</div>
       </div>
     </main>
   );

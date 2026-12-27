@@ -125,7 +125,7 @@ describe.skipIf(!rgAvailable())('grep (ripgrep)', () => {
         action: 'read',
         resourceType: 'folder',
         resourcePath: '.',
-        input: { query: 'target', contextLines: 2 },
+        input: { query: 'target', context_lines: 2 },
       },
       team: {
         workspace: { root },

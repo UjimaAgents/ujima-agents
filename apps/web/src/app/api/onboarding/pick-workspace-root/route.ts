@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { NextResponse } from "next/server";
+import { refuseOtherSite } from "@/server/setup-origin";
 import { daemonFetch } from "@/server/ujima-daemon";
 
 export const dynamic = "force-dynamic";
@@ -8,9 +9,8 @@ type PickOutcome = { path: string } | { cancelled: true };
 let lastPickAt = 0;
 
 export async function POST(request: Request) {
-  if (!isSameOrigin(request)) {
-    return NextResponse.json({ code: "ERR_FORBIDDEN", message: "Invalid request origin." }, { status: 403 });
-  }
+  const refusal = refuseOtherSite(request);
+  if (refusal) return refusal;
   if (Date.now() - lastPickAt < 5_000) {
     return NextResponse.json({ code: "ERR_RATE_LIMIT", message: "Please wait before opening another folder picker." }, { status: 429 });
   }
@@ -163,9 +163,4 @@ function execFileOutcome(
       },
     );
   });
-}
-
-function isSameOrigin(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  return !origin || origin === new URL(request.url).origin;
 }

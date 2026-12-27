@@ -1,313 +1,160 @@
 "use client";
 
-import { Check, X } from "lucide-react";
 import { useState } from "react";
-import type { McpCatalogTool } from "@ujima/api-schema";
+import type { McpCatalogServer, McpCatalogTool } from "@ujima/api-schema";
 import type { Member, ToolRiskClass } from "@ujima/shared";
-import { McpEffectiveChip } from "./mcp-effective-chip";
-import { McpRiskControl } from "./mcp-risk-control";
-import { ToolPolicyToggle } from "./tool-policy-toggle";
+import { MemberFace } from "@/components/ui/agent-face";
+import { Button } from "@/components/ui/button";
+import { Modal } from "@/components/ui/modal";
+import { Notice } from "@/components/ui/notice";
+import { Chip, Group, Row, Section, Segmented } from "@/components/ui/parts";
+import { EFFECT, PermissionSelect, WHY } from "./tool-words";
 import type { UseMcpCatalog } from "./use-mcp-catalog";
 
-type EffectiveSource = McpCatalogTool["effective"]["source"];
+const RISK_SOURCE: Record<McpCatalogTool["source"], string> = {
+  manual: "Set by you.",
+  inferred: "Guessed by Ujima.",
+  registry: "From the connector catalog.",
+  unknown: "Not known.",
+};
 
-/** True when the effective decision comes from a per-tool platform rule that
- * a "Reset to org default" (inherit) action can actually clear. */
-function isPlatformRuleSource(source: EffectiveSource): boolean {
-  return (
-    source === "platform_allow" ||
-    source === "platform_deny" ||
-    source === "platform_require_approval"
-  );
-}
-
-interface Props {
-  tool: McpCatalogTool;
-  serverId: string;
-  serverName: string;
-  // Agents in allowlist mode on THIS server (i.e. they have ≥1 per-tool
-  // grant). Driven by server.allowlistAgents so a grant on a peer tool
-  // doesn't change this tool's exposure copy for unrelated agents.
-  allowlistAgents: readonly string[];
-  agents: Member[];
-  catalog: UseMcpCatalog;
-  onClose: () => void;
-}
-
+/** One tool: what it does, whether it needs your OK, and which agents have it. */
 export function ToolDetailDrawer({
   tool,
-  serverId,
-  serverName,
-  allowlistAgents,
+  server,
   agents,
   catalog,
   onClose,
-}: Props) {
-  const grantedSet = new Set(tool.grantedAgents);
-  const attachedSet = new Set(tool.attachedAgents);
-  const allowlistSet = new Set(allowlistAgents);
-  const [busyAgent, setBusyAgent] = useState<string | null>(null);
+}: {
+  tool: McpCatalogTool;
+  server: McpCatalogServer;
+  agents: Member[];
+  catalog: UseMcpCatalog;
+  onClose: () => void;
+}) {
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [resetting, setResetting] = useState(false);
 
-  const handleReset = async () => {
+  const run = async (key: string, action: () => Promise<void>) => {
     setError(null);
-    setResetting(true);
+    setBusy(key);
     try {
-      await catalog.setToolRule(serverId, tool.name, "inherit");
+      await action();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setResetting(false);
+      setBusy(null);
     }
   };
 
-  const handleGrant = async (agentId: string) => {
-    setError(null);
-    setBusyAgent(agentId);
-    try {
-      // The Tools-tab drawer is the role-agnostic planning surface
-      // (the Agents tab passes its active role explicitly). Without
-      // an explicit scope the backend mirrors the existing MCP
-      // attachment scope — so granting against a back-compat
-      // worker-only attachment would land a worker-only grant and
-      // the supervisor view would never see the tool. Forcing
-      // 'both' here matches the planning-view semantic: the
-      // operator clicked Grant without picking a role, so the
-      // grant should reach whichever spirit role runs.
-      await catalog.grantToolToAgent(agentId, serverId, tool.name, 'both');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusyAgent(null);
-    }
-  };
-
-  const handleRevoke = async (agentId: string) => {
-    setError(null);
-    setBusyAgent(agentId);
-    try {
-      await catalog.revokeToolFromAgent(agentId, serverId, tool.name);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusyAgent(null);
-    }
-  };
-
-  const handleRisk = async (next: ToolRiskClass) => {
-    await catalog.setToolClassification(serverId, tool.name, next);
-  };
+  // Only a rule set for everyone can go back to the defaults.
+  const platformRule = tool.effective.source.startsWith("platform_");
+  // Agents with a grant on any tool of this connector see only their granted tools.
+  const limited = new Set(server.allowlistAgents);
+  const seeAll = tool.attachedAgents.filter((id) => !limited.has(id)).length;
 
   return (
-    <>
-      <div
-        onClick={onClose}
-        className="fixed inset-0 z-40 bg-zinc-950/30 backdrop-blur-sm"
-      />
-      <aside
-        role="dialog"
-        aria-label={`Permissions for ${tool.name}`}
-        className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col overflow-y-auto border-l border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-950"
-      >
-        <header className="flex items-start justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
-          <div className="min-w-0 flex-1">
-            <h3 className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              {tool.name}
-            </h3>
-            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-              {serverName}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md p-1 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
-            aria-label="Close"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </header>
+    <Modal isOpen onClose={onClose} title={tool.name}>
+      <div className="space-y-5">
+        <p className="text-mute">
+          {server.name}
+          {tool.description ? `. ${tool.description}` : ""}
+        </p>
 
-        <div className="space-y-4 px-4 py-4">
-          {tool.description ? (
-            <p className="text-xs text-zinc-600 dark:text-zinc-300">
-              {tool.description}
+        {error ? <Notice kind="bad" title={error} /> : null}
+
+        <Section title="Effect" description={RISK_SOURCE[tool.source]}>
+          <fieldset disabled={busy !== null} className="flex flex-wrap items-center gap-2">
+            <Segmented
+              label="Effect"
+              value={tool.risk}
+              options={Object.entries(EFFECT).map(([value, label]) => ({ value: value as ToolRiskClass, label }))}
+              onChange={(next) => {
+                if (next !== tool.risk) void run("risk", () => catalog.setToolClassification(server.id, tool.name, next));
+              }}
+            />
+            {tool.needsReview ? <Chip>Needs review</Chip> : null}
+          </fieldset>
+        </Section>
+
+        <Section
+          title="Permission"
+          description={
+            platformRule && !tool.effective.exactRule
+              ? "A wider rule sets this. Choose a permission to set one for this tool only."
+              : WHY[tool.effective.source]
+          }
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <PermissionSelect
+              tool={tool}
+              onChange={(next) => run("rule", () => catalog.setToolRule(server.id, tool.name, next))}
+            />
+            {platformRule && tool.effective.exactRule ? (
+              <Button
+                kind="ghost"
+                size="sm"
+                busy={busy === "reset"}
+                onClick={() => void run("reset", () => catalog.setToolRule(server.id, tool.name, "inherit"))}
+              >
+                Use the default
+              </Button>
+            ) : null}
+          </div>
+        </Section>
+
+        <Section
+          title="Agents"
+          description="Giving an agent one tool also attaches the connector. The agent then sees only the tools you gave it."
+        >
+          {agents.length === 0 ? <p className="text-mute">No agents yet.</p> : null}
+          <Group label="Agents" className={agents.length === 0 ? "hidden" : ""}>
+            {agents.map((agent) => {
+              const granted = tool.grantedAgents.includes(agent.id);
+              const attached = tool.attachedAgents.includes(agent.id);
+              const sees = attached && !limited.has(agent.id);
+              return (
+                <Row
+                  key={agent.id}
+                  leading={<MemberFace member={agent} members={agents} size={36} />}
+                  primary={agent.name}
+                  secondary={
+                    granted
+                      ? "Has this tool"
+                      : sees
+                        ? "Has all tools of the connector"
+                        : attached
+                          ? "Has other tools of the connector"
+                          : "No access"
+                  }
+                  actions={
+                    <Button
+                      kind="soft"
+                      size="sm"
+                      busy={busy === agent.id}
+                      onClick={() =>
+                        void run(agent.id, () =>
+                          granted
+                            ? catalog.revokeToolFromAgent(agent.id, server.id, tool.name)
+                            : catalog.grantToolToAgent(agent.id, server.id, tool.name),
+                        )
+                      }
+                    >
+                      {granted ? "Remove" : sees ? "Limit to this tool" : "Give"}
+                    </Button>
+                  }
+                />
+              );
+            })}
+          </Group>
+          {seeAll > 0 ? (
+            <p className="text-small text-mute">
+              {seeAll === 1 ? "1 agent has" : `${seeAll} agents have`} all tools of this connector. Giving one tool limits
+              that agent to it and keeps its prompt short.
             </p>
           ) : null}
-
-          <section className="space-y-2">
-            <h4 className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-              Risk classification
-            </h4>
-            <div className="flex items-center justify-between gap-3">
-              <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                source: {tool.source}
-                {tool.needsReview ? (
-                  <span className="ml-2 rounded-full bg-amber-50 px-1.5 py-0.5 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
-                    needs review
-                  </span>
-                ) : null}
-              </div>
-              <McpRiskControl
-                value={tool.risk}
-                source={tool.source}
-                onChange={handleRisk}
-              />
-            </div>
-          </section>
-
-          <section className="space-y-2 border-t border-zinc-100 pt-3 dark:border-zinc-900">
-            <h4 className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-              Org decision
-            </h4>
-            <div className="flex items-center justify-between gap-3">
-              <McpEffectiveChip effective={tool.effective} />
-              <ToolPolicyToggle
-                effective={tool.effective}
-                onChange={(state) =>
-                  catalog.setToolRule(serverId, tool.name, state)
-                }
-              />
-            </div>
-            {isPlatformRuleSource(tool.effective.source) && tool.effective.exactRule ? (
-              <button
-                type="button"
-                onClick={() => void handleReset()}
-                disabled={resetting}
-                className="text-[11px] text-zinc-500 underline-offset-2 hover:underline disabled:opacity-60 dark:text-zinc-400"
-              >
-                {resetting ? "Resetting…" : "Reset to org default"}
-              </button>
-            ) : null}
-            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-              {isPlatformRuleSource(tool.effective.source) && !tool.effective.exactRule
-                ? "Governed by an org-wide wildcard rule. Pick a decision above to pin this tool explicitly (it overrides the wildcard), or edit the wildcard in the platform governance panel."
-                : (tool.effective.reason ??
-                  "Pick a decision for this tool, or leave it to follow the org-wide risk defaults.")}
-            </p>
-          </section>
-
-          <section className="space-y-2 border-t border-zinc-100 pt-3 dark:border-zinc-900">
-            <div>
-              <h4 className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                Granted to agents
-              </h4>
-              <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                Granting a single tool auto-attaches the MCP server and
-                shrinks the agent&rsquo;s prompt palette to only granted tools.
-              </p>
-            </div>
-
-            {agents.length === 0 ? (
-              <p className="text-[11px] text-zinc-500">No agents yet.</p>
-            ) : (
-              <ul className="space-y-1">
-                {agents.map((agent) => {
-                  const granted = grantedSet.has(agent.id);
-                  const attached = attachedSet.has(agent.id);
-                  const inAllowlistMode = allowlistSet.has(agent.id);
-                  // Per (agent, server) exposure: in allowlist mode the
-                  // agent only sees granted tools; otherwise MCP
-                  // attachment alone exposes every tool on the server.
-                  const exposed = granted || (attached && !inAllowlistMode);
-                  const status: "granted" | "allowlist-hidden" | "all-tools" | "no-access" =
-                    granted
-                      ? "granted"
-                      : !attached
-                        ? "no-access"
-                        : inAllowlistMode
-                          ? "allowlist-hidden"
-                          : "all-tools";
-                  const busy = busyAgent === agent.id;
-                  return (
-                    <li
-                      key={agent.id}
-                      className="flex items-center justify-between gap-2 rounded-md border border-zinc-200 px-2 py-1.5 text-xs dark:border-zinc-800"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium text-zinc-900 dark:text-zinc-100">
-                          {agent.name}
-                        </div>
-                        <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
-                          {status === "granted" ? (
-                            <span className="inline-flex items-center gap-1 text-violet-700 dark:text-violet-300">
-                              <Check className="h-2.5 w-2.5" /> tool granted
-                            </span>
-                          ) : status === "all-tools" ? (
-                            <span>MCP attached &middot; sees all tools</span>
-                          ) : status === "allowlist-hidden" ? (
-                            <span>
-                              MCP attached &middot; allowlist mode, not granted
-                            </span>
-                          ) : (
-                            <span>no access</span>
-                          )}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() =>
-                          granted
-                            ? void handleRevoke(agent.id)
-                            : void handleGrant(agent.id)
-                        }
-                        className={`shrink-0 rounded-md px-2 py-1 text-[11px] font-medium transition ${
-                          granted
-                            ? "border border-zinc-200 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-900"
-                            : "bg-violet-600 text-white hover:bg-violet-700"
-                        } ${busy ? "opacity-60" : ""}`}
-                        title={
-                          granted
-                            ? "Revoke this tool grant"
-                            : exposed
-                              ? "Pin this tool — flips the server into allowlist mode"
-                              : "Grant this tool and auto-attach the server"
-                        }
-                      >
-                        {busy
-                          ? "…"
-                          : granted
-                            ? "Revoke"
-                            : status === "all-tools"
-                              ? "Pin to tool"
-                              : "Grant"}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-
-            {(() => {
-              // Show the "all tools mode" hint only for agents whose
-              // exposure is currently driven by attachment alone — i.e.
-              // attached + not in allowlist mode. A peer-tool grant for
-              // a different agent shouldn't change this message.
-              const allToolsAgents = [...attachedSet].filter(
-                (id) => !allowlistSet.has(id),
-              );
-              if (allToolsAgents.length === 0) return null;
-              return (
-              <p className="rounded-md bg-zinc-50 px-2 py-1.5 text-[11px] text-zinc-600 dark:bg-zinc-900 dark:text-zinc-300">
-                Tip: this server is attached to {allToolsAgents.length}{" "}
-                {allToolsAgents.length === 1 ? "agent" : "agents"} with no
-                per-tool grants. They see every tool on this server. Granting
-                one tool flips that agent to allowlist mode and shrinks the
-                model prompt.
-              </p>
-              );
-            })()}
-
-            {error ? (
-              <p className="text-[11px] text-rose-600 dark:text-rose-400">
-                {error}
-              </p>
-            ) : null}
-          </section>
-        </div>
-      </aside>
-    </>
+        </Section>
+      </div>
+    </Modal>
   );
 }

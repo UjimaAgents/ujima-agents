@@ -1,11 +1,13 @@
 import type { AuthState } from './auth.js';
-import type { BootstrapSnapshot, ApiRepository } from './repository-reader.js';
+import type { BootstrapSnapshot } from '@ujima/runtime-core';
+import type { ApiRepository } from './repository-reader.js';
 import type { SkillInstall } from '@ujima/shared';
 import type { TeamStore } from './team-store.js';
 import type { TeamSummary } from './team.js';
 import type { AuthService } from './auth.js';
 import { ConfigSyncService } from './config-sync.js';
 import { getDirectMessageThreadId } from '@ujima/shared';
+import { canReadThread } from './thread-readers.js';
 import {
   listProviderStatuses,
   summarizeTeam,
@@ -24,6 +26,7 @@ export interface BootstrapResponse {
   activeRuns: BootstrapSnapshot['activeRuns'];
   skills: SkillInstall[];
   conversationUnreadCounts: Record<string, number>;
+  lastMessages: Record<string, { senderId: string; text: string }>;
   auth: AuthState;
 }
 
@@ -59,6 +62,9 @@ export class BootstrapService {
     const team = this.teamStore.getTeam(organizationId);
     const member = snapshot.organization ? authState.member : undefined;
 
+    const mayRead = ({ threadId }: { threadId?: string }) =>
+      !!member && canReadThread(this.repo, member.organizationId, threadId, member.id);
+
     const accessibleOrgs = authState.authenticated
       ? this.auth.listAccessibleOrganizations(input.sessionToken)
       : this.repo.listOrganizationsWithSignIn();
@@ -74,44 +80,52 @@ export class BootstrapService {
       providers: team ? listProviderStatuses(team, snapshot.providerCredentials) : [],
       members: snapshot.members,
       channels: snapshot.channels,
-      pendingApprovals: snapshot.pendingApprovals,
-      activeRuns: snapshot.activeRuns,
+      // Both can quote a conversation, so leave out the ones this person may not read.
+      pendingApprovals: snapshot.pendingApprovals.filter(mayRead),
+      activeRuns: snapshot.activeRuns.filter(mayRead),
       skills: organizationId ? (this.repo.listOrganizationSkillInstalls?.(organizationId) ?? []) : [],
       conversationUnreadCounts: member
         ? this.buildConversationUnreadCounts(snapshot, member.id)
         : {},
+      lastMessages: member ? this.buildLastMessages(snapshot, member.id) : {},
       auth: authState,
     };
+  }
+
+  private buildLastMessages(snapshot: BootstrapSnapshot, memberId: string): BootstrapResponse['lastMessages'] {
+    if (!snapshot.organization) return {};
+    const agentByThread = new Map(
+      snapshot.members
+        .filter((peer) => peer.kind === 'agent' && peer.id !== memberId)
+        .map((peer) => [getDirectMessageThreadId(memberId, peer.id), peer.id]),
+    );
+    const last = this.repo.lastMessageByThread(snapshot.organization.id, [...agentByThread.keys()]);
+    return Object.fromEntries(
+      [...last].map(([threadId, { senderId, content }]) => [
+        agentByThread.get(threadId),
+        { senderId, text: content.slice(0, 300) },
+      ]),
+    );
   }
 
   private buildConversationUnreadCounts(snapshot: BootstrapSnapshot, memberId: string): Record<string, number> {
     if (!snapshot.organization) return {};
     const organizationId = snapshot.organization.id;
-    const counts: Record<string, number> = {};
-
+    const keys = new Map<string, string>();
     for (const channel of snapshot.channels) {
-      if (channel.kind === 'self' || channel.kind === 'dm') continue;
-      const read = this.repo.getConversationRead(organizationId, memberId, channel.id);
-      const unread = this.repo.countMessagesSince(organizationId, channel.id, {
-        since: read?.lastReadAt,
-        excludeSenderId: memberId,
-      });
-      if (unread > 0) {
-        counts[channel.id] = unread;
+      if (channel.kind !== 'self' && channel.kind !== 'dm') keys.set(channel.id, channel.id);
+    }
+    // The sidebar keys direct messages by peer, while read cursors use thread ids.
+    for (const peer of snapshot.members) {
+      if (peer.kind === 'agent' && peer.id !== memberId) {
+        keys.set(getDirectMessageThreadId(memberId, peer.id), peer.id);
       }
     }
-
-    for (const peer of snapshot.members) {
-      if (peer.kind !== 'agent' || peer.id === memberId) continue;
-      const threadId = getDirectMessageThreadId(memberId, peer.id);
-      const read = this.repo.getConversationRead(organizationId, memberId, threadId);
-      const unread = this.repo.countMessagesSince(organizationId, threadId, {
-        since: read?.lastReadAt,
-        excludeSenderId: memberId,
-      });
-      if (unread > 0) {
-        counts[peer.id] = unread;
-      }
+    const unread = this.repo.countUnreadByThread(organizationId, memberId, [...keys.keys()]);
+    const counts: Record<string, number> = {};
+    for (const [threadId, key] of keys) {
+      const count = unread.get(threadId) ?? 0;
+      if (count > 0) counts[key] = count;
     }
     return counts;
   }

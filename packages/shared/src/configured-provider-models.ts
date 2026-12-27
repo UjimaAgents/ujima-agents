@@ -1,34 +1,3 @@
-import { getModelOptionsForProvider } from './model-catalog.js';
-
-export interface ConfiguredProviderModelOption {
-  provider: string;
-  model: string;
-  label: string;
-  selectedLabel: string;
-  value: string;
-}
-
-export function listConfiguredProviderModels(
-  providers: readonly { name: string; hasKey: boolean }[],
-  formatSelectedLabel: (provider: string, model: string) => string = (provider, model) =>
-    `${provider} · ${model}`,
-): ConfiguredProviderModelOption[] {
-  const options: ConfiguredProviderModelOption[] = [];
-  for (const entry of providers) {
-    if (!entry.hasKey) continue;
-    for (const modelOption of getModelOptionsForProvider(entry.name)) {
-      options.push({
-        provider: entry.name,
-        model: modelOption.value,
-        label: modelOption.label,
-        selectedLabel: formatSelectedLabel(entry.name, modelOption.label),
-        value: `${entry.name}::${modelOption.value}`,
-      });
-    }
-  }
-  return options;
-}
-
 export function parseConfiguredProviderModelValue(
   value: string,
 ): { provider: string; model: string } | null {

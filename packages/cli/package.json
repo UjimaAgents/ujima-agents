@@ -1,6 +1,6 @@
 {
   "name": "ujima",
-  "version": "0.0.72",
+  "version": "0.1.0",
   "private": true,
   "main": "./dist/main.js",
   "bin": {
@@ -9,6 +9,9 @@
   "files": [
     "dist"
   ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "dev": "tsc -p tsconfig.json --watch --preserveWatchOutput",
@@ -21,10 +24,7 @@
   "dependencies": {
     "chalk": "^5.6.2",
     "@ujima/api-schema": "workspace:*",
-    "@ujima/framework": "workspace:*",
-    "@ujima/orchestrator": "workspace:*",
-    "@ujima/runtime-core": "workspace:*",
-    "@ujima/shared": "workspace:*"
+    "@ujima/runtime-core": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",

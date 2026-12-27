@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { openDatabase } from '@ujima/context-store';
 import { Repository } from './repositories/index.js';
 
-describe('procedure_revisions append + history', () => {
-  it('lists newest-first', () => {
+describe('procedure_revisions append', () => {
+  it('stores one row per version', () => {
     const db = openDatabase({ dbPath: ':memory:' });
     const repo = new Repository(db);
     for (let v = 1; v <= 3; v += 1) {
@@ -21,17 +21,18 @@ describe('procedure_revisions append + history', () => {
         updatedAt: `2026-05-${20 + v}T00:00:00Z`,
       });
     }
-    const revisions = repo.listProcedureRevisions({
-      organizationId: 'org-1',
-      scope: 'org',
-      scopeId: '',
-      name: 'attribute-decisions',
-    });
-    expect(revisions).toHaveLength(3);
-    expect(revisions[0]?.version).toBe(3);
-    expect(revisions[1]?.version).toBe(2);
-    expect(revisions[2]?.version).toBe(1);
-    expect(revisions[0]?.bodySnapshot).toBe('body v3');
+    const revisions = db
+      .prepare(
+        `SELECT version, body_snapshot FROM procedure_revisions
+          WHERE organization_id = ? AND scope = ? AND scope_id = ? AND name = ?
+          ORDER BY version DESC`,
+      )
+      .all('org-1', 'org', '', 'attribute-decisions');
+    expect(revisions).toEqual([
+      { version: 3, body_snapshot: 'body v3' },
+      { version: 2, body_snapshot: 'body v2' },
+      { version: 1, body_snapshot: 'body v1' },
+    ]);
   });
 });
 

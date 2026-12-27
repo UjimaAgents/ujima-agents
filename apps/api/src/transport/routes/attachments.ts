@@ -11,7 +11,7 @@ import {
   IdSchema,
   type AttachmentCategory,
 } from '@ujima/shared';
-import type { AuthService } from '@ujima/orchestrator';
+import { canReadThread, type AuthService } from '@ujima/orchestrator';
 import type { Repository } from '@ujima/runtime-core';
 import { readSessionToken } from '../session-token.js';
 import { apiError, errorMessage } from './route-errors.js';
@@ -156,8 +156,14 @@ async function serveAttachment(
     return apiError(reply, 403, 'Unauthorized for this organization.');
   }
 
+  const memberId = authState.member.id;
   const attachment = repo.getAttachment(organizationId, attachmentId);
-  if (!attachment) {
+  const mayRead =
+    attachment?.uploadedBy === memberId ||
+    repo
+      .listAttachmentThreadIds(organizationId, attachmentId)
+      .some((threadId) => canReadThread(repo, organizationId, threadId, memberId));
+  if (!attachment || !mayRead) {
     return apiError(reply, 404, 'Attachment not found.');
   }
   if (thumbnail && attachment.category !== 'image') {
@@ -228,7 +234,7 @@ function resolveHomeDir(): string {
   return join(homedir(), '.ujima');
 }
 
-function resolveAttachmentPath(storagePath: string): string {
+export function resolveAttachmentPath(storagePath: string): string {
   return join(resolveHomeDir(), 'attachments', storagePath);
 }
 

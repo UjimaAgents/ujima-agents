@@ -5,10 +5,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   addEdge,
-  Background,
   Controls,
   MiniMap,
-  Panel,
   ReactFlow,
   ReactFlowProvider,
   useEdgesState,
@@ -23,12 +21,29 @@ import {
   type WorkflowNodeKind,
   type WorkflowValidationIssue,
 } from "@ujima/shared";
-import { AlertTriangle, ArrowLeft, Check, Loader2, Lock, Pencil, Plus } from "lucide-react";
-import { NODE_KIND_STYLES, workflowNodeTypes, type FlowNode } from "./nodes";
+import { Lock } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, PageHeader } from "@/components/ui/frame";
+import { Modal } from "@/components/ui/modal";
+import { Notice } from "@/components/ui/notice";
+import { Chip, Loading } from "@/components/ui/parts";
+import { Select } from "@/components/ui/select";
+import {
+  CONTROLS_CLASS,
+  FLOW_THEME,
+  isStep,
+  NODE_KINDS,
+  PALETTE_KINDS,
+  stepTitle,
+  useScopeLabel,
+  workflowNodeTypes,
+  type FlowNode,
+} from "./nodes";
 import { NodeInspector } from "./node-inspector";
-import { flowToGraph, graphToFlow, inferPort } from "./graph-flow";
+import { edgeLook, flowToGraph, graphToFlow, inferPort, stackNodes } from "./graph-flow";
 import { createNode } from "./node-factory";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
+import { templateGraph, WORKFLOW_TEMPLATES } from "./workflow-templates";
+import { useWorkspaceStore } from "@/features/workspace/workspace-store";
 import {
   WorkflowApiError,
   createWorkflow,
@@ -39,40 +54,41 @@ import {
   type WorkflowInput,
 } from "./use-workflows";
 
-const PALETTE_KINDS: WorkflowNodeKind[] = [
-  "agent",
-  "skill",
-  "tool",
-  "output",
-  "approval",
-  "goal_handoff",
-  "trigger",
-];
-
-function newTriggerGraph() {
+function newTriggerGraph(template: (typeof WORKFLOW_TEMPLATES)[number] | undefined) {
+  if (template) {
+    const agent = useWorkspaceStore.getState().members.find((member) => member.kind === "agent");
+    const { nodes, edges } = templateGraph(template, agent?.id ?? "");
+    return graphToFlow(nodes, edges);
+  }
   return graphToFlow(
     [{ id: "trigger", kind: "trigger", position: { x: 240, y: 40 }, config: { source: "mention" } }],
     [],
   );
 }
 
+function snapshot(name: string, description: string, channelId: string | null, nodes: FlowNode[], edges: Edge[]): string {
+  return JSON.stringify({ name, description, channelId, ...flowToGraph(nodes, edges) });
+}
+
 function WorkflowEditorInner({ workflowId }: { workflowId: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { screenToFlowPosition, fitView } = useReactFlow();
+  const scopeLabel = useScopeLabel();
   const isNew = workflowId === "new";
+  const template = isNew ? WORKFLOW_TEMPLATES.find((item) => item.id === searchParams.get("template")) : undefined;
   const [channelId, setChannelId] = useState<string | null>(
     isNew ? searchParams.get("channelId") : null,
   );
 
   const initialFlow = useMemo(
-    () => (isNew ? newTriggerGraph() : { flowNodes: [] as FlowNode[], flowEdges: [] as Edge[] }),
-    [isNew],
+    () => (isNew ? newTriggerGraph(template) : { flowNodes: [] as FlowNode[], flowEdges: [] as Edge[] }),
+    [isNew, template],
   );
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(initialFlow.flowNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initialFlow.flowEdges);
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
+  const [name, setName] = useState(template?.name ?? "");
+  const [description, setDescription] = useState(template?.description ?? "");
   const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -82,41 +98,41 @@ function WorkflowEditorInner({ workflowId }: { workflowId: string }) {
   // Shared (org-wide) definitions open locked so they aren't edited by accident.
   const [readOnly, setReadOnly] = useState(false);
 
-  // Unsaved changes dirty state tracking. For a brand-new workflow the
-  // pristine baseline is captured once at mount; afterwards only "save"
-  // and "load existing" re-baseline it.
-  const [initialSnapshot, setInitialSnapshot] = useState<string>(() =>
-    isNew
-      ? JSON.stringify({
-          name: "",
-          description: "",
-          channelId: searchParams.get("channelId"),
-          nodes: initialFlow.flowNodes,
-          edges: initialFlow.flowEdges,
-        })
-      : "",
+  // Unsaved means the saved data differs. React Flow's own state, like sizes and selection, does not count.
+  // A new workflow starts from its first graph; after that only "save" and "load" set the baseline.
+  const [initialSnapshot, setInitialSnapshot] = useState(() =>
+    isNew ? snapshot(name, description, searchParams.get("channelId"), initialFlow.flowNodes, initialFlow.flowEdges) : "",
   );
   const [confirmBackOpen, setConfirmBackOpen] = useState(false);
-
   const currentSnapshot = useMemo(
-    () => JSON.stringify({ name, description, channelId, nodes, edges }),
+    () => snapshot(name, description, channelId, nodes, edges),
     [name, description, channelId, nodes, edges],
   );
-
-  const isDirty = useMemo(
-    () => Boolean(initialSnapshot && currentSnapshot !== initialSnapshot),
-    [initialSnapshot, currentSnapshot],
-  );
+  const isDirty = Boolean(initialSnapshot) && currentSnapshot !== initialSnapshot;
 
   useEffect(() => {
     let cancelled = false;
     getWorkflowCatalog()
-      .then((c) => !cancelled && setCatalog(c))
+      .then((c) => {
+        if (cancelled) return;
+        setCatalog(c);
+        // After a reload the team is not loaded yet when the template is filled in.
+        if (template && c.agents[0]) {
+          setNodes((current) =>
+            current.map((item) => {
+              const { node } = item.data;
+              return node.kind === "agent" && !node.config.agentId
+                ? { ...item, data: { ...item.data, node: { ...node, config: { ...node.config, agentId: c.agents[0].id } } } }
+                : item;
+            }),
+          );
+        }
+      })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [setNodes, template]);
 
   // Auto-hide the "saved" confirmation after a few seconds.
   useEffect(() => {
@@ -139,15 +155,7 @@ function WorkflowEditorInner({ workflowId }: { workflowId: string }) {
         setDescription(def.description ?? "");
         setChannelId(def.channelId ?? null);
         setReadOnly(!def.channelId); // org-wide → locked until "Edit"
-        setInitialSnapshot(
-          JSON.stringify({
-            name: def.name,
-            description: def.description ?? "",
-            channelId: def.channelId ?? null,
-            nodes: flowNodes,
-            edges: flowEdges,
-          }),
-        );
+        setInitialSnapshot(snapshot(def.name, def.description ?? "", def.channelId ?? null, flowNodes, flowEdges));
       })
       .catch((err) => !cancelled && setError(err instanceof Error ? err.message : "Failed to load."))
       .finally(() => !cancelled && setLoading(false));
@@ -171,11 +179,7 @@ function WorkflowEditorInner({ workflowId }: { workflowId: string }) {
         id: `e-${conn.source}-${conn.target}-${Date.now()}`,
         source: conn.source,
         target: conn.target,
-        sourceHandle: conn.sourceHandle,
-        targetHandle: conn.targetHandle,
-        animated: port === "main",
-        style: port === "main" ? { strokeWidth: 2 } : { strokeWidth: 1.5, strokeDasharray: "4 4" },
-        data: { port },
+        ...edgeLook(port),
       };
       setEdges((eds) => addEdge(edge, eds));
     },
@@ -183,15 +187,14 @@ function WorkflowEditorInner({ workflowId }: { workflowId: string }) {
   );
 
   const addNode = useCallback(
-    (kind: WorkflowNodeKind) => {
+    (kind: WorkflowNodeKind, at?: { x: number; y: number }) => {
       setNodes((ns) => {
-        const existing = ns.map((n) => n.id);
-        const offset = ns.length * 24;
-        const node = createNode(kind, { x: 120 + offset, y: 160 + offset }, existing);
-        const { flowNodes } = graphToFlow([node], []);
-        return [...ns, ...flowNodes];
+        const lowest = ns.reduce<FlowNode | undefined>((low, n) => (low && low.position.y > n.position.y ? low : n), undefined);
+        const below = lowest ? { x: lowest.position.x, y: lowest.position.y + 110 } : { x: 240, y: 40 };
+        const node = createNode(kind, at ?? below, ns.map((n) => n.id));
+        return [...ns, ...graphToFlow([node], []).flowNodes];
       });
-      setTimeout(() => fitView({ duration: 250, padding: 0.3 }), 50);
+      setTimeout(() => fitView({ duration: 250, padding: 0.15, maxZoom: 1 }), 50);
     },
     [setNodes, fitView],
   );
@@ -205,16 +208,9 @@ function WorkflowEditorInner({ workflowId }: { workflowId: string }) {
     (e: DragEvent) => {
       e.preventDefault();
       const kind = e.dataTransfer.getData("application/workflow-node") as WorkflowNodeKind;
-      if (!kind) return;
-      const position = screenToFlowPosition({ x: e.clientX, y: e.clientY });
-      setNodes((ns) => {
-        const node = createNode(kind, position, ns.map((n) => n.id));
-        const { flowNodes } = graphToFlow([node], []);
-        return [...ns, ...flowNodes];
-      });
-      setTimeout(() => fitView({ duration: 250, padding: 0.3 }), 50);
+      if (kind) addNode(kind, screenToFlowPosition({ x: e.clientX, y: e.clientY }));
     },
-    [screenToFlowPosition, setNodes, fitView],
+    [screenToFlowPosition, addNode],
   );
 
   const selectedNode = useMemo(() => nodes.find((n) => n.selected)?.data.node ?? null, [nodes]);
@@ -262,14 +258,14 @@ function WorkflowEditorInner({ workflowId }: { workflowId: string }) {
     setIssues([]);
     setSaved(false);
     if (!name.trim()) {
-      setError("Workflow name is required.");
-      return;
+      setError("Give the workflow a name.");
+      return false;
     }
     const graph = flowToGraph(nodes, edges);
     const result = validateWorkflowGraph(graph);
     if (!result.ok) {
       setIssues(result.issues);
-      return;
+      return false;
     }
     const input: WorkflowInput = {
       name: name.trim(),
@@ -285,6 +281,7 @@ function WorkflowEditorInner({ workflowId }: { workflowId: string }) {
       setInitialSnapshot(currentSnapshot);
       if (isNew) router.push(`/workflows/${savedDef.id}`);
       router.refresh();
+      return true;
     } catch (err) {
       if (err instanceof WorkflowApiError) {
         setError(err.message);
@@ -292,192 +289,197 @@ function WorkflowEditorInner({ workflowId }: { workflowId: string }) {
       } else {
         setError(err instanceof Error ? err.message : "Failed to save.");
       }
+      return false;
     } finally {
       setSaving(false);
     }
   }, [name, description, channelId, nodes, edges, isNew, workflowId, router, currentSnapshot]);
 
+  const back = { onClick: handleBack, label: "Back to workflows" };
   if (loading) {
     return (
-      <div className="flex h-full items-center justify-center text-zinc-400">
-        <Loader2 className="h-5 w-5 animate-spin" />
-      </div>
+      <Card>
+        <PageHeader back={back} title="Workflow" />
+        <Loading />
+      </Card>
     );
   }
 
+  const steps = stackNodes(nodes.map((n) => ({ ...n.data.node, position: n.position })), flowToGraph(nodes, edges).edges).filter(isStep);
+  // Messages from the check name steps by id and call them nodes.
+  const readable = (message: string) =>
+    message
+      .replace(/"([^"]+)"/g, (quoted, id) => {
+        const node = nodes.find((n) => n.id === id);
+        return node ? `"${stepTitle(node.data.node)}"` : quoted;
+      })
+      .replace(/\bnode\b/gi, "step");
+  const stepNumber = selectedNode ? steps.findIndex((step) => step.id === selectedNode.id) + 1 : 0;
+
+  const scope =
+    !readOnly && channelId ? (
+      <Select
+        size="sm"
+        ariaLabel="Where it can run"
+        value={channelId}
+        onChange={(e) => setChannelId(e.target.value || null)}
+        options={[
+          { value: channelId, label: scopeLabel(channelId) },
+          { value: "", label: "In all channels" },
+        ]}
+      />
+    ) : (
+      <Chip>{scopeLabel(channelId)}</Chip>
+    );
+
   return (
-    <div className="flex h-full flex-col">
-      <header className="flex items-center gap-3 border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
-        <button
-          type="button"
-          onClick={handleBack}
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-100 dark:hover:bg-zinc-800"
-          aria-label="Back to workflows"
+    <Card>
+      <PageHeader
+        back={back}
+        title={
+          <input
+            aria-label="Workflow name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            disabled={readOnly}
+            placeholder="Untitled workflow"
+            size={Math.max(name.length, 16)}
+            className="max-w-full rounded-field bg-transparent font-black outline-none [field-sizing:content] focus:bg-fill"
+          />
+        }
+        description={isDirty ? "Not saved" : undefined}
+        actions={
+          <>
+            <div className="max-md:hidden">{scope}</div>
+            {readOnly ? (
+              <Button kind="soft" onClick={() => setReadOnly(false)}>
+                Edit
+              </Button>
+            ) : (
+              <Button onClick={() => void onSave()} busy={saving}>
+                {isNew ? "Create" : "Save"}
+              </Button>
+            )}
+          </>
+        }
+      />
+
+      <div className="self-start px-3.5 md:hidden">{scope}</div>
+      <div className="flex flex-col gap-2 px-3.5 pt-1 empty:hidden md:px-6">
+        {readOnly ? <Notice icon={Lock} title="All channels share this workflow" body="Choose Edit to change it." /> : null}
+        {saved ? <Notice title="Workflow saved" /> : null}
+        {error && issues.length === 0 ? <Notice kind="bad" title={error} /> : null}
+        {issues.length > 0 ? (
+          <Notice
+            kind="bad"
+            title="This workflow cannot be saved yet"
+            body={
+              <ul className="list-disc pl-4">
+                {issues.map((issue, i) => (
+                  <li key={i}>{readable(issue.message)}</li>
+                ))}
+              </ul>
+            }
+          />
+        ) : null}
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-3.5 md:flex-row md:overflow-hidden md:px-6 md:pb-4.5">
+        <div
+          className="flex h-[70vh] shrink-0 flex-col overflow-hidden rounded-bubble bg-ground md:h-auto md:flex-1"
+          onDrop={readOnly ? undefined : onDrop}
+          onDragOver={readOnly ? undefined : onDragOver}
         >
-          <ArrowLeft className="h-4 w-4" />
-        </button>
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          disabled={readOnly}
-          placeholder="Untitled workflow"
-          className="min-w-0 flex-1 bg-transparent text-base font-semibold text-zinc-900 outline-none placeholder:text-zinc-400 disabled:opacity-80 dark:text-zinc-100"
-        />
-        {!readOnly ? (
-          <select
-            value={channelId ?? ""}
-            onChange={(e) => setChannelId(e.target.value || null)}
-            className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 outline-none transition focus:border-violet-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
-          >
-            <option value="">All channels (Org-wide)</option>
-            {channelId && <option value={channelId}>This channel</option>}
-          </select>
-        ) : (
-          <span className="shrink-0 rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
-            {channelId ? "Scoped to this channel" : "All channels"}
-          </span>
-        )}
-        {readOnly ? (
-          <button
-            type="button"
-            onClick={() => setReadOnly(false)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 px-3.5 py-1.5 text-sm font-semibold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-600 dark:text-zinc-300 dark:hover:bg-zinc-800"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-            Edit
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onSave}
-            disabled={saving}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-1.5 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:opacity-60"
-          >
-            {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            {isNew ? "Create" : "Save"}
-          </button>
-        )}
-      </header>
-
-      {readOnly && (
-        <div className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
-          <Lock className="h-3.5 w-3.5 shrink-0" />
-          Shared org-wide workflow — click{" "}
-          <span className="font-semibold">Edit</span> to make changes.
-        </div>
-      )}
-
-      {saved && (
-        <div className="flex items-center gap-2 border-b border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-medium text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
-          <Check className="h-3.5 w-3.5 shrink-0" />
-          Workflow saved.
-        </div>
-      )}
-
-      {(error || issues.length > 0) && (
-        <div className="border-b border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
-          <p className="mb-1 flex items-center gap-1.5 font-semibold">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-            {issues.length > 0
-              ? `Can't save — fix ${issues.length === 1 ? "this issue" : `these ${issues.length} issues`}:`
-              : error}
-          </p>
-          {issues.map((issue, i) => (
-            <p key={i} className="pl-5">
-              •{" "}
-              {issue.nodeId && (
-                <span className="mr-1 rounded bg-red-100 px-1 font-mono text-[10px] font-semibold text-red-700 dark:bg-red-500/20 dark:text-red-200">
-                  {issue.nodeId}
-                </span>
-              )}
-              {issue.message}
-            </p>
-          ))}
-        </div>
-      )}
-
-      <div className="flex min-h-0 flex-1">
-        {!readOnly && (
-        <aside className="w-44 shrink-0 space-y-1 overflow-y-auto border-r border-zinc-200 p-2 dark:border-zinc-800">
-          <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Add node</p>
-          {PALETTE_KINDS.map((kind) => {
-            const style = NODE_KIND_STYLES[kind];
-            const Icon = style.icon;
-            return (
-              <button
-                key={kind}
-                type="button"
-                draggable
-                onDragStart={(e) => e.dataTransfer.setData("application/workflow-node", kind)}
-                onClick={() => addNode(kind)}
-                className="flex w-full cursor-grab items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 active:cursor-grabbing dark:text-zinc-300 dark:hover:bg-zinc-800"
-              >
-                <span className={`flex h-6 w-6 items-center justify-center rounded-md ${style.iconWrap}`}>
-                  <Icon className="h-3.5 w-3.5" />
-                </span>
-                {style.label}
-                <Plus className="ml-auto h-3.5 w-3.5 text-zinc-400" />
-              </button>
-            );
-          })}
-        </aside>
-        )}
-
-        <div className="min-w-0 flex-1" onDrop={readOnly ? undefined : onDrop} onDragOver={readOnly ? undefined : onDragOver}>
-          <ReactFlow
-            nodes={displayNodes}
-            edges={edges}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
-            isValidConnection={isValidConnection}
-            nodesDraggable={!readOnly}
-            nodesConnectable={!readOnly}
-            nodeTypes={workflowNodeTypes}
-            fitView
-            fitViewOptions={{ maxZoom: 0.9, padding: 0.35 }}
-            minZoom={0.2}
-            maxZoom={1.5}
-            proOptions={{ hideAttribution: true }}
-            className="bg-zinc-50 dark:bg-zinc-950"
-          >
-            <Background className="!bg-zinc-50 dark:!bg-zinc-950" color="#d4d4d8" gap={18} />
-            <Controls className="!border !border-zinc-200 !bg-white dark:!border-zinc-700 dark:!bg-zinc-900" />
-            <MiniMap pannable zoomable className="!bg-white dark:!bg-zinc-900" />
-            <Panel position="bottom-center">
-              <span className="rounded-full bg-white/80 px-3 py-1 text-[11px] text-zinc-500 shadow-sm backdrop-blur dark:bg-zinc-900/80 dark:text-zinc-400">
-                Drag from a node&apos;s dots to connect. Skill/tool nodes attach to an agent (dashed).
-              </span>
-            </Panel>
-          </ReactFlow>
+          <div className="min-h-0 flex-1">
+            <ReactFlow
+              style={FLOW_THEME}
+              nodes={displayNodes}
+              edges={edges}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onConnect={onConnect}
+              isValidConnection={isValidConnection}
+              nodesDraggable={!readOnly}
+              nodesConnectable={!readOnly}
+              deleteKeyCode={readOnly ? null : ["Backspace", "Delete"]}
+              nodeTypes={workflowNodeTypes}
+              fitView
+              fitViewOptions={{ maxZoom: 1, padding: 0.15 }}
+              minZoom={0.2}
+              maxZoom={1.5}
+              proOptions={{ hideAttribution: true }}
+            >
+              <Controls className={CONTROLS_CLASS} />
+              {nodes.length > 8 ? <MiniMap pannable zoomable className="rounded-field max-md:!hidden" /> : null}
+            </ReactFlow>
+          </div>
+          {readOnly ? null : (
+            <div
+              role="toolbar"
+              aria-label="Add a step"
+              className="m-3 flex max-w-[calc(100%-24px)] flex-wrap justify-center gap-0.5 self-center rounded-group bg-card p-1.5 shadow-card"
+            >
+              {PALETTE_KINDS.map((kind) => {
+                const { icon: Icon, label } = NODE_KINDS[kind];
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    draggable
+                    onDragStart={(e) => e.dataTransfer.setData("application/workflow-node", kind)}
+                    onClick={() => addNode(kind)}
+                    className="flex w-16 flex-col items-center gap-1 rounded-field py-2 text-label text-mute hover:bg-fill hover:text-ink"
+                  >
+                    <Icon className="size-4.5" aria-hidden="true" />
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        <aside className="w-80 shrink-0 border-l border-zinc-200 dark:border-zinc-800">
+        <section aria-label="Step" className="flex flex-col gap-4 md:w-72 md:shrink-0 md:overflow-y-auto md:px-1 xl:w-90">
           <NodeInspector
             node={selectedNode}
+            number={stepNumber}
             catalog={catalog}
             nodes={nodes.map((n) => n.data.node)}
             readOnly={readOnly}
             onChange={updateSelected}
             onDelete={deleteSelected}
           />
-        </aside>
+        </section>
       </div>
 
-      <ConfirmDialog
-        open={confirmBackOpen}
+      <Modal
+        isOpen={confirmBackOpen}
         onClose={() => setConfirmBackOpen(false)}
-        onConfirm={() => {
-          setConfirmBackOpen(false);
-          router.push("/workflows");
-        }}
-        title="Unsaved Changes"
-        description="You have unsaved changes in this workflow editor. Are you sure you want to leave without saving?"
-        confirmLabel="Discard & Leave"
-        cancelLabel="Keep Editing"
-        variant="danger"
-      />
-    </div>
+        title="Unsaved changes"
+        contentClassName="max-w-135"
+        footer={
+          <>
+            <Button kind="ghost" className="mr-auto !text-bad-ink" onClick={() => router.push("/workflows")}>
+              Discard changes
+            </Button>
+            <Button kind="soft" onClick={() => setConfirmBackOpen(false)}>
+              Keep editing
+            </Button>
+            <Button
+              busy={saving}
+              onClick={async () => {
+                setConfirmBackOpen(false);
+                if (await onSave()) router.push("/workflows");
+              }}
+            >
+              Save
+            </Button>
+          </>
+        }
+      >
+        You changed “{name || "Untitled workflow"}”. Without a save, your changes are lost.
+      </Modal>
+    </Card>
   );
 }
 

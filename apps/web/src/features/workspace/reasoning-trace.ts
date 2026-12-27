@@ -479,7 +479,6 @@ function inferToolAction(args?: Record<string, unknown>): {
   edits?: { oldString?: string; newString?: string; startLine?: number }[];
   ignore?: string[];
   url?: string;
-  jobId?: string;
   wait?: boolean;
   channelId?: string;
   memberId?: string;
@@ -524,7 +523,6 @@ function inferToolAction(args?: Record<string, unknown>): {
   const edits = readEditArrayArg(args, nested);
   const ignore = readStringArrayArg(args, nested, "ignore");
   const url = readStringArg(args, nested, "url");
-  const jobId = readStringArg(args, nested, "job_id") ?? readStringArg(args, nested, "jobId");
   const wait = readBooleanArg(args, nested, "wait");
   const channelId = readStringArg(args, nested, "channel_id") ?? readStringArg(args, nested, "channelId");
   const memberId = readStringArg(args, nested, "member_id") ?? readStringArg(args, nested, "memberId");
@@ -556,7 +554,6 @@ function inferToolAction(args?: Record<string, unknown>): {
     edits,
     ignore,
     url,
-    jobId,
     wait,
     channelId,
     memberId,
@@ -688,12 +685,6 @@ function deriveToolLine(
   if (toolName === "download") {
     return simpleToolTitle("download");
   }
-  if (toolName === "job_output") {
-    return simpleToolTitle("job output");
-  }
-  if (toolName === "job_kill") {
-    return simpleToolTitle("job kill");
-  }
 
   if (toolName === "shell") {
     return {
@@ -746,14 +737,13 @@ function deriveToolLine(
       parsed.body,
     );
   }
-  if (toolName === "channel.pass") {
-    return messageDetail(
-      `stood down${parsed.reason ? `: ${parsed.reason}` : ""}`,
-      parsed.note,
-    );
+  if (toolName === "message.react") {
+    const emoji = callBody?.toolCall?.args?.emoji;
+    return messageDetail(typeof emoji === "string" ? `reacted with ${emoji}` : "reacted");
   }
-  if (toolName === "channel.ack") {
-    return messageDetail("acknowledged", parsed.note);
+  // Removed tools, in stored runs.
+  if (toolName === "channel.close" || toolName === "channel.pass" || toolName === "channel.ack") {
+    return messageDetail("ended without a reply", parsed.note);
   }
   if (toolName === "channel.handoff") {
     return messageDetail("handed off", parsed.body);
@@ -847,10 +837,10 @@ function runChunkEventToStep(input: ReasoningTraceInput, event: ActivityEvent): 
   const body = event.payload as RunChunkEvent | undefined;
   const actorId = body?.agentId ?? event.publisher;
   const actor = resolveMember(input, actorId);
-  const label = body?.kind === "reasoning" ? "reasoning" : "text";
+  const label = body?.kind === "reasoning" ? "thought about it" : "wrote";
   return {
     id: event.event_id,
-    title: `${actor.name} · ${label}`,
+    title: `${actor.name} ${label}`,
     detail: body?.delta ?? "",
     time: formatTimestamp(event.timestamp),
     duration: "—",
@@ -954,6 +944,8 @@ function formatStructuredToolDetail(
     name === "channel.dm" ||
     name === "channel.reply" ||
     name === "channel.post" ||
+    name === "message.react" ||
+    name === "channel.close" ||
     name === "channel.pass" ||
     name === "channel.ack" ||
     name === "channel.handoff"
@@ -1211,6 +1203,8 @@ function buildToolStep(
     mergedPayload?.toolCall?.args as Record<string, unknown> | undefined,
   );
   const isError = resultBody?.toolResult?.isError === true;
+  const exitCode = name === "shell" ? unwrapResultRecord(resultBody?.toolResult?.result)?.exitCode : undefined;
+  const commandFailed = typeof exitCode === "number" && exitCode !== 0;
   const errorText = extractToolErrorText(resultBody?.toolResult?.result);
   const hasResult = !!result;
   const resultOutput = hasResult
@@ -1233,7 +1227,7 @@ function buildToolStep(
 
   const status: TraceStepData["status"] = !hasResult
     ? "running"
-    : isError
+    : isError || commandFailed
       ? "failed"
       : pendingCompletion
         ? "running"
@@ -1265,8 +1259,8 @@ function buildToolStep(
         terminal = {
           cwd: shellArgs.cwd,
           commandLine: cmdLine,
-          output: resultOutput,
-          outputTone: isError ? "error" : "default",
+          output: commandFailed ? `${resultOutput}\n\nExit code ${exitCode}`.trim() : resultOutput,
+          outputTone: isError || commandFailed ? "error" : "default",
         };
       } else {
         terminal = {
@@ -1292,35 +1286,6 @@ function buildToolStep(
       output: hasResult ? resultOutput : undefined,
       outputTone: isError ? "error" : "default",
     };
-  }
-  if (name === "job_output") {
-    const snapshot = toObject(resultBody?.toolResult?.result);
-    const jobId = parsed.jobId;
-    const runId = mergedPayload?.runId;
-    const orgId =
-      typeof mergedPayload?.organizationId === "string"
-        ? mergedPayload.organizationId
-        : input.organizationId;
-    if (snapshot?.status === "running" && !resultOutput && jobId && runId && orgId) {
-      terminal = {
-        cwd: typeof snapshot.cwd === "string" ? snapshot.cwd : ".",
-        commandLine:
-          typeof snapshot.commandLine === "string" && snapshot.commandLine.trim()
-            ? snapshot.commandLine
-            : `job_output ${jobId}`,
-        streamingJob: { runId, jobId, organizationId: orgId },
-      };
-    } else if (hasResult) {
-      terminal = {
-        cwd: typeof snapshot?.cwd === "string" ? snapshot.cwd : ".",
-        commandLine:
-          typeof snapshot?.commandLine === "string" && snapshot.commandLine.trim()
-            ? snapshot.commandLine
-            : `job_output ${jobId ?? ""}`.trim(),
-        output: resultOutput,
-        outputTone: isError ? "error" : "default",
-      };
-    }
   }
 
   let filesystem: TraceStepData["filesystem"] | undefined;
@@ -1595,12 +1560,9 @@ function toolCallIdFromPayload(
 }
 
 export function buildReasoningTraceSteps(input: ReasoningTraceInput): TraceStepData[] {
-  const runIdsForThread = collectRunIdsForThread({
-    ...input,
-    activity: collapseRunChunkActivities(input.activity),
-  });
   const { threadId, agentIdFilter } = input;
   const activity = collapseRunChunkActivities(input.activity);
+  const runIdsForThread = collectRunIdsForThread({ ...input, activity });
 
   const filtered = activity.filter((event) => {
     if (!TRACE_ACTIVITY_TYPES.has(event.type)) return false;
@@ -1786,7 +1748,8 @@ function runStepToTraceStep(input: ReasoningTraceInput, step: RunStep): TraceSte
         toolName: step.toolId,
         args: {
           ...step.input,
-          action: step.action,
+          // The daemon sends the same: an app has actions of its own.
+          action: step.toolId === "computer" ? step.input?.action : step.action,
           resourceType: step.resourceType,
           resourcePath: step.resourcePath,
         },

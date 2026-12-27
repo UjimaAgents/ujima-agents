@@ -1,5 +1,4 @@
 import { isOneToOneThread, type RunState, type WakeReason } from '@ujima/shared';
-import { clearRunInterruptCursor, getRunInterruptCursor } from '../utils/interrupt-run-state.js';
 
 export interface PendingThreadAlert {
   organizationId: string;
@@ -22,16 +21,9 @@ interface WakeIntentRecord extends PendingThreadAlert {
 
 export interface PendingThreadAlertRepository {
   enqueueWakeIntent(input: PendingThreadAlert & { messageCreatedAt: string }): WakeIntentRecord;
-  listPendingWakeIntents(organizationId: string, threadId: string): WakeIntentRecord[];
+  listPendingWakeIntents(organizationId: string, threadId?: string): WakeIntentRecord[];
   markWakeIntentDispatched(organizationId: string, intentId: string): void;
   markWakeIntentDropped(organizationId: string, intentId: string): void;
-  clearPendingWakeIntents(organizationId: string, threadId: string): void;
-  hasPendingWakeIntent(
-    organizationId: string,
-    memberId: string,
-    threadId: string,
-    messageId: string,
-  ): boolean;
   listActiveRuns?(organizationId: string): RunState[];
   getChannel?(organizationId: string, channelId: string): { kind?: string } | null;
   getThread?(organizationId: string, threadId: string): { channelId?: string; memberIds?: string[] } | null;
@@ -56,17 +48,6 @@ function toPendingAlert(intent: WakeIntentRecord): PendingThreadAlert {
     reason: intent.reason,
     wakeReason: intent.wakeReason,
   };
-}
-
-function isAfterCursor(
-  intent: WakeIntentRecord,
-  cursor: { createdAt: string; id: string } | undefined,
-): boolean {
-  if (!cursor) return true;
-  return (
-    intent.messageCreatedAt > cursor.createdAt ||
-    (intent.messageCreatedAt === cursor.createdAt && intent.messageId > cursor.id)
-  );
 }
 
 function parallelDrainMode(
@@ -104,101 +85,77 @@ export function enqueuePendingThreadAlert(
   repo.enqueueWakeIntent(ensureMessageCreatedAt(alert));
 }
 
-export function takePendingThreadAlert(
-  repo: PendingThreadAlertRepository,
-  organizationId: string,
-  threadId: string,
-): PendingThreadAlert | undefined {
-  const intent = repo.listPendingWakeIntents(organizationId, threadId)[0];
-  if (!intent) return undefined;
-  repo.markWakeIntentDispatched(organizationId, intent.id);
-  return toPendingAlert(intent);
-}
-
-export function clearPendingThreadAlerts(
-  repo: PendingThreadAlertRepository,
-  organizationId: string,
-  threadId: string,
-): void {
-  repo.clearPendingWakeIntents(organizationId, threadId);
-}
-
 const DRAINABLE_RUN_STATUSES = new Set<RunState['status']>([
   'completed',
   'failed',
+  'cancelled',
   'waiting_for_approval',
   'waiting_for_input',
 ]);
 
+type WakeQueuedMember = (input: PendingThreadAlert) => Promise<unknown>;
+
 export async function drainPendingThreadAlertAfterRun(
   repo: PendingThreadAlertRepository,
   run: RunState,
-  wake: (input: PendingThreadAlert) => Promise<void>,
+  wake: WakeQueuedMember,
 ): Promise<void> {
+  if (!DRAINABLE_RUN_STATUSES.has(run.status) || !run.threadId) return;
+
+  // Only this agent was stopped. The wakes of the others stay in the queue.
   if (run.status === 'cancelled') {
-    if (run.threadId) clearPendingThreadAlerts(repo, run.organizationId, run.threadId);
-    clearRunInterruptCursor(run.id);
-    return;
-  }
-  if (!DRAINABLE_RUN_STATUSES.has(run.status) || !run.threadId) {
-    clearRunInterruptCursor(run.id);
-    return;
-  }
-  const cursor = getRunInterruptCursor(run.id);
-  try {
-    const intents = repo.listPendingWakeIntents(run.organizationId, run.threadId);
-    const runnable = intents.filter((intent) => {
-      if (isAfterCursor(intent, cursor)) return true;
-      repo.markWakeIntentDropped(run.organizationId, intent.id);
-      return false;
-    });
-    if (!runnable.length) return;
-
-    const first = runnable[0];
-    if (!first) return;
-    const activeAgents = activeAgentsInThread(repo, run.organizationId, run.threadId);
-    const parallel = parallelDrainMode(repo, run.organizationId, run.threadId, first);
-    const selected: WakeIntentRecord[] = [];
-    if (parallel) {
-      const selectedAgents = new Set<string>();
-      for (const intent of runnable) {
-        if (activeAgents.has(intent.memberId) || selectedAgents.has(intent.memberId)) continue;
-        selected.push(intent);
-        selectedAgents.add(intent.memberId);
-      }
-    } else if (activeAgents.size === 0) {
-      selected.push(first);
+    for (const intent of repo.listPendingWakeIntents(run.organizationId, run.threadId)) {
+      if (intent.memberId === run.agentId) repo.markWakeIntentDropped(run.organizationId, intent.id);
     }
-
-    for (const intent of selected) {
-      const pending = toPendingAlert(intent);
-      repo.markWakeIntentDispatched(run.organizationId, intent.id);
-      // Detach the successor from the current run's promise chain. Otherwise
-      // every autonomous follow-up retains its predecessor until the chain ends.
-      queueMicrotask(() => {
-        void wake(pending).catch((error) => {
-          console.error(
-            'pending-thread-alert successor failed',
-            error instanceof Error ? error.stack ?? error.message : String(error),
-          );
-        });
-      });
-    }
-  } finally {
-    clearRunInterruptCursor(run.id);
   }
+  dispatchNextThreadAlerts(repo, run.organizationId, run.threadId, wake);
 }
 
-export function hasPendingThreadAlert(
+/** Continues the queues that a stopped process left behind. */
+export function drainPendingThreadAlertsAtStartup(
   repo: PendingThreadAlertRepository,
   organizationId: string,
-  memberId: string,
-  threadId: string,
-  messageId: string,
-): boolean {
-  return repo.hasPendingWakeIntent(organizationId, memberId, threadId, messageId);
+  wake: WakeQueuedMember,
+): void {
+  const threadIds = new Set(repo.listPendingWakeIntents(organizationId).map((intent) => intent.threadId));
+  for (const threadId of threadIds) dispatchNextThreadAlerts(repo, organizationId, threadId, wake);
 }
 
-export function clearPendingThreadAlertsForTests(): void {
-  // Durable wake intents live in the repository. Tests should reset their repo.
+/** Wakes the members that may run now. The end of each run drains the rest. */
+function dispatchNextThreadAlerts(
+  repo: PendingThreadAlertRepository,
+  organizationId: string,
+  threadId: string,
+  wake: WakeQueuedMember,
+): void {
+  const intents = repo.listPendingWakeIntents(organizationId, threadId);
+  const first = intents[0];
+  if (!first) return;
+  const activeAgents = activeAgentsInThread(repo, organizationId, threadId);
+  const selected: WakeIntentRecord[] = [];
+  if (parallelDrainMode(repo, organizationId, threadId, first)) {
+    const selectedAgents = new Set<string>();
+    for (const intent of intents) {
+      if (activeAgents.has(intent.memberId) || selectedAgents.has(intent.memberId)) continue;
+      selected.push(intent);
+      selectedAgents.add(intent.memberId);
+    }
+  } else if (activeAgents.size === 0) {
+    selected.push(first);
+  }
+
+  for (const intent of selected) {
+    const pending = toPendingAlert(intent);
+    repo.markWakeIntentDispatched(organizationId, intent.id);
+    // Detach the successor from the current run's promise chain. Otherwise
+    // every autonomous follow-up retains its predecessor until the chain ends.
+    queueMicrotask(() => {
+      void wake(pending).catch((error) => {
+        console.error(
+          'pending-thread-alert successor failed',
+          error instanceof Error ? error.stack ?? error.message : String(error),
+        );
+      });
+    });
+  }
 }

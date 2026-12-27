@@ -60,7 +60,7 @@ export function ensureChannelThread(
 }
 
 export function ensureDirectMessageConversation(
-  repo: ApiRepository,
+  repo: Pick<ApiRepository, 'getChannel' | 'saveChannel' | 'setChannelMembers' | 'ensureThread'>,
   organizationId: string,
   memberA: MemberRef,
   memberB: MemberRef,

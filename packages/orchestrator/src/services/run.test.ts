@@ -1,7 +1,12 @@
 
 import { describe, expect, it } from 'vitest';
 import { loadAgentTeam } from '@ujima/framework';
-import { AGENT_KIND, SocketEventNames, type RunChunkEvent, type RunState } from '@ujima/shared';
+import {
+  AGENT_KIND,
+  SocketEventNames,
+  type RunChunkEvent,
+  type RunState,
+} from '@ujima/shared';
 import { SpiritService } from './spirit.js';
 import { ToolApprovalRequiredError } from './tool-loop-result.js';
 
@@ -19,6 +24,10 @@ function createSpiritRunService(
   replyOverride?: { generateRunReply?: unknown },
   tools: ConstructorParameters<typeof SpiritService>[3],
 ) {
+  repo.getPendingRunPause = (organizationId, runId) => {
+    const approval = repo.listPendingApprovals(organizationId).find((item) => item.runId === runId);
+    return approval ? { kind: 'approval', id: approval.id } : null;
+  };
   const service = new SpiritService(teamStore, repo, realtime, tools, { conversations });
   if (replyOverride?.generateRunReply) {
     service.generateRunReply = replyOverride.generateRunReply as typeof service.generateRunReply;
@@ -79,7 +88,6 @@ describe('SpiritService run path', () => {
       listRunSteps: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
     } as never;
     const service = createSpiritRunService(
@@ -149,7 +157,6 @@ describe('SpiritService run path', () => {
       listRunSteps: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
     } as never;
     const tools = {
@@ -239,7 +246,6 @@ describe('SpiritService run path', () => {
       listRunSteps: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
       updateMessage: (message: any) => {
         updatedMessages.push(message);
@@ -338,7 +344,6 @@ describe('SpiritService run path', () => {
       listRunSteps: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: threadId }),
       getMessage: (_org: string, id: string) =>
         id === 'delegate-msg-1'
@@ -431,7 +436,6 @@ describe('SpiritService run path', () => {
       listRunSteps: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
     } as never;
 
@@ -454,7 +458,9 @@ describe('SpiritService run path', () => {
         setTeam: () => undefined,
       } as never,
       repo,
-      { emit: (event: string, payload: unknown) => emits.push({ event, payload }) } as never,
+      {
+        emit: (event: string, payload: unknown) => emits.push({ event, payload }),
+      } as never,
       { publishMessage: () => undefined } as never,
       {
         generateRunReply: async (input: {
@@ -542,7 +548,6 @@ describe('SpiritService run path', () => {
       listPendingApprovals: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       listRunSteps: () => [replayedStep],
       saveRunStep: (step: any) => {
         replayedStep = step;
@@ -658,7 +663,6 @@ describe('SpiritService run path', () => {
       listPendingApprovals: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       listRunSteps: () => [replayedStep],
       saveRunStep: (step: any) => {
         replayedStep = step;
@@ -762,7 +766,6 @@ describe('SpiritService run path', () => {
       listRunSteps: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
     } as never;
     const tools = {
@@ -815,7 +818,7 @@ describe('SpiritService run path', () => {
     expect(generateCalls).toBe(1);
   });
 
-  it('emits failed run state when rejecting approval for an active spirit', async () => {
+  it('emits failed run state when rejecting the approval of a waiting run', async () => {
     const organizationId = 'org-1';
     const runId = 'run-1';
     const agentId = 'agent-1';
@@ -830,34 +833,15 @@ describe('SpiritService run path', () => {
       summary: 'Waiting for approval',
       startedAt: now,
     };
-    let spirit: any = {
-      id: 'spirit-1',
-      organizationId,
-      taskSessionId: 'session-1',
-      memberId: agentId,
-      role: 'worker',
-      runId,
-      status: 'waiting_for_approval',
-      createdAt: now,
-      updatedAt: now,
-    };
     const emitted: { event: string; payload: { run?: RunState } }[] = [];
     const service = createSpiritRunService(
       { getTeam: () => null, setTeam: () => undefined } as never,
       {
-        getSpiritByRunId: () => spirit,
-        getSpirit: () => spirit,
-        saveSpirit: (next: any) => {
-          spirit = next;
-          return next;
-        },
         getRun: () => run,
         saveRun: (next: RunState) => {
           run = next;
           return next;
         },
-        getThread: () => ({ channelId: 'channel-1' }),
-        listMembers: () => [],
       } as never,
       { emit: (event: string, payload: { run?: RunState }) => emitted.push({ event, payload }) } as never,
       { publishMessage: () => undefined } as never,
@@ -909,7 +893,6 @@ describe('SpiritService run path', () => {
       listRunSteps: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
     } as never;
     const service = createSpiritRunService(
@@ -955,10 +938,8 @@ describe('SpiritService run path', () => {
     expect(messages[0].metadata).toEqual({ runId, runProgress: true });
   });
 
-  // L12 — sycophantic pass: when the model calls channel.pass AND
-  // also emits assistant prose, the runtime drops the prose, emits
-  // agent.passed_with_text for audit, and completes silent.
-  it('drops assistant text and emits agent.passed_with_text when channel.pass fires alongside prose (L12)', async () => {
+  // Text next to a reaction is not sent. `channel.pass` is a removed tool that old stored runs name.
+  it.each(['message.react', 'channel.pass'])('drops assistant text when %s fires alongside prose', async (toolId) => {
     const organizationId = 'org-1';
     const runId = 'run-pass-1';
     const agentId = 'Quinn Mason';
@@ -1002,18 +983,17 @@ describe('SpiritService run path', () => {
           threadId,
           agentId,
           toolCallId: 'tool-call-pass-1',
-          toolId: 'channel.pass',
+          toolId,
           action: 'message',
           resourceType: 'message',
           resourcePath: '',
-          input: { reason: 'not_addressed_to_me' },
-          output: { status: 'passed', reason: 'not_addressed_to_me' },
+          input: { emoji: '👍' },
+          output: { status: toolId === 'message.react' ? 'reacted' : 'passed' },
           status: 'ok',
           createdAt: '2026-05-04T19:07:09.071Z',
         },
       ],
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
     } as never;
     const service = createSpiritRunService(
@@ -1039,13 +1019,13 @@ describe('SpiritService run path', () => {
       { publishMessage: (message: any) => messages.push(message.content) } as never,
       {
         generateRunReply: async (input: any) => {
-          const textAfterPassStep = { text: 'channel.pass accepted — I was not addressed.' };
-          await input.onStepFinish?.(textAfterPassStep, [textAfterPassStep]);
+          const textStep = { text: 'Reacted, nothing to add.' };
+          await input.onStepFinish?.(textStep, [textStep]);
           return {
-            // Sycophantic: prose after a persisted channel.pass.
-            text: textAfterPassStep.text,
+            // Prose after the stored call.
+            text: textStep.text,
             toolResults: [],
-            steps: [textAfterPassStep],
+            steps: [textStep],
           };
         },
       } as never,
@@ -1058,14 +1038,9 @@ describe('SpiritService run path', () => {
     const result = await createRunFromState(service, run);
 
     expect(result.status).toBe('completed');
-    expect(result.terminatingTool).toBe('channel.pass');
+    expect(result.terminatingTool).toBe(toolId);
     // Prose was dropped; channel got nothing.
     expect(messages).toEqual([]);
-    // Audit event fired with the dropped text preserved.
-    const audit = emitted.find((e) => e.event === 'agent:passed_with_text');
-    expect(audit).toBeDefined();
-    expect(audit?.payload.droppedText).toBe('channel.pass accepted — I was not addressed.');
-    // Silent-completion event also fired.
     expect(emitted.some((e) => e.event === 'run:silent_completion')).toBe(true);
   });
 
@@ -1113,7 +1088,6 @@ describe('SpiritService run path', () => {
       listRunSteps: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
     } as never;
     const service = createSpiritRunService(
@@ -1202,6 +1176,8 @@ describe('SpiritService run path', () => {
       createdAt: '2026-05-04T19:07:08.071Z',
     };
     const repo = {
+      listActiveRuns: () => [],
+      listPendingWakeIntents: () => [],
       getRun: () => run,
       saveRun: (next: any) => {
         run = next;
@@ -1274,6 +1250,8 @@ describe('SpiritService run path', () => {
       startedAt: '2026-05-04T19:07:08.071Z',
     };
     const repo = {
+      listActiveRuns: () => [],
+      listPendingWakeIntents: () => [],
       getMember: () => ({
         id: agentId,
         organizationId,
@@ -1293,7 +1271,6 @@ describe('SpiritService run path', () => {
       listRunSteps: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
     } as never;
     const service = createSpiritRunService(
@@ -1345,6 +1322,8 @@ describe('SpiritService run path', () => {
       startedAt: '2026-05-04T19:07:08.071Z',
     };
     const repo = {
+      listActiveRuns: () => [],
+      listPendingWakeIntents: () => [],
       getMember: () => ({
         id: agentId,
         organizationId,
@@ -1363,7 +1342,6 @@ describe('SpiritService run path', () => {
       listPendingApprovals: () => [],
       listMessages: () => ({ data: [], hasMore: false }),
       getLatestHumanMessageInThread: () => null,
-      getSpiritByRunId: () => null,
       getThread: () => ({ channelId: 'channel-1' }),
       listRunSteps: () => [],
     } as never;

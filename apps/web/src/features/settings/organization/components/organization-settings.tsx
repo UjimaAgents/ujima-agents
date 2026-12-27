@@ -1,36 +1,21 @@
 "use client";
 
-import {
-  Activity,
-  Bell,
-  Building2,
-  Clock,
-  Layers,
-  MessageSquare,
-  Package,
-  Plug,
-  Server,
-  ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
-  Users,
-} from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import type {
   BootstrapResponse,
   OrganizationSettingsResponse,
   ProviderStatus,
-  TeamSettingsResponse,
 } from "@ujima/api-schema";
 import type { McpServerPublic } from "@ujima/shared";
 import type { RolePresetTemplate } from "@/features/onboarding/types";
+import type { TeamSettingsSummary } from "@/features/team/role-instructions";
+import { chatStorageKey } from "@/features/workspace/conversation-routing";
 import { SettingsLayout } from "@/features/settings/shared/settings-layout";
-import { SettingsPageHeader } from "@/features/settings/shared/settings-page-header";
+import { settingsTab } from "@/features/settings/shared/settings-pages";
 import {
   SettingsPageProvider,
   useSettingsPage,
 } from "@/features/settings/shared/settings-workspace-context";
-import { useSettingsTab } from "@/features/settings/shared/use-settings-tab";
-import type { SettingsNavGroup } from "@/features/settings/shared/settings-nav";
 import { GeneralTab } from "./general-tab";
 import { AgentsTab } from "./agents-tab";
 import { ChannelsTab } from "./channels-tab";
@@ -45,76 +30,8 @@ import { McpsTab } from "./mcps-tab";
 import { WorkspacesTab } from "./workspaces-tab";
 import { CultureTab } from "@/features/settings/shared/culture-tab";
 import { NotificationsTab } from "./notifications-tab";
-
-export type SettingsTabId =
-  | "general"
-  | "workspaces"
-  | "culture"
-  | "agents"
-  | "channels"
-  | "org-chart"
-  | "policies"
-  | "providers"
-  | "plugins"
-  | "schedules"
-  | "mcps"
-  | "notifications"
-  | "heartbeats"
-  | "self-improvement";
-
-const VALID_TABS: SettingsTabId[] = [
-  "general",
-  "workspaces",
-  "culture",
-  "agents",
-  "channels",
-  "org-chart",
-  "policies",
-  "providers",
-  "plugins",
-  "schedules",
-  "mcps",
-  "notifications",
-  "heartbeats",
-  "self-improvement",
-];
-
-const NAV_GROUPS: SettingsNavGroup<SettingsTabId>[] = [
-  {
-    label: "Workspace",
-    items: [
-      { id: "general", label: "General", icon: SlidersHorizontal },
-      { id: "workspaces", label: "Workspaces", icon: Layers },
-      { id: "culture", label: "Culture", icon: Sparkles },
-      { id: "policies", label: "Policies", icon: ShieldCheck },
-    ],
-  },
-  {
-    label: "Team",
-    items: [
-      { id: "agents", label: "Agents & Roles", icon: Users },
-      { id: "channels", label: "Channels", icon: MessageSquare },
-      { id: "org-chart", label: "Org chart", icon: Building2 },
-    ],
-  },
-  {
-    label: "Integrations",
-    items: [
-      { id: "providers", label: "Providers", icon: Server },
-      { id: "plugins", label: "Plugins", icon: Package },
-      { id: "mcps", label: "MCPs", icon: Plug },
-      { id: "notifications", label: "Notifications", icon: Bell },
-    ],
-  },
-  {
-    label: "Runtime",
-    items: [
-      { id: "schedules", label: "Schedules", icon: Clock },
-      { id: "heartbeats", label: "Heartbeats", icon: Activity },
-      { id: "self-improvement", label: "Self-Improvement", icon: Sparkles },
-    ],
-  },
-];
+import { VoiceTab } from "./voice-tab";
+import { TokenUsageTab } from "./token-usage-tab";
 
 export function OrganizationSettingsPage({
   bootstrap,
@@ -126,7 +43,7 @@ export function OrganizationSettingsPage({
 }: {
   bootstrap: BootstrapResponse;
   orgSettings: OrganizationSettingsResponse | null;
-  teamSettings: TeamSettingsResponse | null;
+  teamSettings: TeamSettingsSummary | null;
   providers: ProviderStatus[];
   mcpServers: McpServerPublic[];
   rolePresets: RolePresetTemplate[];
@@ -154,7 +71,8 @@ function OrganizationSettingsContent({
   bootstrap: BootstrapResponse;
   rolePresets: RolePresetTemplate[];
 }) {
-  const { activeTab, setActiveTab } = useSettingsTab(VALID_TABS, "general");
+  const page = settingsTab(useSearchParams().get("tab"));
+  const activeTab = page ?? "general";
   const {
     orgSettings,
     teamSettings,
@@ -172,6 +90,7 @@ function OrganizationSettingsContent({
   const organizationName = orgSettings?.organization.name ?? bootstrap.organization?.name ?? "";
   const createdBy = bootstrap.auth.member?.id ?? "";
   const auth = bootstrap.auth;
+  const workspaceRoot = orgSettings?.organization.workspace.root ?? teamSettings?.workspace.root ?? "";
   const onSettingsUpdate = (patch: { name?: string; workspaceRoot?: string }) => {
     setOrgSettings((prev) => {
       if (!prev) return prev;
@@ -190,33 +109,19 @@ function OrganizationSettingsContent({
   };
 
   return (
-    <>
-      <SettingsPageHeader bootstrap={bootstrap} />
-      <SettingsLayout
-        groups={NAV_GROUPS}
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-      >
+    <SettingsLayout chatKey={chatStorageKey(bootstrap)} page={page} workspaceName={organizationName} personName={auth.member?.name ?? ""}>
         {activeTab === "general" && (
           <GeneralTab
             orgId={orgId}
             auth={auth}
             organizationName={organizationName}
-            workspaceRoot={
-              orgSettings?.organization.workspace.root ??
-              teamSettings?.workspace.root ??
-              ""
-            }
+            workspaceRoot={workspaceRoot}
             onUpdate={onSettingsUpdate}
           />
         )}
         {activeTab === "workspaces" && (
           <WorkspacesTab
-            currentWorkspaceRoot={
-              orgSettings?.organization.workspace.root ??
-              teamSettings?.workspace.root ??
-              ""
-            }
+            currentWorkspaceRoot={workspaceRoot}
             configuredProviders={providers}
           />
         )}
@@ -245,6 +150,7 @@ function OrganizationSettingsContent({
         {activeTab === "channels" && (
           <ChannelsTab
             orgId={orgId}
+            members={members}
             channels={channels}
             onChannelsChange={setChannels}
           />
@@ -254,6 +160,8 @@ function OrganizationSettingsContent({
             orgId={orgId}
             members={members}
             organizationChart={teamSettings?.organizationChart ?? { reportsTo: {} }}
+            rolePresets={[...(teamSettings?.roles ?? []), ...rolePresets]}
+            onSaved={(organizationChart) => setTeamSettings((prev) => prev && { ...prev, organizationChart })}
           />
         )}
         {activeTab === "policies" && (
@@ -261,10 +169,13 @@ function OrganizationSettingsContent({
             orgId={orgId}
             policies={
               teamSettings?.policies ?? {
-                requireApprovalForWrites: true,
+                requireApprovalForWrites: false,
                 shellApprovalMode: "always_review",
                 workspaceBoundaryMode: "hard",
               }
+            }
+            onSaved={(saved) =>
+              setTeamSettings((prev) => prev && { ...prev, policies: { ...prev.policies, ...saved } })
             }
           />
         )}
@@ -281,11 +192,12 @@ function OrganizationSettingsContent({
         {activeTab === "schedules" && <SchedulesTab />}
         {activeTab === "heartbeats" && <HeartbeatsTab />}
         {activeTab === "self-improvement" && <SelfImprovementTab />}
+        {activeTab === "voice" && <VoiceTab orgId={orgId} members={members} />}
+        {activeTab === "token-usage" && <TokenUsageTab orgId={orgId} />}
         {activeTab === "notifications" && <NotificationsTab />}
         {activeTab === "mcps" && (
           <McpsTab orgId={orgId} createdBy={createdBy} members={members} />
         )}
-      </SettingsLayout>
-    </>
+    </SettingsLayout>
   );
 }

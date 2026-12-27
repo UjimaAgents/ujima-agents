@@ -1,30 +1,24 @@
 import {
   ChannelSchema,
   SocketEventNames,
-  channelRoom,
-  encodeCursor,
-  memberRoom,
-  orgRoom,
-  threadRoom,
   type Channel,
-  type ChannelPassReason,
+  type Member,
   type Message,
   type MessageMention,
+  type MessageTakenBy,
   type RunStep,
   getDirectMessageThreadId,
-  isAgentOnlyThread,
+  resolveDmPeerMemberId,
 } from '@ujima/shared';
 import type { RealtimeService } from './context.js';
-import { selfChannelId } from './member-channels.js';
-import { buildMessage, buildSystemMessage } from './message-factory.js';
+import { ensureDirectMessageConversation, selfChannelId } from './member-channels.js';
+import { buildMessage } from './message-factory.js';
 import { formatTimestampedContent, isCompactionSummarySystemMessage } from './conversation-summary.js';
-import type {
-  ConversationStore,
-  PaginatedMessages,
-} from './repository-reader.js';
+import type { PaginatedMessages } from '@ujima/runtime-core';
+import type { ConversationStore } from './repository-reader.js';
 import { MessageWriter } from './message-writer.js';
 import { MentionResolver } from './mention-resolver.js';
-import { WakeDispatcher } from './wake-dispatcher.js';
+import { WakeDispatcher, type WakeDispatcherDeps } from './wake-dispatcher.js';
 import { requireOrganization } from '../utils/require-organization.js';
 import { evictStaleTimestamps } from '../utils/ttl-map.js';
 import { isVacuousAck, shouldSuppressForMirror } from './mirror-guard.js';
@@ -36,48 +30,27 @@ import {
   shouldHideCompactedMessage,
   type CompactionContext,
 } from './conversation-compact.js';
-import {
-  MentionQuota,
-  ChannelReadQuota,
-  PairMentionTracker,
-} from './conversation-quota.js';
-import { filterVisibleMessages } from '../utils/message-visibility.js';
+import { isTraceOnlyMessage } from '../utils/message-visibility.js';
 
 export { stripMentionSuffix, buildMemberMentionEntries } from './mention-resolver.js';
 
 const ATTACHMENT_FILE_LIMIT_BYTES = 25 * 1024 * 1024;
 const ATTACHMENT_MESSAGE_LIMIT_BYTES = 100 * 1024 * 1024;
 
+const MESSAGE_SEARCH_LIMIT = 20;
+const FILE_SEARCH_LIMIT = 8;
+
 type ConversationMessageMetadata = NonNullable<Message['metadata']>;
 
 import type { PublishMessageOptions, MemberAlertInput } from './conversation-types.js';
+import { agentMemberIds, resolveThreadReaders, threadReaders } from './thread-readers.js';
 export type { WakePolicy, PublishMessageOptions, MemberAlertInput } from './conversation-types.js';
 
-export interface ArchivedChannelMessageStore {
-  listChannelMessages(input: {
-    organizationId: string;
-    channelId: string;
-    cursor?: string;
-    since?: string;
-    limit?: number;
-  }): Promise<PaginatedMessages>;
-  searchChannelMessages(input: {
-    organizationId: string;
-    channelId: string;
-    query: string;
-    cursor?: string;
-    since?: string;
-    limit?: number;
-    ranked?: boolean;
-  }): Promise<PaginatedMessages>;
-}
-
 export interface ConversationServiceOptions {
-  archiveStore?: ArchivedChannelMessageStore;
   onMemberAlerted?: (input: MemberAlertInput) => Promise<void> | void;
-  mentionFanoutCap?: number;
-  mentionWindowMs?: number;
   onMessagePublished?: (message: Message) => void | Promise<void>;
+  /** Ends the work in a chat when a message only says stop. Returns true when it did, and then nobody wakes. */
+  stopWork?: (message: Message) => boolean;
   summarizeConversation?: (
     messages: Message[],
     mode: 'summary' | 'archive',
@@ -85,21 +58,17 @@ export interface ConversationServiceOptions {
     signal?: AbortSignal,
   ) => Promise<string>;
   contextWindowTokens?: (organizationId: string, threadId: string) => number;
+  decide?: WakeDispatcherDeps['decide'];
   autoCompactConversations?: boolean;
 }
 
 export class ConversationService {
-  private readonly archiveStore?: ArchivedChannelMessageStore;
   private readonly onMemberAlerted?: (input: MemberAlertInput) => Promise<void> | void;
   private readonly onMessagePublished?: (message: Message) => void | Promise<void>;
+  private readonly stopWork?: ConversationServiceOptions['stopWork'];
   private readonly summarizeConversation?: ConversationServiceOptions['summarizeConversation'];
   private readonly contextWindowTokens: NonNullable<ConversationServiceOptions['contextWindowTokens']>;
   private readonly autoCompactConversations: boolean;
-  private readonly mentionFanoutCap: number;
-  private readonly mentionWindowMs: number;
-  private readonly mentionQuota: MentionQuota;
-  private readonly channelReadQuota: ChannelReadQuota;
-  private readonly pairMentionTracker: PairMentionTracker;
   private readonly lastMessageCreatedAtByThread = new Map<string, number>();
   private readonly compactingThreads = new Set<string>();
   private readonly compactionBackoff = new Map<string, { failures: number; nextAttemptAt: number }>();
@@ -112,28 +81,20 @@ export class ConversationService {
     private readonly realtime: RealtimeService,
     options: ConversationServiceOptions = {},
   ) {
-    this.archiveStore = options.archiveStore;
     this.onMemberAlerted = options.onMemberAlerted;
     this.onMessagePublished = options.onMessagePublished;
+    this.stopWork = options.stopWork;
     this.summarizeConversation = options.summarizeConversation;
     this.contextWindowTokens = options.contextWindowTokens ?? (() => 128_000);
     this.autoCompactConversations = options.autoCompactConversations ?? false;
-    this.mentionFanoutCap = options.mentionFanoutCap ?? 10;
-    this.mentionWindowMs = options.mentionWindowMs ?? 60_000;
-    this.mentionQuota = new MentionQuota(this.mentionFanoutCap, this.mentionWindowMs);
-    this.channelReadQuota = new ChannelReadQuota(100, 60_000);
-    this.pairMentionTracker = new PairMentionTracker(3, 90_000);
-
     this.mentionResolver = new MentionResolver(this.repo);
 
     this.wakeDispatcher = new WakeDispatcher({
       repo: this.repo,
       realtime: this.realtime,
-      mentionQuota: this.mentionQuota,
-      channelReadQuota: this.channelReadQuota,
-      pairMentionTracker: this.pairMentionTracker,
       onMemberAlerted: this.onMemberAlerted,
-      publishSystemMessage: (msg) => this.publishMessage(msg, []),
+      decide: options.decide,
+      onTaken: (message, takenBy) => this.saveTakenBy(message, takenBy),
     });
 
     this.writer = new MessageWriter({
@@ -141,8 +102,7 @@ export class ConversationService {
       realtime: this.realtime,
       requireActiveChannel: (orgId, chId) => this.requireActiveChannel(orgId, chId),
       resolveMessageMentions: (orgId, msg, ch) => this.mentionResolver.resolveMessageMentions(orgId, msg, ch),
-      resolveMentionNames: (orgId, content, ch) => this.mentionResolver.resolveMentionNames(orgId, content, ch),
-      getPublishRooms: (msg, ch) => this.getPublishRooms(msg, ch),
+      resolveMentionNames: (orgId, content, ch) => this.mentionResolver.createNameResolver(orgId)(content, ch),
       requireAttachments: (orgId, ids) => this.requireAttachments(orgId, ids),
       nextMessageCreatedAt: (orgId, threadId, requestedAt) =>
         this.nextMessageCreatedAt(orgId, threadId, requestedAt),
@@ -195,7 +155,7 @@ export class ConversationService {
       return channels.filter((channel) => channel.memberIds.includes(member.id));
     }
 
-    return channels.filter((channel) => this.canMemberAccessChannel(channel, member.id));
+    return channels.filter((channel) => memberCanAccessChannel(channel, member));
   }
 
   listMessages(
@@ -218,14 +178,7 @@ export class ConversationService {
 
     const channel = thread.channelId ? this.repo.getChannel(organizationId, thread.channelId) : null;
     const page = this.repo.listMessages(organizationId, threadId, cursor, limit);
-    return this.decorateMessages(
-      {
-        ...page,
-        data: filterVisibleMessages(page.data),
-      },
-      organizationId,
-      channel,
-    );
+    return this.decorateMessages(page, organizationId, channel);
   }
 
   requireThreadAccess(
@@ -238,6 +191,7 @@ export class ConversationService {
     if (!thread) {
       const channel = this.repo.getChannel(organizationId, threadId);
       if (!channel) {
+        if (this.openDirectMessage(organizationId, threadId, memberId)) return;
         throw new Error(`Thread not found: ${threadId}`);
       }
       if (channel.archivedAt) {
@@ -280,6 +234,21 @@ export class ConversationService {
     throw new Error('Forbidden: you do not have access to this thread');
   }
 
+  /**
+   * Only some setup paths create an agent's DM up front. Without this, the live
+   * stream of any other DM is refused until its first message is sent.
+   */
+  private openDirectMessage(organizationId: string, threadId: string, memberId: string): boolean {
+    const peerId = resolveDmPeerMemberId(threadId, memberId);
+    if (!peerId || peerId === memberId) return false;
+    if (getDirectMessageThreadId(memberId, peerId) !== threadId) return false;
+    const member = this.repo.getMember(organizationId, memberId);
+    const peer = this.repo.getMember(organizationId, peerId);
+    if (!member || member.retiredAt || !peer || peer.retiredAt) return false;
+    ensureDirectMessageConversation(this.repo, organizationId, member, peer);
+    return true;
+  }
+
   async readChannel(input: {
     organizationId: string;
     memberId: string;
@@ -297,50 +266,63 @@ export class ConversationService {
     }
     const channel = this.requireReadableChannel(input.organizationId, input.channelId, member.id);
 
-    if (input.query?.trim()) {
-      const live = this.repo.searchChannelMessages(
-        input.organizationId,
-        channel.id,
-        input.query.trim(),
-        {
-          cursor: input.cursor,
-          since: input.since,
-          limit: input.limit,
+    const options = { cursor: input.cursor, since: input.since, limit: input.limit };
+    const query = input.query?.trim();
+    const page = query
+      ? this.repo.searchChannelMessages(input.organizationId, channel.id, query, {
+          ...options,
           ranked: input.ranked,
-        },
-      );
-      const archived = this.archiveStore
-        ? await this.archiveStore.searchChannelMessages({
-            organizationId: input.organizationId,
-            channelId: channel.id,
-            query: input.query.trim(),
-            cursor: input.cursor,
-            since: input.since,
-            limit: input.limit,
-            ranked: input.ranked,
-          })
-        : { data: [], hasMore: false, nextCursor: undefined };
-      const merged = input.ranked
-        ? mergeRankedPaginatedMessages(live, archived, input.limit ?? 50)
-        : mergePaginatedMessages(live, archived, input.limit ?? 50);
-      return this.decorateMessages(merged, input.organizationId, channel);
-    }
-
-    const live = this.repo.listChannelMessages(input.organizationId, channel.id, {
-      cursor: input.cursor,
-      since: input.since,
-      limit: input.limit,
-    });
-    const archived = this.archiveStore
-      ? await this.archiveStore.listChannelMessages({
-          organizationId: input.organizationId,
-          channelId: channel.id,
-          cursor: input.cursor,
-          since: input.since,
-          limit: input.limit,
         })
-      : { data: [], hasMore: false, nextCursor: undefined };
-    return this.decorateMessages(mergePaginatedMessages(live, archived, input.limit ?? 50), input.organizationId, channel);
+      : this.repo.listChannelMessages(input.organizationId, channel.id, options);
+    return this.decorateMessages(page, input.organizationId, channel);
+  }
+
+  /** Newest messages and files with the given words, from every conversation the member can open. */
+  search(input: { organizationId: string; memberId: string; query: string }) {
+    requireOrganization(this.repo, input.organizationId);
+    const terms = input.query.toLowerCase().split(/\s+/).filter(Boolean);
+    const nothing = { messages: [], files: [] };
+    if (terms.length === 0) return nothing;
+    const { organizationId, memberId } = input;
+    const member = this.repo.getMember(organizationId, memberId);
+    if (!member) return nothing;
+    const channels = this.repo.listAllChannels(organizationId);
+    const byId = new Map(channels.map((channel) => [channel.id, channel]));
+    // Search only main threads. People may also observe DMs between agents,
+    // but both thread and channel membership matter for that check.
+    const threadIds: string[] = [];
+    const observed: string[] = [];
+    for (const channel of channels) {
+      if (channel.archivedAt) continue;
+      if (memberCanAccessChannel(channel, member)) threadIds.push(channel.id);
+      else if (member.kind === 'human' && channel.kind === 'dm') observed.push(channel.id);
+    }
+    if (observed.length) {
+      const threads = this.repo.listThreadsByIds(organizationId, observed);
+      const agents = agentMemberIds(this.repo, organizationId);
+      for (const thread of threads) {
+        const channel = byId.get(thread.channelId ?? thread.id) ?? null;
+        if (resolveThreadReaders(thread, channel, () => agents) === null) threadIds.push(thread.id);
+      }
+    }
+    if (!threadIds.length) return nothing;
+    // Hidden messages are removed after the query, so ask for more than is shown.
+    const found = this.repo.searchChannelMessages(organizationId, { threadIds }, terms.join(' '), {
+      prefix: true,
+      limit: MESSAGE_SEARCH_LIMIT * 3,
+    });
+    const messages = found.data
+      .filter((message) => isVisibleMessage(message, null))
+      .slice(-MESSAGE_SEARCH_LIMIT)
+      .reverse()
+      .map((message) => ({
+        id: message.id,
+        threadId: message.threadId,
+        senderId: message.senderId,
+        createdAt: message.createdAt,
+        snippet: searchSnippet(displayContent(message, message.channelId ? byId.get(message.channelId) : null), terms),
+      }));
+    return { messages, files: this.repo.searchThreadFiles(organizationId, threadIds, terms, FILE_SEARCH_LIMIT) };
   }
 
   publishMessage(
@@ -379,6 +361,7 @@ export class ConversationService {
       const suppressWake =
         options?.wakePolicy === 'never' ||
         isWorkflowCommand ||
+        this.stopWork?.(emittedMessage) ||
         this.wakeDispatcher.shouldSuppressDmWake(emittedMessage, channel);
       if (!suppressWake) {
         this.wakeDispatcher.fanout('alertMentionedMembers', this.wakeDispatcher.alertMentionedMembers(emittedMessage, resolvedMentions, channel));
@@ -468,71 +451,42 @@ export class ConversationService {
   }
 
   /**
-   * Realtime emit for `channel.pass` tool execution. Called by the
-   * tool's `execute` method via the ConversationService instance
-   * passed into the tool context.
+   * Put a member's emoji on a message, once per member and emoji. A reaction
+   * is not a message: it wakes nobody and does not count as unread.
    */
-  emitAgentPassed(input: {
-    organizationId: string;
-    memberId: string;
-    runId: string;
-    channelId?: string;
-    threadId?: string;
-    reason: ChannelPassReason;
-    note?: string;
-  }): void {
-    this.realtime.emit(
-      SocketEventNames.agentPassed,
-      {
-        organizationId: input.organizationId,
-        channelId: input.channelId,
-        threadId: input.threadId,
-        memberId: input.memberId,
-        runId: input.runId,
-        reason: input.reason,
-        ...(input.note !== undefined ? { note: input.note } : {}),
-        occurredAt: new Date().toISOString(),
-      },
-      [
-        orgRoom(input.organizationId),
-        memberRoom(input.memberId),
-        ...(input.channelId ? [channelRoom(input.channelId)] : []),
-        ...(input.threadId ? [threadRoom(input.threadId)] : []),
-      ],
-    );
+  addReaction(input: { organizationId: string; messageId: string; memberId: string; emoji: string }): void {
+    const { organizationId, messageId, memberId, emoji } = input;
+    const message = this.repo.getMessage(organizationId, messageId);
+    if (!message) throw new Error(`Message not found: ${messageId}`);
+    this.requireThreadAccess(organizationId, message.threadId, memberId, 'read');
+    const reactions = message.metadata?.reactions ?? [];
+    if (reactions.some((r) => r.memberId === memberId && r.emoji === emoji)) return;
+    const next = [...reactions, { emoji, memberId, at: new Date().toISOString() }];
+    this.repo.updateMessage({ ...message, metadata: { ...message.metadata, reactions: next } });
+    this.realtime.emit(SocketEventNames.messageReaction, {
+      organizationId,
+      threadId: message.threadId,
+      channelId: message.channelId,
+      messageId,
+      reactions: next,
+    });
   }
 
-  /**
-   * Silent ack from a mandatory-reply turn. No channel message
-   * published; the UI affordance shows "Agent X acknowledged"
-   * without producing wake-able text that would re-loop the chain.
-   */
-  emitAgentAck(input: {
-    organizationId: string;
-    memberId: string;
-    runId: string;
-    channelId?: string;
-    threadId?: string;
-    note?: string;
-  }): void {
-    this.realtime.emit(
-      SocketEventNames.agentAck,
-      {
-        organizationId: input.organizationId,
-        channelId: input.channelId,
-        threadId: input.threadId,
-        memberId: input.memberId,
-        runId: input.runId,
-        ...(input.note !== undefined ? { note: input.note } : {}),
-        occurredAt: new Date().toISOString(),
-      },
-      [
-        orgRoom(input.organizationId),
-        memberRoom(input.memberId),
-        ...(input.channelId ? [channelRoom(input.channelId)] : []),
-        ...(input.threadId ? [threadRoom(input.threadId)] : []),
-      ],
-    );
+  /** Wakes these agents for a message that was saved without waking anybody. */
+  async askAgents(message: Message, memberIds: string[]): Promise<void> {
+    if (memberIds.length === 0) return;
+    this.saveTakenBy(message, { memberIds });
+    const channel = message.channelId ? this.requireActiveChannel(message.organizationId, message.channelId) : null;
+    await Promise.all(memberIds.map((id) => this.wakeDispatcher.alertMember(message, id, channel, 'mention')));
+  }
+
+  /** Shows under a message which agents answer it. */
+  private saveTakenBy({ organizationId, id: messageId }: Message, takenBy: MessageTakenBy): void {
+    const message = this.repo.getMessage(organizationId, messageId);
+    if (!message) return;
+    this.repo.updateMessage({ ...message, metadata: { ...message.metadata, takenBy } });
+    const { threadId, channelId } = message;
+    this.realtime.emit(SocketEventNames.messageTaken, { organizationId, threadId, channelId, messageId, takenBy });
   }
 
   emitMirrorSuppressed(input: {
@@ -556,19 +510,13 @@ export class ConversationService {
         similarityScore: input.similarityScore,
         occurredAt: new Date().toISOString(),
       },
-      [
-        orgRoom(input.organizationId),
-        memberRoom(input.memberId),
-        ...(input.channelId ? [channelRoom(input.channelId)] : []),
-        ...(input.threadId ? [threadRoom(input.threadId)] : []),
-      ],
     );
   }
 
   /**
    * Check whether an agent's posting-tool body would form a mirror
    * chain in the target thread, and if so emit the suppression
-   * event + persist the run's terminating tool as `channel.ack`.
+   * event + end the run like a reaction does, with no message.
    * Returns true when the caller should SKIP publishing.
    *
    * Centralised here so channel.reply / channel.post / channel.dm /
@@ -598,7 +546,7 @@ export class ConversationService {
     if (run) {
       this.repo.saveRun?.({
         ...run,
-        terminatingTool: 'channel.ack',
+        terminatingTool: 'message.react',
       });
     }
     this.emitMirrorSuppressed({
@@ -611,108 +559,6 @@ export class ConversationService {
       similarityScore: result.similarityScore,
     });
     return true;
-  }
-
-  emitEchoSuppressed(input: {
-    organizationId: string;
-    fromMemberId: string;
-    toMemberId: string;
-    channelId?: string;
-    threadId?: string;
-    countInWindow: number;
-  }): void {
-    this.realtime.emit(
-      SocketEventNames.echoSuppressed,
-      {
-        organizationId: input.organizationId,
-        channelId: input.channelId,
-        threadId: input.threadId,
-        fromMemberId: input.fromMemberId,
-        toMemberId: input.toMemberId,
-        countInWindow: input.countInWindow,
-        occurredAt: new Date().toISOString(),
-      },
-      [
-        orgRoom(input.organizationId),
-        ...(input.channelId ? [channelRoom(input.channelId)] : []),
-        ...(input.threadId ? [threadRoom(input.threadId)] : []),
-      ],
-    );
-  }
-
-  /**
-   * Shadow-mode verification result for a `channel.pass` decision.
-   * Emitted as a `decision:verification_result` socket event for
-   * audit/metrics, no runtime enforcement.
-   */
-  emitDecisionVerification(input: {
-    organizationId: string;
-    memberId: string;
-    runId: string;
-    channelId?: string;
-    threadId?: string;
-    decision: 'channel.pass';
-    claimedReason: string;
-    verified: boolean;
-    failureKinds: readonly string[];
-  }): void {
-    this.realtime.emit(
-      SocketEventNames.decisionVerification,
-      {
-        organizationId: input.organizationId,
-        channelId: input.channelId,
-        threadId: input.threadId,
-        memberId: input.memberId,
-        runId: input.runId,
-        decision: input.decision,
-        claimedReason: input.claimedReason,
-        verified: input.verified,
-        failureKinds: [...input.failureKinds],
-        occurredAt: new Date().toISOString(),
-      },
-      [
-        orgRoom(input.organizationId),
-        memberRoom(input.memberId),
-        ...(input.channelId ? [channelRoom(input.channelId)] : []),
-        ...(input.threadId ? [threadRoom(input.threadId)] : []),
-      ],
-    );
-  }
-
-  /** Realtime emit for `channel.handoff` tool execution. */
-  emitAgentHandoff(input: {
-    organizationId: string;
-    runId: string;
-    messageId: string;
-    channelId?: string;
-    threadId?: string;
-    fromMemberId: string;
-    toMemberId: string;
-    reason: string;
-    complete: boolean;
-  }): void {
-    this.realtime.emit(
-      SocketEventNames.agentHandoff,
-      {
-        organizationId: input.organizationId,
-        channelId: input.channelId,
-        threadId: input.threadId,
-        fromMemberId: input.fromMemberId,
-        toMemberId: input.toMemberId,
-        runId: input.runId,
-        messageId: input.messageId,
-        complete: input.complete,
-        reason: input.reason,
-        occurredAt: new Date().toISOString(),
-      },
-      [
-        orgRoom(input.organizationId),
-        memberRoom(input.fromMemberId),
-        memberRoom(input.toMemberId),
-        ...(input.channelId ? [channelRoom(input.channelId)] : []),
-        ...(input.threadId ? [threadRoom(input.threadId)] : []),
-      ],
-    );
   }
 
   sendMessage(input: {
@@ -789,8 +635,8 @@ export class ConversationService {
       // and the explicit mentions list is empty, do NOT inherit
       // the parent sender as a mention. The reply still publishes,
       // but the counterparty wakes as `channel-read` instead of
-      // `mention`, restoring `channel.pass` to the palette and
-      // letting them gracefully exit the chain. Without this, two
+      // `mention`, so they can
+      // end the chain with a reaction. Without this, two
       // agents auto-re-mention each other on every "noted" turn
       // and the loop never terminates.
       const explicitlyMentions = (input.mentions ?? []).length > 0;
@@ -977,67 +823,6 @@ export class ConversationService {
     );
   }
 
-  /** Persisted DM with `kind: system` (e.g. approval relay to owner). */
-  sendDirectSystemMessage(input: {
-    organizationId: string;
-    memberIdA: string;
-    memberIdB: string;
-    content: string;
-    suppressDmAlerts?: boolean;
-    attachmentIds?: string[];
-  }) {
-    requireOrganization(this.repo, input.organizationId);
-
-    const memberA = this.repo.getMember(input.organizationId, input.memberIdA);
-    const memberB = this.repo.getMember(input.organizationId, input.memberIdB);
-    if (!memberA) {
-      throw new Error(`Member not found: ${input.memberIdA}`);
-    }
-    if (!memberB) {
-      throw new Error(`Member not found: ${input.memberIdB}`);
-    }
-
-    const channelId = getDirectMessageThreadId(memberA.id, memberB.id);
-    const memberIds = [...new Set([memberA.id, memberB.id])].sort();
-    const dmChannelName =
-      memberA.id === memberB.id ? `${memberA.name} (self delegation)` : [memberA.name, memberB.name].sort().join(' / ');
-    const now = new Date().toISOString();
-
-    const channel = this.repo.saveChannel(
-      ChannelSchema.parse({
-        id: channelId,
-        organizationId: input.organizationId,
-        name: dmChannelName,
-        kind: 'dm',
-        topic: '',
-        memberIds,
-      }),
-    );
-    this.repo.setChannelMembers(input.organizationId, channelId, memberIds);
-
-    this.repo.ensureThread({
-      id: channel.id,
-      organizationId: input.organizationId,
-      channelId: channel.id,
-      title: dmChannelName,
-      memberIds,
-      createdAt: now,
-    });
-
-    const message = buildSystemMessage({
-      organizationId: input.organizationId,
-      threadId: channel.id,
-      channelId: channel.id,
-      content: input.content,
-      createdAt: now,
-    });
-
-    return this.publishMessage(message, [], input.attachmentIds, {
-      suppressDmAlerts: input.suppressDmAlerts,
-      skipMentionResolution: true,
-    });
-  }
-
   sendSelfNote(input: {
     organizationId: string;
     memberId: string;
@@ -1111,117 +896,24 @@ export class ConversationService {
     return archiveConversation(this.compactionContext(), input.organizationId, input.threadId, input.memberId, input.mode);
   }
 
-  editMessage(input: {
-    organizationId: string;
-    messageId: string;
-    editorId: string;
-    content: string;
-  }) {
-    const existing = this.requireMessage(input.organizationId, input.messageId);
-    if (existing.senderId !== input.editorId) {
-      throw new Error(`Message "${input.messageId}" cannot be edited by "${input.editorId}"`);
-    }
-    const explicitMentionIds = this.mentionResolver.inferExplicitMentionIds(input.organizationId, existing);
-    const channel = existing.channelId ? this.repo.getChannel(input.organizationId, existing.channelId) : null;
-    const typedMentions = this.mentionResolver.resolveMentionRecords({
-      organizationId: input.organizationId,
-      messageId: existing.id,
-      content: input.content,
-      createdAt: existing.createdAt,
-      channel,
-      senderKind: existing.senderKind,
-      explicitMentionIds,
-    });
-    const updated = this.repo.updateMessage({
-      ...existing,
-      content: input.content,
-      mentions: uniqueMentionIds(typedMentions),
-      editedAt: new Date().toISOString(),
-    });
-    this.repo.replaceMessageMentions(existing.id, typedMentions);
-    return updated;
-  }
-
-  deleteMessage(input: {
-    organizationId: string;
-    messageId: string;
-    deletedBy: string;
-  }) {
-    const existing = this.requireMessage(input.organizationId, input.messageId);
-    if (existing.senderId !== input.deletedBy) {
-      throw new Error(`Message "${input.messageId}" cannot be deleted by "${input.deletedBy}"`);
-    }
-    const updated = this.repo.updateMessage({
-      ...existing,
-      content: '[deleted]',
-      deletedAt: new Date().toISOString(),
-    });
-    return updated;
-  }
-
-  private getPublishRooms(message: Message, channel: Channel | null): string[] {
-    if (channel?.kind === 'dm' || channel?.kind === 'self') {
-      return [
-        orgRoom(message.organizationId),
-        channelRoom(channel.id),
-        threadRoom(message.threadId),
-        ...channel.memberIds.map(memberRoom),
-      ];
-    }
-
-    return [
-      orgRoom(message.organizationId),
-      ...(message.channelId ? [channelRoom(message.channelId)] : []),
-      threadRoom(message.threadId),
-    ];
-  }
-
-  private resolveMessageMentions(
-    organizationId: string,
-    message: Message,
-    channel: Channel | null,
-  ): MessageMention[] {
-    return this.mentionResolver.resolveMessageMentions(organizationId, message, channel);
-  }
-
-  private resolveMentionNames(
-    organizationId: string,
-    content: string,
-    channel: Channel | null,
-  ): string[] {
-    return this.mentionResolver.resolveMentionNames(organizationId, content, channel);
-  }
-
   private decorateMessages(
     paginated: PaginatedMessages,
     organizationId: string,
     channel: Channel | null,
   ): PaginatedMessages {
-    const visible = filterVisibleMessages(paginated.data).filter(
-      (message) => !shouldHideCompactedMessage(message, channel),
-    );
+    const resolveNames = this.mentionResolver.createNameResolver(organizationId);
+    const visible = paginated.data.filter((message) => isVisibleMessage(message, channel));
     return {
       ...paginated,
-      data: visible.map((message) => this.decorateMessage(message, organizationId, channel)),
+      data: visible.map((message) => {
+        const resolved = channel ?? (message.channelId ? this.repo.getChannel(organizationId, message.channelId) : null);
+        return buildMessage({
+          ...message,
+          content: displayContent(message, resolved),
+          mentionNames: message.mentionNames ?? resolveNames(message.content, resolved),
+        });
+      }),
     };
-  }
-
-  private decorateMessage(
-    message: Message,
-    organizationId: string,
-    channel: Channel | null,
-  ): Message {
-    const resolvedChannel = channel ?? (message.channelId ? this.repo.getChannel(organizationId, message.channelId) : null);
-    const content =
-      resolvedChannel?.kind === 'self'
-        ? formatTimestampedContent(message.content, message.createdAt)
-        : message.content;
-    return buildMessage({
-      ...message,
-      content,
-      mentionNames:
-        message.mentionNames ?? this.resolveMentionNames(organizationId, message.content, resolvedChannel),
-    });
   }
 
   private requireAttachments(organizationId: string, attachmentIds: string[]): void {
@@ -1287,15 +979,7 @@ export class ConversationService {
     const member = channel.organizationId
       ? this.repo.getMember(channel.organizationId, memberId)
       : null;
-    if (!member || member.retiredAt) {
-      return false;
-    }
-    // Self channels and DMs are the only private channel kinds in the current
-    // substrate. Everything else stays org-visible by default.
-    if (channel.kind === 'self' || channel.kind === 'dm') {
-      return channel.memberIds.includes(memberId);
-    }
-    return true;
+    return memberCanAccessChannel(channel, member);
   }
 
   private canObserverReadThread(
@@ -1303,90 +987,33 @@ export class ConversationService {
     threadId: string,
     memberId: string,
   ): boolean {
-    const member = this.repo.getMember(organizationId, memberId);
-    if (!member || member.kind !== 'human') return false;
-
-    const thread = this.repo.getThread(organizationId, threadId);
-    if (!thread) return false;
-    const channel = thread.channelId ? this.repo.getChannel(organizationId, thread.channelId) : null;
-    const channels = channel
-      ? [channel]
-      : [{ id: thread.id, memberIds: thread.memberIds }];
-    return isAgentOnlyThread(
-      thread.id,
-      this.repo.listMembers(organizationId).map((member) => ({ id: member.id, kind: member.kind })),
-      channels,
+    return (
+      this.repo.getMember(organizationId, memberId)?.kind === 'human' &&
+      this.repo.getThread(organizationId, threadId) !== null &&
+      threadReaders(this.repo, organizationId, threadId) === null
     );
   }
 }
 
-function mergePaginatedMessages(
-  live: PaginatedMessages,
-  archived: PaginatedMessages,
-  limit: number,
-): PaginatedMessages {
-  // Sort by (createdAt, id) so same-millisecond rows have a deterministic
-  // order — same invariant the SQL paginators use. Otherwise the page
-  // boundary can split a same-millisecond cluster and `nextCursor` would
-  // skip the row that lands after the slice.
-  const combined = [...live.data, ...archived.data].sort((left, right) => {
-    const byTime = left.createdAt.localeCompare(right.createdAt);
-    return byTime !== 0 ? byTime : left.id.localeCompare(right.id);
-  });
-  const unique: Message[] = [];
-  const seen = new Set<string>();
-  for (const message of combined) {
-    if (seen.has(message.id)) continue;
-    seen.add(message.id);
-    unique.push(message);
-  }
-  const hasMore = unique.length > limit || live.hasMore || archived.hasMore;
-  const data = hasMore ? unique.slice(-limit) : unique;
-  // Composite cursor `${createdAt}|${id}` matches the SQL paginators so
-  // the next page can resume past a same-millisecond boundary without
-  // dropping rows.
-  const head = hasMore && data[0] ? data[0] : undefined;
-  const nextCursor = head ? encodeCursor(head.createdAt, head.id) : undefined;
-  return { data, hasMore, nextCursor };
+function memberCanAccessChannel(channel: Channel, member: Member | null): boolean {
+  if (!member || member.retiredAt || !channel.organizationId || member.organizationId !== channel.organizationId) return false;
+  return (channel.kind !== 'self' && channel.kind !== 'dm') || channel.memberIds.includes(member.id);
 }
 
-function mergeRankedPaginatedMessages(
-  live: PaginatedMessages,
-  archived: PaginatedMessages,
-  limit: number,
-): PaginatedMessages {
-  const rankFor = (message: Message) =>
-    live.searchRanks?.[message.id] ??
-    archived.searchRanks?.[message.id] ??
-    Number.POSITIVE_INFINITY;
-  const combined = [...live.data, ...archived.data].sort((left, right) => {
-    const byRank = rankFor(left) - rankFor(right);
-    if (byRank !== 0) return byRank;
-    const byTime = right.createdAt.localeCompare(left.createdAt);
-    return byTime !== 0 ? byTime : left.id.localeCompare(right.id);
-  });
-  const unique: Message[] = [];
-  const seen = new Set<string>();
-  for (const message of combined) {
-    if (seen.has(message.id)) continue;
-    seen.add(message.id);
-    unique.push(message);
-  }
-  const data = unique.slice(0, limit);
-  const searchRanks: Record<string, number> = {};
-  for (const message of data) {
-    const rank = rankFor(message);
-    if (Number.isFinite(rank)) {
-      searchRanks[message.id] = rank;
-    }
-  }
-  return {
-    data,
-    hasMore: unique.length > limit || live.hasMore || archived.hasMore,
-    ...(Object.keys(searchRanks).length > 0 ? { searchRanks } : {}),
-  };
+function isVisibleMessage(message: Message, channel: Channel | null): boolean {
+  return !isTraceOnlyMessage(message) && !shouldHideCompactedMessage(message, channel);
 }
 
-function uniqueMentionIds(mentions: MessageMention[]): string[] {
-  return [...new Set(mentions.map((mention) => mention.memberId))];
+function displayContent(message: Message, channel: Channel | null | undefined): string {
+  return channel?.kind === 'self' ? formatTimestampedContent(message.content, message.createdAt) : message.content;
+}
+
+/** The text around the first match, short enough for a result list. */
+function searchSnippet(content: string, terms: string[]): string {
+  const text = content.replace(/\s+/g, ' ').trim();
+  const lower = text.toLowerCase();
+  const matches = terms.map((term) => lower.indexOf(term)).filter((index) => index >= 0);
+  const from = matches.length > 0 ? Math.max(0, Math.min(...matches) - 30) : 0;
+  const end = from + 200;
+  return `${from > 0 ? '…' : ''}${text.slice(from, end)}${end < text.length ? '…' : ''}`;
 }

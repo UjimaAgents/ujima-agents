@@ -1,12 +1,7 @@
 import type { OrchestratorTool } from './types.js';
 import {
-  channelAckTool,
-  channelCloseTool,
-  channelDmTool,
-  channelHandoffTool,
+  messageReactTool,
   channelListTool,
-  channelPassTool,
-  channelPostTool,
   channelReadTool,
   channelReplyTool,
   channelSetMemberModeTool,
@@ -17,6 +12,7 @@ import { grepTool } from './grep.js';
 import { goalModeTool, goalStartTool, goalTaskUpdateTool, questionAskTool } from './goal.js';
 import { lsTool } from './ls.js';
 import { downloadTool, fetchTool } from './web-tools.js';
+import { computerTool } from './computer.js';
 import { shellTool } from './shell.js';
 import { agentDelegateTool } from './agent-delegate.js';
 import { agentManageTool } from './agent-manage.js';
@@ -45,18 +41,12 @@ import {
   writeTool,
 } from './workspace-tools.js';
 import { skillReadTool } from './skill-read.js';
-import { SUPERVISOR_TOOL_ALLOWLIST } from '@ujima/shared';
 
 export const ORCHESTRATOR_TOOLS = {
-  'channel.post': channelPostTool,
   'channel.reply': channelReplyTool,
-  'channel.close': channelCloseTool,
-  'channel.dm': channelDmTool,
+  'message.react': messageReactTool,
   'channel.list': channelListTool,
   'channel.read': channelReadTool,
-  'channel.pass': channelPassTool,
-  'channel.ack': channelAckTool,
-  'channel.handoff': channelHandoffTool,
   'channel.set_member_mode': channelSetMemberModeTool,
   view: viewTool,
   write: writeTool,
@@ -66,6 +56,7 @@ export const ORCHESTRATOR_TOOLS = {
   glob: globTool,
   grep: grepTool,
   shell: shellTool,
+  computer: computerTool,
   fetch: fetchTool,
   download: downloadTool,
   web_search: webSearchTool,
@@ -103,11 +94,8 @@ export {
   listCustomRoleToolIds,
   listEffectiveAgentToolIds,
   REMOVED_TOOL_IDS,
-  SUPERVISOR_TOOL_ALLOWLIST,
 } from '@ujima/shared';
 
-/** @deprecated Renamed to {@link SUPERVISOR_TOOL_ALLOWLIST}. */
-export const SUPERVISOR_ALLOWED_TOOLS = SUPERVISOR_TOOL_ALLOWLIST;
 export { listBackgroundJobs, terminateBackgroundJob, peekBackgroundJob } from './shell.js';
 export type { BackgroundJobSnapshot } from './shell.js';
 export type { OrchestratorTool, ToolExecutionContext } from './types.js';

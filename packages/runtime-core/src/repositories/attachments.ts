@@ -71,6 +71,18 @@ export function getAttachment(
   return row ? rowToAttachment(row) : null;
 }
 
+/** The threads whose messages carry this attachment. */
+export function listAttachmentThreadIds(db: DbHandle, organizationId: string, attachmentId: string): string[] {
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT m.thread_id FROM message_attachments ma
+       JOIN messages m ON m.id = ma.message_id
+       WHERE ma.attachment_id = ? AND m.organization_id = ?`,
+    )
+    .all(attachmentId, organizationId) as { thread_id: string }[];
+  return rows.map((row) => row.thread_id);
+}
+
 export function listMessageAttachments(db: DbHandle, messageId: string): Attachment[] {
   return listMessageAttachmentsForMessageIds(db, [messageId]).get(messageId) ?? [];
 }

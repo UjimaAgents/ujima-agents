@@ -161,6 +161,8 @@ describe('captureToolResultAttachments — end-to-end', () => {
       expect(result.attachmentRefs).toHaveLength(1);
       expect(result.attachmentRefs[0]!.ref).toBe('tc_call_42:0');
       expect(result.attachmentRefs[0]!.category).toBe('image');
+      // channel.post and channel.dm no longer exist.
+      expect(result.attachmentRefs[0]!.usage_hint).toContain('call channel.reply with attachments');
       expect(repo.saved).toHaveLength(1);
       expect(repo.saved[0]!.sourceToolCallId).toBe('call_42');
       expect(repo.saved[0]!.pinnedToMessageId).toBeNull();

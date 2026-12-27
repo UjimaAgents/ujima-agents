@@ -1,8 +1,9 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, afterEach } from 'vitest';
+import { describe, expect, it, afterEach, vi } from 'vitest';
 import { openDatabase } from '@ujima/context-store';
+import { loadAgentTeam } from '@ujima/framework';
 import { Repository } from '@ujima/runtime-core';
 import { OrganizationSchema } from '@ujima/shared';
 import {
@@ -10,6 +11,7 @@ import {
   ConfigSyncService,
   SettingsService,
   SpiritService,
+  TEAM_CONFIG_SETTING_KEY,
   createTeamStore,
 } from '@ujima/orchestrator';
 
@@ -228,6 +230,238 @@ describe('team config reconcile', () => {
     const rehydratedSyncService2 = new ConfigSyncService(repo, rehydratedStore2);
     await rehydratedSyncService2.loadAndReconcileFromFile(configPath, first.organization.id);
     expect(rehydratedStore2.getTeam()?.getAgent(agent.id)?.name).toBe(agent.id);
+  });
+
+  it('keeps people and dashboard agents in their channels when the config is synced', async () => {
+    const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+    const teamStore = createTeamStore();
+    const syncService = new ConfigSyncService(repo, teamStore);
+    const settings = new SettingsService(repo, teamStore);
+    const { organization } = syncService.reconcileTeamConfig({
+      team: loadAgentTeam(teamConfig()),
+      configPath: '/tmp/ujima.config.js',
+    });
+    const organizationId = organization.id;
+    const membersOf = (channelId: string) => repo.getChannel(organizationId, channelId)?.memberIds;
+    const owner = settings.addMember({ organizationId, name: 'Vera', kind: 'human', roleName: 'owner' });
+    const helper = settings.addMember({
+      organizationId,
+      name: 'helper',
+      kind: 'agent',
+      roleName: 'frontend-engineer',
+    });
+    settings.updateChannel({
+      organizationId,
+      channelId: 'triage',
+      memberIds: [owner.id, helper.id, 'pm', 'frontend-alice'],
+    });
+
+    syncService.reconcileTeamConfig({
+      team: loadAgentTeam(
+        teamConfig({
+          channels: [
+            { name: 'general', kind: 'general', topic: '' },
+            { name: 'triage', kind: 'group', topic: '' },
+            { name: 'launch', kind: 'group', topic: '' },
+          ],
+        }),
+      ),
+      organizationId,
+      configPath: '/tmp/ujima.config.js',
+    });
+
+    expect(membersOf('general')).toEqual([owner.id, 'frontend-alice', helper.id, 'pm'].sort());
+    // The config puts only the pm role in triage.
+    expect(membersOf('triage')).toEqual([owner.id, helper.id, 'pm'].sort());
+    expect(membersOf('launch')).toEqual([owner.id]);
+  });
+
+  it('keeps a stored team config that no longer parses and works from the saved members', () => {
+    const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+    const { organization } = new ConfigSyncService(repo, createTeamStore()).reconcileTeamConfig({
+      team: loadAgentTeam(teamConfig()),
+    });
+    const stored = () => repo.getWorkspaceSetting(organization.id, TEAM_CONFIG_SETTING_KEY);
+    const valid = stored();
+    const broken = JSON.stringify({ ...teamConfig(), agents: 'not-a-list' });
+    repo.saveWorkspaceSetting(organization.id, TEAM_CONFIG_SETTING_KEY, broken);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    try {
+      const teamStore = createTeamStore();
+      const syncService = new ConfigSyncService(repo, teamStore);
+      syncService.loadFromStoredConfig(organization.id);
+      syncService.loadFromStoredConfig(organization.id);
+
+      expect(stored()).toBe(broken);
+      expect(teamStore.getTeam(organization.id)?.agents.map((agent) => agent.name).sort()).toEqual([
+        'frontend-alice',
+        'pm',
+      ]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('[config-sync]'),
+        { organizationId: organization.id, reason: expect.stringContaining('agents') },
+      );
+
+      new SettingsService(repo, teamStore).upsertProviders(
+        organization.id,
+        {},
+        {},
+        { openai: 'https://example.test/v1' },
+      );
+      expect(repo.getWorkspaceSetting(organization.id, 'team.config.broken')).toBe(broken);
+
+      repo.saveWorkspaceSetting(organization.id, TEAM_CONFIG_SETTING_KEY, valid!);
+      syncService.loadFromStoredConfig(organization.id);
+      expect(teamStore.getTeam(organization.id)?.getRole('pm')?.instructions).toBe('Lead the work.');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('gives the first provider of a team to the agents that have none', () => {
+    const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+    const teamStore = createTeamStore();
+    const { organization } = new ConfigSyncService(repo, teamStore).reconcileTeamConfig({ team: loadAgentTeam(teamConfig()) });
+    const settings = new SettingsService(repo, teamStore);
+    const model = (id: string) => {
+      const { llm, model } = repo.getMember(organization.id, id)!;
+      return [llm, model];
+    };
+    const own = model('frontend-alice');
+
+    settings.upsertProviders(organization.id, {}, {}, { anthropic: 'https://example.test' });
+    expect(model('pm')).toEqual([undefined, undefined]);
+    settings.upsertProviders(organization.id, { anthropic: 'k' });
+    settings.upsertProviders(organization.id, { mistral: 'k' });
+
+    expect(model('pm')).toEqual(['anthropic', 'claude-sonnet-4-6']);
+    expect(model('frontend-alice')).toEqual(own);
+  });
+
+  it('takes the context length of a model from the list of its provider, and asks for that list once', async () => {
+    const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+    const teamStore = createTeamStore();
+    const { organization } = new ConfigSyncService(repo, teamStore).reconcileTeamConfig({ team: loadAgentTeam(teamConfig()) });
+    const settings = new SettingsService(repo, teamStore);
+    const requests: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.startsWith('https://example.test/')) requests.push(url);
+      return Response.json({ data: [{ id: 'small', context_length: 40_000 }, { id: 'unknown' }] });
+    });
+    try {
+      settings.upsertProviders(organization.id, { openai: 'k' }, {}, { openai: 'https://example.test/v1' });
+      const length = (model: string) => settings.discoveredContextLength(organization.id, 'openai', model);
+      expect(length('small')).toBeUndefined();
+      expect(length('small')).toBeUndefined();
+      await vi.waitFor(() => expect(length('small')).toBe(40_000));
+      expect(length('unknown')).toBeUndefined();
+      expect(requests).toEqual(['https://example.test/v1/models']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  describe('roles that withhold tools', () => {
+    const role = (name: string, withheldTools?: string[]) => ({
+      name,
+      title: name,
+      instructions: 'Work.',
+      provider: 'openai',
+      model: 'gpt-5.4',
+      workspaceScopes: ['.'],
+      tools: [],
+      channels: ['general'],
+      ...(withheldTools ? { withheldTools } : {}),
+    });
+    function setup(roles: ReturnType<typeof role>[]) {
+      const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+      const teamStore = createTeamStore();
+      const sync = new ConfigSyncService(repo, teamStore);
+      const load = (fileRoles: ReturnType<typeof role>[]) =>
+        sync.reconcileTeamConfig({
+          configPath: '/tmp/ujima.config.json',
+          team: loadAgentTeam(
+            teamConfig({ roles: fileRoles, agents: [{ name: 'ava', roleName: roles[0]!.name }], organizationChart: { reportsTo: {} } }),
+          ),
+        });
+      const organizationId = load(roles).organization.id;
+      const settings = new SettingsService(repo, teamStore);
+      return {
+        repo,
+        load,
+        save: (roleName: string, withheldTools?: string[], memberId = 'ava') =>
+          settings.updateMember({
+            organizationId, memberId, name: memberId, roleName, personalityName: 'direct', role: role(roleName, withheldTools),
+          }),
+        add: (name: string, roleName: string, withheldTools: string[]) =>
+          settings.addMember({
+            organizationId, name, roleName, kind: 'agent', personalityName: 'direct', role: role(roleName, withheldTools),
+          }),
+        withheld: (roleName: string) => teamStore.getTeam(organizationId)?.getRole(roleName)?.withheldTools,
+        roleOf: (memberId: string) => repo.getMember(organizationId, memberId)?.roleName,
+      };
+    }
+
+    it('keeps an agent on the role that the dashboard gave it when the file is loaded again', () => {
+      const roles = [role('eng'), role('reviewer', ['shell'])];
+      const { load, save, roleOf } = setup(roles);
+      save('reviewer');
+      load(roles);
+      expect(roleOf('ava')).toBe('reviewer');
+    });
+
+    it('keeps the list of the role that an agent moves to', () => {
+      const { save, withheld } = setup([role('eng', ['shell']), role('reviewer', ['write'])]);
+      save('reviewer');
+      expect(withheld('reviewer')).toEqual(['write']);
+    });
+
+    it('finds a new role that has the old name of a renamed one', () => {
+      const { save, add, withheld } = setup([role('eng')]);
+      save('eng');
+      save('senior');
+      add('bob', 'eng', ['shell']);
+      expect(withheld('eng')).toEqual(['shell']);
+      expect(withheld('senior') ?? []).toEqual([]);
+    });
+
+    it('adds what the file withholds to a role that was saved in the dashboard', () => {
+      const { load, save, withheld } = setup([role('eng')]);
+      save('eng', ['mcp']);
+      load([role('eng', ['shell'])]);
+      expect(withheld('eng')).toEqual(['mcp', 'shell']);
+      save('eng', []);
+      expect(withheld('eng')).toEqual([]);
+    });
+  });
+
+  it('keeps the fallback provider that the dashboard set until that provider is removed', () => {
+    const repo = new Repository(openDatabase({ dbPath: ':memory:' }));
+    const teamStore = createTeamStore();
+    const sync = new ConfigSyncService(repo, teamStore);
+    const { organization } = sync.reconcileTeamConfig({ team: loadAgentTeam(teamConfig()) });
+    const settings = new SettingsService(repo, teamStore);
+    const setFallback = (models: Record<string, string>) =>
+      settings.upsertProviders(organization.id, {}, {}, {}, models);
+
+    setFallback({ anthropic: 'claude-sonnet-5' });
+    sync.loadFromStoredConfig(organization.id);
+    expect(teamStore.getTeam(organization.id)?.config.fallbackProvider).toEqual({
+      provider: 'anthropic',
+      model: 'claude-sonnet-5',
+    });
+
+    // Saving another provider without a fallback model leaves the setting alone.
+    const statuses = setFallback({ openai: '' });
+    expect(statuses.map(({ name, fallbackModel }) => [name, fallbackModel])).toEqual([
+      ['openai', undefined],
+      ['anthropic', 'claude-sonnet-5'],
+    ]);
+
+    settings.deleteProvider(organization.id, 'anthropic');
+    expect(teamStore.getTeam(organization.id)?.config.fallbackProvider).toBeUndefined();
   });
 
   it('preserves provider and model when dashboard overrides an existing config role', async () => {

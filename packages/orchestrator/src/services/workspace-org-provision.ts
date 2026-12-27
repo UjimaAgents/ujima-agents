@@ -105,9 +105,6 @@ export function grantOrganizationAccessForMember(
   );
 }
 
-/** @deprecated Use grantOrganizationAccessForMember */
-export const grantWorkspaceOwnerForMember = grantOrganizationAccessForMember;
-
 interface GrantableParentOwner {
   stored: NonNullable<ReturnType<ApiRepository['getAuthUserCredentials']>>;
   parentMember: { id: string; name: string };

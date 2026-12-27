@@ -7,10 +7,3 @@ export const ListSelfImprovementReviewsResponseSchema = z.object({
 export type ListSelfImprovementReviewsResponse = z.infer<
   typeof ListSelfImprovementReviewsResponseSchema
 >;
-
-export const GetSelfImprovementReviewResponseSchema = z.object({
-  review: SelfImprovementReviewSchema,
-});
-export type GetSelfImprovementReviewResponse = z.infer<
-  typeof GetSelfImprovementReviewResponseSchema
->;

@@ -14,7 +14,6 @@ export {
   findToolInputRequiredError,
   humanPauseFromSteps,
   inputWaitFromSteps,
-  mergeInterruptMessages,
   normalizeToDottedToolName,
   normalizeStepTokenUsage,
   normalizeTokenUsage,
@@ -25,11 +24,15 @@ export {
   stepHasFinalText,
   stepPausesRun,
   stepTerminatesRun,
+  succeededToolNames,
+  toolNameOf,
+  toolOutputFailed,
 } from './loop.js';
 export type {
   AgentLoopChunk,
   AgentLoopResult,
   AgentLoopStep,
   HumanPause,
+  LoopModel,
   NormalizedTokenUsage,
 } from './loop.js';

@@ -49,3 +49,15 @@ export function getLocalVersion(): string {
 
   return '0.0.0-dev';
 }
+
+/** Latest version on npm. Rejects when the registry is unreachable, slow, or answers badly. */
+export async function fetchLatestVersion(timeoutMs: number): Promise<string> {
+  const res = await fetch('https://registry.npmjs.org/@ujima/agents/latest', {
+    headers: { 'user-agent': 'ujima-cli-update-check' },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`Registry returned status ${res.status}`);
+  const { version } = (await res.json()) as { version?: unknown };
+  if (typeof version !== 'string') throw new Error('Registry returned no version');
+  return version;
+}

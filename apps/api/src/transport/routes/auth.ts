@@ -7,9 +7,13 @@ import {
   AuthLogoutResponseSchema,
   AuthSessionResponseSchema,
   AuthSwitchOrganizationRequestSchema,
+  ResetOwnerPasswordErrorSchema,
+  ResetOwnerPasswordRequestSchema,
+  ResetOwnerPasswordResponseSchema,
   SessionAuthStateSchema,
 } from '@ujima/api-schema';
 import type { AuthService, AuthenticatedSession } from '@ujima/orchestrator';
+import { PasswordResetError } from '@ujima/orchestrator';
 import { readSessionToken } from '../session-token.js';
 import { apiError, errorMessage } from './route-errors.js';
 
@@ -34,6 +38,38 @@ export function registerAuthRoutes(
     },
   }, async (req) => {
     return auth.getAuthState(readSessionToken(req));
+  });
+
+  // Operator password recovery for `ujima reset-password`. Like every /api
+  // route it requires the daemon bearer token (enforced by the onRequest
+  // hook in server.ts); a browser session alone cannot reach it, and the
+  // Next proxy deliberately does not forward it.
+  app.post('/auth/reset-owner-password', {
+    schema: {
+      description: 'Reset a member password (daemon bearer token only; used by the CLI)',
+      tags: ['Onboarding'],
+      body: ResetOwnerPasswordRequestSchema,
+      response: {
+        200: ResetOwnerPasswordResponseSchema,
+        400: ResetOwnerPasswordErrorSchema,
+        404: ResetOwnerPasswordErrorSchema,
+      },
+    },
+  }, async (req, reply) => {
+    try {
+      auth.resetPassword({ email: req.body.email, newPassword: req.body.newPassword });
+      return { ok: true as const };
+    } catch (err) {
+      if (err instanceof PasswordResetError) {
+        const status = err.reason === 'not_found' ? 404 : 400;
+        return reply.code(status).send({
+          code: status === 404 ? 'ERR_NOT_FOUND' : 'ERR_BAD_REQUEST',
+          message: err.message,
+          error: err.message,
+        });
+      }
+      throw err;
+    }
   });
 
   app.post('/auth/login', {

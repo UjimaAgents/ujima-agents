@@ -12,13 +12,12 @@ export const HEARTBEAT_SYSTEM_PROMPT = `
 
 You are running in heartbeat mode. Your task is to:
 
-1. Review the prompt and check for any meaningful changes or updates
-   that require your attention.
-2. If you have a real update, insight, or concern — respond with it.
-3. If everything is fine and there's nothing to report — **stay silent**.
+1. Do the heartbeat task below and look for changes that need attention.
+2. If you have a real update, insight, or concern — post it with
+   channel.reply.
+3. If everything is fine and there's nothing to report — **stay silent**:
+   call message.react and write no text.
    Do not post acknowledgements, confirmations, or "all clear" messages.
-4. Do not use the channel.post tool unless you have something
-   genuinely useful to share.
 
 Being silent is the expected behavior. Only speak up when you have
 something worth saying.
@@ -33,8 +32,8 @@ You are running in self-improvement mode. Your task is to:
 2. Identify patterns, gaps, or opportunities for improvement.
 3. Use \`memory.write\` to record important observations, patterns,
    or lessons learned.
- 4. Use \`procedure add\` to capture reusable procedures that
-   would help future runs.
+4. Use \`procedure\` with operation "add" to capture reusable
+   procedures that would help future runs.
 5. **Stay silent** unless you have a meaningful change to report.
    Do not post acknowledgements or "all clear" messages.
 

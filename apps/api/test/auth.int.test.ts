@@ -10,10 +10,8 @@ import {
   createTeamStore,
 } from '@ujima/orchestrator';
 import { createTransport, type Transport } from '../src/transport/server';
-import type { LanguageModel } from 'ai';
 
 const TOKEN = 'b'.repeat(64);
-const stubLanguageModel = {} as unknown as LanguageModel;
 
 describe('auth flow', () => {
   let homeDir: string;
@@ -23,19 +21,7 @@ describe('auth flow', () => {
 
   beforeAll(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'ujima-auth-'));
-    host = await createRuntimeHost(
-      {
-        homeDir,
-        logger: createBufferLogger(),
-        loadAgent: async () => undefined,
-        loadTeam: async () => undefined,
-        resolveMCPDef: async (_w, id) => {
-          throw new Error(`no mcp ${id}`);
-        },
-        getModel: () => stubLanguageModel,
-      },
-      {},
-    );
+    host = await createRuntimeHost({ homeDir, logger: createBufferLogger() });
 
     const repo = new Repository(host.db.raw);
     const teamStore = createTeamStore();
@@ -70,7 +56,7 @@ describe('auth flow', () => {
 
   afterAll(async () => {
     await transport.close();
-    await host.shutdown({ drainMs: 500 });
+    await host.shutdown();
     await rm(homeDir, { recursive: true, force: true });
   });
 
@@ -125,10 +111,20 @@ describe('auth flow', () => {
     const anonymousBootstrap = await fetch(`${baseUrl}/api/bootstrap`, {
       headers: { authorization: `Bearer ${TOKEN}` },
     });
-    const anonymousBody = (await anonymousBootstrap.json()) as {
-      auth: { authenticated: boolean };
-    };
-    expect(anonymousBody.auth.authenticated).toBe(false);
+    // The login page needs the sign-in choices. Team, members and the rest
+    // belong to the organization and stay hidden until sign-in.
+    expect(await anonymousBootstrap.json()).toMatchObject({
+      onboardingStatus: 'ready',
+      organizations: [{ id: onboarding.organization.id, name: 'Auth Org' }],
+      team: null,
+      providers: [],
+      members: [],
+      channels: [],
+      pendingApprovals: [],
+      activeRuns: [],
+      skills: [],
+      auth: { authenticated: false },
+    });
 
     const sessionBootstrap = await fetch(`${baseUrl}/api/bootstrap`, {
       headers: {
@@ -138,9 +134,11 @@ describe('auth flow', () => {
     });
     const sessionBody = (await sessionBootstrap.json()) as {
       organization: { id: string } | null;
+      members: { id: string }[];
       auth: { authenticated: boolean; user: { email: string } | null; member: { name: string } | null };
     };
     expect(sessionBody.organization?.id).toBe(onboarding.organization.id);
+    expect(sessionBody.members.length).toBeGreaterThan(0);
     expect(sessionBody.auth.authenticated).toBe(true);
     expect(sessionBody.auth.user?.email).toBe('owner@example.com');
     expect(sessionBody.auth.member?.name).toBe('Owner');

@@ -1,10 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import {
   AGENT_KIND,
+  APPROVAL_GRANT_FAMILY_PREFIX,
   ChannelSchema,
   MemberSchema,
   MemberShellApprovalModeSchema,
   PROVIDER_KINDS,
+  isKeylessProviderKind,
+  canonicalizeApprovalFamilyScope,
+  parseApprovalReasonValue,
+  parseComputerScope,
+  parseConnectorScope,
+  parseFilesystemScope,
+  parseShellScope,
+  shellInvocationDisplayLine,
   shellApprovalModeFromLegacyRequireShell,
   type Organization,
   type Member,
@@ -13,10 +22,13 @@ import {
   type ShellApprovalMode,
   type ToolPolicyState,
   resolveChannelMemberIds,
+  isRouterKind,
 } from '@ujima/shared';
-import { AgentTeam, createAgent, defineRole, loadAgentTeam, normalizeProviderKey, type RoleConfig } from '@ujima/framework';
-import { getDefaultOpenAiCompatBaseUrl, type ProviderKind } from '@ujima/llm';
-import type { ProviderAuthMode } from '@ujima/shared';
+import { AgentTeam, createAgent, defineRole, loadAgentTeam, normalizeProviderKey, type Decider, type RoleConfig } from '@ujima/framework';
+import type { ProviderKind } from '@ujima/llm';
+import { defaultModelForProvider, type DiscoveredModel, type ProviderAuthMode } from '@ujima/shared';
+import { automaticDecider, currentDecider, decisionModels } from './decision-models.js';
+import { askDecisions, decideAnswers } from './decisions.js';
 import type { ApiRepository } from './repository-reader.js';
 import type { TeamStore } from './team-store.js';
 import { listProviderStatuses, type ProviderStatus } from './team.js';
@@ -37,14 +49,15 @@ import {
   upsertDashboardTeamOverride,
 } from './dashboard-team-overrides.js';
 import { ConfigSyncService, persistTeamConfig } from './config-sync.js';
+import { CODEX_SESSION_MARKER } from '../utils/codex-auth.js';
 import { requireTeam } from '../utils/require-team.js';
 import { requireOrganization } from '../utils/require-organization.js';
 import { visiblePublicChannels } from './channel-visibility.js';
 import type { ApprovalResolveInput } from './approval.js';
 import { resolveAgentMemberId } from './member-id.js';
 import { collectCursorPages } from '../utils/cursor-pages.js';
-import { hasCodexAccessToken } from '../utils/codex-auth.js';
-import { hasClaudeCodeLogin } from '../utils/claude-code-auth.js';
+import { publicModels, reasoningModes, withReleases } from './model-releases.js';
+import { publicRouterModels, probeProviderConnection, testClaudeCode } from './provider-probe.js';
 
 function activeMembers(repo: ApiRepository, organizationId: string): Member[] {
   return repo.listMembers(organizationId).filter((member) => !member.retiredAt);
@@ -123,6 +136,11 @@ export interface UpdatePoliciesInput {
   requireApprovalForWrites?: boolean;
   requireApprovalForShell?: boolean;
   shellApprovalMode?: ShellApprovalMode;
+  /** Null turns decisions off. */
+  decider?: Decider | null;
+  voiceModel?: Decider;
+  /** Adds to the voices that are saved. */
+  voices?: Record<string, string>;
 }
 
 export interface UpdateChannelInput {
@@ -147,44 +165,19 @@ export interface ProviderTestResult {
   provider: string;
   ok: boolean;
   message: string;
+  /** Failure code (`auth`, `unreachable`, `rate_limited`, `unknown`) when `ok` is false. */
+  code?: string;
 }
 
 async function testProviderEndpoint(
-  providerName: string,
   kind: ProviderKind,
   configuredBaseUrl: string | undefined,
   apiKey: string,
-): Promise<{ ok: boolean; message: string }> {
-  const baseUrl = configuredBaseUrl?.replace(/\/$/, '') ?? getDefaultOpenAiCompatBaseUrl(kind);
-  let url: string | undefined;
-  const headers: Record<string, string> = { Accept: 'application/json' };
-
-  if (kind === 'anthropic') {
-    url = configuredBaseUrl ? `${baseUrl}/models` : 'https://api.anthropic.com/v1/models?limit=1';
-    headers['x-api-key'] = apiKey;
-    headers['anthropic-version'] = '2023-06-01';
-  } else if (kind === 'google') {
-    url = 'https://generativelanguage.googleapis.com/v1beta/models';
-    headers['x-goog-api-key'] = apiKey;
-  } else if (baseUrl) {
-    url = `${baseUrl}/models`;
-    headers.Authorization = `Bearer ${apiKey}`;
-  }
-
-  if (!url) return { ok: false, message: `No test endpoint is available for ${providerName}.` };
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15_000);
-  try {
-    const response = await fetch(url, { headers, signal: controller.signal });
-    return response.ok
-      ? { ok: true, message: 'Provider connection verified' }
-      : { ok: false, message: `Provider rejected the request (HTTP ${response.status}).` };
-  } catch {
-    return { ok: false, message: 'Provider connection failed. Check the endpoint and network.' };
-  } finally {
-    clearTimeout(timeout);
-  }
+): Promise<{ ok: boolean; message: string; code?: string }> {
+  const result = await probeProviderConnection({ provider: kind, apiKey, baseUrl: configuredBaseUrl });
+  return result.ok
+    ? { ok: true, message: result.message }
+    : { ok: false, message: result.message, code: result.code };
 }
 
 function validateOrganizationChart(
@@ -241,6 +234,9 @@ function validateOrganizationChart(
 }
 
 export class SettingsService {
+  /** Tokens by model id, for each organization and provider. */
+  private readonly contextLengths = new Map<string, Map<string, number>>();
+
   constructor(
     private readonly repo: ApiRepository,
     private readonly teamStore: TeamStore,
@@ -280,6 +276,8 @@ export class SettingsService {
     providerKeys: Record<string, string>,
     providerAuthModes: Record<string, ProviderAuthMode> = {},
     providerBaseUrls: Record<string, string> = {},
+    /** A model makes the provider the fallback; an empty one stops that. */
+    providerFallbackModels: Record<string, string> = {},
   ): ProviderStatus[] {
     const team = this.loadTeamForOrganization(organizationId);
     requireOrganization(this.repo, organizationId);
@@ -292,6 +290,9 @@ export class SettingsService {
     const normalizedProviderBaseUrls = Object.fromEntries(
       Object.entries(providerBaseUrls).map(([name, baseUrl]) => [normalizeProviderKey(name), baseUrl.trim()]),
     );
+    const normalizedFallbackModels = Object.fromEntries(
+      Object.entries(providerFallbackModels).map(([name, model]) => [normalizeProviderKey(name), model.trim()]),
+    );
 
     const knownProviderSet = new Set(PROVIDER_KINDS);
 
@@ -301,6 +302,7 @@ export class SettingsService {
       ...Object.keys(normalizedProviderKeys),
       ...Object.keys(normalizedProviderAuthModes),
       ...Object.keys(normalizedProviderBaseUrls),
+      ...Object.keys(normalizedFallbackModels),
     ])) {
       if (!team.providers[providerName]) {
         if (knownProviderSet.has(providerName as typeof PROVIDER_KINDS[number])) {
@@ -314,48 +316,25 @@ export class SettingsService {
       throw new Error(`Unknown provider keys: ${unknownProviders.join(', ')}`);
     }
 
-    const hasBaseUrlChanges = Object.keys(normalizedProviderBaseUrls).length > 0;
-    if (needsRegistration.length > 0 || hasBaseUrlChanges) {
+    const settings = [normalizedProviderAuthModes, normalizedProviderBaseUrls, normalizedFallbackModels];
+    if (needsRegistration.length > 0 || settings.some((entries) => Object.keys(entries).length > 0)) {
       const config = team.toJSON();
-      for (const name of needsRegistration) {
-        config.providers[name] = { kind: name as typeof PROVIDER_KINDS[number], models: [] };
-      }
+      const providerConfig = (name: string) =>
+        (config.providers[name] ??= { kind: name as typeof PROVIDER_KINDS[number], models: [] });
+      needsRegistration.forEach(providerConfig);
       for (const [name, authMode] of Object.entries(normalizedProviderAuthModes)) {
-        config.providers[name] = {
-          ...(config.providers[name] ?? { kind: name as typeof PROVIDER_KINDS[number], models: [] }),
-          authMode,
-        };
+        providerConfig(name).authMode = authMode;
       }
       for (const [name, baseUrl] of Object.entries(normalizedProviderBaseUrls)) {
-        const provider = config.providers[name] ?? { kind: name as typeof PROVIDER_KINDS[number], models: [] };
-        if (baseUrl) {
-          provider.baseUrl = baseUrl;
-        } else {
-          delete provider.baseUrl;
-        }
-        config.providers[name] = provider;
+        providerConfig(name).baseUrl = baseUrl || undefined;
+      }
+      for (const [provider, model] of Object.entries(normalizedFallbackModels)) {
+        if (model) config.fallbackProvider = { provider, model };
+        else if (config.fallbackProvider?.provider === provider) config.fallbackProvider = undefined;
       }
       const updated = AgentTeam(config);
       this.teamStore.setTeam(updated, organizationId);
       persistTeamConfig(this.repo, organizationId, updated);
-    } else if (Object.keys(normalizedProviderAuthModes).length > 0) {
-      const config = team.toJSON();
-      let changed = false;
-      for (const [name, authMode] of Object.entries(normalizedProviderAuthModes)) {
-        const provider = config.providers[name] ?? { kind: name as typeof PROVIDER_KINDS[number], models: [] };
-        if (authMode === 'chatgpt' || authMode === 'claude-code') {
-          provider.authMode = authMode;
-        } else {
-          delete provider.authMode;
-        }
-        config.providers[name] = provider;
-        changed = true;
-      }
-      if (changed) {
-        const updated = AgentTeam(config);
-        this.teamStore.setTeam(updated, organizationId);
-        persistTeamConfig(this.repo, organizationId, updated);
-      }
     }
 
     for (const [providerName, authMode] of Object.entries(normalizedProviderAuthModes)) {
@@ -372,7 +351,22 @@ export class SettingsService {
       this.repo.saveProviderCredential(organizationId, providerName, apiKey);
     }
 
-    return this.listProviders(organizationId);
+    const providers = this.listProviders(organizationId);
+    const connected = providers.find(({ name, hasKey }) => hasKey && (name in normalizedProviderKeys || name in normalizedProviderAuthModes));
+    if (connected) this.giveProviderToAgentsWithout(organizationId, connected.name);
+    return providers;
+  }
+
+  /** A team can be there before its first provider. Its agents then start with the one that comes, without more steps. */
+  private giveProviderToAgentsWithout(organizationId: string, provider: string): void {
+    const team = this.loadTeamForOrganization(organizationId);
+    const config = team.providers[provider];
+    const model = config?.defaultModel ?? defaultModelForProvider(config?.kind ?? provider);
+    if (!model) return;
+    for (const member of this.repo.listMembers(organizationId)) {
+      if (member.kind !== AGENT_KIND || member.retiredAt || member.llm || team.getRole(member.roleName)?.provider) continue;
+      this.repo.saveMember({ ...member, llm: provider, model: member.model ?? model });
+    }
   }
 
   deleteProvider(organizationId: string, providerName: string): ProviderStatus[] {
@@ -383,6 +377,7 @@ export class SettingsService {
     if (config.providers[normalizedName]) {
       const { [normalizedName]: _removed, ...restProviders } = config.providers;
       config.providers = restProviders;
+      if (config.fallbackProvider?.provider === normalizedName) config.fallbackProvider = undefined;
       const updated = AgentTeam(config);
       this.teamStore.setTeam(updated, organizationId);
       persistTeamConfig(this.repo, organizationId, updated);
@@ -404,23 +399,19 @@ export class SettingsService {
     }
 
     if (authMode === 'chatgpt') {
-      return {
-        provider: providerKey,
-        ok: hasCodexAccessToken(),
-        message: hasCodexAccessToken() ? 'Codex login configured' : 'Codex login needed',
-      };
+      const { kind, baseUrl } = team.providers[providerKey];
+      const address = kind === 'openai-codex' ? baseUrl : undefined;
+      return { provider: providerKey, ...(await testProviderEndpoint('openai-codex', address, '')) };
     }
 
     if (authMode === 'claude-code') {
-      return {
-        provider: providerKey,
-        ok: hasClaudeCodeLogin(),
-        message: hasClaudeCodeLogin() ? 'Claude Code login configured' : 'Claude Code login needed',
-      };
+      return { provider: providerKey, ...(await testClaudeCode()) };
     }
 
-    const key = this.repo.getProviderCredential(organizationId, providerKey);
-    if (!key || key.trim() === '') {
+    const provider = team.providers[providerKey];
+    const key = this.repo.getProviderCredential(organizationId, providerKey) ?? '';
+    // Ollama is keyless; every other API-key provider needs a saved key.
+    if (key.trim() === '' && !isKeylessProviderKind(provider.kind)) {
       return {
         provider: providerKey,
         ok: false,
@@ -428,42 +419,107 @@ export class SettingsService {
       };
     }
 
-    const provider = team.providers[providerKey];
-    const result = await testProviderEndpoint(providerKey, provider.kind as ProviderKind, provider.baseUrl, key.trim());
+    const result = await testProviderEndpoint(provider.kind as ProviderKind, provider.baseUrl, key.trim());
     return { provider: providerKey, ...result };
   }
 
-  /**
-   * Discover models from a provider's `/v1/models` endpoint using the
-   * configured baseUrl (or the kind's default) and saved API key. Returns
-   * an empty list rather than throwing for "no baseUrl resolvable" so the
-   * UI can transparently fall back to the static catalog.
-   */
-  async discoverModels(organizationId: string, providerName: string): Promise<{ id: string }[]> {
+  /** Who decides now, and the models that can decide at one provider (its own by default), the best choice first. */
+  async decisionModels(organizationId: string, chosenProvider?: string) {
+    requireOrganization(this.repo, organizationId);
+    const team = this.loadTeamForOrganization(organizationId);
+    const decider = await currentDecider(this.repo, team, organizationId);
+    const providerName = chosenProvider ?? decider?.provider;
+    if (!providerName) return { models: [] };
+    const name = normalizeProviderKey(providerName);
+    const { kind = name, baseUrl } = team.providers[name] ?? {};
+    const listChat = () => this.discoverModels(organizationId, name).catch(() => []);
+    return { decider, models: await decisionModels(kind, listChat, baseUrl) };
+  }
+
+  /** Asks the model who would answer the last message of a person. Fails when the model cannot decide. */
+  async tryDecider(organizationId: string, decider: Decider): Promise<{ memberIds: string[]; text: string }> {
+    requireOrganization(this.repo, organizationId);
+    const team = this.loadTeamForOrganization(organizationId);
+    const agentIds = this.repo
+      .listMembers(organizationId)
+      .filter(({ kind, retiredAt }) => kind === AGENT_KIND && !retiredAt)
+      .map(({ id }) => id);
+    if (agentIds.length === 0) throw new Error('Add an agent first.');
+    const general = this.repo.listAllChannels(organizationId).find(({ kind }) => kind === 'general');
+    const threadId = general?.id ?? 'general';
+    const last = this.repo.getLatestHumanMessageInThread(organizationId, threadId);
+    const message = last ?? {
+      id: 'decision-model-try', organizationId, threadId, senderId: 'owner', senderKind: 'human' as const, kind: 'human' as const,
+      content: 'Hello team. What should we do first?', mentions: [], toolCalls: [], attachments: [], createdAt: new Date().toISOString(),
+    };
+    const memberIds = await decideAnswers(
+      this.repo,
+      team,
+      (...question) => askDecisions(this.repo, team, organizationId, decider, ...question),
+      message,
+      agentIds,
+    );
+    return { memberIds: memberIds ?? [], text: message.content };
+  }
+
+  /** The modes of the model that an agent runs on. */
+  async reasoningModes(organizationId: string, providerName: string, modelId: string) {
+    requireOrganization(this.repo, organizationId);
+    const name = normalizeProviderKey(providerName);
+    const provider = this.loadTeamForOrganization(organizationId).providers[name];
+    const key = this.repo.getProviderCredential(organizationId, name);
+    // Without a key of their own, these two run on the subscription.
+    const login = name === 'openai' ? 'openai-codex' : name === 'anthropic' ? 'anthropic-claude-code' : undefined;
+    const onLogin = login && (!key || key === CODEX_SESSION_MARKER || provider?.authMode === 'chatgpt');
+    return reasoningModes(onLogin ? login : provider?.kind ?? name, modelId);
+  }
+
+  async modelPicker(organizationId: string, providerName: string) {
+    const name = normalizeProviderKey(providerName);
+    requireOrganization(this.repo, organizationId);
+    const provider = this.loadTeamForOrganization(organizationId).providers[name];
+    if (provider) return { models: await this.discoverModels(organizationId, name) };
+    if (!(PROVIDER_KINDS as readonly string[]).includes(name)) throw new Error('Unknown provider');
+    const listed = isRouterKind(name) ? await publicRouterModels(name) : [];
+    return { models: listed.length ? listed : await publicModels(name), needsConnection: true };
+  }
+
+  /** The models that a configured provider lists. Empty when the provider has no list. */
+  async discoverModels(organizationId: string, providerName: string): Promise<DiscoveredModel[]> {
     const team = this.loadTeamForOrganization(organizationId);
     requireOrganization(this.repo, organizationId);
-    const normalizedName = normalizeProviderKey(providerName);
-    const provider = team.providers[normalizedName];
+    const name = normalizeProviderKey(providerName);
+    const provider = team.providers[name];
     if (!provider) {
       throw new Error(`No API key configured for ${providerName}. Models from static catalog shown.`);
     }
+    const result = await probeProviderConnection({
+      includeReleaseDates: true,
+      provider: provider.kind,
+      apiKey: this.repo.getProviderCredential(organizationId, name) ?? undefined,
+      baseUrl: provider.baseUrl,
+    });
+    // Without a connection, the list that Codex sent last still helps.
+    const known = !result.ok && result.code === 'unreachable' && provider.kind === 'openai-codex';
+    const models = (result.ok ? result.models : known ? await withReleases(provider.kind, []) : undefined) ?? [];
+    if (!result.ok && !models.length) throw new Error(`Discovery failed: ${result.message}`);
+    this.contextLengths.set(
+      `${organizationId}:${name}`,
+      new Map(models.flatMap(({ id, contextLength }) => (contextLength ? [[id, contextLength]] : []))),
+    );
+    return models;
+  }
 
-    const baseUrl = provider.baseUrl ?? getDefaultOpenAiCompatBaseUrl(provider.kind as ProviderKind);
-    if (!baseUrl) return [];
-
-    const apiKey = this.repo.getProviderCredential(organizationId, normalizedName);
-    const headers: Record<string, string> = { Accept: 'application/json' };
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-
-    const response = await fetch(`${baseUrl.replace(/\/$/, '')}/models`, { headers });
-    if (!response.ok) {
-      throw new Error(`Discovery failed: HTTP ${response.status} from ${baseUrl}/models`);
+  /** The context length that a provider lists for a model. Reads the list in the background when it is not known yet. */
+  discoveredContextLength(organizationId: string, providerName: string, modelId: string): number | undefined {
+    const key = `${organizationId}:${normalizeProviderKey(providerName)}`;
+    const known = this.contextLengths.get(key);
+    if (!known) {
+      // One attempt per provider: this runs on every message.
+      this.contextLengths.set(key, new Map());
+      this.discoverModels(organizationId, providerName).catch(() => undefined);
     }
-    const body = (await response.json()) as { data?: { id?: unknown }[] };
-    const ids = (body.data ?? [])
-      .map((entry) => (typeof entry?.id === 'string' ? entry.id : ''))
-      .filter((id): id is string => id.length > 0);
-    return ids.map((id) => ({ id }));
+    return known?.get(modelId);
   }
 
   addMember(input: AddMemberInput): Member {
@@ -537,7 +593,8 @@ export class SettingsService {
       throw new Error('Only agents can be edited here');
     }
 
-    const existingRole = team.getRole(member.roleName);
+    // An agent that moves to another role must not bring its old settings into that role.
+    const existingRole = team.roles.find((role) => role.name === input.roleName) ?? team.getRole(member.roleName);
     const nextRole = defineRole({
       ...existingRole,
       ...input.role,
@@ -705,11 +762,23 @@ export class SettingsService {
 
   async updatePolicies(input: UpdatePoliciesInput): Promise<OrganizationSettingsResponse> {
     requireOrganization(this.repo, input.organizationId);
+    // Saves only a model that really decides, so the first message does not find out.
+    if (input.decider) await this.tryDecider(input.organizationId, input.decider);
     const team = this.loadTeamForOrganization(input.organizationId);
     const previousRequireApprovalForWrites = team.config.policies.requireApprovalForWrites;
     const previousRequireApprovalForShell = team.config.policies.requireApprovalForShell;
     const previousShellApprovalMode = team.config.policies.shellApprovalMode;
 
+    if (input.decider !== undefined) {
+      const automatic = await automaticDecider(this.repo, team, input.organizationId);
+      const { provider, model } = input.decider ?? {};
+      // The automatic choice stays automatic, so it moves on with newer models.
+      const same = provider === automatic?.provider && model === automatic?.model;
+      team.config.policies.decider = same ? undefined : (input.decider ?? undefined);
+    }
+    const { policies } = team.config;
+    if (input.voiceModel) policies.voiceModel = input.voiceModel;
+    if (input.voices) policies.voices = { ...policies.voices, ...input.voices };
     if (input.requireApprovalForWrites !== undefined) {
       team.config.policies.requireApprovalForWrites = input.requireApprovalForWrites;
     }
@@ -942,34 +1011,64 @@ export class SettingsService {
     return ownership?.owner === 'config' && !ownership.allowDashboardOverride;
   }
 
-  /** List all `state: 'allow'` rules from the governance policy across all agents. */
+  /** Everything a person chose to "always allow", newest first, one record for each thing. */
   listAllowRules(organizationId: string): PolicyAllowRuleRecord[] {
-    if (this.repo.listGovernanceRules) {
-      const rows = this.repo.listGovernanceRules(organizationId, 'allow');
-      return rows.map((row) => ({
-        agentId: row.agentId,
-        mcpId: row.mcpId,
-        toolName: row.toolName,
-        state: row.state as ToolPolicyState,
-        reason: row.reason ?? undefined,
-        updatedAt: row.updatedAt,
-        updatedBy: row.updatedBy ?? undefined,
-      }));
+    const rules = new Map<string, PolicyAllowRuleRecord>();
+    for (const grant of this.repo.listApprovalGrants(organizationId)) {
+      const label = describeGrant(grant);
+      const key = JSON.stringify(label);
+      if (rules.has(key)) continue;
+      rules.set(key, {
+        ...label,
+        agentId: grant.requestedBy,
+        state: 'allow',
+        reason: parseApprovalReasonValue(grant.reason, 'note') ?? undefined,
+        updatedAt: grant.resolvedAt,
+      });
     }
-    return [];
+    return [...rules.values()];
   }
 
-  /** Revoke (remove) a specific allow rule from the governance policy. */
-  revokeAllowRule(
-    organizationId: string,
-    agentId: string,
-    mcpId: string,
-    toolName: string,
-  ): void {
-    if (this.repo.deleteGovernanceRule) {
-      this.repo.deleteGovernanceRule(organizationId, agentId, mcpId, toolName);
+  /**
+   * Makes the next matching call ask again. A grant covers every agent, so this removes
+   * all grants shown under the same label, whichever agent asked for them.
+   */
+  revokeAllowRule(organizationId: string, mcpId: string, toolName: string): void {
+    for (const grant of this.repo.listApprovalGrants(organizationId)) {
+      const label = describeGrant(grant);
+      if (label.mcpId === mcpId && label.toolName === toolName) {
+        this.repo.revokeApprovalGrant(organizationId, grant.id);
+      }
     }
   }
+}
+
+/** Where a grant applies (folder, file or connector) and what it allows there. */
+function describeGrant(
+  grant: ReturnType<ApiRepository['listApprovalGrants']>[number],
+): Pick<PolicyAllowRuleRecord, 'mcpId' | 'toolName'> {
+  const { scope } = grant;
+  const computer = parseComputerScope(scope);
+  if (computer) return { mcpId: `computer:${computer.memberId}:${computer.bundleId}`, toolName: computer.name };
+  const isFamily =
+    grant.reason.startsWith(APPROVAL_GRANT_FAMILY_PREFIX) ||
+    canonicalizeApprovalFamilyScope(scope) === scope;
+  const shell = parseShellScope(scope);
+  if (shell) {
+    return {
+      mcpId: shell.cwd,
+      toolName: isFamily ? `any ${shell.command} command` : shellInvocationDisplayLine(shell),
+    };
+  }
+  const file = parseFilesystemScope(scope);
+  if (file) {
+    return { mcpId: file.resourcePath, toolName: isFamily ? `any ${file.action}` : `one exact ${file.action}` };
+  }
+  const connector = parseConnectorScope(scope);
+  if (connector) {
+    return { mcpId: connector.serverId, toolName: `${connector.toolName} with the same arguments` };
+  }
+  return { mcpId: grant.resourceType, toolName: scope };
 }
 
 export function visibleChannelsFromRepo(repo: ApiRepository, organizationId: string): Channel[] {

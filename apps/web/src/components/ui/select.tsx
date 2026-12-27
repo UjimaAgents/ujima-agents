@@ -1,5 +1,5 @@
 "use client";
-import { useState, useRef, useEffect, type CSSProperties } from "react";
+import { useState, useRef, useEffect, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Check } from "lucide-react";
 import { listItemIdle, listItemSelected } from "@/lib/list-item-styles";
@@ -10,6 +10,8 @@ export interface SelectOption {
   label: string;
   /** Shown on the closed trigger when selected; defaults to `label` */
   selectedLabel?: string;
+  /** For example an agent face */
+  leading?: ReactNode;
   disabled?: boolean;
 }
 
@@ -28,8 +30,8 @@ export interface SelectProps {
 }
 
 const triggerSizeClass = {
-  default: "px-4 py-2.5 text-sm",
-  sm: "px-2.5 py-1.5 text-xs",
+  default: "h-11.5 rounded-field px-4",
+  sm: "h-9.5 rounded-full px-3.5 text-sub",
 } as const;
 
 export function Select({
@@ -68,8 +70,8 @@ export function Select({
         setIsOpen(false);
       }
     }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("mousedown", handleClickOutside, true);
+    return () => document.removeEventListener("mousedown", handleClickOutside, true);
   }, []);
 
   useEffect(() => {
@@ -89,10 +91,27 @@ export function Select({
       });
     }
 
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setIsOpen(false);
+        triggerRef.current?.focus();
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const items = [...(menuRef.current?.querySelectorAll<HTMLElement>("[role=option]:enabled") ?? [])];
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        const from = items.indexOf(document.activeElement as HTMLElement);
+        items.at(from < 0 && step < 0 ? -1 : (from + step) % items.length)?.focus();
+      }
+    }
+
     updateMenuPosition();
+    document.addEventListener("keydown", handleKeyDown, true);
     window.addEventListener("resize", updateMenuPosition);
     window.addEventListener("scroll", updateMenuPosition, true);
     return () => {
+      document.removeEventListener("keydown", handleKeyDown, true);
       window.removeEventListener("resize", updateMenuPosition);
       window.removeEventListener("scroll", updateMenuPosition, true);
     };
@@ -106,14 +125,17 @@ export function Select({
         ref={triggerRef}
         disabled={disabled}
         aria-label={ariaLabel ?? placeholder}
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
         onClick={() => !disabled && setIsOpen(!isOpen)}
-        className={`flex w-full items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white text-zinc-900 outline-none transition focus:border-violet-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 ${triggerSizeClass[size]}`}
+        className={`flex w-full items-center gap-2.5 border border-line bg-card text-left text-ink disabled:opacity-50 ${triggerSizeClass[size]}`}
       >
-        <span className={`min-w-0 truncate ${selectedOption ? "" : "text-zinc-400"}`}>
+        {selectedOption?.leading}
+        <span className={`min-w-0 flex-1 truncate ${selectedOption ? "" : "text-faint"}`}>
           {selectedOption ? (selectedOption.selectedLabel ?? selectedOption.label) : placeholder}
         </span>
         <ChevronDown
-          className={`shrink-0 text-zinc-400 transition-transform ${size === "sm" ? "h-3.5 w-3.5" : "h-4 w-4"} ${isOpen ? "rotate-180" : ""}`}
+          className={`size-4 shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`}
         />
       </button>
 
@@ -123,26 +145,28 @@ export function Select({
         createPortal(
           <div
             ref={menuRef}
-            className={`fixed z-[220] max-h-60 overflow-auto rounded-lg border border-zinc-200 bg-white py-1 text-sm shadow-lg dark:border-zinc-800 dark:bg-zinc-950 ${
-              menuClassName || ""
-            }`}
+            role="listbox"
+            className={`fixed z-[220] max-h-72 overflow-auto rounded-group border border-line bg-card p-1.5 text-ink shadow-xl ${menuClassName}`}
             style={menuStyle}
           >
             {options.map((option) => (
               <button
                 key={option.value}
                 type="button"
+                role="option"
+                aria-selected={option.value === value}
                 disabled={option.disabled}
                 onClick={() => {
                   onChange({ target: { value: option.value } });
                   setIsOpen(false);
                 }}
-                className={`flex w-full items-center justify-between px-4 py-2 text-left font-medium transition ${
-                  option.disabled ? "cursor-not-allowed opacity-50" : ""
-                } ${option.value === value ? listItemSelected : listItemIdle}`}
+                className={`flex w-full items-center gap-2.5 rounded-[14px] px-3 py-2 text-left disabled:opacity-50 ${
+                  option.value === value ? listItemSelected : listItemIdle
+                }`}
               >
-                <span className="truncate">{option.label}</span>
-                {option.value === value && <Check className="ml-2 h-4 w-4 shrink-0" />}
+                {option.leading}
+                <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                {option.value === value && <Check className="size-4 shrink-0" />}
               </button>
             ))}
           </div>,

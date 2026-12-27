@@ -11,7 +11,6 @@ export interface RunTurnPublishSnapshot {
 
 export class RunTurnPublisher {
   private lastMessage: Message | undefined;
-  private lastContent = '';
   private publishedAnyText = false;
   private publishedArtifactFile = false;
   private publishedContent = new Set<string>();
@@ -24,7 +23,6 @@ export class RunTurnPublisher {
   publishMessage(message: Message, options?: PublishMessageOptions): Message {
     const saved = this.publish(message, options);
     this.lastMessage = saved;
-    this.lastContent = saved.content;
     if (saved.content.trim().length > 0) {
       this.publishedAnyText = true;
     }
@@ -41,18 +39,13 @@ export class RunTurnPublisher {
    * message. Persists via the optional repo callback; the live
    * counter rides on `run:tokens`, so we never re-broadcast.
    */
-  backfillTokens(input: {
-    finalText: string;
-    lastText: string;
-    terminatingTool: string | null;
-    usage: NormalizedTokenUsage;
-  }): void {
-    if (!this.lastMessage || !hasTokenUsage(input.usage)) return;
+  backfillTokens(usage: NormalizedTokenUsage): void {
+    if (!this.lastMessage || !hasTokenUsage(usage)) return;
     if ((this.lastMessage.inputTokens ?? 0) > 0 || (this.lastMessage.outputTokens ?? 0) > 0) return;
     const updated: Message = {
       ...this.lastMessage,
-      inputTokens: input.usage.inputTokens,
-      outputTokens: input.usage.outputTokens,
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
       editedAt: new Date().toISOString(),
     };
     this.lastMessage = updated;
@@ -66,9 +59,5 @@ export class RunTurnPublisher {
       publishedContent: this.publishedContent,
       lastMessageId: this.lastMessage?.id,
     };
-  }
-
-  get lastContentValue(): string {
-    return this.lastContent;
   }
 }

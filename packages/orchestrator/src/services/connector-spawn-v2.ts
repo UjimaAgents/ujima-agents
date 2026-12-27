@@ -1,17 +1,13 @@
 // V2 spawn — connector dispatch wire-in
 // (mcp_connector_dispatch_plan.md §7.4, technical centerpiece).
 //
-// Sibling to the legacy `buildMcpToolDefinitions` in spirit-agent-run.ts.
-// Legacy is byte-for-byte unchanged per §3.5 rule 1. The caller in
-// spirit-agent-run.ts branches on `isMcpDispatchEnabled()` and routes
-// to this method when the flag is on; flag off → legacy runs unchanged.
+// The only path that gives a run its connector tools. It replaced the
+// tier-blind first version (ADR 0003), hence the name.
 //
 // Tier-aware partition uses PR 3's `resolveConnectorCatalog`:
 //   * native attachments  → the typed-palette path (live listTools,
 //                            spawn-time cache refresh, AI-SDK tool() wraps
-//                            with `mcp:<id>:<name>` permission shape —
-//                            same as legacy, but applied only to
-//                            tier='native' servers)
+//                            with `mcp:<id>:<name>` permission shape)
 //   * dispatch attachments → the meta-tools path (PR 4's
 //                            buildConnectorMetaTools registers
 //                            get_connector_tools + invoke_connector_tool;
@@ -24,9 +20,9 @@
 //      so an agent that learned to call get_connector_tools doesn't
 //      hit "tool not registered" on the next spawn when no dispatch
 //      attachments exist yet.
-//   2. Native-tier rendering uses the legacy `mcp:<serverId>:<toolName>`
-//      synthetic permissionToolName so existing governance rules,
-//      audit rows, and approval shapes apply unchanged to V2.
+//   2. Native-tier rendering uses the synthetic `mcp:<serverId>:<toolName>`
+//      permissionToolName, so a remote tool named like a built-in one
+//      (`self.note`) can never match that built-in tool's rules.
 //   3. catalogText comes pre-rendered + pre-sanitized from PR 3. This
 //      module never inspects it — it just threads the string back to
 //      the caller, which passes it to buildAgentSystemPrompt. No
@@ -40,7 +36,8 @@ import {
   type SpiritRole,
 } from '@ujima/shared';
 import type { ApiRepository } from './repository-reader.js';
-import { materializeMcpDef, mcpPermissionToolName } from './mcp-runtime.js';
+import { connectorAuth } from './connector-sign-in.js';
+import { materializeMcpDef, mcpPermissionToolName, toToolDescriptor } from './mcp-runtime.js';
 import {
   resolveConnectorCatalog,
   type CatalogEntry,
@@ -103,7 +100,6 @@ export interface ConnectorSpawnV2Ctx {
   memberId: string;
   runId: string;
   threadId: string;
-  taskSessionId: string;
   role: SpiritRole;
 }
 
@@ -167,6 +163,60 @@ function seedClassificationsFor(
   }
 }
 
+/** How long a turn waits for a server before it uses the tools that server had last time. */
+const REFRESH_WAIT_MS = 3_000;
+/** A server without a known tool list may still be installing, and has nothing to fall back on. */
+const FIRST_CONNECT_WAIT_MS = 30_000;
+
+/**
+ * The tools of one server, asked live so that a server change needs no Test in the settings.
+ * A server that fails or is slow falls back to the last known list. A late answer still
+ * updates that list for the next turn.
+ */
+async function listServerTools(
+  services: ConnectorSpawnV2Services,
+  ctx: ConnectorSpawnV2Ctx,
+  server: McpServer,
+): Promise<McpToolDescriptor[]> {
+  const known = services.repo.getMcpToolCache(ctx.organizationId, server.id)?.tools ?? [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tooSlow = new Promise<McpToolDescriptor[]>((resolve) => {
+    timer = setTimeout(() => resolve(known), known.length > 0 ? REFRESH_WAIT_MS : FIRST_CONNECT_WAIT_MS);
+  });
+  try {
+    return await Promise.race([refreshServerTools(services, ctx, server).catch(() => known), tooSlow]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function refreshServerTools(
+  services: ConnectorSpawnV2Services,
+  ctx: ConnectorSpawnV2Ctx,
+  server: McpServer,
+): Promise<McpToolDescriptor[]> {
+  const connection = await services.mcpPool.get(materializeMcpDef(services.repo, server), {
+    agentId: ctx.memberId,
+    // The child runs in the workspace, so file outputs land where the agent expects.
+    cwd: services.repo.getOrganization(ctx.organizationId)?.workspace?.root,
+    auth: connectorAuth(services.repo, server),
+  });
+  const tools = (await connection.listTools()).map(toToolDescriptor);
+  if (tools.length > 0) {
+    try {
+      services.repo.saveMcpToolCache({
+        mcpServerId: server.id,
+        organizationId: ctx.organizationId,
+        tools,
+        fetchedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.warn(`[connector-spawn-v2] cache write failed for "${server.id}":`, err);
+    }
+  }
+  return tools;
+}
+
 export async function buildMcpToolDefinitionsV2(
   services: ConnectorSpawnV2Services,
   ctx: ConnectorSpawnV2Ctx,
@@ -187,9 +237,8 @@ export async function buildMcpToolDefinitionsV2(
   const audit = createConnectorAuditWriter({ repo: services.repo });
 
   const servers: McpServerSummary[] = [];
-  // Entry shape mirrors legacy buildMcpToolDefinitions — we collect
-  // the data fields, then build `tool({...})` calls at the end and
-  // cast to ToolSet. Inlining `tool()` typing through a pre-declared
+  // We collect the data fields, then build `tool({...})` calls at the
+  // end and cast to ToolSet. Inlining `tool()` typing through a pre-declared
   // array type narrows the FlexibleSchema generic to `never`.
   interface NativeEntry {
     toolId: string;
@@ -202,74 +251,15 @@ export async function buildMcpToolDefinitionsV2(
   const nativeEntries: NativeEntry[] = [];
   const usedToolIds = new Set<string>();
 
-  for (const { server } of resolved.nativeAttachments) {
-    const def = materializeMcpDef(services.repo, server);
-    let toolList = services.repo.getMcpToolCache(
-      ctx.organizationId,
-      server.id,
-    )?.tools ?? [];
-
-    // Best-effort live refresh — mirrors the legacy spawn path's
-    // listTools call so a settings-UI Test isn't required after every
-    // server change. Failures fall back to the cached inventory so an
-    // unreachable MCP doesn't strand the agent. Preserve the
-    // server-declared `destructive` annotation so the post-fetch
-    // classifyTool() call honours the MCP's own intent before falling
-    // back to verb heuristics.
-    //
-    // Cache write + classification seed run AFTER the refresh
-    // try/catch using whatever toolList is available. Putting them
-    // inside the refresh try would skip seeding on transient MCP
-    // failures — exactly the regression the bot caught. Legacy runs
-    // both regardless (spirit-agent-run.ts:824-879).
-    let refreshed = false;
-    try {
-      // Use the org's workspace_root as the child cwd so file
-      // outputs land where the agent expects.
-      const orgForCwd = services.repo.getOrganization(ctx.organizationId);
-      const connection = await services.mcpPool.get(def, {
-        agentId: ctx.memberId,
-        cwd: orgForCwd?.workspace?.root,
-      });
-      const liveTools = await connection.listTools();
-      toolList = liveTools.map((t) => {
-        const declared =
-          typeof (t as { destructive?: boolean }).destructive === 'boolean'
-            ? (t as { destructive?: boolean }).destructive
-            : undefined;
-        return {
-          name: t.name,
-          description: t.description ?? '',
-          inputSchema:
-            t.inputSchema && typeof t.inputSchema === 'object' && !Array.isArray(t.inputSchema)
-              ? (t.inputSchema as Record<string, unknown>)
-              : undefined,
-          ...(declared !== undefined ? { destructive: declared } : {}),
-        };
-      });
-      refreshed = true;
-    } catch {
-      // Live refresh failed → cache fallback above. Same shape as the
-      // legacy path's behaviour.
-    }
-
+  const nativeServers = await Promise.all(
+    resolved.nativeAttachments.map(async ({ server }) => ({
+      server,
+      tools: await listServerTools(services, ctx, server),
+    })),
+  );
+  for (const { server, tools } of nativeServers) {
+    let toolList = tools;
     if (toolList.length === 0) continue;
-
-    if (refreshed) {
-      try {
-        services.repo.saveMcpToolCache({
-          mcpServerId: server.id,
-          organizationId: ctx.organizationId,
-          tools: toolList,
-          fetchedAt: new Date().toISOString(),
-        });
-      } catch (err) {
-        console.warn(
-          `[connector-spawn-v2] cache write failed for "${server.id}":`,
-          err,
-        );
-      }
-    }
 
     // Always seed — refresh success OR cache fallback. Without this
     // a cached-only path leaves the classification row absent, and
@@ -279,9 +269,7 @@ export async function buildMcpToolDefinitionsV2(
     // Per-tool grant filter (role-scoped). When the agent has at least
     // one row in agent_tool_attachments for this server matching the
     // current spirit role, narrow the palette to those tools. Zero
-    // matching rows = "all tools" mode (back-compat). Same shape as
-    // the legacy filter at spirit-agent-run.ts:892-903; without it
-    // V2 would expose every listTools() result regardless of grants.
+    // matching rows = "all tools" mode (back-compat).
     const grants = services.repo.listAgentToolAttachments(
       ctx.organizationId,
       ctx.memberId,
@@ -325,9 +313,8 @@ export async function buildMcpToolDefinitionsV2(
     }
   }
 
-  // Build the AI-SDK tool entries from collected data. Pattern mirrors
-  // legacy buildMcpToolDefinitions: bottom-of-method `Object.fromEntries
-  // (...) as ToolSet` lets `tool()`'s inferred FlexibleSchema land
+  // Build the AI-SDK tool entries from collected data.
+  // `Object.fromEntries(...) as ToolSet` lets `tool()`'s inferred FlexibleSchema land
   // without forcing every entry through a pre-declared tuple type that
   // would narrow to `never`.
   const nativeTools = Object.fromEntries(
@@ -343,8 +330,6 @@ export async function buildMcpToolDefinitionsV2(
             runId: ctx.runId,
             memberId: ctx.memberId,
             threadId: ctx.threadId,
-            taskSessionId: ctx.taskSessionId,
-            spiritRole: ctx.role,
             toolCallId,
             toolId: 'mcp',
             action: 'mcp',
@@ -493,7 +478,6 @@ export async function buildMcpToolDefinitionsV2(
     memberId: ctx.memberId,
     runId: ctx.runId,
     threadId: ctx.threadId,
-    taskSessionId: ctx.taskSessionId,
     spiritRole: ctx.role,
     tools: services.tools,
     repo: services.repo,
@@ -511,7 +495,6 @@ export async function buildMcpToolDefinitionsV2(
     memberId: ctx.memberId,
     runId: ctx.runId,
     threadId: ctx.threadId,
-    taskSessionId: ctx.taskSessionId,
     spiritRole: ctx.role,
     tools: services.tools,
     repo: services.repo,

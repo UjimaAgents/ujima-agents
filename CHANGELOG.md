@@ -7,6 +7,150 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Search finds files, tasks and settings too, and a message or file opens at its place in the chat.
+- Chats show a line for each day, and a "New" line where you stopped reading.
+- The sidebar shows the last message of your chat with each agent.
+- Edit one of your messages and send it again, drop files anywhere on a chat, and press **Try again** when a step of the newest work failed.
+- Give a goal from Tasks with **New goal**.
+- Three ready-made workflows: Daily report, Review my code, and Research and write.
+- Direct calls by name and clear follow-ups can start immediately. The decision model now sees who replied to whom, when, who reacted, and who was asked but stayed silent.
+- "????" goes to the agents that have not answered yet, and "laugh again" to the agents that were asked to laugh. Neither waits for a model.
+- `/usage` opens the token use of your agents. An unknown command shows a hint and no longer goes to the agents.
+- The log says who was picked for each message, by which model, with which scores, and how long it took.
+- Connect ChatGPT from setup or Settings with an existing login or a browser sign-in. Remote sessions can use a code.
+- Chat keeps reactions visible without listing who will answer. You can review and save approval rules directly in the chat.
+
+- Error messages link to the setting that fixes them. From a failed chat, add or reconnect a provider, change the agent’s model, or open the provider’s billing page.
+- Agents decide when to answer. Write without naming anyone, and a small model wakes the agents that fit. Ujima picks the model: one made for decisions, or else a cheap one of a provider or subscription you connected. Choose another one in the last step of the setup or under **Settings → Providers**.
+- Your phone gets fewer messages. A small model finds the ones that need a person now. Progress notes and chats between agents stay in the chat. Approvals and questions always arrive, and webhooks still get everything.
+- An agent at work leaves a separate request for later and answers it in a turn of its own. Corrections and questions about the work still reach it before its next step.
+- Write "Stop" to end the work in a chat at once, or mention an agent to stop only that one.
+- Agents skip heartbeats and memory reviews when there is clearly nothing to do. Schedules always run.
+- **Call an agent.** Press **Call** in a chat and talk. The agent answers in its own voice, does the work in the chat, and tells you the result. Press **Call** in a channel to talk with the whole team: everybody listens, and the right agent answers at once in its own live voice. The words appear as they are spoken. Calls work with the live models of OpenAI, Google Gemini, Meta, xAI, Zhipu AI, OpenRouter and Vercel AI Gateway. The first call asks which model your agents speak with, shows its price, and lets you search. The call shows what both sides say while they say it, moves the mouth of the agent that speaks, and shows the cost. Choose another model or other voices under **Settings → Providers → Voice**.
+- **Sign in with OpenRouter** connects the account without copying an API key.
+- **Meta** is a provider, with its Muse models.
+- Five more services with one account for the models of many makers: Vercel AI Gateway, Requesty, Kilo, Poe, and Eden AI. See [Model providers](docs/providers.md#one-account-for-many-makers).
+- `@computer` is a new default skill on a Mac. It tells an agent to do the work in one of your apps.
+- Agents can use an app on your Mac in the background, while you keep your mouse and keyboard. An agent asks once for each app. If you allow it for one task, it asks again before a press that may send, pay, delete, install, or sign in. If you choose **Always allow**, it asks nothing more in that app. Say "open T3 Code and screenshot it": a part of the name is enough, and the picture arrives in the chat. Terminals, code editors, and browsers work too, and the question for them says what an agent can do there. Agents see the pictures that they take, click at any place, drag, and use every shortcut. They do a whole sequence of steps in one go, and they go on while you use the same app. Password managers stay closed. macOS must allow it once: Ujima shows the two switches when you allow the first app, and under **Settings → Tools**. After an update that changes the helper, press **Switch on** there once more. Take an app away on the same page.
+- Watch an agent work: while it uses an app, the chat shows a live picture of that window with the agent's pointer in it, also when the window is covered. Click the picture to see it large. Nothing of it is saved.
+- Using apps is much faster. An agent goes on as soon as a page or window is ready instead of waiting a fixed time, and works in several apps at the same time. Different agents can use different apps at once.
+- In Chrome and similar browsers, agents now read the page itself, so they press links and buttons by name instead of guessing a place in a picture. If the window is covered when the agent starts, it comes to the front once. They also go on in the tab that shows a site already instead of opening a new one each time.
+- See where an agent works in an app: a violet pointer with its name glides to every place where it presses, drags, scrolls, or types. Your own pointer stays yours, and the agent works as fast as before.
+
+### Changed
+
+- Everything on a Claude subscription starts about 1.5 seconds sooner. Claude Code no longer waits before each run, and no longer asks for a title that nobody sees.
+- When no agent clearly fits a message, the one that spoke last answers, or else the lead of the team. Before, it was the first agent in the list.
+- After the upgrade, a message that names nobody no longer wakes every agent in the channel. The newest messages of the channel go to the provider of the model that decides. To hear from an agent for certain, mention it.
+- The model that decides now also gets text from direct messages, the tasks of heartbeats, and the messages that an agent looks through for things to remember. [Concepts](docs/concepts.md) lists what it gets.
+- The setup shows five providers first. **More** opens the others.
+- When you connect the first provider, agents that have none start with it. You no longer choose it for each agent.
+- **Reasoning** in a chat shows exactly the modes of the agent's model, with the names that Codex uses. A ChatGPT subscription offers what Codex offers, up to **Max**, **Ultra**, and **Persistent**. Claude offers **Low** to **Max**, as in Claude Code. Without a choice the model uses its own default, where Ujima sent **Medium** before.
+- Settings has 6 pages instead of 15: General, Team, Providers, Tools, Policies, and Automation. The earlier pages are views at the top of these. Links to them still work.
+
+### Fixed
+
+- You can interrupt an agent on a call also when you speak softly. The voice model alone decides when you speak.
+- On a call, an agent knows which tools it has, also that it can use the apps on your Mac, and starts the work instead of saying that it cannot. It also tells you a result that the voice provider did not take the first time.
+- Agents can work in a browser window that shows Ujima, for example to open a new tab. Only while Ujima waits for your answer is its page closed to them.
+- A click on a file opens it in Ujima instead of downloading it: pictures, PDFs, text, sound, and video. **Files** shows a small picture of each image. A button in the preview downloads the file.
+- Reply and copy stand under a message, and pictures that you send line up with it on the right.
+- An agent that types a web address after a shortcut no longer opens extra tabs. The shortcut key counted as still held, so each "t" in the address opened a tab, and each "n" a window.
+- An agent stays in its own window of an app, also when you use another one. Before, it moved to your window, and its keys could reach it. The green button makes a window larger and no longer full screen. In the background an agent uses no browser shortcuts such as `cmd+w` while they would reach your window.
+- **Voice model** lists the models for calls that OpenRouter offers now. It could fall back to a short fixed list without a word before. Every model shows what it costs today.
+- On a call, the voice knows what the agent does right now and says it, such as "opening Google Chrome". It says nothing of what the agent typed or got back.
+- An open chat goes on showing new messages after Ujima restarted. Before, it stayed quiet until you reloaded the page.
+- A click outside closes every open menu in the chat. The menus for `/` and `@` are smaller and show more at once.
+- **Settings → Providers → Token use** now counts answers sent with the reply tool, and reactions. They were left out before, so the page often stayed empty. Those from before the upgrade cannot be added.
+- Signing in from a chat link and returning from Settings now reopen the same conversation.
+- When an agent has no provider, the chat keeps **Add provider** and **Try again** visible.
+- **Install skills in Settings** in the workflow editor opens the plugins. It opened the connectors before.
+- A question that an agent waits on now reaches Telegram, WhatsApp, and webhooks. Only approvals did before.
+- The reasoning setting of an agent now works with GPT-6 models. It was left out of the request before.
+- Agents that use a Claude subscription now work like all others. They see pictures and documents, wait for approvals and answers, hear new messages before their next step, follow the full description of each tool, and show their thinking. The reasoning setting **None** works too.
+- A Claude subscription is no longer replaced by an `ANTHROPIC_API_KEY` from the environment of Ujima, which would cost money.
+- **Test** under **Settings → Providers** asks Claude for an answer. Before, it only looked for a login, so an expired one passed.
+- Agents on a ChatGPT subscription no longer stop when the sign-in gets old. Ujima renews it in time, also when Codex renews it too.
+- The sign-in to Codex works with the Codex program again, which could not read the login that Ujima saved. **Reconnect** now waits for the new sign-in, and a short loss of the connection does not end it.
+- Agents on a ChatGPT subscription answer faster in long runs: they keep one connection, and Codex can use its cache. They also show their thinking and remember it from step to step.
+- When a ChatGPT plan is used up, the message says when it works again.
+- A login of Codex with an API key works. Its agents use the OpenAI API.
+- **Test** checks the sign-in to Codex with OpenAI, and the model list comes from there. Before, it only looked for a file.
+
+## [0.1.0] - 2026-12-26
+
+### Before you upgrade
+
+- The database is upgraded on first start and cannot go back to an earlier version. Copy `~/.ujima` first.
+- **Require approval for writes** now works. Organizations that saved it as on, which was the old default, will ask before every file change. Turn it off under **Settings → Policies** to keep the old behavior.
+- The npm package no longer includes a Claude Code binary. Agents that use a Claude subscription need [Claude Code](https://code.claude.com/docs) installed.
+- On Linux, run `ujima startup register` again. The earlier service file did not keep Ujima running.
+- Shell commands and local connectors no longer receive API keys, tokens, and other secrets from Ujima's own environment. If a connector relied on one, add it to that connector under **Settings → MCPs**.
+- Schedules now follow standard cron, so some run at other times than before. `0 9 1 * 1` runs on every Monday and on the 1st of every month, not only when both match. Weekday `7` is Sunday. Steps such as `*/3` count days and months from 1.
+
+### Added
+
+- Agents can acknowledge a message with an emoji reaction.
+- The model picker suggests tool-compatible models released in the last six months. Older and undated models remain selectable under Archived.
+- The picker links directly to provider settings when credentials need attention.
+
+- Message search across the conversations you can read.
+- Desktop alerts when an agent needs an approval or an answer.
+- One list of all pending approvals, and token use per agent and per day.
+- A fallback model for when an agent's own provider is down.
+- Sign-in for remote connectors.
+- `withheldTools` on a role takes tools such as `shell` away from its agents.
+- Search in a provider's full model list, with context size and price, wherever you choose a model.
+
+### Changed
+
+- The redesigned workspace brings chat, tasks, files, approvals and tool calls together. Agent faces show when an agent is working or waiting for you.
+
+- A message that mentions agents wakes only those agents.
+- Agents stop after 30 turns within a day in a conversation without a message from a person, and one turn stops after 50 steps.
+- Stopping an agent also stops its running command and the agents it delegated work to.
+- Only the owner can start a ChatGPT sign-in from the web UI once the organization exists.
+- Heartbeats that belong to a person pause and ask you to choose an agent.
+- A shell command can keep running after the agent's turn. Typing into it needs approval.
+- An agent's write to the team config or to `.git/` always needs approval, because those files can run commands.
+- A workflow step no longer offers single connector tools. They never worked. The agent of a step uses the connectors attached to it. Remove such a tool from a saved workflow before you save it again.
+- Direct messages, with their runs, approvals, goals, schedules, workflows, and files, reach only the people in them.
+
+### Fixed
+
+- Paused runs, their approvals, and queued wakes survive a restart. A run that continues after an approval keeps the work it did before.
+- "Always allow" covers each command in a chain, shows under **Settings → Policies**, and can be revoked there.
+- Agents receive messages sent while they work, keep the output of failed commands, and retry a model stream that breaks.
+- An approved tool that was running when Ujima stopped is not run a second time. The agent is told to check what it did.
+- An approval no longer repeats a delegation whose agent waits for a person.
+- **Allow once** covers one call. With **Full access**, it used to cover later calls of the same command in that run too.
+- A symbolic link to a file that does not exist yet can no longer be used to write outside the project folder.
+- Files such as `.ENV` need approval like `.env`.
+- Connectors stop when you turn them off or delete them, and a connector test no longer undoes changes made while it runs.
+- Failed downloads no longer overwrite a file.
+- **Test connection** reports a wrong OpenRouter key. It used to pass with any key.
+- Long conversations are cut to the real context size of OpenRouter models. The built-in sizes were wrong for most of them.
+- Deleting a workspace also deletes its workflows, notification channels, provider keys, connector secrets, and uploaded files.
+- An agent that you moved to another role in the web UI keeps that role after a restart.
+- Copying a workspace includes the changes made in the web UI.
+- The chat shows the model of an agent that uses the one of its role.
+- You can type a comma in the scopes and skills fields when you edit an agent.
+- Agents can no longer change the culture of the organization or of other agents by spelling the path in another way, and look-alike letters no longer open secret files on macOS without approval.
+- A plugin can no longer read files outside its own folder, or run a command through the name of a branch.
+- A failed plugin update keeps the installed version, and plugins with similar addresses no longer replace each other's files.
+- A default skill that you remove stays removed. One that you removed before this version comes back once.
+- A workflow step that writes nothing no longer passes with the file of an earlier run or attempt.
+- A paused workflow sends at most three reminders, also with more than one workspace.
+- A goal step in a workflow keeps its tasks when the text holds quotes or line breaks, and fails when its template is wrong.
+- Agents can create an empty file.
+
+### Removed
+
+- The VS Code extension, the client SDK, task mode, and the `/api/task-sessions` endpoints.
+- The `UJIMA_MCP_DISPATCH` and `UJIMA_MCP_DISPATCH_ORG_ALLOWLIST` variables.
+
 ## [0.0.72] - 2026-08-23
 
 ## [0.0.71] - 2026-08-21

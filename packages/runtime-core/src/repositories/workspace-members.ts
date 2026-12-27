@@ -57,13 +57,3 @@ export function getWorkspaceMember(
 
   return row ? rowToWorkspaceMember(row) : null;
 }
-
-export function listWorkspaceMembers(db: DbHandle, organizationId: string): WorkspaceMember[] {
-  const rows = db
-    .prepare(
-      'SELECT * FROM workspace_members WHERE organization_id = ? ORDER BY created_at ASC',
-    )
-    .all(organizationId) as Row[];
-
-  return rows.map(rowToWorkspaceMember);
-}

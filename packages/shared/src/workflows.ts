@@ -35,8 +35,6 @@ export const MAIN_FLOW_KINDS: readonly WorkflowNodeKind[] = [
   "goal_handoff",
   "output",
 ];
-/** Kinds that attach to an agent as a capability sub-node. */
-export const SUBNODE_KINDS: readonly WorkflowNodeKind[] = ["skill", "tool"];
 
 // Typed ports. `main` carries the document/envelope down the SOP. `ai_skill`
 // and `ai_tool` attach a capability sub-node to an agent. v2-reserved:

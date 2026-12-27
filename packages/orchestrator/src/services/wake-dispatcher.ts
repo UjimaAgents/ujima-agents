@@ -1,23 +1,19 @@
 import {
   AGENT_KIND,
   SocketEventNames,
-  channelRoom,
-  memberRoom,
-  orgRoom,
-  threadRoom,
   isAgentOnlyThread,
   type AgentOnlyMember,
   type Channel,
   type Message,
   type MessageMention,
+  type MessageTakenBy,
   type WakeReason,
   type WakeSuppressedReason,
 } from '@ujima/shared';
+import { NoDecisionError } from './decisions.js';
 import { isVacuousAck } from './mirror-guard.js';
 import type { RealtimeService } from './context.js';
 import { normalizeToDottedToolName } from './run-reply-guard.js';
-import type { MentionQuota, ChannelReadQuota, PairMentionTracker } from './conversation-quota.js';
-import { buildSystemMessage } from './message-factory.js';
 
 /**
  * Wake-related member data needed from the repo.
@@ -35,9 +31,6 @@ export interface WakeDispatcherRepo {
   listMembers(
     organizationId: string,
   ): { id: string; kind?: string; retiredAt?: string | null }[];
-  listAllChannels(
-    organizationId: string,
-  ): { id: string; name: string }[];
   getChannel(
     organizationId: string,
     channelId: string,
@@ -54,9 +47,9 @@ export const WAKEABLE_AGENT_DM_TERMINATORS = new Set([
 export interface WakeDispatcherDeps {
   repo: WakeDispatcherRepo;
   realtime: RealtimeService;
-  mentionQuota: MentionQuota;
-  channelReadQuota: ChannelReadQuota;
-  pairMentionTracker: PairMentionTracker;
+  /** Picks who answers, the best agent first. Null when no model can decide. */
+  decide?: (message: Message, agentIds: string[]) => Promise<string[] | null>;
+  onTaken?: (message: Message, takenBy: MessageTakenBy) => void;
   onMemberAlerted?: (input: {
     organizationId: string;
     memberId: string;
@@ -67,18 +60,16 @@ export interface WakeDispatcherDeps {
     reason: string;
     wakeReason: WakeReason;
   }) => Promise<void> | void;
-  /** Callback to publish a system message (e.g. throttled mention notice). */
-  publishSystemMessage: (message: Message) => Message;
 }
 
 /**
  * Owns wake/alert decision logic:
  * - Which members to wake (mention, DM, channel-read)
- * - Quota enforcement (MentionQuota, ChannelReadQuota, PairMentionTracker)
  * - Member mode checks (muted, passive, retired)
  * - Wake-suppressed realtime events
  *
  * Does NOT own:
+ * - The budget of agent-started turns (that's checked where a wake starts its run)
  * - Message persistence or realtime emit for messages (that's MessageWriter)
  * - Conversation compaction logic
  */
@@ -93,7 +84,7 @@ export class WakeDispatcher {
     mentions: MessageMention[],
     channel: Channel | null,
   ): Promise<void> {
-    const { repo, mentionQuota, pairMentionTracker } = this.deps;
+    const { repo } = this.deps;
     const seen = new Set<string>();
     const fanout: Promise<void>[] = [];
 
@@ -121,31 +112,6 @@ export class WakeDispatcher {
         if (channel.memberIds.length > 0 && !channel.memberIds.includes(member.id)) continue;
       }
 
-      // Mention quota
-      if (!mentionQuota.consume(`${message.organizationId}:${member.id}`)) {
-        this.publishMentionThrottled(message.organizationId, member.id, message.senderId);
-        continue;
-      }
-
-      // Pair back-pressure
-      const countInWindow =
-        message.senderKind === AGENT_KIND
-          ? pairMentionTracker.record(
-              `${message.organizationId}|${message.threadId}|${message.senderId}|${member.id}`,
-            )
-          : 0;
-      if (countInWindow > 3) {
-        this.emitEchoSuppressed({
-          organizationId: message.organizationId,
-          fromMemberId: message.senderId,
-          toMemberId: member.id,
-          channelId: channel?.id,
-          threadId: message.threadId,
-          countInWindow,
-        });
-        continue;
-      }
-
       fanout.push(this.alertMember(message, member.id, channel, 'mention'));
     }
 
@@ -153,18 +119,27 @@ export class WakeDispatcher {
   }
 
   /**
-   * Alert channel readers when a human posts to a public channel.
+   * Alert channel readers when a human posts to a public channel without
+   * addressing an agent. A mention names who should answer, so nobody else wakes.
+   * When a model can decide, only the agents wake that should answer, and a
+   * message of an agent can wake its colleagues too.
    */
   async alertChannelReaders(
     message: Message,
     channel: Channel | null,
     mentions: MessageMention[],
   ): Promise<void> {
-    const { repo, channelReadQuota } = this.deps;
+    const { repo } = this.deps;
     if (!channel || (channel.kind !== 'general' && channel.kind !== 'group')) return;
-    if (message.senderKind !== 'human' || message.kind === 'system' || message.senderId === 'system') return;
+    if (message.kind === 'system' || message.senderId === 'system') return;
+    if (message.senderKind !== 'human' && (!this.deps.decide || isVacuousAck(message.content))) return;
 
-    const alreadyMentioned = new Set(mentions.map((m) => m.memberId));
+    const addressesAnAgent = mentions.some((mention) => {
+      const member = repo.getMember(message.organizationId, mention.memberId);
+      return member?.kind === AGENT_KIND && !member.retiredAt;
+    });
+    if (addressesAnAgent) return;
+
     const candidates =
       channel.memberIds.length === 0
         ? repo.listMembers(message.organizationId)
@@ -172,7 +147,7 @@ export class WakeDispatcher {
             .map((memberId) => repo.getMember(message.organizationId, memberId))
             .filter((member): member is NonNullable<typeof member> => member !== null);
 
-    const fanout: Promise<void>[] = [];
+    const ready: string[] = [];
     for (const member of candidates) {
       if (member.kind !== AGENT_KIND) {
         this.emitWakeSuppressed(message, channel, member.id, 'non-agent-member');
@@ -184,11 +159,6 @@ export class WakeDispatcher {
       }
       if (member.id === message.senderId) {
         this.emitWakeSuppressed(message, channel, member.id, 'sender-self');
-        continue;
-      }
-      if (alreadyMentioned.has(member.id)) continue;
-      if (!channelReadQuota.consume(`${message.organizationId}:${member.id}:${channel.id}`)) {
-        this.emitWakeSuppressed(message, channel, member.id, 'quota');
         continue;
       }
       const memberMode = repo.getChannelMemberMode(
@@ -204,9 +174,34 @@ export class WakeDispatcher {
         this.emitWakeSuppressed(message, channel, member.id, 'mode-passive');
         continue;
       }
-      fanout.push(this.alertMember(message, member.id, channel, 'channel-read'));
+      ready.push(member.id);
     }
-    await Promise.all(fanout);
+    const chosen = await this.chooseAnswers(message, ready);
+    await Promise.all(
+      ready.map((memberId) =>
+        chosen.includes(memberId)
+          ? this.alertMember(message, memberId, channel, 'channel-read')
+          : this.emitWakeSuppressed(message, channel, memberId, 'not-chosen'),
+      ),
+    );
+  }
+
+  /** Without a decision every agent answers a person, and no agent answers an agent. */
+  private async chooseAnswers(message: Message, ready: string[]): Promise<string[]> {
+    const fromPerson = message.senderKind === 'human';
+    if (ready.length === 0 || (fromPerson && ready.length === 1)) return ready;
+    try {
+      const memberIds = await this.deps.decide?.(message, ready);
+      if (!memberIds) return fromPerson ? ready : [];
+      if (memberIds.length) this.deps.onTaken?.(message, { memberIds });
+      return memberIds;
+    } catch (error) {
+      if (!(error instanceof NoDecisionError)) console.error('wake: decision failed', error);
+      if (!fromPerson) return [];
+      const problem = error instanceof NoDecisionError ? error.message : 'The decision failed.';
+      this.deps.onTaken?.(message, { memberIds: ready, problem });
+      return ready;
+    }
   }
 
   /**
@@ -216,13 +211,12 @@ export class WakeDispatcher {
     message: Message,
     channel: Channel | null,
   ): Promise<void> {
-    const { repo, pairMentionTracker } = this.deps;
+    const { repo } = this.deps;
     if (!channel || channel.kind !== 'dm') return;
 
     const recipients = channel.memberIds.filter(
       (memberId) => memberId !== message.senderId,
     );
-    const sender = repo.getMember(message.organizationId, message.senderId);
 
     await Promise.all(
       recipients.map(async (recipientId) => {
@@ -233,35 +227,8 @@ export class WakeDispatcher {
         );
         if (memberMode === 'muted' || memberMode === 'temp_disable') return;
 
-        const recipient = repo.getMember(message.organizationId, recipientId);
         try {
-          const isAgentPair =
-            sender?.kind === AGENT_KIND && recipient?.kind === AGENT_KIND;
-          const countInWindow = isAgentPair
-            ? pairMentionTracker.record(
-                `${message.organizationId}|${message.threadId}|${message.senderId}|${recipientId}`,
-              )
-            : 0;
-          const wakeReason: WakeReason =
-            countInWindow > 1 ? 'channel-read' : 'dm';
-
-          if (wakeReason === 'channel-read') {
-            this.emitEchoSuppressed({
-              organizationId: message.organizationId,
-              fromMemberId: message.senderId,
-              toMemberId: recipientId,
-              channelId: channel?.id,
-              threadId: message.threadId,
-              countInWindow,
-            });
-          }
-
-          await this.alertMember(
-            message,
-            recipientId,
-            channel,
-            wakeReason,
-          );
+          await this.alertMember(message, recipientId, channel, 'dm');
         } catch (error) {
           console.warn('DM participant alert failed', {
             organizationId: message.organizationId,
@@ -319,34 +286,6 @@ export class WakeDispatcher {
         reason,
         occurredAt: new Date().toISOString(),
       },
-      [orgRoom(message.organizationId), memberRoom(memberId)],
-    );
-  }
-
-  emitEchoSuppressed(input: {
-    organizationId: string;
-    fromMemberId: string;
-    toMemberId: string;
-    channelId?: string;
-    threadId?: string;
-    countInWindow: number;
-  }): void {
-    this.deps.realtime.emit(
-      SocketEventNames.echoSuppressed,
-      {
-        organizationId: input.organizationId,
-        channelId: input.channelId,
-        threadId: input.threadId,
-        fromMemberId: input.fromMemberId,
-        toMemberId: input.toMemberId,
-        countInWindow: input.countInWindow,
-        occurredAt: new Date().toISOString(),
-      },
-      [
-        orgRoom(input.organizationId),
-        ...(input.channelId ? [channelRoom(input.channelId)] : []),
-        ...(input.threadId ? [threadRoom(input.threadId)] : []),
-      ],
     );
   }
 
@@ -382,7 +321,6 @@ export class WakeDispatcher {
         byMemberId: message.senderId,
         reason: String(reason),
       },
-      [memberRoom(member.id)],
     );
 
     await this.deps.onMemberAlerted?.({
@@ -395,24 +333,5 @@ export class WakeDispatcher {
       reason: String(reason),
       wakeReason,
     });
-  }
-
-  publishMentionThrottled(
-    organizationId: string,
-    memberId: string,
-    byMemberId: string,
-  ): void {
-    const channel = this.deps.repo
-      .listAllChannels(organizationId)
-      .find((candidate) => candidate.name === 'general' || candidate.id === 'general');
-    if (!channel) return;
-
-    const systemMessage = buildSystemMessage({
-      organizationId,
-      threadId: channel.id,
-      channelId: channel.id,
-      content: `member.alert_throttled: mention delivery for "${memberId}" by "${byMemberId}" exceeded alerts window`,
-    });
-    this.deps.publishSystemMessage(systemMessage);
   }
 }

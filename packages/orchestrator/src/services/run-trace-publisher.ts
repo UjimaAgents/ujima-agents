@@ -1,4 +1,4 @@
-import { type MessageToolCall, type RunState } from '@ujima/shared';
+import { type MessageToolCall, type RunState, type RunStep } from '@ujima/shared';
 import type { ConversationService, PublishMessageOptions } from './conversation.js';
 import { appendArtifactFileToolCall, buildArtifactFileMessage } from './artifact-file-card.js';
 import { buildAgentMessage } from './message-factory.js';
@@ -18,7 +18,7 @@ export interface StreamedRunTrace {
 }
 export type StreamedTraceOutcome = 'failed' | 'stopped';
 type ArtifactFileToolCallLike = Parameters<typeof appendArtifactFileToolCall>[0][number];
-type RunTraceStore = Pick<ApiRepository, 'listRunSteps' | 'getThread' | 'updateMessage'>;
+type RunTraceStore = Pick<ApiRepository, 'getThread' | 'updateMessage'>;
 const WAKEABLE_AGENT_DM_TERMINATORS = new Set(['message', 'channel.reply', 'channel.post', 'channel.handoff']);
 
 export function collectToolStatuses(result: Pick<RunReplyResult, 'toolResults' | 'steps'>): string[] {
@@ -41,12 +41,10 @@ export function collectRunStepToolResults(result: Pick<RunReplyResult, 'steps'>)
 }
 
 export async function appendArtifactFileFromRunSteps(
-  repo: RunTraceStore,
-  run: RunState,
+  runSteps: readonly RunStep[],
   workspaceRoot: string,
   toolCallId?: string,
 ): Promise<MessageToolCall | undefined> {
-  const runSteps = repo.listRunSteps(run.organizationId, run.id);
   const steps = toolCallId ? runSteps.filter((step) => step.toolCallId === toolCallId) : runSteps;
   return appendArtifactFileToolCall(
     steps.map((step) => ({
@@ -63,6 +61,7 @@ export async function appendArtifactFileFromRunSteps(
 }
 
 export async function publishRunReplyTrace(input: {
+  runSteps: readonly RunStep[];
   repo: RunTraceStore;
   conversations?: ConversationService;
   run: RunState;
@@ -76,23 +75,20 @@ export async function publishRunReplyTrace(input: {
   publishedAnyText?: boolean;
 
   suppressDmAlerts?: boolean;
-  failureTrace?: boolean;
 }): Promise<void> {
   const threadId = input.run.threadId;
   if (!threadId) return;
 
   const channelId = input.repo.getThread(input.run.organizationId, threadId)?.channelId;
   const publishOptions: PublishMessageOptions | undefined = input.suppressDmAlerts ? { suppressDmAlerts: true } : undefined;
-  const baseMetadata = input.failureTrace
-    ? { runId: input.run.id, failedTrace: true }
-    : { runId: input.run.id };
+  const baseMetadata = { runId: input.run.id };
   const usage = normalizeTokenUsage(input.result.usage);
   let publishedArtifactFile = input.publishedArtifactFile ?? false;
   const publishedContent = input.publishedContent ?? new Set<string>();
   let publishedAnyText = input.publishedAnyText ?? false;
-  const runSteps = input.repo.listRunSteps(input.run.organizationId, input.run.id);
-  const terminatingTool = findTerminatingTool(input.result) ?? findTerminatingToolFromRunSteps(runSteps);
-  let sawTerminatingTool = findTerminatingToolFromRunSteps(runSteps) !== null;
+  const persistedTerminator = findTerminatingToolFromRunSteps(input.runSteps);
+  const terminatingTool = findTerminatingTool(input.result) ?? persistedTerminator;
+  let sawTerminatingTool = persistedTerminator !== null;
 
   const terminatorState = { sawTerminatingTool };
   for (const [index, step] of input.result.steps.entries()) {
@@ -101,12 +97,11 @@ export async function publishRunReplyTrace(input: {
     const prepared = await prepareAgentStepPublication({
       step,
       teamRoot: input.teamRoot,
-      allowEmptyWithoutArtifact: input.failureTrace,
       terminatorState,
       reasoningFallback:
         index === input.result.steps.length - 1 ? input.reasoningContent : undefined,
       resolveRunStepArtifact: (toolCallId) =>
-        appendArtifactFileFromRunSteps(input.repo, input.run, input.teamRoot, toolCallId),
+        appendArtifactFileFromRunSteps(input.runSteps, input.teamRoot, toolCallId),
     });
     sawTerminatingTool = terminatorState.sawTerminatingTool;
     if (!prepared) continue;
@@ -224,6 +219,6 @@ export function publishStreamedTrace(input: {
     }),
     undefined,
     undefined,
-    { suppressDmAlerts: true },
+    { wakePolicy: 'never' },
   );
 }

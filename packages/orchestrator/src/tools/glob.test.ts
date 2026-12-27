@@ -51,4 +51,22 @@ describe.skipIf(!fdAvailable())('glob (fd)', () => {
     expect(result.count).toBe(1);
     expect(result.matches[0]).toContain('a.ts');
   });
+
+  it('matches a pattern that contains folders, from the search root', async () => {
+    root = await mkdtemp(join(tmpdir(), 'ujima-glob-[x]-'));
+    await mkdir(join(root, 'src', 'deep'), { recursive: true });
+    await mkdir(join(root, 'other', 'src'), { recursive: true });
+    for (const file of ['src/a.ts', 'src/deep/b.ts', 'src/c.js', 'other/src/d.ts']) {
+      await writeFile(join(root, file), '\n', 'utf8');
+    }
+
+    const result = await globTool.execute({
+      invocation: { toolId: 'glob', action: 'read', resourcePath: '.', input: { pattern: 'src/**/*.ts' } } as never,
+      team: { workspace: { root } } as never,
+      repo: {} as never,
+      conversations: {} as never,
+    });
+
+    expect((result as { content: string }).content.split('\n').sort()).toEqual(['src/a.ts', 'src/deep/b.ts']);
+  });
 });

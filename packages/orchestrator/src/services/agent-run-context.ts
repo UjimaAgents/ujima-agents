@@ -5,7 +5,7 @@ import { AgentLoopLogger } from '../debug/agent-loop-logger.js';
 import type { McpServerSummary } from './spirit-mcp-helpers.js';
 import type { AgentTurnStore } from './repository-reader.js';
 import type { WakeReplyPolicy } from '../utils/wake-reply-policy.js';
-import { resolveWakeReplyPolicy } from '../utils/wake-reply-policy.js';
+import { isAgentOnlyDmThread, resolveWakeReplyPolicy } from '../utils/wake-reply-policy.js';
 import { AGENT_KIND } from '@ujima/shared';
 import { isDelegateMessage } from './run-reply-guard.js';
 import {
@@ -19,6 +19,8 @@ import {
 } from '../utils/system-prompt-builder.js';
 import { buildThreadStateBlock } from '../utils/thread-state.js';
 import { selectPromptContextMessages } from '../utils/prompt-context.js';
+import { shortenToolOutput } from '../utils/run-transcript.js';
+import { pictureMessages } from '../utils/pictures.js';
 import { buildPromptMessages } from '../utils/prompt-assembly.js';
 import { isMirrorFragileModel } from './mirror-guard.js';
 
@@ -34,19 +36,17 @@ export interface RunContextInput {
   baseSystemPrompt: string;
   sourceMessage: Message | null;
   wakeReason?: WakeReason | null;
-  summary?: string;
   systemPromptSuffix?: string;
-  extraPrompt?: string;
   toolDefs: ToolSet;
   mcpServers: McpServerSummary[];
   threadMessages: Message[];
 }
 
 export interface RunContext {
+  hasPriorSteps: boolean;
   system: string;
   messages: ModelMessage[];
   debugLogger: AgentLoopLogger;
-  promptHistoryMessages: Message[];
   contextMessages: ModelMessage[];
   wakeReplyPolicy: WakeReplyPolicy;
   isDelegateTurn: boolean;
@@ -56,32 +56,35 @@ export function visibleHistoryRunSteps(input: {
   repo: AgentTurnStore;
   organizationId: string;
   threadId: string;
+  agentId: string;
   historyMessages: readonly Message[];
   currentRunId: string;
 }): RunStep[] {
   const seen = new Set<string>();
   const runIds = new Set<string>();
+  const shortened = new Set<string>();
   const steps: RunStep[] = [];
   for (const message of input.historyMessages) {
     const runId = message.metadata?.runId;
-    if (!runId || runId === input.currentRunId) continue;
+    // Another agent's steps would replay as this agent's own tool calls.
+    if (!runId || runId === input.currentRunId || message.senderId !== input.agentId) continue;
     runIds.add(runId);
+    if (message.metadata?.toolOutputShortened) shortened.add(runId);
+    else shortened.delete(runId);
   }
   // Crashed runs can persist tool steps before publishing progress messages.
   // Recover recent interrupted same-thread runs so next wake keeps context.
   const recoverableRuns = input.repo
-    .listThreadRuns(input.organizationId, input.threadId, undefined, 10)
+    .listThreadRuns(input.organizationId, input.threadId, undefined, 50)
     .data
-    .filter((run) => run.id !== input.currentRunId && run.status !== 'completed')
+    .filter((run) => run.agentId === input.agentId && run.id !== input.currentRunId && run.status !== 'completed')
     .slice(0, 3);
   for (const run of recoverableRuns) runIds.add(run.id);
 
-  for (const runId of runIds) {
-    for (const step of input.repo.listRunSteps(input.organizationId, runId)) {
-      if (seen.has(step.toolCallId)) continue;
-      seen.add(step.toolCallId);
-      steps.push(step);
-    }
+  for (const step of input.repo.listHistoryRunSteps(input.organizationId, [...runIds])) {
+    if (seen.has(step.toolCallId)) continue;
+    seen.add(step.toolCallId);
+    steps.push(shortened.has(step.runId) ? { ...step, output: shortenToolOutput(step.output) } : step);
   }
   return steps;
 }
@@ -90,24 +93,22 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
   const {
     organizationId, agentId, threadId, channelId, runId,
     model, team, repo, baseSystemPrompt,
-    sourceMessage, wakeReason, summary,
-    systemPromptSuffix, extraPrompt,
+    sourceMessage, wakeReason,
+    systemPromptSuffix,
     toolDefs, threadMessages,
   } = input;
 
   const availableToolIds = Object.keys(toolDefs);
   const isDelegateTurn = isDelegateMessage(sourceMessage);
 
-  const dmPeerIsAgent = channelId
-    ? ((mid: string) => repo.getMember(organizationId, mid)?.kind === AGENT_KIND)
-    : (() => false);
-
+  const members = repo.listMembers(organizationId);
+  const byId = new Map(members.map((member) => [member.id, member]));
   const wakeReplyPolicy = resolveWakeReplyPolicy({
     threadId,
-    wakeReason,
-    dmPeerIsAgent: isDelegateTurn
-      ? false
-      : dmPeerIsAgent(agentId),
+    dmPeerIsAgent: !isDelegateTurn && isAgentOnlyDmThread(
+      threadId,
+      (memberId) => byId.get(memberId)?.kind === AGENT_KIND,
+    ),
   });
 
   const culture = await loadCultureForSystemPrompt({
@@ -120,7 +121,7 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
     repo.recordProceduresApplied?.({ organizationId, runId, applied: culture.applied });
   }
 
-  const { system } = buildCacheableSystem({
+  const system = buildCacheableSystem({
     baseSystem: baseSystemPrompt,
     lawText: culture.lawText,
     proceduresText: culture.cultureText,
@@ -128,26 +129,22 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
     availableToolIds,
   });
 
-  const promptHistoryMessages = selectPromptContextMessages(
-    sourceMessage
-      ? threadMessages.filter((m) => m.id !== sourceMessage.id)
-      : threadMessages,
-  );
+  const history = sourceMessage ? threadMessages.filter((m) => m.id !== sourceMessage.id) : threadMessages;
+  const promptHistoryMessages = selectPromptContextMessages(history);
 
   const contextMessages: ModelMessage[] = [
-    ...(summary ? [{ role: 'user' as const, content: summary }] : []),
     ...(systemPromptSuffix ? [{ role: 'user' as const, content: systemPromptSuffix }] : []),
-    ...(extraPrompt ? [{ role: 'user' as const, content: extraPrompt }] : []),
   ];
 
   const chan = channelId ? repo.getChannel(organizationId, channelId) : undefined;
 
   const threadStateBlock = buildThreadStateBlock({
-    messages: threadMessages,
-    currentMember: { id: agentId, name: '' },
+    // A summary can already have replaced the source message of a run that waited.
+    messages: sourceMessage ? [sourceMessage, ...history] : threadMessages,
+    currentMember: { id: agentId, name: byId.get(agentId)?.name },
     sourceMessageId: sourceMessage?.id,
     threadId,
-    members: repo.listMembers(organizationId),
+    members,
     wakeReason: wakeReason ?? null,
     channelName: chan?.name,
   });
@@ -166,25 +163,30 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
     contextMessages.push(...buildDelegateTurnContextMessages(getDelegateKind(sourceMessage)));
   }
 
+  const currentSteps = repo.listRunSteps(organizationId, runId);
   const runSteps = [
     ...visibleHistoryRunSteps({
       repo,
       organizationId,
       threadId,
+      agentId,
       historyMessages: promptHistoryMessages,
       currentRunId: runId,
     }),
-    ...repo.listRunSteps(organizationId, runId),
+    ...currentSteps,
   ];
   const messages = buildPromptMessages({
     historyMessages: promptHistoryMessages,
     currentMemberId: agentId,
+    currentRunId: runId,
+    speakerNames: new Map(members.map((member) => [member.id, member.name])),
     runSteps,
+    picturesOf: (output) => pictureMessages(repo, organizationId, output),
     contextMessages,
     currentRequestMessage: sourceMessage,
     currentRequest: sourceMessage
       ? undefined
-      : { role: 'user', content: extraPrompt ?? 'Continue the task.' },
+      : { role: 'user', content: 'Continue the task.' },
   });
 
   const debugLogger = new AgentLoopLogger();
@@ -200,10 +202,10 @@ export async function buildRunContext(input: RunContextInput): Promise<RunContex
   });
 
   return {
+    hasPriorSteps: currentSteps.length > 0,
     system,
     messages,
     debugLogger,
-    promptHistoryMessages,
     contextMessages,
     wakeReplyPolicy,
     isDelegateTurn,

@@ -1,6 +1,6 @@
 {
   "name": "@ujima/llm",
-  "version": "0.0.72",
+  "version": "0.1.0",
   "private": true,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -8,17 +8,6 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    },
-    "./legacy": {
-      "types": "./dist/legacy/index.d.ts",
-      "default": "./dist/legacy/index.js"
-    }
-  },
-  "typesVersions": {
-    "*": {
-      "legacy": [
-        "./dist/legacy/index.d.ts"
-      ]
     }
   },
   "files": [
@@ -40,6 +29,7 @@
     "@ai-sdk/google": "^3.0.64",
     "@ai-sdk/openai": "^3.0.53",
     "@ai-sdk/provider": "^3.0.8",
+    "@modelcontextprotocol/sdk": "^1.29.0",
     "@ujima/shared": "workspace:*",
     "ai": "^6.0.168",
     "zod": "^3.23.8",

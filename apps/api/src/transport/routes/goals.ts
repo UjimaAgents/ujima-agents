@@ -237,10 +237,11 @@ export function registerGoalRoutes(api: FastifyInstance, deps: GoalRouteDeps): v
     auth: { kind: 'member' },
     schema: { body: UpdateTaskBodySchema },
     error: goalError,
-    handler: async (req, { authState }) => {
+    handler: async (req, { authState, reply }) => {
       const auth = authState as AuthedMember;
       const existing = deps.repo.getGoalTask(auth.user.organizationId, req.params.id);
       if (!existing) throw httpError(404, 'Task not found');
+      if (!requireGoalAccess(deps, reply, auth.user.organizationId, existing.goalId, auth.member.id)) return;
       const task = deps.goals.updateTask({
         organizationId: auth.user.organizationId,
         taskId: req.params.id,
@@ -298,20 +299,6 @@ export function registerGoalRoutes(api: FastifyInstance, deps: GoalRouteDeps): v
       if (!requireQuestionAccess(deps, reply, auth.user.organizationId, req.params.id, auth.member.id)) return;
       return {
         question: await deps.goals.answer(auth.user.organizationId, req.params.id, req.body.selectedOption),
-      };
-    },
-  });
-
-  register({
-    method: 'post',
-    path: '/questions/:id/supersede',
-    auth: { kind: 'member' },
-    error: goalError,
-    handler: async (req, { authState, reply }) => {
-      const auth = authState as AuthedMember;
-      if (!requireQuestionAccess(deps, reply, auth.user.organizationId, req.params.id, auth.member.id)) return;
-      return {
-        question: deps.goals.supersede(auth.user.organizationId, req.params.id),
       };
     },
   });

@@ -11,10 +11,14 @@ import {
 import { join, resolve } from 'node:path';
 
 export interface SecretStore {
-  write(value: string): string;
+  /** Returns the keyRef. Pass one to replace the value stored under it. */
+  write(value: string, keyRef?: string): string;
   read(keyRef: string): string | null;
   delete(keyRef: string): void;
 }
+
+/** Where the tokens of a connector sign-in are stored. */
+export const connectorSignInKeyRef = (mcpServerId: string): string => `connector-sign-in-${mcpServerId}`;
 
 export interface FileSecretStoreOptions {
   homeDir: string;
@@ -61,8 +65,7 @@ export function createFileSecretStore(opts: FileSecretStoreOptions): SecretStore
   }
 
   return {
-    write(value: string): string {
-      const keyRef = randomUUID();
+    write(value: string, keyRef = randomUUID() as string): string {
       const filePath = resolveKeyRef(keyRef);
       writeFileSync(filePath, value, { encoding: 'utf8', mode: SECRET_FILE_MODE });
       if (ENFORCE_POSIX_SECRET_MODES) {
@@ -88,8 +91,7 @@ export function createFileSecretStore(opts: FileSecretStoreOptions): SecretStore
 export function createInMemorySecretStore(): SecretStore {
   const map = new Map<string, string>();
   return {
-    write(value) {
-      const keyRef = randomUUID();
+    write(value, keyRef = randomUUID()) {
       map.set(keyRef, value);
       return keyRef;
     },

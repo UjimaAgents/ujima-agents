@@ -1,16 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import {
+  buildComputerScope,
   buildConnectorScope,
   enrichApprovalScopeForDisplay,
   enrichEditScopeFields,
   readEditRecord,
+  redactSecrets,
+  type ComputerScope,
   type ResourceType,
   type ToolAction,
-  type SpiritRole,
-  type WakeReason,
 } from '@ujima/shared';
-import { redactArgs } from './connector-audit.js';
 import type {
   PermissionMiddleware,
   PermissionCheckInput,
@@ -37,21 +37,6 @@ export interface ToolInvocationInput {
   permissionMcpId?: string;
   permissionToolName?: string;
   bypassPermission?: boolean;
-  // Active task session propagated through worker/supervisor tool calls.
-  taskSessionId?: string;
-  /**
-   * Spirit role that originated this invocation. Set by `SpiritService`
-   * when it builds tool definitions; absent on every other invocation
-   * path (which is treated the same as `'worker'`).
-   */
-  spiritRole?: SpiritRole;
-  /**
-   * Why the run that originated this invocation was woken. Plumbed
-   * down so `checkToolPolicy` can enforce the mandatory-reply
-   * contract on `wakeReason === 'mention'`. Resolved at
-   * ToolServiceImpl from the run row when not supplied.
-   */
-  wakeReason?: WakeReason | null;
 }
 
 export interface ToolInvocationResult {
@@ -113,7 +98,7 @@ export interface ApprovalRequester {
     action: ToolAction;
     reason: string;
     approvalScope?: string;
-  }): { id: string };
+  }): { id: string; toolCallId?: string };
 }
 
 export type ApprovalWaitRecorder = (
@@ -164,8 +149,12 @@ function buildGenericToolApprovalScope(input: ToolInvocationInput): string {
   if (input.toolId === 'download') {
     return `download:${JSON.stringify({ resourcePath: input.resourcePath, url: input.input.url, timeout: input.input.timeout })}`;
   }
-  if (input.toolId === 'job_kill') {
-    return `job_kill:${JSON.stringify({ job_id: input.input.job_id })}`;
+  if (input.toolId === 'computer') {
+    const { ask } = input.input as { ask?: ComputerScope };
+    return ask ? buildComputerScope(ask) : 'computer:';
+  }
+  if (input.toolId === 'agent.manage') {
+    return `agent.manage:${input.input.action}:${input.input.agent_id ?? input.input.source ?? ''}`;
   }
   return `${input.toolId}:${input.action}:${input.resourcePath ?? ''}`;
 }
@@ -193,7 +182,7 @@ export function enrichToolApprovalScopeForRequest(
  * Build the PR 7 `connector:{json}` display scope for an MCP tool
  * invocation that hit the approval gate. Reads server name + tool
  * name + args from the standard MCP invocation `input` shape (the
- * same fields the V2 spawn + legacy MCP wrap both populate). Args
+ * same fields native and dispatch connector calls both populate). Args
  * are redacted via the §12 secret-key list so the rendered card
  * never displays a token / api_key even if the model handed one in.
  *
@@ -215,7 +204,8 @@ export function buildConnectorActionScope(input: ToolInvocationInput): string {
     // latter routes MCP tools back here, which would recurse.
     return buildGenericToolApprovalScope(input);
   }
-  const redacted = redactArgs(data.args);
+  // Only named fields are hidden. Hiding parts of text would let a call hide what it does.
+  const redacted = redactSecrets(data.args, (text) => text);
   let argsPreview = '';
   try {
     argsPreview = JSON.stringify(redacted, null, 2);
@@ -315,12 +305,16 @@ export function createPermissionGatedToolService(
           toolCallId: input.toolCallId,
           requestedBy: input.memberId,
           resourceType: input.resourceType,
-          resourcePath: input.resourcePath ?? '',
+          resourcePath: input.resourcePath || approvalScope,
           action: input.action,
           reason: `Tool action requires approval;scope=${encodeURIComponent(displayScope)};note=${decision.reason}`,
           approvalScope,
         });
-        recordApprovalWait?.(input, approval.id);
+        // A repeat of a call that already waits shares its request. Only the first
+        // call is recorded, or the replay would run both on one approval.
+        if (!approval.toolCallId || approval.toolCallId === input.toolCallId) {
+          recordApprovalWait?.(input, approval.id);
+        }
         return approvalWaitResult(approval.id);
       }
 
@@ -329,11 +323,7 @@ export function createPermissionGatedToolService(
         return permissionDenialResult(decision);
       }
 
-      const result = await inner.invoke(input);
-      if (result.ok || result.requiresApprovalId) {
-        await permissions.recordCompletedCall(context);
-      }
-      return result;
+      return inner.invoke(input);
     },
     allowRun(organizationId, runId, approvalScope) {
       scopes.allowRun(organizationId, runId, approvalScope);

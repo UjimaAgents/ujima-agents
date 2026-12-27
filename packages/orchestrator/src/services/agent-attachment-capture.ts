@@ -455,10 +455,10 @@ export function captureToolResultAttachments(
       byteSize: decision.bytes.length,
       // Surface the directive inside the tool result so the model
       // sees it the moment it reads the refs, not many turns later
-      // when it reaches the channel.* schema.
+      // when it reaches the channel.reply schema.
       usage_hint:
         `Already captured. To send this in a chat message, call ` +
-        `channel.reply (or channel.post / channel.dm) with attachments: ` +
+        `channel.reply with attachments: ` +
         `[{ refType: "tool_call", value: "tc_${input.toolCallId}:${index}" }]. ` +
         `Do NOT save these bytes to a workspace file first.`,
     });

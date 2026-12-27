@@ -1,8 +1,5 @@
 import {
   SocketEventNames,
-  channelRoom,
-  orgRoom,
-  threadRoom,
   type Message,
 } from '@ujima/shared';
 import type { ConversationService } from './conversation.js';
@@ -36,9 +33,6 @@ export function publishStoredMessage(input: {
           threadId: saved.threadId,
           message: saved,
         },
-    saved.channelId
-      ? [orgRoom(saved.organizationId), channelRoom(saved.channelId)]
-      : [orgRoom(saved.organizationId), threadRoom(saved.threadId)],
   );
   return saved;
 }

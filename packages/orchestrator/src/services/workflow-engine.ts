@@ -119,6 +119,8 @@ export interface StartGoalInput {
 export interface StatOutputInput {
   organizationId: string;
   path: string;
+  /** A file that has not changed since then belongs to an earlier run or attempt, and does not count. */
+  since?: string;
 }
 
 export interface PrepareRunThreadInput {
@@ -180,6 +182,8 @@ export interface WorkflowEffects {
   notifyInitiator(input: NotifyInitiatorInput): Promise<void>;
   /** The status of a child agent run, for the sweeper's missed-completion recovery. */
   getRunStatus(input: {organizationId: string; runId: string}): Promise<string | null>;
+  /** Stop a child agent run that is still active. */
+  cancelRun(input: {organizationId: string; runId: string}): void;
   /** Create the dedicated per-run thread (agents added as members). */
   prepareRunThread(input: PrepareRunThreadInput): Promise<{threadId: string}>;
   /** Post a "run started" card into the origin channel. */
@@ -263,11 +267,15 @@ export interface TransitionInput {
   action: WorkflowTransitionAction;
   idempotencyKey: string;
   rejectionReason?: string;
+  /** Required, so that no call site can get a person's rights by leaving it out. */
+  caller: {kind: 'person' | 'agent'; memberId: string};
 }
 
 export interface TransitionResult {
   ok: boolean;
   idempotent?: boolean;
+  /** Why the transition was refused. Set when `ok` is false. */
+  error?: string;
 }
 
 function createWorkflowNodeRun(input: {
@@ -316,16 +324,15 @@ export class WorkflowValidationError extends Error {
   }
 }
 
-const ACTIVE_NODE_STATUSES = new Set(['pending', 'running', 'awaiting_approval']);
+const IN_PROGRESS_NODE_STATUSES = new Set(['pending', 'running']);
 const TERMINAL_DONE_STATUSES = new Set(['completed', 'skipped']);
+const FINISHED_RUN_STATUSES = new Set(['completed', 'failed']);
 
 export class WorkflowEngineService {
   /** Serialize lifecycle decisions per run; idempotency is durable, ordering is local. */
   private readonly transitionTails = new Map<string, Promise<void>>();
-  /** Throttle for stuck-run reminders (in-memory; reset on restart is fine). */
-  private readonly lastReminderAt = new Map<string, number>();
-  /** How many reminders each stuck run has had, so we go quiet instead of flooding. */
-  private readonly reminderCount = new Map<string, number>();
+  /** Reminders sent per stuck run, so we go quiet instead of flooding (in-memory; reset on restart is fine). */
+  private readonly reminders = new Map<string, {organizationId: string; count: number; lastAt: number}>();
   private readonly reminderIntervalMs = 30 * 60 * 1000;
   /** After this many reminders the sweeper stays silent — the run view still shows it. */
   private readonly maxReminders = 3;
@@ -456,7 +463,7 @@ export class WorkflowEngineService {
       if (!fresh || fresh.status !== 'running') return; // an approval paused the run
     }
 
-    await this.maybeComplete(organizationId, workflowRunId);
+    await this.settleRun(organizationId, workflowRunId);
   }
 
   /**
@@ -471,26 +478,20 @@ export class WorkflowEngineService {
     const nowIso = new Date().toISOString();
 
     if (input.failed) {
-      this.store.transaction(() => {
-        this.store.saveWorkflowNodeRun({
-          ...nodeRun,
-          status: 'failed',
-          failureReason: input.failureReason ?? 'agent_run_failed',
-          completedAt: nowIso,
-        });
-        this.setRunStatus(input.organizationId, input.workflowRunId, 'paused');
-      });
-      await this.publishState(input.organizationId, input.workflowRunId);
-      await this.notify(input.organizationId, input.workflowRunId, `Step "${nodeRun.nodeId}" failed`, nodeRun.nodeId);
-      await this.postFailedCard(input.organizationId, input.workflowRunId);
-      return;
+      return this.failNode(
+        input.organizationId,
+        nodeRun,
+        input.failureReason ?? 'agent_run_failed',
+        `Step "${nodeRun.nodeId}" failed`,
+      );
     }
 
     const outputPath = input.outputPath ?? nodeRun.outputPath ?? undefined;
     let sha: string | null = null;
     let size: number | null = null;
     if (outputPath) {
-      const stat = await this.effects.statOutput({organizationId: input.organizationId, path: outputPath});
+      const since = nodeRun.startedAt ?? undefined;
+      const stat = await this.effects.statOutput({organizationId: input.organizationId, path: outputPath, since});
       if (stat) {
         sha = stat.sha256;
         size = stat.sizeBytes;
@@ -502,24 +503,12 @@ export class WorkflowEngineService {
     const producedOutput =
       sha !== null || input.json !== undefined || currentNodeRun.outputJson !== undefined;
     if (currentNodeRun.kind === 'agent' && !producedOutput) {
-      this.store.transaction(() => {
-        this.store.saveWorkflowNodeRun({
-          ...currentNodeRun,
-          status: 'failed',
-          failureReason: 'output_not_written',
-          completedAt: nowIso,
-        });
-        this.setRunStatus(input.organizationId, input.workflowRunId, 'paused');
-      });
-      await this.publishState(input.organizationId, input.workflowRunId);
-      await this.notify(
+      return this.failNode(
         input.organizationId,
-        input.workflowRunId,
+        currentNodeRun,
+        'output_not_written',
         `Step "${currentNodeRun.nodeId}" produced no output`,
-        currentNodeRun.nodeId,
       );
-      await this.postFailedCard(input.organizationId, input.workflowRunId);
-      return;
     }
 
     this.store.transaction(() => {
@@ -541,6 +530,29 @@ export class WorkflowEngineService {
     if (fresh && fresh.status === 'running') {
       await this.stepRun(input.organizationId, input.workflowRunId);
     }
+  }
+
+  /** Record a failed step and pause the run for a person, unless the run was already aborted. */
+  private async failNode(
+    organizationId: string,
+    nodeRun: WorkflowNodeRun,
+    failureReason: string,
+    notice: string,
+  ): Promise<void> {
+    const {workflowRunId, nodeId} = nodeRun;
+    this.store.transaction(() => {
+      this.store.saveWorkflowNodeRun({
+        ...nodeRun,
+        status: 'failed',
+        failureReason,
+        completedAt: new Date().toISOString(),
+      });
+      this.setRunStatus(organizationId, workflowRunId, 'paused');
+    });
+    await this.publishState(organizationId, workflowRunId);
+    if (this.store.getWorkflowRun(organizationId, workflowRunId)?.status !== 'paused') return;
+    await this.notify(organizationId, workflowRunId, notice, nodeId);
+    await this.postFailedCard(organizationId, workflowRunId);
   }
 
   /**
@@ -611,26 +623,39 @@ export class WorkflowEngineService {
 
   private async transitionInternal(input: TransitionInput): Promise<TransitionResult> {
     const run = this.store.getWorkflowRun(input.organizationId, input.workflowRunId);
-    if (!run) return {ok: false};
+    if (!run) return {ok: false, error: 'Workflow run not found.'};
     if (run.lastTransitionToken && run.lastTransitionToken === input.idempotencyKey) {
       return {ok: true, idempotent: true};
+    }
+    if (FINISHED_RUN_STATUSES.has(run.status)) {
+      return {ok: false, error: 'This workflow run has already finished.'};
     }
 
     const latest = latestNodeRuns(this.store.listWorkflowNodeRuns(input.workflowRunId));
     const nowIso = new Date().toISOString();
 
+    let gates: WorkflowNodeRun[] = [];
+    if (input.action === 'approve' || input.action === 'reject') {
+      const waiting = [...latest.values()].filter((nr) => nr.status === 'awaiting_approval');
+      if (waiting.length === 0) {
+        return {ok: false, error: 'No approval gate is waiting in this run.'};
+      }
+      gates = waiting.filter((nr) => this.mayResolveGate(run, nr, input.caller));
+      if (gates.length === 0) {
+        return {ok: false, error: 'Only a person, or the agent named as approver, can resolve this gate.'};
+      }
+    }
+
     switch (input.action) {
       case 'approve': {
         this.store.transaction(() => {
-          for (const nr of latest.values()) {
-            if (nr.status === 'awaiting_approval') {
-              this.store.saveWorkflowNodeRun({
-                ...nr,
-                status: 'completed',
-                summary: nr.summary ?? 'approved',
-                completedAt: nowIso,
-              });
-            }
+          for (const nr of gates) {
+            this.store.saveWorkflowNodeRun({
+              ...nr,
+              status: 'completed',
+              summary: nr.summary ?? 'approved',
+              completedAt: nowIso,
+            });
           }
           this.setRunStatus(input.organizationId, input.workflowRunId, 'running', input.idempotencyKey);
         });
@@ -640,15 +665,13 @@ export class WorkflowEngineService {
       }
       case 'reject': {
         this.store.transaction(() => {
-          for (const nr of latest.values()) {
-            if (nr.status === 'awaiting_approval') {
-              this.store.saveWorkflowNodeRun({
-                ...nr,
-                status: 'failed',
-                failureReason: `rejected: ${input.rejectionReason ?? ''}`,
-                completedAt: nowIso,
-              });
-            }
+          for (const nr of gates) {
+            this.store.saveWorkflowNodeRun({
+              ...nr,
+              status: 'failed',
+              failureReason: `rejected: ${input.rejectionReason ?? ''}`,
+              completedAt: nowIso,
+            });
           }
           this.setRunStatus(input.organizationId, input.workflowRunId, 'paused', input.idempotencyKey);
         });
@@ -662,16 +685,25 @@ export class WorkflowEngineService {
         return {ok: true};
       }
       case 'abort': {
+        const running = [...latest.values()].filter((nr) => nr.status === 'running');
+        // The nodes go terminal first. Otherwise the completion hook of a stopped
+        // child run would see an open node and move the workflow to 'paused'.
         this.store.transaction(() => {
+          for (const nr of running) {
+            this.store.saveWorkflowNodeRun({...nr, status: 'failed', failureReason: 'aborted', completedAt: nowIso});
+          }
           this.setRunStatus(input.organizationId, input.workflowRunId, 'failed', input.idempotencyKey);
         });
+        for (const {childRunId} of running) {
+          if (childRunId) this.effects.cancelRun({organizationId: input.organizationId, runId: childRunId});
+        }
         await this.publishState(input.organizationId, input.workflowRunId);
         await this.postFailedCard(input.organizationId, input.workflowRunId);
         return {ok: true};
       }
       case 'retry': {
         const failed = this.latestFailed(latest);
-        if (!failed) return {ok: false};
+        if (!failed) return {ok: false, error: 'No failed step to retry.'};
         this.store.transaction(() => {
           this.setRunStatus(input.organizationId, input.workflowRunId, 'running', input.idempotencyKey);
         });
@@ -690,7 +722,11 @@ export class WorkflowEngineService {
       }
       case 'skip': {
         const failed = this.latestFailed(latest);
-        if (!failed) return {ok: false};
+        if (!failed) return {ok: false, error: 'No failed step to skip.'};
+        // Skipping a rejected gate has the same effect as approving it.
+        if (failed.kind === 'approval' && !this.mayResolveGate(run, failed, input.caller)) {
+          return {ok: false, error: 'Only a person, or the agent named as approver, can skip this gate.'};
+        }
         this.store.transaction(() => {
           this.store.saveWorkflowNodeRun({
             ...failed,
@@ -705,6 +741,17 @@ export class WorkflowEngineService {
         return {ok: true};
       }
     }
+  }
+
+  /** People may resolve any gate. An agent may resolve only a gate that names it as approver. */
+  private mayResolveGate(
+    run: WorkflowRun,
+    gate: WorkflowNodeRun,
+    caller: TransitionInput['caller'],
+  ): boolean {
+    if (caller.kind === 'person') return true;
+    const node = this.parseGraph(run).nodes.find((n) => n.id === gate.nodeId);
+    return node?.kind === 'approval' && node.config.approverAgentId === caller.memberId;
   }
 
   /**
@@ -726,8 +773,8 @@ export class WorkflowEngineService {
       if (run.status === 'running') {
         await this.recoverRun(run);
       } else if (this.shouldRemind(run.id)) {
-        this.lastReminderAt.set(run.id, Date.now());
-        this.reminderCount.set(run.id, (this.reminderCount.get(run.id) ?? 0) + 1);
+        const count = (this.reminders.get(run.id)?.count ?? 0) + 1;
+        this.reminders.set(run.id, {organizationId, count, lastAt: Date.now()});
         const reason =
           run.status === 'awaiting_approval'
             ? 'still awaiting approval'
@@ -740,13 +787,10 @@ export class WorkflowEngineService {
         });
       }
     }
-    // Drop throttle entries for runs that have since gone terminal.
+    // Drop throttle entries for runs of this organization that have since gone terminal.
     const activeIds = new Set(runs.map((r) => r.id));
-    for (const id of [...this.lastReminderAt.keys()]) {
-      if (!activeIds.has(id)) {
-        this.lastReminderAt.delete(id);
-        this.reminderCount.delete(id);
-      }
+    for (const [id, reminder] of this.reminders) {
+      if (reminder.organizationId === organizationId && !activeIds.has(id)) this.reminders.delete(id);
     }
   }
 
@@ -775,9 +819,8 @@ export class WorkflowEngineService {
   }
 
   private shouldRemind(runId: string): boolean {
-    if ((this.reminderCount.get(runId) ?? 0) >= this.maxReminders) return false;
-    const last = this.lastReminderAt.get(runId) ?? 0;
-    return Date.now() - last >= this.reminderIntervalMs;
+    const {count = 0, lastAt = 0} = this.reminders.get(runId) ?? {};
+    return count < this.maxReminders && Date.now() - lastAt >= this.reminderIntervalMs;
   }
 
   // --- Dispatch -----------------------------------------------------------
@@ -953,9 +996,9 @@ export class WorkflowEngineService {
     this.store.transaction(() => this.store.saveWorkflowNodeRun(base));
 
     const tokenCtx: TokenContext = {input: run.input ?? '', workflowRunId: run.id, outputs};
-    const {title, tasks} = resolveGoalHandoff(node, tokenCtx);
 
     try {
+      const {title, tasks} = resolveGoalHandoff(node, tokenCtx);
       const {goalId} = await this.effects.startGoal({
         organizationId: run.organizationId,
         workflowRunId: run.id,
@@ -1100,18 +1143,35 @@ export class WorkflowEngineService {
     return undefined;
   }
 
-  private async maybeComplete(organizationId: string, workflowRunId: string): Promise<void> {
+  /** When nothing is in progress any more, move a `running` run to the state it is really in. */
+  private async settleRun(organizationId: string, workflowRunId: string): Promise<void> {
     const run = this.store.getWorkflowRun(organizationId, workflowRunId);
     if (!run || run.status !== 'running') return;
     const graph = this.parseGraph(run);
     const latest = latestNodeRuns(this.store.listWorkflowNodeRuns(workflowRunId));
     const mainNodes = graph.nodes.filter((n) => MAIN_FLOW_KINDS.includes(n.kind));
-    const anyActive = [...latest.values()].some((nr) => ACTIVE_NODE_STATUSES.has(nr.status));
+    const nodeRuns = [...latest.values()];
+    if (nodeRuns.some((nr) => IN_PROGRESS_NODE_STATUSES.has(nr.status))) return;
+
+    // Another branch can still need a person after the one they retried has passed.
+    const failed = this.latestFailed(latest);
+    if (failed) {
+      this.setRunStatus(organizationId, workflowRunId, 'paused');
+      await this.publishState(organizationId, workflowRunId);
+      await this.notify(organizationId, workflowRunId, `Step "${failed.nodeId}" still needs attention`, failed.nodeId);
+      return;
+    }
+    if (nodeRuns.some((nr) => nr.status === 'awaiting_approval')) {
+      this.setRunStatus(organizationId, workflowRunId, 'awaiting_approval');
+      await this.publishState(organizationId, workflowRunId);
+      return;
+    }
+
     const allTerminal = mainNodes.every((n) => {
       const nr = latest.get(n.id);
       return nr ? TERMINAL_DONE_STATUSES.has(nr.status) : false;
     });
-    if (allTerminal && !anyActive) {
+    if (allTerminal) {
       this.setRunStatus(organizationId, workflowRunId, 'completed');
       await this.publishState(organizationId, workflowRunId);
       await this.effects.postRunUpdate({
@@ -1161,7 +1221,8 @@ export class WorkflowEngineService {
     token?: string,
   ): void {
     const run = this.store.getWorkflowRun(organizationId, workflowRunId);
-    if (!run) return;
+    // A late result from an agent must not bring an aborted run back.
+    if (!run || FINISHED_RUN_STATUSES.has(run.status)) return;
     this.store.saveWorkflowRun({
       ...run,
       status,

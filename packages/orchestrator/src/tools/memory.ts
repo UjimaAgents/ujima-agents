@@ -2,9 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { MemoryEntryKindSchema, MemoryEntrySchema } from '@ujima/shared';
 import type { OrchestratorTool } from './types.js';
-import { forgetMemoryEntry, recallMemoryEntries, writeMemoryEntry } from '../utils/memory.js';
-
-const MEMORY_UNAVAILABLE_MESSAGE = 'memory is not available';
 
 /**
  * Bet 5 — durable agent memory.
@@ -78,21 +75,14 @@ export const memoryWriteTool: OrchestratorTool<typeof MemoryWriteSchema> = {
       lastRecalledAt: undefined,
       createdAt: now,
     });
-    try {
-      const saved = await writeMemoryEntry(repo, entry);
-      return {
-        ok: true,
-        key: saved.key,
-        kind: saved.kind,
-        scope: input.scope,
-        expiresAt: saved.expiresAt,
-      };
-    } catch (error) {
-      if ((error as Error).message === MEMORY_UNAVAILABLE_MESSAGE) {
-        return { ok: false, error: MEMORY_UNAVAILABLE_MESSAGE };
-      }
-      throw error;
-    }
+    const saved = await repo.upsertMemoryEntry(entry);
+    return {
+      ok: true,
+      key: saved.key,
+      kind: saved.kind,
+      scope: input.scope,
+      expiresAt: saved.expiresAt,
+    };
   },
 };
 
@@ -107,32 +97,25 @@ export const memoryRecallTool: OrchestratorTool<typeof MemoryRecallSchema> = {
   }),
   execute: async ({ invocation, repo }) => {
     const input = invocation.input as z.infer<typeof MemoryRecallSchema>;
-    try {
-      const entries = await recallMemoryEntries(repo, {
-        organizationId: invocation.organizationId,
-        memberId: invocation.memberId,
-        kind: input.kind,
-        keyPrefix: input.key_prefix,
-        query: input.query,
-        limit: input.limit,
-        touch: true,
-      });
-      return {
-        entries: entries.map((e) => ({
-          key: e.key,
-          value: e.content,
-          kind: e.kind,
-          scope: e.memberId ? 'self' : 'org',
-          expiresAt: e.expiresAt,
-          createdAt: e.createdAt,
-        })),
-      };
-    } catch (error) {
-      if ((error as Error).message === MEMORY_UNAVAILABLE_MESSAGE) {
-        return { ok: false, error: MEMORY_UNAVAILABLE_MESSAGE, entries: [] };
-      }
-      throw error;
-    }
+    const entries = await repo.recallMemoryEntries({
+      organizationId: invocation.organizationId,
+      memberId: invocation.memberId,
+      kind: input.kind,
+      keyPrefix: input.key_prefix,
+      query: input.query,
+      limit: input.limit,
+      touch: true,
+    });
+    return {
+      entries: entries.map((e) => ({
+        key: e.key,
+        value: e.content,
+        kind: e.kind,
+        scope: e.memberId ? 'self' : 'org',
+        expiresAt: e.expiresAt,
+        createdAt: e.createdAt,
+      })),
+    };
   },
 };
 
@@ -147,20 +130,11 @@ export const memoryForgetTool: OrchestratorTool<typeof MemoryForgetSchema> = {
   }),
   execute: async ({ invocation, repo }) => {
     const input = invocation.input as z.infer<typeof MemoryForgetSchema>;
-    try {
-      const removed = await forgetMemoryEntry(
-        repo,
-        invocation.organizationId,
-        invocation.memberId,
-        input.key,
-        input.scope,
-      );
-      return { ok: removed, key: input.key };
-    } catch (error) {
-      if ((error as Error).message === MEMORY_UNAVAILABLE_MESSAGE) {
-        return { ok: false, error: MEMORY_UNAVAILABLE_MESSAGE, key: input.key };
-      }
-      throw error;
-    }
+    const removed = await repo.deleteMemoryEntry(
+      invocation.organizationId,
+      input.scope === 'org' ? null : invocation.memberId,
+      input.key,
+    );
+    return { ok: removed, key: input.key };
   },
 };

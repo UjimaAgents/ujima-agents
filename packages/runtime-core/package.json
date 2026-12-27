@@ -1,6 +1,6 @@
 {
   "name": "@ujima/runtime-core",
-  "version": "0.0.72",
+  "version": "0.1.0",
   "private": true,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -16,16 +16,12 @@
     "clean": "rm -rf dist .turbo *.tsbuildinfo"
   },
   "dependencies": {
-    "@ujima/agent-runtime": "workspace:*",
     "@ujima/context-store": "workspace:*",
-    "@ujima/event-bus": "workspace:*",
     "@ujima/framework": "workspace:*",
-    "@ujima/llm": "workspace:*",
     "@ujima/mcp-client": "workspace:*",
-    "@ujima/orchestrator": "workspace:*",
     "@ujima/permissions": "workspace:*",
     "@ujima/shared": "workspace:*",
-    "ai": "^6.0.174",
     "fuse.js": "^7.4.2"
-  }
+  },
+  "devDependencies": {}
 }

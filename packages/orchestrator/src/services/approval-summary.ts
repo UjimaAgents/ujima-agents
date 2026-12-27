@@ -13,7 +13,7 @@ export function pendingApprovalRunSummary(
   runId: string | undefined,
 ): string {
   const approval = runId
-    ? repo.listPendingApprovals(organizationId).find((item) => item.runId === runId)
+    ? repo.listPendingApprovals(organizationId, runId)[0]
     : undefined;
   return pendingApprovalSummary(approval);
 }

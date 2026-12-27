@@ -8,6 +8,7 @@ import {
   RoleScopesSchema,
   ShellApprovalModeSchema,
   ToolCapabilitySchema,
+  WithheldToolsSchema,
   WorkspaceConfigSchema,
   normalizeOrgShellApprovalMode,
 } from '@ujima/shared';
@@ -18,7 +19,6 @@ export type ProviderKind = (typeof PROVIDER_KINDS)[number];
 export const ProviderConfigSchema = z.object({
   kind: ProviderKindSchema,
   authMode: z.enum(PROVIDER_AUTH_MODES).optional(),
-  apiKeyRef: z.string().min(1).optional(),
   defaultModel: z.string().min(1).optional(),
   /** Optional base URL override — used for `openrouter` and self-hosted `ollama`. */
   baseUrl: z.string().min(1).optional(),
@@ -26,10 +26,27 @@ export const ProviderConfigSchema = z.object({
 });
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
 
+const ProviderModelSchema = z.object({
+  /** Name of an entry in `providers`. */
+  provider: z.string().min(1),
+  model: z.string().min(1),
+});
+
+/** Takes over a run whose own provider is down or limits requests. */
+export const FallbackProviderSchema = ProviderModelSchema;
+export type FallbackProvider = z.infer<typeof FallbackProviderSchema>;
+export type Decider = z.infer<typeof ProviderModelSchema>;
+
 const PolicySchemaBase = z.object({
-  requireApprovalForWrites: z.boolean().default(true),
+  requireApprovalForWrites: z.boolean().default(false),
   requireApprovalForShell: z.boolean().optional(),
   shellApprovalMode: ShellApprovalModeSchema.optional(),
+  /** The model for small yes or no decisions, such as which agents answer a message. Without one Ujima chooses. */
+  decider: ProviderModelSchema.optional(),
+  /** The voice model for calls. Without one Ujima chooses. */
+  voiceModel: ProviderModelSchema.optional(),
+  /** The voice of an agent by its member id. The others get one by themselves. */
+  voices: z.record(z.string(), z.string().min(1)).optional(),
   workspaceBoundaryMode: z.enum(['hard']).default('hard'),
 });
 
@@ -72,6 +89,8 @@ export const RoleConfigSchema = z.object({
   model: z.string().min(1).optional(),
   workspaceScopes: z.array(z.string().min(1)).default([]),
   tools: z.array(z.string().min(1)).default([]),
+  /** Optional, not empty by default: a save that leaves it out must keep what is stored. */
+  withheldTools: WithheldToolsSchema.optional(),
   channels: z.array(z.string().min(1)).default(['general']),
   skills: z.array(z.string().min(1)).default([]),
 });
@@ -97,11 +116,12 @@ export const AgentTeamConfigSchema = z.object({
   configVersion: z.number().int().positive().default(1),
   agents: z.array(AgentConfigSchema).default([]),
   providers: z.record(ProviderConfigSchema).default({}),
+  fallbackProvider: FallbackProviderSchema.optional(),
   roles: z.array(RoleConfigSchema).min(1),
   channels: z.array(ChannelConfigSchema).default([]),
   tools: z.record(ToolCapabilitySchema).default({}),
   policies: PolicySchema.default({
-    requireApprovalForWrites: true,
+    requireApprovalForWrites: false,
     shellApprovalMode: 'always_review',
     workspaceBoundaryMode: 'hard',
   }),

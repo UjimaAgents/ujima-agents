@@ -3,17 +3,16 @@ import {
   CONVERSATION_ARCHIVE_MARKER,
   CONVERSATION_SUMMARY_MARKER,
   SELF_NOTE_SUMMARY_MARKER,
-  hasMessageMarker,
   isArchivedConversationContent,
   isCompactedConversationContent,
   isCompactedSelfNoteContent,
   isCompactionSummaryContent,
-  isConversationSummaryContent,
   isSelfSummaryNoteContent,
   type Message,
   type RunStep,
 } from "@ujima/shared";
-import {completedRunSteps, extractToolCallIdsFromMessages} from "../utils/run-transcript.js";
+import {askModel} from "../utils/ask-model.js";
+import {compactValue, completedRunSteps, extractToolCallIdsFromMessages} from "../utils/run-transcript.js";
 
 export {
   CONVERSATION_ARCHIVE_MARKER,
@@ -26,7 +25,6 @@ export {
   SELF_NOTE_SUMMARY_MARKER,
 } from "@ujima/shared";
 
-const SUMMARY_VALUE_MAX_CHARS = 2_000;
 const SUMMARY_EXCERPT_MAX_CHARS = 6_000;
 const SUMMARY_BULLET_MAX_CHARS = 300;
 const SUMMARY_MAX_OUTPUT_TOKENS = 15_000;
@@ -78,21 +76,19 @@ export function formatTimestampedContent(
   return `[${toReadableEnglishTimestamp(createdAt)}]\n${content}`;
 }
 
+const timestampFormatter = new Intl.DateTimeFormat("en-US", {
+  weekday: "long",
+  year: "numeric",
+  month: "long",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
 export function toReadableEnglishTimestamp(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat("en-US", {
-    weekday: "long",
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(date);
-}
-
-export function isMessageWithMarker(message: Message, marker: string): boolean {
-  return hasMessageMarker(message.content, marker);
+  return timestampFormatter.format(date);
 }
 
 export function isSelfSummaryNote(message: Message): boolean {
@@ -101,10 +97,6 @@ export function isSelfSummaryNote(message: Message): boolean {
 
 export function isCompactedSelfNote(message: Message): boolean {
   return isCompactedSelfNoteContent(message.content);
-}
-
-export function isConversationSummary(message: Message): boolean {
-  return isConversationSummaryContent(message.content);
 }
 
 export function isCompactedConversation(message: Message): boolean {
@@ -184,36 +176,11 @@ export function buildSelfNoteSummary(messages: Message[]): string {
   });
 }
 
-export function buildConversationClearSummary(messages: Message[]): string {
-  return buildStructuredConversationSummary({
-    marker: CONVERSATION_ARCHIVE_MARKER,
-    title: `Cleared ${messages.length} earlier messages.`,
-    messages: [],
-    sections: [
-      {
-        heading: "Objective",
-        bullets: ["No objective recorded — conversation was cleared by the user."],
-      },
-      {
-        heading: "Important Details",
-        bullets: ["Conversation history was cleared by the user."],
-      },
-      {
-        heading: "Work State",
-        bullets: ["- Completed: (none)", "- Active: (none)", "- Blocked: (none)"],
-      },
-      {
-        heading: "Next Move",
-        bullets: ["Continue from the next user message."],
-      },
-    ],
-  });
-}
-
 export interface LlmSummarizerInput {
   messages: Message[];
   model: LanguageModel;
   runSteps?: RunStep[];
+  speakerNames?: ReadonlyMap<string, string>;
   mode?: "summary" | "archive";
   maxBullets?: number;
   abortSignal?: AbortSignal;
@@ -231,7 +198,7 @@ export async function buildConversationSummaryViaLlm(
   if (filtered.length === 0) {
     throw new Error("Cannot summarize a conversation with no user or agent messages.");
   }
-  const entries = summaryTranscriptEntries(filtered, input.runSteps ?? []);
+  const entries = summaryTranscriptEntries(filtered, input.runSteps ?? [], input.speakerNames);
   console.warn("[conversation-summary] starting LLM compaction", {
     mode,
     sourceCount: input.messages.length,
@@ -340,33 +307,11 @@ async function extractSummary(
   abortSignal?: AbortSignal,
 ) {
   try {
-    const { generateText, streamText } = await import("ai");
     const system = buildSummarySystemPrompt();
     const prompt = `Summarize this conversation transcript. Each array must have at most ${maxBullets} items.\n\n${transcript}`;
-    let text: string;
-    let finishReason: string | undefined;
-    if (isCodexResponsesModel(model)) {
-      const result = streamText({
-        model,
-        system,
-        prompt,
-        maxOutputTokens: SUMMARY_MAX_OUTPUT_TOKENS,
-        abortSignal,
-      });
-      [text, finishReason] = await Promise.all([result.text, result.finishReason]);
-    } else {
-      const result = await generateText({
-        model,
-        system,
-        prompt,
-        maxOutputTokens: SUMMARY_MAX_OUTPUT_TOKENS,
-        abortSignal,
-      });
-      text = result.text;
-      finishReason = result.finishReason;
-    }
-    text = text.trim();
-    if (finishReason === "length") {
+    const reply = await askModel({ model, system, prompt, maxOutputTokens: SUMMARY_MAX_OUTPUT_TOKENS, abortSignal });
+    const text = reply.text.trim();
+    if (reply.finishReason === "length") {
       throw new SummaryOutputTruncatedError(`Model stopped at the ${SUMMARY_MAX_OUTPUT_TOKENS}-token summary limit.`);
     }
     const jsonStart = text.indexOf("{");
@@ -401,51 +346,35 @@ async function extractSummary(
   }
 }
 
-function isCodexResponsesModel(model: LanguageModel): boolean {
-  const meta = model as {provider?: unknown};
-  return meta.provider === "openai.responses";
-}
-
 function asStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((v): v is string => typeof v === "string");
 }
 
-function summaryTranscriptEntries(messages: Message[], runSteps: RunStep[]): string[] {
+function summaryTranscriptEntries(
+  messages: Message[],
+  runSteps: RunStep[],
+  speakerNames?: ReadonlyMap<string, string>,
+): string[] {
+  const nameOf = (memberId: string) => speakerNames?.get(memberId) ?? memberId;
   const knownToolCallIds = extractToolCallIdsFromMessages(messages);
   const entries = [
     ...messages.map((message) => ({
       createdAt: message.createdAt,
       id: message.id,
-      text: `[${message.senderId}] ${transcriptBodyFor(message)}`,
+      text: `[${nameOf(message.senderId)}] ${transcriptBodyFor(message)}`,
     })),
     ...completedRunSteps(runSteps)
       .filter((step) => !knownToolCallIds.has(step.toolCallId))
       .map((step) => ({
         createdAt: step.createdAt,
         id: step.id,
-        text: `[tool:${step.agentId}] ${step.toolId} input=${compactValue(step.input)} output=${compactValue(step.output)}`,
+        text: `[tool:${nameOf(step.agentId)}] ${step.toolId} input=${compactValue(step.input)} output=${compactValue(step.output)}`,
       })),
   ];
   return entries
     .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id))
     .map((entry) => entry.text);
-}
-
-function compactValue(value: unknown): string {
-  let text: string;
-  if (typeof value === "string") text = value;
-  else {
-    try {
-      text = JSON.stringify(value);
-    } catch {
-      text = String(value ?? "");
-    }
-  }
-  const normalized = text.replace(/\s+/g, " ").trim();
-  if (normalized.length <= SUMMARY_VALUE_MAX_CHARS) return normalized;
-  const half = Math.floor(SUMMARY_VALUE_MAX_CHARS / 2);
-  return `${normalized.slice(0, half)} … ${normalized.slice(-half)}`;
 }
 
 function toolCallTranscript(message: Message): string {

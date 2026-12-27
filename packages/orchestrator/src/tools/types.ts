@@ -1,8 +1,9 @@
 import type { AgentTeamHandle } from '@ujima/framework';
+import type { RunState } from '@ujima/shared';
 import type { z } from 'zod';
 import type { ConversationService } from '../services/conversation.js';
 import type { GoalSystemService } from '../services/goal-system.js';
-import type { ApiRepository, RepositoryReader } from '../services/repository-reader.js';
+import type { ApiRepository } from '../services/repository-reader.js';
 import type { DelegateKind } from '../utils/delegate-turn.js';
 import type { ToolInvocationInput } from '../services/tool-service.js';
 import type {
@@ -85,6 +86,7 @@ export interface DelegateHandlers {
     message: string,
     fromMemberId: string,
   ) => Promise<{ sent: boolean; messageId: string }>;
+  cancelRun: (organizationId: string, runId: string, reason: string) => RunState;
 }
 
 export interface ToolExecutionContext {
@@ -99,6 +101,7 @@ export interface ToolExecutionContext {
   stopDelegate: DelegateHandlers['stopDelegate'];
   readDelegateThread: DelegateHandlers['readDelegateThread'];
   sendToDelegate: DelegateHandlers['sendToDelegate'];
+  cancelRun: DelegateHandlers['cancelRun'];
   /**
    * Present when workflows are wired at the composition root. `workflow.run`,
    * `workflow.transition`, and `workflow.advance` require it (the engine is
@@ -107,6 +110,8 @@ export interface ToolExecutionContext {
    */
   workflowEngine?: WorkflowEngineToolAccess;
   reportProgress?: (output: unknown) => Promise<void> | void;
+  /** Call when a background command of this run starts or ends. */
+  reportJobsChanged?: () => void;
   /**
    * Root for agent-generated attachments. Absent → channel-tool
    * `attachments` params return a structured error.
@@ -123,20 +128,12 @@ export interface ToolExecutionContext {
 /**
  * Per-invocation context passed to {@link OrchestratorTool.buildSchema}
  * when a tool needs to derive its input schema from real-world state
- * (e.g. `channel.handoff` building a `to:` enum from the org roster).
+ * (e.g. `goal.start` limiting assignees to the org roster).
  */
 export interface BuildSchemaContext {
   organizationId: string;
   memberId: string;
-  repo: RepositoryReader;
-  /**
-   * Whether this invocation is happening inside a channel or a 1:1 DM
-   * thread. Lets schema factories constrain affordances by surface —
-   * e.g. `channel.dm` drops the agent roster (allowing only `self`)
-   * when the run originates in a channel, so agents collaborate
-   * in-channel via `@`-mentions instead of siloing into private DMs.
-   */
-  conversationKind: 'dm' | 'channel';
+  repo: ApiRepository;
 }
 
 export interface OrchestratorTool<TArgs extends z.ZodTypeAny = z.ZodTypeAny> {
@@ -145,8 +142,7 @@ export interface OrchestratorTool<TArgs extends z.ZodTypeAny = z.ZodTypeAny> {
   /**
    * Optional per-invocation schema factory. When present, replaces the
    * static `schema` for this specific invocation. Used by
-   * `channel.handoff` to constrain `to:` to the actual roster of valid
-   * agent recipients — kills phantom-recipient hallucinations at the
+   * `goal.start` to constrain assignees to the actual org roster at the
    * decode layer, not after the fact.
    */
   buildSchema?(ctx: BuildSchemaContext): z.ZodTypeAny;

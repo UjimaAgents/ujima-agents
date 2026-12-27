@@ -15,14 +15,12 @@ import {
 import {join, dirname} from "node:path";
 import {createRequire} from "node:module";
 import {$} from "bun";
-import {bannerCdnUrl} from "./lib/banner-cdn.ts";
 import {copyApiBinariesToRuntime} from "./lib/copy-api-binaries.ts";
 import {prepareTracedStandaloneNodeModules} from "./lib/materialize-web-deps.ts";
 import {
   API_RUNTIME_DIR,
   DIST_OUT_DIR,
   DIST_PKG_DIR,
-  BANNER_PATH,
   DISTRIBUTION_PKG_JSON,
   LICENSE_PATH,
   README_PATH,
@@ -36,9 +34,15 @@ const require = createRequire(join(REPO_ROOT, "apps/api/package.json"));
 const dryRun = process.argv.includes("--dry-run");
 const nativeRuntimeExternals = [
   "better-sqlite3",
-  "onnxruntime-node",
-  "@anthropic-ai/claude-agent-sdk",
 ];
+
+/** The Claude Agent SDK reads `import.meta.url`, which CommonJS output lacks. */
+const importMetaUrl = {
+  define: {"import.meta.url": "__importMetaUrl"},
+  banner: {
+    js: '"use strict";const __importMetaUrl=require("node:url").pathToFileURL(__filename).href;',
+  },
+};
 
 function log(message: string): void {
   console.log(`[release:dist] ${message}`);
@@ -91,8 +95,10 @@ async function bundleApi(): Promise<void> {
     minify: true,
     logLevel: "info",
     external: nativeRuntimeExternals,
+    ...importMetaUrl,
   });
   copySwaggerUiStatic();
+  cpSync(join(REPO_ROOT, "packages/ujima/roles"), join(API_RUNTIME_DIR, "roles"), {recursive: true});
   log("Vendoring rg/fd for all platforms and copying into API runtime…");
   await copyApiBinariesToRuntime(API_RUNTIME_DIR);
 }
@@ -161,6 +167,7 @@ async function bundleCli(): Promise<void> {
     minify: true,
     logLevel: "info",
     external: nativeRuntimeExternals,
+    ...importMetaUrl,
   });
 }
 
@@ -168,31 +175,12 @@ function copyLicense(): void {
   cpSync(LICENSE_PATH, join(DIST_PKG_DIR, "LICENSE"));
 }
 
-function copyBannerForPublish(): void {
-  if (!existsSync(BANNER_PATH)) {
-    console.error(`Missing banner asset: ${BANNER_PATH}`);
-    process.exit(1);
-  }
-  const assetsDir = join(DIST_PKG_DIR, "assets");
-  mkdirSync(assetsDir, {recursive: true});
-  cpSync(BANNER_PATH, join(assetsDir, "banner.webp"));
-  log(`Copied banner.webp for npm (README references ${bannerCdnUrl()}).`);
-}
-
-/** npm displays README.md from packages/distribution — not the monorepo root. */
-function copyReadmeForPublish(): void {
-  const bannerUrl = bannerCdnUrl();
-
-  let readme = readFileSync(README_PATH, "utf8");
-  // Public CDN only — private GitHub raw/blob URLs do not render on npm.
-  readme = readme.replace(
-    /!\[Ujima Agents Banner\]\([^)]+\)/,
-    `![Ujima Agents Banner](${bannerUrl})`,
-  );
-  // Keep ./LICENSE — LICENSE ships in the tarball. Do not rewrite to GitHub while the repo is private.
-
-  writeFileSync(join(DIST_PKG_DIR, "README.md"), readme, "utf8");
-  log(`Copied root README for npm (banner → ${bannerUrl}).`);
+/** GitHub resolves local links on each branch. npm needs absolute links. */
+function copyReadme(): void {
+  const readme = readFileSync(README_PATH, "utf8")
+    .replaceAll("](./assets/", "](https://raw.githubusercontent.com/UjimaAgents/ujima-agents/main/assets/")
+    .replaceAll("](./", "](https://github.com/UjimaAgents/ujima-agents/blob/main/");
+  writeFileSync(join(DIST_PKG_DIR, "README.md"), readme);
 }
 
 /** Remove stray source maps from the publishable tree (Next chunks, tooling, etc.). */
@@ -252,8 +240,7 @@ async function main(): Promise<void> {
   await copyWebStandalone();
   await bundleCli();
   copyLicense();
-  copyBannerForPublish();
-  copyReadmeForPublish();
+  copyReadme();
   writeDistManifest();
 
   const mapsRemoved = stripSourceMaps(DIST_OUT_DIR);

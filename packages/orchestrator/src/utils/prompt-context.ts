@@ -3,21 +3,17 @@ import { filterVisibleMessages } from './message-visibility.js';
 import { isCompactionSummarySystemMessage } from '../services/conversation-summary.js';
 import { sortByCreatedAt } from './message-sort.js';
 
+/**
+ * The latest summary, then every message that no summary has replaced.
+ * Compaction keeps the last turns, and those are older than the summary row.
+ */
 export function selectPromptContextMessages(
   messages: Message[],
   recentCount?: number,
 ): Message[] {
   const visible = sortByCreatedAt(filterVisibleMessages(messages));
-  for (let index = visible.length - 1; index >= 0; index -= 1) {
-    const message = visible[index];
-    if (message && isCompactionSummarySystemMessage(message)) {
-      const recent = visible.slice(index + 1);
-      return [
-        message,
-        ...(recentCount && recent.length > recentCount ? recent.slice(-recentCount) : recent),
-      ];
-    }
-  }
-
-  return recentCount && visible.length > recentCount ? visible.slice(-recentCount) : visible;
+  const summary = visible.filter(isCompactionSummarySystemMessage).at(-1);
+  const raw = visible.filter((message) => !isCompactionSummarySystemMessage(message));
+  const recent = recentCount ? raw.slice(-recentCount) : raw;
+  return summary ? [summary, ...recent] : recent;
 }

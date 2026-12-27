@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Reply, Copy } from "lucide-react";
+import { MenuItem } from "@/components/ui/menu";
 
 export interface MessageActionsProps {
   x: number;
@@ -42,38 +43,30 @@ export function MessageActions({
     onClose();
   };
 
-  const menuWidth = 144;
-  const menuHeight = 88;
+  const menuWidth = 160;
+  const menuHeight = 96;
   const left = Math.min(x, window.innerWidth - menuWidth - 8);
   const top = Math.min(y, window.innerHeight - menuHeight - 8);
 
-  const menu = (
+  return createPortal(
     <div
       ref={ref}
-      className="fixed z-[200] min-w-36 rounded-xl border border-zinc-200 bg-white p-1 shadow-lg dark:border-zinc-700 dark:bg-zinc-950"
+      className="fixed z-[200] min-w-40 rounded-group border border-line bg-card p-1.5 text-ink shadow-xl"
       style={{ left, top }}
     >
-      <button
-        type="button"
+      <MenuItem
+        icon={<Reply aria-hidden="true" />}
         onClick={() => {
           onReply();
           onClose();
         }}
-        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-violet-50 hover:text-violet-700 dark:text-zinc-300 dark:hover:bg-violet-500/10 dark:hover:text-violet-300"
       >
-        <Reply className="h-3.5 w-3.5" />
         Reply
-      </button>
-      <button
-        type="button"
-        onClick={copy}
-        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
-      >
-        <Copy className="h-3.5 w-3.5" />
+      </MenuItem>
+      <MenuItem icon={<Copy aria-hidden="true" />} onClick={copy}>
         Copy text
-      </button>
-    </div>
+      </MenuItem>
+    </div>,
+    document.body,
   );
-
-  return createPortal(menu, document.body);
 }

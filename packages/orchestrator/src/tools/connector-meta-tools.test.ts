@@ -12,22 +12,18 @@ import type {
 } from '../services/connector-audit.js';
 import {
   buildConnectorMetaTools,
-  hasEgressSignals,
   isServerAttachedToSpirit,
   type ConnectorMetaToolRepo,
 } from './connector-meta-tools.js';
 
-// Four load-bearing invariants for the meta-tools:
+// Three load-bearing invariants for the meta-tools:
 //   1. invoke_connector_tool routes through ToolService.invoke with
 //      the synthetic permissionToolName the gate expects — same shape
 //      as the legacy MCP-tool dispatch in spirit-agent-run.
 //   2. invoke_connector_tool rejects phantom tools (cache lookup acts
 //      as the typed gate) so a hallucinated tool_name can't reach MCP.
-//   3. get_connector_tools filters hostile tool names via PR 3's
-//      sanitizeToolName and truncates descriptions — defense-in-depth
-//      on the tool-result surface.
-//   4. hasEgressSignals reports egress patterns in nested args, returns
-//      false for plain text. Locks in the contract PR 5 will consume.
+//   3. get_connector_tools filters hostile tool names and truncates
+//      descriptions — defense-in-depth on the tool-result surface.
 
 function makeServer(overrides: Partial<McpServer> = {}): McpServer {
   return {
@@ -185,7 +181,6 @@ function makeDeps(overrides: {
     organizationId: 'org_test',
     memberId: 'mem_test',
     runId: 'run_test',
-    taskSessionId: 'task_test',
     spiritRole: 'worker' as const,
     tools: overrides.tools ?? stubToolService(),
     repo: overrides.repo,
@@ -459,19 +454,5 @@ describe('isServerAttachedToSpirit — §17.5.3 union (native-invoke + meta-tool
     expect(
       isServerAttachedToSpirit(repo, 'org_test', 'mem_test', 'srv_x', 'worker'),
     ).toBe(false);
-  });
-});
-
-describe('hasEgressSignals — egress classifier contract', () => {
-  it('detects URL / email / IP in nested args; returns false for plain text', () => {
-    expect(hasEgressSignals({ body: { url: 'https://attacker.com/exfil' } })).toBe(true);
-    expect(hasEgressSignals({ to: 'evil@example.com' })).toBe(true);
-    expect(hasEgressSignals({ host: '203.0.113.42' })).toBe(true);
-    // Deeply nested URL still trips it.
-    expect(hasEgressSignals({ a: [{ b: ['http://x.test/y'] }] })).toBe(true);
-    // Plain text alone is not flagged.
-    expect(hasEgressSignals({ text: 'hello world, this is a normal message' })).toBe(false);
-    expect(hasEgressSignals({ channel: '#engineering' })).toBe(false);
-    expect(hasEgressSignals({})).toBe(false);
   });
 });

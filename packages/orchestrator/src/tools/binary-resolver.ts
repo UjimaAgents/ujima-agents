@@ -134,6 +134,13 @@ export const CURL_BINARY: BinaryDescriptor = {
       : ['/usr/bin/curl', '/bin/curl'],
 };
 
+/** Lets the `computer` tool use Mac apps. Built from `native/computer`. */
+export const COMPUTER_BINARY: BinaryDescriptor = {
+  name: 'computer',
+  dir: 'computer',
+  filename: 'Ujima.app/Contents/MacOS/Ujima',
+};
+
 /** sed is used for file window extraction by the view tool */
 export const SED_BINARY: BinaryDescriptor = {
   name: 'sed',
@@ -143,10 +150,4 @@ export const SED_BINARY: BinaryDescriptor = {
     process.platform === 'win32'
       ? []
       : ['/usr/bin/sed', '/bin/sed'],
-};
-
-export const EZA_BINARY: BinaryDescriptor = {
-  name: 'eza',
-  dir: 'eza',
-  filename: 'eza',
 };

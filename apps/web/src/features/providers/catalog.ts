@@ -1,20 +1,40 @@
+import { ROUTERS } from "@ujima/shared/browser";
+
 export interface ProviderCatalogOption {
   label: string;
   token: string;
 }
 
-export const PROVIDER_OPTIONS: readonly ProviderCatalogOption[] = [
+const [OPENROUTER, ...OTHER_ROUTERS] = Object.entries(ROUTERS).map(([token, { label }]) => ({ token, label }));
+
+/** What people have most often. The groups below stay behind a "More" button. */
+export const COMMON_PROVIDERS: readonly ProviderCatalogOption[] = [
   { label: "Anthropic", token: "anthropic" },
   { label: "OpenAI", token: "openai" },
   { label: "Google", token: "google" },
-  { label: "OpenRouter", token: "openrouter" },
-  { label: "Mistral", token: "mistral" },
-  { label: "DeepSeek", token: "deepseek" },
-  { label: "xAI", token: "xai" },
-  { label: "Kimi", token: "kimi" },
-  { label: "z.ai", token: "zhipu" },
-  { label: "Ollama", token: "ollama" },
-] as const;
+  { label: "Meta", token: "meta" },
+  OPENROUTER,
+];
+
+export const MORE_PROVIDERS: readonly { title: string; options: readonly ProviderCatalogOption[] }[] = [
+  { title: "One account for the models of many makers", options: OTHER_ROUTERS },
+  {
+    title: "Other makers",
+    options: [
+      { label: "Mistral", token: "mistral" },
+      { label: "DeepSeek", token: "deepseek" },
+      { label: "xAI", token: "xai" },
+      { label: "Kimi", token: "kimi" },
+      { label: "z.ai", token: "zhipu" },
+    ],
+  },
+  { title: "On your own computer", options: [{ label: "Ollama", token: "ollama" }] },
+];
+
+export const PROVIDER_OPTIONS: readonly ProviderCatalogOption[] = [
+  ...COMMON_PROVIDERS,
+  ...MORE_PROVIDERS.flatMap(({ options }) => options),
+];
 
 /**
  * Subscription auth modes surfaced in the UI.
@@ -23,9 +43,6 @@ export const PROVIDER_OPTIONS: readonly ProviderCatalogOption[] = [
  * - `claude-code`  → Claude Code subscription via local Claude login (saved as "anthropic-claude-code")
  */
 export type ProviderAuthModeUI = "apikey" | "codex" | "claude-code";
-
-/** @deprecated Use ProviderAuthModeUI */
-export type OpenAIAuthMode = "apikey" | "codex";
 
 /**
  * Resolve the internal provider token from the UI provider + auth mode.
@@ -72,7 +89,7 @@ const PROVIDER_LABELS = new Map(
   PROVIDER_OPTIONS.map((option) => [option.token, option.label]),
 );
 // Internal-only tokens that are not in PROVIDER_OPTIONS but still need labels.
-PROVIDER_LABELS.set("openai-codex", "OpenAI Codex");
+PROVIDER_LABELS.set("openai-codex", "ChatGPT");
 PROVIDER_LABELS.set("anthropic-claude-code", "Claude Code");
 
 export function normalizeProviderToken(value: string) {
@@ -117,4 +134,16 @@ export function isClaudeCodeProvider(token: string) {
 /** True for any subscription provider (Codex or Claude Code). */
 export function isSubscriptionProvider(token: string) {
   return isCodexProvider(token) || isClaudeCodeProvider(token);
+}
+
+/**
+ * Human-readable provider + connection method, e.g.
+ * "Anthropic · Claude Code subscription" or "OpenAI · API key".
+ */
+export function providerConnectionLabel(token: string) {
+  const normalized = normalizeProviderToken(token);
+  if (normalized === "openai-codex") return "OpenAI · ChatGPT subscription";
+  if (normalized === "anthropic-claude-code") return "Anthropic · Claude Code subscription";
+  if (normalized === "ollama") return "Ollama · local server";
+  return `${providerLabelFromToken(normalized)} · API key`;
 }

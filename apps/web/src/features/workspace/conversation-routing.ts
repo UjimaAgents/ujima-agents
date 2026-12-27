@@ -3,6 +3,9 @@ import { parseDmThreadId } from "@ujima/shared/browser";
 import type { SelectedConversation } from "./types";
 import { isVisibleWorkspaceChannel } from "./workspace-channels";
 
+/** The parts of the workspace a URL is resolved against. */
+type WorkspaceDirectory = Pick<BootstrapResponse, "channels" | "members">;
+
 type SearchParamsLike =
   | Record<string, string | string[] | undefined>
   | URLSearchParams
@@ -21,7 +24,7 @@ function getParamValue(
 }
 
 function findAgent(
-  bootstrap: BootstrapResponse,
+  bootstrap: WorkspaceDirectory,
   value: string,
 ): BootstrapResponse["members"][number] | undefined {
   return bootstrap.members.find(
@@ -30,7 +33,7 @@ function findAgent(
 }
 
 function findChannel(
-  bootstrap: BootstrapResponse,
+  bootstrap: WorkspaceDirectory,
   value: string,
 ): BootstrapResponse["channels"][number] | undefined {
   return bootstrap.channels.find(
@@ -53,7 +56,7 @@ function resolveDelegationThread(value: string): SelectedConversation | undefine
 }
 
 function resolveAgentOnlyDm(
-  bootstrap: BootstrapResponse,
+  bootstrap: WorkspaceDirectory,
   value: string,
 ): SelectedConversation | undefined {
   const dm = parseDmThreadId(value);
@@ -67,7 +70,7 @@ function resolveAgentOnlyDm(
 
 export function resolveSelectedConversationFromSearchParams(
   searchParams: SearchParamsLike,
-  bootstrap?: BootstrapResponse,
+  bootstrap?: WorkspaceDirectory,
 ): SelectedConversation | undefined {
   if (!bootstrap) return;
 
@@ -92,4 +95,32 @@ export function resolveSelectedConversationFromSearchParams(
       resolveAgentOnlyDm(bootstrap, channelValue)
     );
   }
+}
+
+const LOCATION_PARAMS = ["view", "agent", "agentId", "channel", "channelId"];
+
+/** Carry only workspace navigation through sign-in, never an arbitrary return URL. */
+export function workspaceLocationSearch(search: SearchParamsLike): string {
+  const params = new URLSearchParams();
+  for (const key of LOCATION_PARAMS) {
+    const value = getParamValue(search, key);
+    if (value) params.set(key, value);
+  }
+  return params.size ? `?${params}` : "";
+}
+
+export function chatStorageKey(bootstrap: BootstrapResponse) {
+  return `ujima.chat.${bootstrap.organization?.id}.${bootstrap.auth.member?.id}`;
+}
+
+/** Query string that opens `target`, keeping parameters that do not pick a view. */
+export function workspaceSearch(
+  currentSearch: string,
+  target: SelectedConversation | "tasks" | "questions",
+): string {
+  const params = new URLSearchParams(currentSearch);
+  for (const key of LOCATION_PARAMS) params.delete(key);
+  if (typeof target === "string") params.set("view", target);
+  else params.set(target.type === "channel" ? "channelId" : "agentId", target.id);
+  return `?${params.toString()}`;
 }

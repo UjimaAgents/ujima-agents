@@ -19,3 +19,7 @@ Wrong auth model (bearer token vs same-origin cookie session), absolute-URL assu
 ## Consequences
 
 New endpoints add one function to one resource module instead of another raw fetch. If external and internal clients ever converge, moving the resource modules under `packages/` is mechanical; nothing else references their location.
+
+## Amendment (2026-12-25): the client SDK is removed
+
+`packages/client-sdk` is deleted together with task mode ([ADR 0002](0002-adopt-ujima-agents-philosophy.md)), because only a test used it. The web app keeps its own client as decided here. On the server side, `apps/web/src/server/daemon-routes.ts` now lists every route that is passed on to the daemon unchanged, so a new endpoint needs one line there.

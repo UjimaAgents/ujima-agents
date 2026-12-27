@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { isOneToOneThread, type Message, type ReasoningEffort, type SpiritRole } from "@ujima/shared";
-import { selectLanguageModel } from '@ujima/llm';
-import { normalizeProviderKey, type AgentTeamHandle } from '@ujima/framework';
-import { generateText, streamText, tool } from 'ai';
+import { isKeylessProviderKind, type Message, type ReasoningEffort } from "@ujima/shared";
+import { normalizeToDottedToolName, RUN_TERMINATING_TOOL_NAMES } from '@ujima/agent-core';
+import { LLMError, selectLanguageModel } from '@ujima/llm';
+import { DEFAULT_TOOL_CATALOG, normalizeProviderKey, type AgentTeamHandle, type ProviderConfig } from '@ujima/framework';
+import { tool } from 'ai';
 import type {
   FilePart,
   ImagePart,
@@ -17,7 +18,8 @@ import type {
 import { z } from 'zod';
 import type { ToolService } from '../services/tool-service.js';
 import type { OrchestratorTool } from '../tools/types.js';
-import type { RepositoryReader } from '../services/repository-reader.js';
+import type { ApiRepository } from '../services/repository-reader.js';
+import { effortToSend } from '../services/model-releases.js';
 import { ORCHESTRATOR_TOOLS } from '../tools/index.js';
 import { mcpTool } from '../tools/mcp.js';
 import { filterVisibleMessages } from './message-visibility.js';
@@ -25,24 +27,47 @@ import { toModelToolName } from '../tools/names.js';
 import { toModelToolErrorOutput, toModelToolOutput } from '../services/tool-loop-result.js';
 import { isCompactionSummarySystemMessage } from '../services/conversation-summary.js';
 import { isPendingToolResult, messageToolCallsToModelMessages, sanitizeModelMessages } from './run-transcript.js';
-import { resolveOpenAIAccessToken } from './codex-auth.js';
+import { askModel } from './ask-model.js';
+import { resolveOpenAICredential } from './codex-auth.js';
 import { resolveAnthropicAccessToken } from './claude-code-auth.js';
+
+/** The end of a long call says how it came out. */
+const CALL_CHARACTERS = 6_000;
 
 export function toModelMessages(
   messages: Message[],
   selfId?: string,
-  options: { includeReasoning?: boolean } = {},
+  options: { speakerNames?: ReadonlyMap<string, string> } = {},
 ): ModelMessage[] {
   return sanitizeModelMessages(filterVisibleMessages(messages)
     .filter(
       (message) =>
         (message.kind !== 'system'
-          || isCompactionSummarySystemMessage(message)),
+          || isCompactionSummarySystemMessage(message)
+          || message.metadata?.call?.agentId),
     )
-    .flatMap((message) => messageToModelMessages(message, selfId, options.includeReasoning ?? false)));
+    .flatMap((message) => messageToModelMessages(message, selfId, options.speakerNames)));
 }
 
-function messageToModelMessages(message: Message, selfId?: string, includeReasoning = false): ModelMessage[] {
+/** Display name per member id, for `toModelMessages`. */
+export function speakerNames(
+  repo: Pick<ApiRepository, 'listMembers'>,
+  organizationId: string,
+): ReadonlyMap<string, string> {
+  return new Map(repo.listMembers(organizationId).map((member) => [member.id, member.name]));
+}
+
+function messageToModelMessages(
+  message: Message,
+  selfId: string | undefined,
+  speakerNames: ReadonlyMap<string, string> | undefined,
+): ModelMessage[] {
+  const call = message.metadata?.call;
+  if (call) {
+    // The voice said this in the name of the agent, so the agent has to know it.
+    const said = call.lines.map(({ memberId, text }) => `${speakerNames?.get(memberId) ?? memberId}: ${text}`).join('\n');
+    return [{ role: 'user', content: `<voice-call>\nWhat was said on a call that is over:\n${said.slice(-CALL_CHARACTERS)}\n</voice-call>` }];
+  }
   if (message.kind === 'system') {
     return [
       {
@@ -69,28 +94,34 @@ function messageToModelMessages(message: Message, selfId?: string, includeReason
     }
     return messageToolCallsToModelMessages(
       message.content,
-      includeReasoning ? message.reasoningContent : undefined,
       completedToolCalls,
+      message.metadata?.toolOutputShortened === true,
     );
-  }
-
-  const reasoning = includeReasoning ? message.reasoningContent?.trim() : undefined;
-  if (role === 'assistant' && reasoning) {
-    return [
-      {
-        role: 'assistant',
-        content: [
-          { type: 'reasoning' as const, text: reasoning },
-          { type: 'text' as const, text: message.content },
-        ],
-      },
-    ];
   }
 
   if (role === 'assistant') {
     return [{ role: 'assistant', content: message.content }];
   }
-  return [{ role: 'user', content: buildUserContent(message) }];
+  const text = [message.content.trim(), usedToolsLine(message), reactionsLine(message, speakerNames)].filter(Boolean).join('\n');
+  if (!text && !message.attachments.length) return [];
+  const speaker = speakerNames?.get(message.senderId) ?? message.senderId;
+  return [{ role: 'user', content: buildUserContent(message, `From ${speaker} (${message.senderKind}):\n${text}`) }];
+}
+
+/** Another agent's tool work, told as text so this agent never sees it as its own calls. */
+function usedToolsLine(message: Message): string {
+  const names = new Set(
+    message.toolCalls
+      .map((call) => normalizeToDottedToolName(call.toolName))
+      .filter((name) => !name.startsWith('card.') && !RUN_TERMINATING_TOOL_NAMES.has(name)),
+  );
+  return names.size ? `(used tools: ${[...names].join(', ')})` : '';
+}
+
+function reactionsLine(message: Message, speakerNames: ReadonlyMap<string, string> | undefined): string {
+  const reactions = message.metadata?.reactions ?? [];
+  if (!reactions.length) return '';
+  return `(reactions: ${reactions.map((r) => `${r.emoji} ${speakerNames?.get(r.memberId) ?? r.memberId}`).join(', ')})`;
 }
 
 function buildCompactionMemoryContext(content: string): string {
@@ -102,11 +133,9 @@ function buildCompactionMemoryContext(content: string): string {
   ].join('\n');
 }
 
-function buildUserContent(message: Message): UserContent {
+function buildUserContent(message: Message, text: string): UserContent {
   const attachments = (message as { attachments?: AttachmentLike[] }).attachments ?? [];
-  if (!attachments.length) {
-    return message.content;
-  }
+  if (!attachments.length) return text;
 
   const parts: (TextPart | ImagePart | FilePart)[] = [];
   // Lead with a text inventory before the binary parts so the
@@ -126,9 +155,7 @@ function buildUserContent(message: Message): UserContent {
     `attached the file(s) listed above. -->\n</message-attachments>`;
   parts.push({ type: 'text', text: inventoryBlock });
 
-  if (message.content.trim().length > 0) {
-    parts.push({ type: 'text', text: message.content });
-  }
+  parts.push({ type: 'text', text });
 
   for (const attachment of attachments) {
     if (attachment.category === 'image') {
@@ -156,10 +183,10 @@ function buildUserContent(message: Message): UserContent {
     });
   }
 
-  return parts.length > 0 ? parts : message.content;
+  return parts;
 }
 
-function readAttachmentFile(storagePath: string): Buffer {
+export function readAttachmentFile(storagePath: string): Buffer {
   return readFileSync(join(resolveHomeDir(), 'attachments', storagePath));
 }
 
@@ -201,11 +228,6 @@ interface ProbeCacheEntry {
 }
 const providerHealthCache = new Map<string, ProbeCacheEntry>();
 
-/** Test seam — clear the module-level probe cache between cases. */
-export function __clearProviderHealthCache(): void {
-  providerHealthCache.clear();
-}
-
 /**
  * Default fallback probe: fire a 1-token completion against the built
  * (provider, model) with a short timeout. Success → reachable. Any
@@ -226,21 +248,12 @@ export async function probeModelReachable(input: {
 
   let ok = false;
   try {
-    if (isCodexResponsesModel(input.model)) {
-      await streamText({
-        model: input.model,
-        prompt: 'ping',
-        maxOutputTokens: 1,
-        abortSignal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-      }).text;
-    } else {
-      await generateText({
-        model: input.model,
-        prompt: 'ping',
-        maxOutputTokens: 1,
-        abortSignal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-      });
-    }
+    await askModel({
+      model: input.model,
+      prompt: 'ping',
+      maxOutputTokens: 1,
+      abortSignal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
     ok = true;
   } catch {
     ok = false;
@@ -252,9 +265,47 @@ export async function probeModelReachable(input: {
   return ok;
 }
 
-function isCodexResponsesModel(model: LanguageModel): boolean {
-  const meta = model as { provider?: unknown };
-  return meta.provider === 'openai.responses';
+/** The dashboard offers every provider. One that needs no key works without being added first. */
+export function providerConfigOf(team: AgentTeamHandle, name: string): ProviderConfig | undefined {
+  return (
+    team.getProvider(name) ??
+    (isKeylessProviderKind(name) ? { kind: name as ProviderConfig['kind'], models: [] } : undefined)
+  );
+}
+
+/** A model of one provider. Null when the provider is not set up or has no usable key. */
+export async function providerModel(params: {
+  organizationId: string;
+  team: AgentTeamHandle;
+  providerName: string;
+  modelId: string;
+  getProviderCredential: (orgId: string, key: string) => string | null;
+  reasoningEffort?: ReasoningEffort;
+}): Promise<LanguageModel | null> {
+  const { providerName } = params;
+  const provider = providerConfigOf(params.team, providerName);
+  if (!provider) return null;
+  const signIn = {
+    providerName,
+    authMode: provider.authMode,
+    storedCredential: params.getProviderCredential(params.organizationId, providerName),
+  };
+  const credential =
+    providerName === 'anthropic-claude-code'
+      ? { apiKey: resolveAnthropicAccessToken(signIn) ?? undefined }
+      : resolveOpenAICredential(signIn);
+  if (!credential?.apiKey && !credential?.codexToken && !isKeylessProviderKind(provider.kind)) return null;
+  const kind = credential?.kind ?? provider.kind;
+  return selectLanguageModel({
+    kind,
+    modelId: params.modelId,
+    cwd: params.team.workspace.root,
+    apiKey: credential?.apiKey,
+    codexToken: credential?.codexToken,
+    // An address belongs to the kind of provider it was entered for.
+    baseUrl: kind === provider.kind ? provider.baseUrl : undefined,
+    reasoningEffort: await effortToSend(kind, params.modelId, params.reasoningEffort),
+  });
 }
 
 // Fix #7: Shared model-resolution ladder.
@@ -262,7 +313,6 @@ function isCodexResponsesModel(model: LanguageModel): boolean {
 export async function resolveSpiritModel(params: {
   organizationId: string;
   memberId: string;
-  role: SpiritRole;
   member: { id: string; name: string; roleName?: string; llm?: string; model?: string };
   team: AgentTeamHandle;
   getProviderCredential: (orgId: string, key: string) => string | null;
@@ -270,8 +320,7 @@ export async function resolveSpiritModel(params: {
   reasoningEffort?: ReasoningEffort;
   resolveModelId: (
     teamRole: { model?: string },
-    provider: { defaultModel?: string; supervisorModel?: string; supervisor_model?: string },
-    role: SpiritRole,
+    provider: ProviderConfig,
     memberModel?: string,
   ) => string | undefined;
   /**
@@ -323,7 +372,7 @@ export async function resolveSpiritModel(params: {
     { provider: teamRole.provider },
   );
   if (!preferredProviderName) {
-    throw new Error(`Provider not resolved for member "${params.memberId}"`);
+    throw new LLMError('not_configured', `Provider not resolved for member "${params.memberId}"`);
   }
 
   // Build a (model, modelId) for one provider, or null if it isn't
@@ -331,28 +380,15 @@ export async function resolveSpiritModel(params: {
   // fallback uses the provider's own default model — the member/role
   // model id won't exist cross-provider — so memberModel/roleModel are
   // dropped when `isFallback` is set.
-  const buildForProvider = (
+  const buildForProvider = async (
     providerName: string,
     isFallback: boolean,
-  ): { model: LanguageModel; modelId: string } | null => {
-    const provider = params.team.getProvider(providerName);
+  ): Promise<{ model: LanguageModel; modelId: string } | null> => {
+    const provider = providerConfigOf(params.team, providerName);
     if (!provider) return null;
-    const resolveAccessToken = providerName === 'anthropic-claude-code'
-      ? resolveAnthropicAccessToken
-      : resolveOpenAIAccessToken;
-    const apiKey = resolveAccessToken({
-      providerName,
-      authMode: provider.authMode,
-      storedCredential: params.getProviderCredential(
-        params.organizationId,
-        providerName,
-      ),
-    });
-    if (!apiKey) return null;
     let modelId = params.resolveModelId(
       { model: isFallback ? undefined : teamRole.model },
       provider,
-      params.role,
       isFallback ? undefined : params.member.model,
     );
     // On fallback the member/role model id is dropped (it won't exist on
@@ -367,28 +403,19 @@ export async function resolveSpiritModel(params: {
         params.listProviderModelsInUse?.(providerName)?.[0];
     }
     if (!modelId) return null;
-    return {
-      modelId,
-      model: selectLanguageModel({
-        kind: provider.kind,
-        modelId,
-        cwd: params.team.workspace.root,
-        apiKey,
-        baseUrl: provider.baseUrl,
-        reasoningEffort: params.reasoningEffort,
-      }),
-    };
+    const model = await providerModel({ ...params, providerName, modelId });
+    return model && { modelId, model };
   };
 
   // 1. Preferred provider (member → role) on its configured model. Used
   //    as-is without a probe — it's the operator's explicit choice and
   //    the hot path stays fast.
-  const preferred = buildForProvider(preferredProviderName, false);
+  const preferred = await buildForProvider(preferredProviderName, false);
   if (preferred) return preferred.model;
 
   const preferredKey = normalizeProviderKey(preferredProviderName);
   if (preferredKey === 'openai' && params.team.getProvider('openai-codex')) {
-    const codex = buildForProvider('openai-codex', false);
+    const codex = await buildForProvider('openai-codex', false);
     if (codex) {
       console.warn(
         `[model-resolver] member "${params.memberId}" preferred "openai" has no API key; ` +
@@ -399,7 +426,7 @@ export async function resolveSpiritModel(params: {
   }
 
   if (preferredKey === 'anthropic' && params.team.getProvider('anthropic-claude-code')) {
-    const claudeCode = buildForProvider('anthropic-claude-code', false);
+    const claudeCode = await buildForProvider('anthropic-claude-code', false);
     if (claudeCode) {
       console.warn(
         `[model-resolver] member "${params.memberId}" preferred "anthropic" has no API key; ` +
@@ -429,7 +456,7 @@ export async function resolveSpiritModel(params: {
   const probe = params.probeFallbackModel ?? probeModelReachable;
   const triedButUnhealthy: string[] = [];
   for (const candidate of candidates) {
-    const built = buildForProvider(candidate, true);
+    const built = await buildForProvider(candidate, true);
     if (!built) continue;
     const healthy = await probe({
       organizationId: params.organizationId,
@@ -452,9 +479,11 @@ export async function resolveSpiritModel(params: {
     triedButUnhealthy.length > 0
       ? ` Tried but unreachable: ${triedButUnhealthy.join(', ')}.`
       : '';
-  throw new Error(
+  const missing = isKeylessProviderKind(providerConfigOf(params.team, preferredProviderName)?.kind ?? '') ? 'model' : 'API key';
+  throw new LLMError(
+    missing === 'model' ? 'model_not_found' : 'not_configured',
     `No usable provider for member "${params.memberId}": preferred "${preferredProviderName}" ` +
-      `has no API key and no fallback provider passed a live health check.${triedNote}`,
+      `has no ${missing} and no fallback provider passed a live health check.${triedNote}`,
   );
 }
 
@@ -465,9 +494,9 @@ export function defaultResolveProviderName(
 ): string {
   const provider = member.llm ?? teamRole.provider;
   if (!provider) {
-    throw new Error(`Role is missing a provider`);
+    throw new LLMError('not_configured', `Role is missing a provider`);
   }
-  return provider;
+  return normalizeProviderKey(provider);
 }
 
 /**
@@ -496,17 +525,13 @@ export function makeProviderModelsInUseLookup(
   };
 }
 
-// Fix #7: Default model-ID resolver using the cheaper-tier picker (uses agent/member model first).
+// Default model-ID resolver: the member's own model first, then its role's, then the provider's.
 export function defaultResolveModelId(
   teamRole: { model?: string },
-  provider: { defaultModel?: string; supervisorModel?: string; supervisor_model?: string },
-  role: SpiritRole,
+  provider: { defaultModel?: string },
   memberModel?: string,
 ): string | undefined {
-  const baseModel = memberModel ?? teamRole.model ?? provider.defaultModel;
-  if (role !== 'supervisor') return baseModel;
-  const supervisorTier = provider.supervisorModel ?? provider.supervisor_model;
-  return supervisorTier ?? baseModel;
+  return memberModel ?? teamRole.model ?? provider.defaultModel;
 }
 
 // Fix #8: Shared tool-definition builder.
@@ -531,15 +556,13 @@ export interface BuildToolDefContext {
   threadId: string;
   toolCallId: string;
   toolId: string;
-  taskSessionId?: string;
-  spiritRole?: SpiritRole;
   /**
    * Optional reader handle so per-invocation `OrchestratorTool.buildSchema`
-   * factories (e.g. `channel.handoff` recipient enum) can resolve
+   * factories (e.g. the `goal.start` assignee check) can resolve
    * roster state at tool-build time. Optional for backwards
    * compatibility with narrower call sites.
    */
-  repo?: RepositoryReader;
+  repo?: ApiRepository;
 }
 
 export function buildToolDefinition(
@@ -550,10 +573,14 @@ export function buildToolDefinition(
   ctx: BuildToolDefContext,
 ) {
   const toolDef = toolId === 'mcp' ? mcpTool : def;
+  // Every workspace stores a copy of the catalog. That copy keeps the wording of the release
+  // that made it, so the text that ships with a built-in tool wins.
+  const description =
+    (DEFAULT_TOOL_CATALOG[toolId] ?? team.tools[toolId])?.description ?? `${toolId} tool`;
 
   if (toolDef) {
     // If the tool exposes a per-invocation schema factory, use it
-    // — this is how `channel.handoff` constrains `to:` to the actual
+    // — this is how `goal.start` constrains assignees to the actual
     // org roster at decode time. Falls back to the static schema
     // when no factory or when no repo handle was plumbed through.
     const inputSchema =
@@ -562,11 +589,10 @@ export function buildToolDefinition(
             organizationId: ctx.organizationId,
             memberId: ctx.memberId,
             repo: ctx.repo,
-            conversationKind: isOneToOneThread(ctx.threadId) ? 'dm' : 'channel',
           })
         : toolDef.schema;
     return tool({
-      description: team.tools[toolId]?.description ?? `${toolId} tool`,
+      description,
       inputSchema,
       execute: async (rawArgs, { toolCallId }) => {
         try {
@@ -576,8 +602,6 @@ export function buildToolDefinition(
             runId: ctx.runId,
             memberId: ctx.memberId,
             threadId: ctx.threadId,
-            taskSessionId: ctx.taskSessionId,
-            spiritRole: ctx.spiritRole,
             toolCallId,
             toolId,
             ...invocationData,
@@ -591,7 +615,7 @@ export function buildToolDefinition(
   }
 
   return tool({
-    description: team.tools[toolId]?.description ?? `${toolId} tool`,
+    description,
     inputSchema: GenericToolInvocationSchema,
     execute: async (args, { toolCallId }) => {
       try {
@@ -600,8 +624,6 @@ export function buildToolDefinition(
           runId: ctx.runId,
           memberId: ctx.memberId,
           threadId: ctx.threadId,
-          taskSessionId: ctx.taskSessionId,
-          spiritRole: ctx.spiritRole,
           toolCallId,
           toolId,
           action: args.action,
@@ -624,7 +646,8 @@ export function buildToolDefinitions(
   ctx: Omit<BuildToolDefContext, 'toolCallId' | 'toolId'>,
 ): ToolSet {
   return Object.fromEntries(
-    toolIds.filter((toolId) => toolId !== 'mcp').map((toolId) => [
+    // Connector tools are built elsewhere. Workflows saved by older versions can still name one here.
+    toolIds.filter((toolId) => toolId !== 'mcp' && !toolId.startsWith('mcp:')).map((toolId) => [
       toModelToolName(toolId),
       buildToolDefinition(
         ORCHESTRATOR_TOOLS[toolId] as OrchestratorTool | undefined,

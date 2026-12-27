@@ -1,42 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { buildCatalogUrl } from "./build-catalog-url";
 
-// Regression coverage for two reviewer-flagged regressions in the
-// governance catalog client wiring:
-//
-//   1. Role scope was being dropped from catalog refreshes (the
-//      backend filters MCP attachments + per-tool grants by role,
-//      so omitting `role` collapses worker/supervisor scope into a
-//      union and the Exposed/allowlist indicators can disagree with
-//      what the runtime palette loads).
-//   2. Classification edits left agentView stale because the client
-//      patched a single row instead of re-fetching. That's covered
-//      separately by the hook test below — this file pins the URL
-//      contract that the hook depends on for the post-mutation
-//      refresh to actually reach the role-scoped endpoint.
+// The backend filters MCP attachments and per-tool grants by role, so a URL
+// without `role` shows access that the agent's run does not have.
 
 describe("buildCatalogUrl", () => {
-  it("emits the bare planning view when only orgId is supplied", () => {
+  it("always asks for what a worker can use, with or without an agent", () => {
     expect(buildCatalogUrl({ orgId: "org-1" })).toBe(
-      "/api/settings/mcps/catalog?organizationId=org-1",
+      "/api/settings/mcps/catalog?organizationId=org-1&role=worker",
     );
-  });
-
-  it("threads role through so worker/supervisor scope reaches the backend", () => {
-    expect(
-      buildCatalogUrl({ orgId: "org-1", agentId: "agent-x", role: "worker" }),
-    ).toBe(
+    expect(buildCatalogUrl({ orgId: "org-1", agentId: "agent-x" })).toBe(
       "/api/settings/mcps/catalog?organizationId=org-1&agentId=agent-x&role=worker",
     );
-    expect(
-      buildCatalogUrl({
-        orgId: "org-1",
-        agentId: "agent-x",
-        role: "supervisor",
-      }),
-    ).toBe(
-      "/api/settings/mcps/catalog?organizationId=org-1&agentId=agent-x&role=supervisor",
-    );
   });
-
 });

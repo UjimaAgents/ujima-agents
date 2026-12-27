@@ -1,5 +1,6 @@
 "use client";
 
+import { withSettingsLinks } from "@/features/settings/shared/settings-links";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { ArrowDown, Loader2 } from "lucide-react";
 import { RunTraceListResponseSchema, type RunTraceEntry } from "@ujima/api-schema";
@@ -7,7 +8,9 @@ import { buildHistoricalTraceSteps } from "../reasoning-trace";
 import { groupTraceSteps } from "../trace-grouping";
 import { TraceStep } from "./chat/details-sidebar";
 import type { TraceStepData } from "./chat/trace-types";
-import { TRACE_ROW_STYLE } from "./chat/trace-layout";
+import { TraceRow } from "./chat/trace-layout";
+import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/parts";
 import { clientFetchJson } from "@/lib/client-api";
 
 const TRACE_PAGE_SIZE = 8;
@@ -16,10 +19,10 @@ const TOP_LOAD_THRESHOLD = 40;
 function formatElapsed(ms: number): string {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));
   const minutes = Math.floor(totalSeconds / 60);
-  if (minutes < 1) return `${totalSeconds}s`;
-  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 1) return `${totalSeconds} s`;
+  if (minutes < 60) return `${minutes} min`;
   const hours = Math.floor(minutes / 60);
-  return `${hours}hr`;
+  return `${hours} h`;
 }
 
 const ElapsedBadge = memo(function ElapsedBadge({ startedAtMs }: { startedAtMs: number }) {
@@ -31,30 +34,19 @@ const ElapsedBadge = memo(function ElapsedBadge({ startedAtMs }: { startedAtMs: 
   return <span>Working for {formatElapsed(now - startedAtMs)}</span>;
 });
 
-interface TraceRowData {
-  key: string;
-  step: TraceStepData;
-  isLast: boolean;
-  autoOpen: boolean;
-}
-
 function scrollContainerToBottom(container: HTMLElement) {
   container.scrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
 }
 
 function getTraceScrollContainer(root: HTMLDivElement | null) {
-  return root?.parentElement?.parentElement ?? null;
+  return root?.closest("[data-chat-font-size]")?.parentElement ?? null;
 }
 
-
-function TraceEmpty({ label, detail, loading }: { label: string; detail?: string; loading?: boolean }) {
+function TraceEmpty({ label, detail }: { label: string; detail?: string }) {
   return (
-    <div className="rounded-lg border border-dashed border-foreground/10 px-3 py-4 text-xs text-foreground/50">
-      <div className="flex items-center gap-2 font-medium text-foreground/60">
-        {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-        {label}
-      </div>
-      {detail ? <p className="mt-1 text-[11px] leading-4 text-foreground/40">{detail}</p> : null}
+    <div className="py-6 text-center text-sub">
+      <p className="font-bold">{withSettingsLinks(label)}</p>
+      {detail ? <p className="text-mute">{detail}</p> : null}
     </div>
   );
 }
@@ -87,6 +79,7 @@ export function ReasoningTracePanel({
   const prevLiveSignalRef = useRef("");
   const autoFillRef = useRef(false);
   const [history, setHistory] = useState<RunTraceEntry[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [cursor, setCursor] = useState<string | undefined>();
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -116,13 +109,14 @@ export function ReasoningTracePanel({
       .then((page) => {
         if (controller.signal.aborted) return;
         setHistory(page.data.slice().reverse());
+        setLoaded(true);
         setCursor(page.nextCursor);
         setHasMore(page.hasMore);
         setError(undefined);
       })
       .catch((err) => {
         if (controller.signal.aborted) return;
-        setError(err instanceof Error ? err.message : "Unable to load reasoning traces.");
+        setError(err instanceof Error ? err.message : "Unable to load the steps.");
       });
 
     return () => {
@@ -166,7 +160,7 @@ export function ReasoningTracePanel({
         setHasMore(page.hasMore);
       })
         .catch((err) => {
-          setError(err instanceof Error ? err.message : "Unable to load older traces.");
+          setError(err instanceof Error ? err.message : "Unable to load older steps.");
         })
         .finally(() => {
           setLoadingMore(false);
@@ -202,7 +196,7 @@ export function ReasoningTracePanel({
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : "Unable to load older traces.");
+        setError(err instanceof Error ? err.message : "Unable to load older steps.");
       })
       .finally(() => {
         autoFillRef.current = false;
@@ -263,11 +257,16 @@ export function ReasoningTracePanel({
     }
 
     if (nextNewTraceCount === undefined) return;
-    const frame = requestAnimationFrame(() => setNewTraceCount(nextNewTraceCount));
+    const frame = requestAnimationFrame(() => {
+      const container = getTraceScrollContainer(rootRef.current);
+      // Nothing is out of sight when all steps fit.
+      const allInView = !!container && container.scrollHeight <= container.clientHeight + 1;
+      setNewTraceCount(allInView ? 0 : nextNewTraceCount);
+    });
     return () => cancelAnimationFrame(frame);
   }, [autoScroll, liveSteps]);
 
-  const traceRows = useMemo<TraceRowData[]>(() => {
+  const traceRows = useMemo(() => {
     const historySteps = historyEnabled
       ? history.flatMap((entry) => {
           return buildHistoricalTraceSteps({
@@ -282,28 +281,13 @@ export function ReasoningTracePanel({
         })
       : [];
 
-    const liveFiltered = liveSteps;
-
     // Deduplicate any overlapping steps by ID
     const historyStepIds = new Set(historySteps.map((step) => step.id));
-    const uniqueLiveSteps = liveFiltered.filter((step) => !historyStepIds.has(step.id));
+    const uniqueLiveSteps = liveSteps.filter((step) => !historyStepIds.has(step.id));
 
-    const rawSteps = [...historySteps, ...uniqueLiveSteps];
-    const grouped = groupTraceSteps(rawSteps);
-    let lastToolGroupIndex = -1;
-    for (let index = grouped.length - 1; index >= 0; index -= 1) {
-      if (grouped[index]?.aggregatedOperations?.length) {
-        lastToolGroupIndex = index;
-        break;
-      }
-    }
-
-    return grouped.map((step, index) => ({
-      key: step.id,
-      step,
-      isLast: index === grouped.length - 1,
-      autoOpen: index === lastToolGroupIndex,
-    }));
+    const grouped = groupTraceSteps([...historySteps, ...uniqueLiveSteps]);
+    const lastToolGroup = grouped.findLast((step) => step.aggregatedOperations?.length);
+    return grouped.map((step) => ({ step, autoOpen: step === lastToolGroup }));
   }, [
     conversationName,
     conversationType,
@@ -314,105 +298,50 @@ export function ReasoningTracePanel({
     organizationId,
   ]);
 
-  const scrollBottomButton = useMemo(
-    () =>
-      newTraceCount > 0 ? (
-        <div className="sticky bottom-6 z-20 flex justify-center pointer-events-none">
-          <button
-            onClick={() => {
-              shouldScrollToBottomRef.current = true;
-              isAtBottomRef.current = true;
-              setNewTraceCount(0);
-              const container = getTraceScrollContainer(rootRef.current);
-              if (container) {
-                container.scrollTo({
-                  top: Math.max(0, container.scrollHeight - container.clientHeight),
-                  behavior: "smooth",
-                });
-              }
-            }}
-            className="pointer-events-auto flex items-center gap-1.5 rounded-full bg-violet-600 px-4 py-2 text-[10px] font-bold text-white shadow-xl shadow-violet-500/30 transition hover:scale-105 active:scale-95 animate-in fade-in slide-in-from-bottom-4 duration-300"
-          >
-            <ArrowDown className="h-3.5 w-3.5" />
-            {newTraceCount === 1 ? "1 new message" : `${newTraceCount} new messages`}
-          </button>
-        </div>
-      ) : showScrollBottom ? (
-        <div className="sticky bottom-6 z-20 flex justify-center pointer-events-none">
-          <button
-            onClick={() => {
-              shouldScrollToBottomRef.current = true;
-              isAtBottomRef.current = true;
-              const container = getTraceScrollContainer(rootRef.current);
-              if (container) {
-                container.scrollTo({
-                  top: Math.max(0, container.scrollHeight - container.clientHeight),
-                  behavior: "smooth",
-                });
-              }
-            }}
-            className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-zinc-200/50 bg-white/30 px-4 py-2 text-[10px] font-bold text-zinc-800 shadow-xl backdrop-blur-sm transition hover:scale-105 active:scale-95 animate-in fade-in slide-in-from-bottom-4 duration-300 dark:border-zinc-800/50 dark:bg-[#09090b]/30 dark:text-zinc-200"
-          >
-            <ArrowDown className="h-3.5 w-3.5" />
-            Back to bottom
-          </button>
-        </div>
-      ) : null,
-    [newTraceCount, showScrollBottom],
-  );
-  const traceEmptyLabel = traceRows.length === 0 ? "No trace steps." : null;
+  const scrollToBottom = () => {
+    shouldScrollToBottomRef.current = true;
+    isAtBottomRef.current = true;
+    setNewTraceCount(0);
+    const container = getTraceScrollContainer(rootRef.current);
+    container?.scrollTo({ top: Math.max(0, container.scrollHeight - container.clientHeight), behavior: "smooth" });
+  };
   const traceList = (
     <>
       <div ref={rootRef} className="relative min-h-0">
-        <div>
-          {loadingMore ? (
-            <div className="sticky top-0 z-10 -mx-1 mb-1 flex items-center gap-2 bg-background/90 px-1 py-1 text-[10px] text-foreground/40 backdrop-blur">
-              <Loader2 className="h-3 w-3 animate-spin" />
-              Loading older traces...
-            </div>
-          ) : null}
-          {traceRows.map((row) => (
-            <TraceStep
-              key={row.key}
-              step={row.step}
-              isLast={row.isLast && startedAtMs === undefined}
-              autoOpen={row.autoOpen}
-            />
-          ))}
-          {startedAtMs !== undefined ? (
-            <div
-              className="relative min-w-0 pb-2 pt-1 animate-in fade-in duration-300"
-              style={TRACE_ROW_STYLE}
-            >
-              {traceRows.length > 0 ? (
-                <div
-                  className="pointer-events-none absolute -top-2 left-2.5 h-4 w-px bg-foreground/10"
-                  aria-hidden="true"
-                />
-              ) : null}
-              <div className="relative z-[1] flex h-5 w-5 items-center justify-center">
-                <span
-                  className="h-2.5 w-2.5 rounded-full bg-zinc-400 ring-[3px] ring-zinc-400/20 dark:bg-zinc-500 dark:ring-zinc-500/20"
-                  aria-hidden="true"
-                />
-              </div>
-              <div className="flex min-h-5 items-center gap-2 text-[11px] font-semibold text-foreground/55 tabular-nums">
-                <Loader2 className="h-3 w-3 animate-spin shrink-0 text-foreground/45" />
-                <ElapsedBadge startedAtMs={startedAtMs} />
-              </div>
-            </div>
-          ) : null}
-        </div>
-        {traceEmptyLabel ? (
-          <TraceEmpty
-            label="No trace steps yet."
-            detail={undefined}
-          />
+        {loadingMore ? (
+          <div role="status" className="sticky top-0 z-10 flex items-center gap-2 bg-card pb-2 text-label text-faint">
+            <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
+            Loading older steps…
+          </div>
         ) : null}
-        {error ? <p className="px-1 text-xs text-red-500">{error}</p> : null}
+        {traceRows.map(({ step, autoOpen }, index) => (
+          <TraceStep
+            key={step.id}
+            step={step}
+            isLast={index === traceRows.length - 1 && startedAtMs === undefined}
+            autoOpen={autoOpen}
+          />
+        ))}
+        {startedAtMs !== undefined ? (
+          <div className="animate-in">
+            <TraceRow marker={<Loader2 className="mt-2 size-4.5 text-mute motion-safe:animate-spin" aria-hidden="true" />}>
+              <p className="trace-step-text text-sub leading-snug font-bold tabular-nums">
+                <ElapsedBadge startedAtMs={startedAtMs} />
+              </p>
+            </TraceRow>
+          </div>
+        ) : null}
+        {error ? <p role="alert" className="text-small text-bad-ink">{withSettingsLinks(error)}</p> : null}
         <div className="h-px w-full" aria-hidden />
       </div>
-      {scrollBottomButton}
+      {newTraceCount > 0 || showScrollBottom ? (
+        <div className="pointer-events-none sticky bottom-3 z-20 flex justify-center">
+          <Button kind="soft" size="sm" onClick={scrollToBottom} className="pointer-events-auto animate-in shadow-card">
+            <ArrowDown aria-hidden="true" />
+            {newTraceCount === 0 ? "Back to bottom" : newTraceCount === 1 ? "1 new step" : `${newTraceCount} new steps`}
+          </Button>
+        </div>
+      ) : null}
     </>
   );
 
@@ -420,16 +349,11 @@ export function ReasoningTracePanel({
     return <div className="flex flex-col gap-4">{traceList}</div>;
   }
 
-  if (loadingMore || (historyEnabled && history.length === 0 && !error)) {
-    return <TraceEmpty label="Loading traces..." loading />;
+  if (loadingMore || (historyEnabled && !loaded && !error)) {
+    return <Loading label="Loading steps…" />;
   }
 
-  return (
-    <TraceEmpty
-      label={error ?? "No trace steps yet."}
-      detail="Reasoning and tool activity will appear here while the agent works."
-    />
-  );
+  return <TraceEmpty label={error ?? "No steps yet."} detail="What the agent thinks and does shows here while it works." />;
 }
 
 async function loadTracePage(input: {
@@ -448,12 +372,12 @@ async function loadTracePage(input: {
   const body = await clientFetchJson<unknown>(
     `/api/conversations/${encodeURIComponent(input.threadId)}/traces?${params.toString()}`,
     { signal: input.signal },
-    "Unable to load reasoning traces.",
+    "Unable to load the steps.",
   );
 
   const parsed = RunTraceListResponseSchema.safeParse(body);
   if (!parsed.success) {
-    throw new Error("Unexpected trace response.");
+    throw new Error("The steps came back in an unknown form.");
   }
 
   return parsed.data;

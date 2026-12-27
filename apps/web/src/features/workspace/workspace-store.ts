@@ -22,16 +22,7 @@ import { presenceToActivityState } from "./activity-state";
 
 export type WorkspaceChannel = BootstrapResponse["channels"][number];
 export type WorkspaceMember = BootstrapResponse["members"][number];
-export type WorkspaceTab =
-  | "conversation"
-  | "approvals"
-  | "files"
-  | "activity"
-  | "tasks"
-  | "workflows"
-  | "members"
-  | "culture";
-export type WorkspaceDetailsTab = "Thinking trace" | "Changes" | "Metadata";
+export type WorkspaceDetailsTab = "Thinking trace" | "Changes";
 export type ChatFontSize = "normal" | "large" | "xlarge" | "xxlarge" | "3xlarge" | "6xlarge";
 
 export const CHAT_FONT_SIZE_OPTIONS: { value: ChatFontSize; label: string }[] = [
@@ -59,9 +50,9 @@ export interface ActiveAgentChat {
   activityText?: string;
 }
 
+export type CreateModalKind = "agent" | "channel";
+
 export interface WorkspaceState {
-  sidebarWidth: number;
-  activeTab: WorkspaceTab;
   showDetails: boolean;
   detailsAutoOpenDismissed: boolean;
   detailsWidth: number;
@@ -71,24 +62,27 @@ export interface WorkspaceState {
   members: WorkspaceMember[];
   memberActivity: Record<string, ActivityState>;
   conversationUnreadCounts: Record<string, number>;
+  /** The last message in your chat with each agent, by agent id. */
+  lastMessages: BootstrapResponse["lastMessages"];
   messages: ChatMessageData[];
   approvals: ApprovalCardData[];
   /** Workflow run whose drawer is open (shell-level slide-over), or null. */
   workflowRunDrawerId: string | null;
+  /** Which sidebar create modal is open — shared so empty states can open it too. */
+  createModal: CreateModalKind | null;
   runs: RunState[];
   globalActiveRuns: RunState[];
+  /** Approvals waiting anywhere in the workspace; `approvals` holds the open conversation's. */
+  pendingApprovals: ApprovalRequest[];
   runTokenUsage: Record<string, { inputTokens: number; outputTokens: number }>;
   composerReasoningEffortByThread: Record<string, ReasoningEffort>;
-  activeTerminals: ActiveJob[];
   activitySequence: number;
   activity: ActivityEvent[];
   loading: boolean;
   conversationKey?: string;
   chatFontSize: ChatFontSize;
   hydrateClientPersisted(): void;
-  setSidebarWidth(width: number): void;
   setChatFontSize(size: ChatFontSize): void;
-  setActiveTab(tab: WorkspaceTab): void;
   setShowDetails(show: boolean, options?: { userIntent?: boolean }): void;
   openDetailsForAgentMessage(): void;
   setDetailsWidth(width: number): void;
@@ -101,6 +95,7 @@ export interface WorkspaceState {
     globalActiveRuns?: RunState[];
   }): void;
   replaceConversationUnreadCounts(conversationUnreadCounts: Record<string, number>): void;
+  setLastMessages(lastMessages: BootstrapResponse["lastMessages"]): void;
   setSelectedConversation(conversation?: SelectedConversation): void;
   setChannels(channels: WorkspaceChannel[]): void;
   appendChannel(channel: WorkspaceChannel): void;
@@ -117,7 +112,12 @@ export interface WorkspaceState {
   appendRunChunk(message: ChatMessageData | undefined, activity?: ActivityEvent, expectedConversationKey?: string): void;
   appendRunChunkBatch(items: { message?: ChatMessageData; activity?: ActivityEvent }[], expectedConversationKey?: string): void;
   removeMessage(id: string): void;
+  /** What the team adds to a message after it was sent. */
+  patchMessage(messageId: string, patch: Pick<ChatMessageData, "reactions" | "takenBy">): void;
   replaceApprovals(approvals: ApprovalCardData[]): void;
+  setPendingApprovals(approvals: ApprovalRequest[]): void;
+  /** Adds a new request to `pendingApprovals`, or drops one that has an answer. */
+  trackApproval(approval: ApprovalRequest): void;
   /** Replace only workflow-gate approvals (sourced from the workflow-approvals poll). */
   setWorkflowApprovals(cards: ApprovalCardData[]): void;
   /** Remove a single approval by id (optimistic drop after resolving a workflow gate). */
@@ -125,13 +125,14 @@ export interface WorkspaceState {
   /** Open/close the shell-level workflow run drawer (used by run cards + the running indicator). */
   openWorkflowRunDrawer(runId: string): void;
   closeWorkflowRunDrawer(): void;
+  openCreateModal(kind: CreateModalKind): void;
+  closeCreateModal(): void;
   replaceRuns(runs: RunState[]): void;
   upsertApproval(approval: ApprovalRequest, toCard: (approval: ApprovalRequest, state: Pick<WorkspaceState, "members">) => ApprovalCardData, toActivity: (approval: ApprovalRequest) => ActivityEvent): void;
   upsertRun(run: RunState, toActivity: (run: RunState) => ActivityEvent): void;
   upsertGlobalActiveRun(run: RunState): void;
   setRunTokens(runId: string, inputTokens: number, outputTokens: number): void;
   setComposerReasoningEffort(threadId: string, effort: ReasoningEffort): void;
-  setActiveTerminals(jobs: ActiveJob[]): void;
   appendActivity(event: ActivityEvent): void;
 }
 
@@ -144,8 +145,6 @@ const MAX_ACTIVITY_EVENTS = 1500;
 // SSR-safe defaults. Persisted values from localStorage are applied post-mount
 // via hydrateClientPersisted() to avoid a Next.js hydration mismatch.
 const EMPTY_ACTIVITY = {
-  sidebarWidth: 18,
-  activeTab: "conversation" as WorkspaceTab,
   showDetails: false,
   detailsAutoOpenDismissed: false,
   detailsWidth: 40,
@@ -155,14 +154,16 @@ const EMPTY_ACTIVITY = {
   members: [],
   memberActivity: {},
   conversationUnreadCounts: {},
+  lastMessages: {},
   messages: [],
   approvals: [],
   workflowRunDrawerId: null,
+  createModal: null,
   runs: [],
   globalActiveRuns: [],
+  pendingApprovals: [],
   runTokenUsage: {},
   composerReasoningEffortByThread: {},
-  activeTerminals: [],
   activitySequence: 0,
   activity: [],
   loading: true,
@@ -184,10 +185,6 @@ function shallowEqual(left: unknown, right: unknown): boolean {
   return true;
 }
 
-/** @deprecated alias kept for call-sites – delegates to shallowEqual */
-function sameRecord(left: unknown, right: unknown): boolean {
-  return shallowEqual(left, right);
-}
 
 function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
   if (!(key in record)) return record;
@@ -231,7 +228,8 @@ function mergeChatMessages(current: ChatMessageData[], incoming: ChatMessageData
 
   const map = new Map<string, ChatMessageData>();
   for (const message of current) map.set(message.id, message);
-  for (const message of incoming) map.set(message.id, message);
+  // The answer to a send can arrive after the news of who takes the message.
+  for (const message of incoming) map.set(message.id, { takenBy: map.get(message.id)?.takenBy, ...message });
   return [...map.values()].sort((a, b) => Date.parse(a.createdAt ?? "") - Date.parse(b.createdAt ?? ""));
 }
 
@@ -268,6 +266,11 @@ function mergeApprovals(current: ApprovalCardData[], incoming: ApprovalCardData[
   return [...map.values()];
 }
 
+function trackPendingApproval(current: ApprovalRequest[], approval: ApprovalRequest): ApprovalRequest[] {
+  const others = current.filter((item) => item.id !== approval.id);
+  return approval.status === "pending" ? [...others, approval] : others;
+}
+
 function mergeRuns(current: RunState[], incoming: RunState[]): RunState[] {
   let next = current;
   for (const run of incoming) {
@@ -276,7 +279,7 @@ function mergeRuns(current: RunState[], incoming: RunState[]): RunState[] {
       next = next === current ? [...current, run] : [...next, run];
       continue;
     }
-    if (sameRecord(next[index], run)) continue;
+    if (shallowEqual(next[index], run)) continue;
     next = next === current ? [...current] : next;
     next[index] = run;
   }
@@ -290,13 +293,19 @@ function appendSequencedEvents(
   if (events.length === 0) return state;
   const seen = new Set(state.activity.map((event) => event.event_id));
   const stamped: ActivityEvent[] = [];
+  let current = state.activity;
   for (const event of events) {
+    // One tool call reports several results (waiting for approval, progress, the end): the last one counts.
+    if (event.type === "tool_result" && seen.has(event.event_id)) {
+      current = current.map((item) => (item.event_id === event.event_id ? { ...event, order: item.order } : item));
+      continue;
+    }
     if (seen.has(event.event_id)) continue;
     seen.add(event.event_id);
     stamped.push({ ...event, order: state.activitySequence + stamped.length });
   }
-  if (stamped.length === 0) return state;
-  let nextActivity = [...state.activity, ...stamped];
+  if (stamped.length === 0 && current === state.activity) return state;
+  let nextActivity = [...current, ...stamped];
   if (nextActivity.length > MAX_ACTIVITY_EVENTS) {
     nextActivity = nextActivity.slice(-MAX_ACTIVITY_EVENTS);
   }
@@ -443,18 +452,14 @@ export function mergeConversationUnreadCounts(
     }
   }
 
-  return sameRecord(next, current) ? current : next;
+  return shallowEqual(next, current) ? current : next;
 }
 
 function sameItems<T extends { id: string }>(current: T[], incoming: T[]): boolean {
   return (
     current.length === incoming.length &&
-    current.every((item, index) => item.id === incoming[index]?.id && sameRecord(item, incoming[index]))
+    current.every((item, index) => item.id === incoming[index]?.id && shallowEqual(item, incoming[index]))
   );
-}
-
-function sameActiveJobs(current: ActiveJob[], incoming: ActiveJob[]): boolean {
-  return current.length === incoming.length && current.every((job, index) => sameRecord(job, incoming[index]));
 }
 
 function findMember(id: string, members: WorkspaceMember[]): WorkspaceMember | undefined {
@@ -504,13 +509,13 @@ export function agentOnlyThreadName(
 }
 
 export function selectActiveAgentChats(
-  state: Pick<WorkspaceState, "channels" | "members" | "globalActiveRuns" | "approvals" | "activity">,
+  state: Pick<WorkspaceState, "channels" | "members" | "globalActiveRuns" | "pendingApprovals" | "activity">,
   currentThreadId?: string,
 ): ActiveAgentChat[] {
   const grouped = new Map<string, RunState[]>();
   const approvalsByThread = new Map<string, number>();
-  for (const approval of state.approvals) {
-    if (approval.status !== "pending" || !approval.threadId) continue;
+  for (const approval of state.pendingApprovals) {
+    if (!approval.threadId) continue;
     approvalsByThread.set(approval.threadId, (approvalsByThread.get(approval.threadId) ?? 0) + 1);
   }
   for (const run of state.globalActiveRuns) {
@@ -539,10 +544,6 @@ export function selectActiveAgentChats(
   });
 }
 
-export function selectActiveTerminals(state: WorkspaceState): ActiveJob[] {
-  return state.activeTerminals;
-}
-
 export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   ...EMPTY_ACTIVITY,
   hydrateClientPersisted: () =>
@@ -559,15 +560,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       }
       return { chatFontSize, detailsAutoOpenDismissed, composerReasoningEffortByThread };
     }),
-  setSidebarWidth: (sidebarWidth) =>
-    set((state) => (state.sidebarWidth === sidebarWidth ? state : { sidebarWidth })),
   setChatFontSize: (chatFontSize) =>
     set((state) => {
       writeChatFontSize(chatFontSize);
       return state.chatFontSize === chatFontSize ? state : { chatFontSize };
     }),
-  setActiveTab: (activeTab) =>
-    set((state) => (state.activeTab === activeTab ? state : { activeTab })),
   setShowDetails: (showDetails, options) =>
     set((state) => {
       const userIntent = options?.userIntent === true;
@@ -650,18 +647,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       };
     }),
   replaceConversationUnreadCounts: (conversationUnreadCounts) =>
-    set((state) => (sameRecord(state.conversationUnreadCounts, conversationUnreadCounts) ? state : { conversationUnreadCounts })),
+    set((state) => (shallowEqual(state.conversationUnreadCounts, conversationUnreadCounts) ? state : { conversationUnreadCounts })),
+  setLastMessages: (lastMessages) => set({ lastMessages }),
   setSelectedConversation: (selectedConversation) =>
     set((state) => {
       if (!state.selectedConversation && !selectedConversation) return state;
       if (sameConversation(state.selectedConversation, selectedConversation)) {
-        // Metadata update (e.g. rename) for same thread/agent: keep active tab.
+        // Same thread and name: nothing to update.
         if (state.selectedConversation?.name === selectedConversation?.name) {
           return state;
         }
-        return { selectedConversation };
       }
-      return { selectedConversation, activeTab: "conversation" };
+      return { selectedConversation };
     }),
   setChannels: (channels) =>
     set((state) => (sameItems(state.channels, channels) ? state : { channels })),
@@ -773,6 +770,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
     }),
   removeMessage: (id) =>
     set((state) => ({ messages: state.messages.filter((message) => message.id !== id) })),
+  patchMessage: (messageId, patch) =>
+    set((state) => ({
+      messages: state.messages.map((message) => (message.id === messageId ? { ...message, ...patch } : message)),
+    })),
   replaceApprovals: (approvals) =>
     set((state) => {
       // The MCP approval sync owns non-workflow rows; workflow gates live in the
@@ -782,6 +783,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       const next = workflowRows.length ? [...approvals, ...workflowRows] : approvals;
       return sameItems(state.approvals, next) ? state : { approvals: next };
     }),
+  setPendingApprovals: (pendingApprovals) => set({ pendingApprovals }),
+  trackApproval: (approval) =>
+    set((state) => ({ pendingApprovals: trackPendingApproval(state.pendingApprovals, approval) })),
   setWorkflowApprovals: (cards) =>
     set((state) => {
       const next = [...state.approvals.filter((a) => !a.workflowRunId), ...cards];
@@ -796,11 +800,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
     set((state) => (state.workflowRunDrawerId === runId ? state : { workflowRunDrawerId: runId })),
   closeWorkflowRunDrawer: () =>
     set((state) => (state.workflowRunDrawerId === null ? state : { workflowRunDrawerId: null })),
+  openCreateModal: (kind) =>
+    set((state) => (state.createModal === kind ? state : { createModal: kind })),
+  closeCreateModal: () =>
+    set((state) => (state.createModal === null ? state : { createModal: null })),
   replaceRuns: (runs) =>
     set((state) => (sameItems(state.runs, runs) ? state : { runs })),
   upsertApproval: (approval, toCard, toActivity) =>
     set((state) => ({
       approvals: mergeApprovals(state.approvals, [toCard(approval, state)]),
+      pendingApprovals: trackPendingApproval(state.pendingApprovals, approval),
       ...appendSequencedEvents(state, [toActivity(approval)]),
     })),
   upsertRun: (run, toActivity) =>
@@ -808,8 +817,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       // Clear the live counter as soon as the run leaves live status;
       // the persisted footer on the final message takes over.
       const clearTokens = !isLiveRun(run) && run.id in state.runTokenUsage;
+      // A reaction sends no message, so drop text that streamed before it.
+      const silent = !isLiveRun(run) && run.terminatingTool === "message.react";
       return {
         runs: mergeRuns(state.runs, [run]),
+        ...(silent ? { messages: state.messages.filter((m) => !m.id.startsWith(`stream:${run.id}:`)) } : {}),
         ...(clearTokens ? { runTokenUsage: omitKey(state.runTokenUsage, run.id) } : {}),
         ...appendSequencedEvents(state, [toActivity(run)]),
       };
@@ -823,6 +835,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       const clearTokens = isFinished && run.id in state.runTokenUsage;
       return {
         globalActiveRuns: nextGlobalRuns,
+        ...(isFinished
+          ? { pendingApprovals: state.pendingApprovals.filter((approval) => approval.runId !== run.id) }
+          : {}),
         ...(clearTokens ? { runTokenUsage: omitKey(state.runTokenUsage, run.id) } : {}),
       };
     }),
@@ -843,8 +858,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       writeComposerReasoningEfforts(next);
       return { composerReasoningEffortByThread: next };
     }),
-  setActiveTerminals: (activeTerminals) =>
-    set((state) => (sameActiveJobs(state.activeTerminals, activeTerminals) ? state : { activeTerminals })),
   appendActivity: (event) => set((state) => appendSequencedEvents(state, [event])),
 }));
 
@@ -888,17 +901,16 @@ function writeChatFontSize(size: ChatFontSize): void {
   window.localStorage.setItem(CHAT_FONT_SIZE_KEY, size);
 }
 
-function isReasoningEffort(value: unknown): value is ReasoningEffort {
-  return value === "none" || value === "low" || value === "medium" || value === "high" || value === "extra_high";
-}
-
 function readComposerReasoningEfforts(): Record<string, ReasoningEffort> {
   if (typeof window === "undefined") return {};
   try {
     const parsed = JSON.parse(window.localStorage.getItem(COMPOSER_REASONING_EFFORT_KEY) ?? "{}");
     if (!parsed || typeof parsed !== "object") return {};
     return Object.fromEntries(
-      Object.entries(parsed).filter((entry): entry is [string, ReasoningEffort] => isReasoningEffort(entry[1])),
+      Object.entries(parsed)
+        .filter((entry): entry is [string, ReasoningEffort] => typeof entry[1] === "string")
+        // Its name until December 2026.
+        .map(([threadId, effort]) => [threadId, effort === "extra_high" ? "xhigh" : effort]),
     );
   } catch {
     return {};

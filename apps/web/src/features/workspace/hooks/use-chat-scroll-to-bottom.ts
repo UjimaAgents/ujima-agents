@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 interface ChatScrollFeed {
   messages: { length: number };
@@ -46,6 +46,12 @@ export function useChatScrollToBottom({
     },
     [bottomRef],
   );
+
+  /** Lets the list rest on an older message. The scroll event says when it is at the end again. */
+  const leaveBottom = useCallback(() => {
+    isAtBottomRef.current = false;
+    isProgrammaticScroll.current = false;
+  }, []);
 
   const handleScroll = useCallback(() => {
     const list = listRef.current;
@@ -105,5 +111,17 @@ export function useChatScrollToBottom({
     }
   }, [virtualizerTotalSize, scrollToLatest, feed.messages.length]);
 
-  return { scrollToLatest, handleScroll, newMessageCount };
+  // An open panel or a long draft makes the list lower, and each live step makes its content longer. Keep the end in view.
+  const hasMessages = feed.messages.length > 0;
+  useEffect(() => {
+    if (!listRef.current || !hasMessages) return;
+    const observer = new ResizeObserver(() => {
+      if (isAtBottomRef.current) scrollToLatest("auto");
+    });
+    observer.observe(listRef.current);
+    if (bottomRef.current?.parentElement) observer.observe(bottomRef.current.parentElement);
+    return () => observer.disconnect();
+  }, [hasMessages, listRef, bottomRef, scrollToLatest]);
+
+  return { scrollToLatest, leaveBottom, handleScroll, newMessageCount };
 }

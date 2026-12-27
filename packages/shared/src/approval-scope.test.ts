@@ -9,7 +9,6 @@ import {
   enrichApprovalScopeForDisplay,
   enrichEditScopeFields,
   formatPersistedApprovalGrantReason,
-  formatApprovalRelayMarkdown,
   parseApprovalDisplayScopesFromReason,
   parseConnectorScope,
   parseFilesystemScope,
@@ -39,35 +38,6 @@ describe("enrichEditScopeFields", () => {
     const fileContent = "before\nold\nafter";
     expect(enrichApprovalScopeForDisplay(base, fileContent)).toBe(
       'edit:{"resourcePath":"/x/a.md","oldString":"old","newString":"new","replaceAll":false,"startLine":2}'
-    );
-  });
-});
-
-describe("formatApprovalRelayMarkdown", () => {
-  it("renders cwd and shell line for shell scope", () => {
-    const scope = 'shell:{"cwd":"/workspace","command":"git","args":["diff"]}';
-    expect(
-      formatApprovalRelayMarkdown({
-        action: "execute",
-        resourcePath: "/workspace",
-        reason: `Tool action requires approval;scope=${encodeURIComponent(scope)}`,
-      })
-    ).toBe("[Approval needed] Shell\nCwd: /workspace\nCommand: git diff");
-  });
-
-  it("renders workspace write approval as a diff patch", () => {
-    const scope = JSON.stringify({
-      resourcePath: "/x/a.md",
-      content: "hello\nworld",
-    });
-    expect(
-      formatApprovalRelayMarkdown({
-        action: "write",
-        resourcePath: "/x/a.md",
-        reason: `Tool action requires approval;scope=${encodeURIComponent("write:" + scope)}`,
-      })
-    ).toBe(
-      "[Approval needed] Filesystem write\nPath: /x/a.md\nPatch:\n--- /x/a.md\n+++ /x/a.md\n@@ -0,0 +1,2 @@\n+hello\n+world"
     );
   });
 });
@@ -173,6 +143,35 @@ describe("approvalPersistedGrantMatches", () => {
     expect(approvalPersistedGrantMatches(grantReason, exactScope, log)).toBe(
       false
     );
+  });
+});
+
+describe("file write grants", () => {
+  const edit = (newString: string, resourcePath = "/w/a.ts") =>
+    `edit:${JSON.stringify({ resourcePath, oldString: "a", newString, replaceAll: false })}`;
+  const covers = (mode: "grant" | "family", granted: string, requested: string) => {
+    const stored =
+      mode === "family"
+        ? canonicalizeApprovalFamilyScope(granted)
+        : canonicalizeApprovalGrantScope(granted);
+    return approvalPersistedGrantMatches(
+      formatPersistedApprovalGrantReason(mode, stored, ""),
+      stored,
+      requested
+    );
+  };
+
+  it("keeps an exact edit grant to that edit", () => {
+    expect(covers("grant", edit("b"), edit("b"))).toBe(true);
+    expect(covers("grant", edit("b"), edit("c"))).toBe(false);
+  });
+
+  it("lets a file grant cover every write to that file and no other", () => {
+    const write = 'write:{"resourcePath":"/w/a.ts","content":"new"}';
+    expect(covers("family", edit("b"), edit("c"))).toBe(true);
+    expect(covers("family", edit("b"), write)).toBe(true);
+    expect(covers("family", edit("b"), edit("b", "/w/b.ts"))).toBe(false);
+    expect(covers("family", edit("b"), edit("b", "/w/a.ts/../b.ts"))).toBe(false);
   });
 });
 

@@ -5,7 +5,7 @@ import { useEffect, useId } from "react";
 const previousTokenTextById = new Map<string, string>();
 
 export function TokenCount({ value }: { value: number }) {
-  return <AnimatedCharacters text={formatTokens(value)} className="font-mono tabular-nums tracking-tight text-zinc-500" />;
+  return <AnimatedCharacters text={formatTokens(value)} className="tabular-nums" />;
 }
 
 export function AnimatedCharacters({ text, className = "" }: { text: string; className?: string }) {
@@ -21,7 +21,7 @@ export function AnimatedCharacters({ text, className = "" }: { text: string; cla
   }, [id, text]);
 
   return (
-    <span className={`inline-flex items-center gap-0.5 ${className}`}>
+    <span className={`inline-flex items-center ${className}`}>
       {chars.map((char, index) => {
         const previousChar = previousText[index];
         const changed = previousChar !== char;

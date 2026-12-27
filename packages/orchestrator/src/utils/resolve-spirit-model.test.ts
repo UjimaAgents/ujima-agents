@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type * as UjimaLlm from '@ujima/llm';
 import { resolveSpiritModel, defaultResolveProviderName, defaultResolveModelId } from './to-model-messages.js';
 
-vi.mock('@ujima/llm', () => ({
+vi.mock('@ujima/llm', async (importOriginal) => ({
+  ...(await importOriginal<typeof UjimaLlm>()),
   selectLanguageModel: vi.fn((input) => ({ input })),
 }));
 
@@ -65,7 +67,6 @@ describe('resolveSpiritModel', () => {
     const result = (await resolveSpiritModel({
       organizationId: 'org-1',
       memberId: 'agent-1',
-      role: 'worker',
       member: { id: 'agent-1', name: 'agent-1' },
       team,
       getProviderCredential: getKey,
@@ -104,7 +105,6 @@ describe('resolveSpiritModel', () => {
       const result = (await resolveSpiritModel({
         organizationId: 'org-1',
         memberId: 'agent-1',
-        role: 'worker',
         member: { id: 'agent-1', name: 'agent-1', llm: 'openai', model: 'gpt-5.4-mini' },
         team,
         getProviderCredential: () => null,
@@ -115,6 +115,31 @@ describe('resolveSpiritModel', () => {
 
       expect(result.input.kind).toBe('openai-codex');
       expect(result.input.modelId).toBe('gpt-5.4-mini');
+    } finally {
+      await rm(homeDir, { recursive: true, force: true });
+    }
+  });
+
+  it('uses the OpenAI API when the Codex login is an API key', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'ujima-codex-auth-'));
+    try {
+      await writeFile(join(homeDir, 'auth.json'), JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: 'sk-fake' }));
+      vi.stubEnv('CODEX_HOME', homeDir);
+      const result = (await resolveSpiritModel({
+        organizationId: 'org-1',
+        memberId: 'agent-1',
+        member: { id: 'agent-1', name: 'agent-1' },
+        team: buildTeam({
+          agentName: 'agent-1',
+          roleName: 'engineer',
+          rolePreferredProvider: 'openai-codex',
+          providers: { 'openai-codex': { kind: 'openai-codex', defaultModel: 'gpt-5.4-mini' } },
+        }),
+        getProviderCredential: () => null,
+        resolveProviderName: defaultResolveProviderName,
+        resolveModelId: defaultResolveModelId,
+      })) as unknown as { input: object };
+      expect(result.input).toMatchObject({ kind: 'openai', apiKey: 'sk-fake', codexToken: undefined });
     } finally {
       await rm(homeDir, { recursive: true, force: true });
     }
@@ -140,7 +165,6 @@ describe('resolveSpiritModel', () => {
       const result = (await resolveSpiritModel({
         organizationId: 'org-1',
         memberId: 'agent-1',
-        role: 'worker',
         member: { id: 'agent-1', name: 'agent-1', llm: 'anthropic', model: 'claude-sonnet-4-6' },
         team,
         getProviderCredential: () => null,
@@ -154,6 +178,60 @@ describe('resolveSpiritModel', () => {
     } finally {
       await rm(homeDir, { recursive: true, force: true });
     }
+  });
+
+  it('uses a local Ollama provider that was saved without a key', async () => {
+    const team = buildTeam({
+      agentName: 'agent-1',
+      roleName: 'engineer',
+      rolePreferredProvider: 'ollama',
+      roleModel: 'llama3.1',
+      providers: { ollama: { kind: 'ollama' } },
+    });
+    const result = (await resolveSpiritModel({
+      organizationId: 'org-1',
+      memberId: 'agent-1',
+      member: { id: 'agent-1', name: 'agent-1' },
+      team,
+      getProviderCredential: () => null,
+      resolveProviderName: defaultResolveProviderName,
+      resolveModelId: defaultResolveModelId,
+    })) as unknown as { input: { kind: string; modelId: string; apiKey?: string } };
+
+    expect(result.input).toMatchObject({ kind: 'ollama', modelId: 'llama3.1' });
+    // An empty string would reach the SDK as a real (invalid) key.
+    expect(result.input.apiKey).toBeUndefined();
+  });
+
+  describe('an agent set to Ollama, which nobody added in Settings', () => {
+    const resolveOllama = (model?: string) =>
+      resolveSpiritModel({
+        organizationId: 'org-1',
+        memberId: 'agent-1',
+        member: { id: 'agent-1', name: 'agent-1', llm: 'ollama', model },
+        team: buildTeam({
+          agentName: 'agent-1',
+          roleName: 'engineer',
+          rolePreferredProvider: 'openai',
+          providers: { openai: { kind: 'openai' } },
+        }),
+        getProviderCredential: () => null,
+        resolveProviderName: defaultResolveProviderName,
+        resolveModelId: defaultResolveModelId,
+      });
+
+    it('runs on the local server without a key', async () => {
+      expect(await resolveOllama('qwen3:8b')).toMatchObject({
+        input: { kind: 'ollama', modelId: 'qwen3:8b', apiKey: undefined },
+      });
+    });
+
+    it('asks for a model, not for a key, when none is set', async () => {
+      await expect(resolveOllama()).rejects.toMatchObject({
+        code: 'model_not_found',
+        message: expect.stringContaining('"ollama" has no model'),
+      });
+    });
   });
 
   it('throws when neither the preferred nor any fallback is usable', async () => {
@@ -171,7 +249,6 @@ describe('resolveSpiritModel', () => {
       resolveSpiritModel({
         organizationId: 'org-1',
         memberId: 'agent-1',
-        role: 'worker',
         member: { id: 'agent-1', name: 'agent-1' },
         team,
         getProviderCredential: getKey,
@@ -201,7 +278,6 @@ describe('resolveSpiritModel', () => {
     const result = (await resolveSpiritModel({
       organizationId: 'org-1',
       memberId: 'agent-1',
-      role: 'worker',
       member: { id: 'agent-1', name: 'agent-1', llm: 'google', model: 'gemini-3.1-pro' },
       team,
       getProviderCredential: getKey,
@@ -235,7 +311,6 @@ describe('resolveSpiritModel', () => {
     const result = (await resolveSpiritModel({
       organizationId: 'org-1',
       memberId: 'agent-1',
-      role: 'worker',
       member: { id: 'agent-1', name: 'agent-1', llm: 'google' },
       team,
       getProviderCredential: getKey,
@@ -270,7 +345,6 @@ describe('resolveSpiritModel', () => {
     const result = (await resolveSpiritModel({
       organizationId: 'org-1',
       memberId: 'agent-1',
-      role: 'worker',
       member: { id: 'agent-1', name: 'agent-1', llm: 'google' },
       team,
       getProviderCredential: getKey,
@@ -303,7 +377,6 @@ describe('resolveSpiritModel', () => {
       resolveSpiritModel({
         organizationId: 'org-1',
         memberId: 'agent-1',
-        role: 'worker',
         member: { id: 'agent-1', name: 'agent-1', llm: 'google' },
         team,
         getProviderCredential: getKey,

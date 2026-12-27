@@ -12,9 +12,9 @@ function agentLoopDir(): string {
   );
 }
 
-// Default ON for dev; set UJIMA_AGENT_LOOP_LOGS=0 to disable.
+// Off unless asked for: the files hold full prompts and tool output in plain text.
 function isEnabled(): boolean {
-  return process.env.UJIMA_AGENT_LOOP_LOGS !== '0';
+  return process.env.UJIMA_AGENT_LOOP_LOGS === '1';
 }
 
 export interface AgentLoopLogEntry {
@@ -70,7 +70,7 @@ function reconstructMessagesAtStep(
   priorSteps: AgentLoopStep[],
   stepIndex: number,
 ): ModelMessage[] {
-  const out: ModelMessage[] = initialMessages ? structuredClone(initialMessages) : [];
+  const out: ModelMessage[] = initialMessages ? [...initialMessages] : [];
   for (let i = 0; i < stepIndex; i++) {
     const prev = priorSteps[i];
     if (!prev) continue;
@@ -140,6 +140,7 @@ export class AgentLoopLogger {
     messages?: ModelMessage[];
     tools?: ToolSet;
   }) {
+    if (!isEnabled()) return;
     this.context.agentId = info.agentId;
     this.context.threadId = info.threadId;
     this.context.channelId = info.channelId;

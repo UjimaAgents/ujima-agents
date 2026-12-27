@@ -113,11 +113,12 @@ export function buildWorkflowRunView(repo: Repository, run: WorkflowRun): Workfl
 export function buildWorkflowApprovalView(
   repo: Repository,
   organizationId: string,
+  mayRead: (run: WorkflowRun) => boolean,
 ): WorkflowApprovalsResponse {
   const memberName = makeMemberNameResolver(repo, organizationId);
   const approvals: WorkflowApprovalView[] = [];
 
-  for (const run of repo.listWorkflowRuns(organizationId, 'awaiting_approval')) {
+  for (const run of repo.listWorkflowRuns(organizationId, 'awaiting_approval').filter(mayRead)) {
     const nodeRuns = repo.listWorkflowNodeRuns(run.id);
     const gates = nodeRuns.filter((nodeRun) => nodeRun.status === 'awaiting_approval');
     if (gates.length === 0) continue;
@@ -151,7 +152,7 @@ export function buildWorkflowApprovalView(
 
   const toolApprovals: WorkflowToolApprovalView[] = [];
   const pending = repo.listPendingApprovals(organizationId);
-  for (const run of repo.listWorkflowRuns(organizationId, 'running')) {
+  for (const run of repo.listWorkflowRuns(organizationId, 'running').filter(mayRead)) {
     const childNodeByRun = new Map(
       repo
         .listWorkflowNodeRuns(run.id)

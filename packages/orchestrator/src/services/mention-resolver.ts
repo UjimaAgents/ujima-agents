@@ -80,16 +80,12 @@ export function buildMemberMentionEntries(
  * construction.
  *
  * Exposes only the repo methods it needs — a narrower port than the full
- * ConversationRepository.
+ * ApiRepository.
  */
 export interface MentionResolverRepo {
   listMembers(
     organizationId: string,
   ): { id: string; name: string; kind?: string }[];
-  getChannel(
-    organizationId: string,
-    channelId: string,
-  ): Channel | null;
 }
 
 export class MentionResolver {
@@ -157,16 +153,17 @@ export class MentionResolver {
     explicitMentionIds: string[],
   ): string[] {
     const mentionIds = new Set<string>(explicitMentionIds);
+    if (!content.includes('@')) return [...mentionIds];
+    const members = this.repo.listMembers(organizationId);
     const registry = buildMentionHandleRegistry(
-      this.memberMentionEntries(organizationId, (member) => member.id),
+      buildMemberMentionEntries(members, (member) => member.id),
     );
 
     scanMentionsInContent(content, registry, {
       allowAll: senderKind !== AGENT_KIND,
       onAll: () => {
-        for (const memberId of this.resolveAllMentionIds(organizationId, channel)) {
-          mentionIds.add(memberId);
-        }
+        const ids = channel?.memberIds.length ? channel.memberIds : members.map((member) => member.id);
+        for (const id of ids) mentionIds.add(id);
       },
     });
 
@@ -177,74 +174,22 @@ export class MentionResolver {
     return [...mentionIds];
   }
 
-  /**
-   * Preserve mention IDs that were explicitly set on a message but cannot be
-   * inferred from the current body text (used when editing a message).
-   */
-  inferExplicitMentionIds(organizationId: string, message: Message): string[] {
-    const channel = message.channelId
-      ? this.repo.getChannel(organizationId, message.channelId)
-      : null;
-    const parsedFromBody = new Set(
-      this.resolveMentionIds(
-        organizationId,
-        message.content,
-        channel,
-        message.senderKind,
-        [],
-      ),
-    );
-    return message.mentions.filter(
-      (memberId) => !parsedFromBody.has(memberId),
-    );
-  }
-
-  /**
-   * Resolve display names for @mention handles found in content.
-   */
-  resolveMentionNames(
-    organizationId: string,
-    content: string,
-    channel: Channel | null,
-  ): string[] {
-    const registry = buildMentionHandleRegistry(
-      this.memberMentionEntries(organizationId, (member) => member.name),
-    );
-
-    scanMentionsInContent(content, registry, {
-      allowAll: true,
-      skipAllInDm: channel?.kind === 'dm',
-      onAll: () => {
-        registry.values.add('all');
-      },
-    });
-
-    return [...registry.values];
-  }
-
-  /**
-   * Get all member IDs that could be mentioned — either the channel's members
-   * or the entire org roster.
-   */
-  resolveAllMentionIds(
-    organizationId: string,
-    channel: Channel | null,
-  ): string[] {
-    if (channel?.memberIds.length) {
-      return channel.memberIds;
-    }
-    return this.repo
-      .listMembers(organizationId)
-      .map((member) => member.id);
-  }
-
-  private memberMentionEntries(
-    organizationId: string,
-    valueOf: (member: { id: string; name: string }) => string,
-  ): { handle: string; value: string }[] {
-    return buildMemberMentionEntries(
-      this.repo.listMembers(organizationId),
-      valueOf,
-    );
+  /** Build handles lazily once per page. Only the matched names belong to a single message. */
+  createNameResolver(organizationId: string) {
+    let registry: ReturnType<typeof buildMentionHandleRegistry> | undefined;
+    return (content: string, channel: Channel | null): string[] => {
+      if (!content.includes('@')) return [];
+      registry ??= buildMentionHandleRegistry(
+        buildMemberMentionEntries(this.repo.listMembers(organizationId), (member) => member.name),
+      );
+      const { values } = registry;
+      values.clear();
+      scanMentionsInContent(content, registry, {
+        allowAll: true,
+        skipAllInDm: channel?.kind === 'dm',
+        onAll: () => values.add('all'),
+      });
+      return [...values];
+    };
   }
 }

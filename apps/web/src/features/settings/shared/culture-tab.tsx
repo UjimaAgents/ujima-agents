@@ -1,19 +1,15 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BookText, PencilLine, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
+import { BookOpen, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
 import { FieldShell, TextArea, TextInput } from "@/components/ui/form-fields";
-import { ConfirmDialog } from "@/features/settings/shared/confirm-dialog";
-import { SettingsErrorAlert } from "@/features/settings/shared/settings-alert";
-import {
-  SettingsBadge,
-  SettingsGhostIconButton,
-  SettingsPrimaryButton,
-  SettingsSecondaryButton,
-} from "@/features/settings/shared/settings-buttons";
-import { SettingsEmptyState } from "@/features/settings/shared/settings-empty-state";
-import { SettingsList, SettingsListRow, SettingsRowIcon } from "@/features/settings/shared/settings-list-row";
-import { SettingsSection } from "@/features/settings/shared/settings-section";
+import { MenuItem, MoreMenu } from "@/components/ui/menu";
+import { Modal } from "@/components/ui/modal";
+import { Notice } from "@/components/ui/notice";
+import { Chip, Group, Loading, Row, Toggle } from "@/components/ui/parts";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
 import { settingsFetch, settingsFetchVoid } from "@/features/settings/shared/settings-api";
 
@@ -63,6 +59,19 @@ function formatProcedureName(name: string): string {
     .slice(0, 64);
 }
 
+/** The stored name is a file name; people read it as a title. */
+function ruleTitle(name: string): string {
+  const words = name.replaceAll("-", " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function formatDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  return date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: sameYear ? undefined : "numeric" });
+}
+
 export const CultureTab = memo(function CultureTab({ organizationId, channelId, members }: CultureTabProps) {
   const [items, setItems] = useState<ProcedureSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -84,12 +93,6 @@ export const CultureTab = memo(function CultureTab({ organizationId, channelId, 
     () => new Map((members ?? []).map((member) => [member.id, member.name])),
     [members],
   );
-  const editingName = editing ? formatProcedureName(editing.name) : "";
-  const helperName = editing
-    ? editing.existing
-      ? "This name is fixed after creation."
-      : "We will format this into a file-safe slug on save."
-    : "";
 
   const refresh = useCallback(async () => {
     if (!organizationId) return;
@@ -122,6 +125,7 @@ export const CultureTab = memo(function CultureTab({ organizationId, channelId, 
   }, [refresh]);
 
   const beginAdd = useCallback(() => {
+    setError(null);
     setEditing({
       name: "",
       body: "",
@@ -137,7 +141,7 @@ export const CultureTab = memo(function CultureTab({ organizationId, channelId, 
       const body = await settingsFetch<DetailResponse>(
         `${base}/${encodeURIComponent(name)}?organizationId=${encodeURIComponent(organizationId)}`,
         {},
-        "Failed to load procedure",
+        "Failed to load the rule",
       );
       setEditing({
         name: body.procedure.name,
@@ -148,12 +152,19 @@ export const CultureTab = memo(function CultureTab({ organizationId, channelId, 
       });
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Failed to load procedure.",
+        err instanceof Error ? err.message : "Failed to load the rule.",
       );
     }
   }, [base, organizationId]);
 
-  const cancelEdit = useCallback(() => setEditing(null), []);
+  const cancelEdit = useCallback(() => {
+    setEditing(null);
+    setError(null);
+  }, []);
+  const cancelRemove = useCallback(() => {
+    setPendingRemove(null);
+    setError(null);
+  }, []);
 
   const submit = useCallback(async () => {
     if (!editing) return;
@@ -167,7 +178,7 @@ export const CultureTab = memo(function CultureTab({ organizationId, channelId, 
       return;
     }
     if (editing.body.trim().length < 1) {
-      setError("Body is required.");
+      setError("Rule is required.");
       return;
     }
     setBusy(true);
@@ -217,200 +228,150 @@ export const CultureTab = memo(function CultureTab({ organizationId, channelId, 
     () => [...items].sort((a, b) => a.name.localeCompare(b.name)),
     [items],
   );
-  const formatUpdatedAt = useCallback((value: string) => {
-    const date = new Date(value);
-    return Number.isNaN(date.getTime())
-      ? value
-      : new Intl.DateTimeFormat(undefined, {
-          dateStyle: "medium",
-          timeStyle: "short",
-        }).format(date);
-  }, []);
-  const formatUpdatedBy = useCallback(
-    (value: string) => memberNames.get(value) ?? "Unknown member",
-    [memberNames],
+  const changed = (item: ProcedureSummary) =>
+    `Changed by ${memberNames.get(item.updatedBy) ?? "Unknown member"}, ${formatDate(item.updatedAt)}, version ${item.version}`;
+  const enforcedChip = (item: ProcedureSummary) => (item.enforced ? <Chip tone="you">Enforced</Chip> : null);
+  const moreMenu = (item: ProcedureSummary, withEdit: boolean) => (
+    <MoreMenu name={ruleTitle(item.name)}>
+      {withEdit ? <MenuItem onClick={() => void beginEdit(item.name)}>Edit</MenuItem> : null}
+      <MenuItem danger onClick={() => setPendingRemove(item.name)}>
+        Delete
+      </MenuItem>
+    </MoreMenu>
+  );
+  const addButton = (
+    <Button kind={isOrg ? "main" : "soft"} onClick={beginAdd}>
+      <Plus aria-hidden="true" />
+      {isOrg ? "New rule" : "Add rule"}
+    </Button>
   );
 
   return (
-    <div className="space-y-6">
-      <SettingsTabActions>
-        <SettingsPrimaryButton onClick={beginAdd} disabled={Boolean(editing)}>
-          <Sparkles className="h-4 w-4" />
-          Add procedure
-        </SettingsPrimaryButton>
-      </SettingsTabActions>
+    <div className="flex flex-col gap-2">
+      {isOrg ? <SettingsTabActions>{addButton}</SettingsTabActions> : (
+        <h3 className="text-small font-medium text-faint">Channel rules</h3>
+      )}
 
-      {error ? (
-        <SettingsErrorAlert message={error} onDismiss={() => setError(null)} />
-      ) : null}
+      {error && !editing && !pendingRemove ? <Notice kind="bad" title={error} onDismiss={() => setError(null)} /> : null}
 
-      {editing ? (
-        <SettingsSection
-          title={editing.existing ? "Edit procedure" : "New procedure"}
-          description={helperName}
-        >
-          <div className="grid gap-4 md:grid-cols-2">
-            <FieldShell
-              label="Name"
-              htmlFor="culture-name"
-              hint="We turn spaces and punctuation into a clean file name."
-            >
+      {loading ? (
+        <Loading />
+      ) : sortedItems.length === 0 ? (
+        isOrg ? (
+          <EmptyState icon={BookOpen} title="No rules yet" description="Write down what every agent must keep to." />
+        ) : (
+          <p className="text-sub text-mute">No rules for this channel yet.</p>
+        )
+      ) : isOrg ? (
+        <Group label="Rules">
+          {sortedItems.map((item) => (
+            <Row
+              key={item.name}
+              primary={ruleTitle(item.name)}
+              badge={enforcedChip(item)}
+              secondary={
+                <>
+                  <p>{item.description}</p>
+                  <p className="text-small">{changed(item)}</p>
+                </>
+              }
+              actions={
+                <>
+                  <Button kind="soft" size="sm" onClick={() => void beginEdit(item.name)}>
+                    Edit
+                  </Button>
+                  {moreMenu(item, false)}
+                </>
+              }
+            />
+          ))}
+        </Group>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {sortedItems.map((item) => (
+            <li key={item.name} className="flex items-start gap-1 rounded-[20px] bg-fill py-3 pr-2 pl-4">
+              <div className="min-w-0 flex-1 leading-[21px] break-words">
+                <p className="font-bold">
+                  {ruleTitle(item.name)} {enforcedChip(item)}
+                </p>
+                <p className="text-sub text-mute">{item.description}</p>
+                <p className="mt-1 text-label text-mute">{changed(item)}</p>
+              </div>
+              {moreMenu(item, true)}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!isOrg ? addButton : null}
+
+      <Modal
+        isOpen={Boolean(editing)}
+        onClose={cancelEdit}
+        title={editing?.existing ? "Edit rule" : "New rule"}
+        footer={
+          <>
+            <Button kind="soft" onClick={cancelEdit}>
+              Cancel
+            </Button>
+            <Button busy={busy} onClick={() => void submit()}>
+              {editing?.existing ? "Save" : "Create rule"}
+            </Button>
+          </>
+        }
+      >
+        {editing ? (
+          <div className="flex flex-col gap-4.5">
+            <FieldShell label="Name" htmlFor="culture-name">
               <TextInput
                 id="culture-name"
-                value={editing.name}
+                value={editing.existing ? ruleTitle(editing.name) : editing.name}
                 disabled={editing.existing}
-                placeholder="Pages stay open"
                 onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-                onBlur={() => {
-                  if (editing.existing) return;
-                  const next = formatProcedureName(editing.name);
-                  if (next !== editing.name) setEditing({ ...editing, name: next });
-                }}
               />
-              {editing.name && !editing.existing ? (
-                <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
-                  Saved as <span className="font-mono text-zinc-700 dark:text-zinc-200">{editingName}</span>
-                </p>
-              ) : null}
             </FieldShell>
-
-            <FieldShell
-              label="Description"
-              htmlFor="culture-description"
-              hint="Short. Human. One line is enough."
-            >
+            <FieldShell label="Description" htmlFor="culture-description">
               <TextInput
                 id="culture-description"
                 value={editing.description}
                 maxLength={200}
-                placeholder="What this procedure keeps true."
-                onChange={(e) =>
-                  setEditing({ ...editing, description: e.target.value })
-                }
+                onChange={(e) => setEditing({ ...editing, description: e.target.value })}
               />
             </FieldShell>
-          </div>
-
-          <FieldShell
-            label="Body"
-            htmlFor="culture-body"
-            hint="Write the actual guidance or rule text."
-          >
-            <TextArea
-              id="culture-body"
-              rows={8}
-              value={editing.body}
-              onChange={(e) => setEditing({ ...editing, body: e.target.value })}
-              placeholder="When you ... do ..."
-              className="font-mono text-sm"
-            />
-          </FieldShell>
-
-          {isOrg ? (
-            <label className="flex items-center gap-3 rounded-2xl border border-zinc-200 px-4 py-3 text-sm text-zinc-700 dark:border-zinc-800 dark:text-zinc-300">
-              <input
-                type="checkbox"
-                checked={editing.enforced}
-                onChange={(e) =>
-                  setEditing({ ...editing, enforced: e.target.checked })
-                }
-                className="h-4 w-4 rounded border-zinc-300 text-violet-600 focus:ring-violet-500"
+            <FieldShell label="Rule" htmlFor="culture-body">
+              <TextArea
+                id="culture-body"
+                rows={6}
+                value={editing.body}
+                onChange={(e) => setEditing({ ...editing, body: e.target.value })}
               />
-              <ShieldCheck className="h-4 w-4 text-amber-600" aria-hidden />
-              Mark as LAW
-              <span className="text-zinc-500 dark:text-zinc-400">(max 3 per workspace)</span>
-            </label>
-          ) : null}
-
-          <div className="flex flex-wrap items-center gap-2">
-            <SettingsPrimaryButton
-              onClick={() => void submit()}
-              disabled={busy}
-            >
-              {busy ? "Saving…" : editing.existing ? "Save changes" : "Create"}
-            </SettingsPrimaryButton>
-            <SettingsSecondaryButton onClick={cancelEdit}>
-              Cancel
-            </SettingsSecondaryButton>
+            </FieldShell>
+            {isOrg ? (
+              <div className="flex items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="font-bold">Enforced</p>
+                  <p className="text-small text-mute">At most 3 rules in a workspace.</p>
+                </div>
+                <Toggle
+                  label="Enforced"
+                  checked={editing.enforced}
+                  onChange={(enforced) => setEditing({ ...editing, enforced })}
+                />
+              </div>
+            ) : null}
+            {error ? <Notice kind="bad" title={error} /> : null}
           </div>
-        </SettingsSection>
-      ) : null}
-
-      <SettingsSection
-        title="Procedures"
-        description={isOrg ? "Workspace rules and norms." : "Channel-specific norms."}
-      >
-        {loading ? (
-          <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading…</p>
-        ) : sortedItems.length === 0 ? (
-          <SettingsEmptyState
-            icon={BookText}
-            title={`No ${isOrg ? "workspace" : "channel"} culture yet`}
-            description="Add one procedure or LAW to make this culture explicit."
-            action={!editing ? (
-              <SettingsPrimaryButton onClick={beginAdd}>
-                <Sparkles className="h-4 w-4" />
-                Add procedure
-              </SettingsPrimaryButton>
-            ) : undefined}
-          />
-        ) : (
-          <SettingsList>
-            {sortedItems.map((item) => (
-              <SettingsListRow
-                key={item.name}
-                leading={<SettingsRowIcon icon={Sparkles} />}
-                primary={<span className="font-mono">{item.name}</span>}
-                secondary={
-                  <div className="space-y-1">
-                    <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
-                      {item.description}
-                    </p>
-                    <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
-                      Updated {formatUpdatedAt(item.updatedAt)} by {formatUpdatedBy(item.updatedBy)}
-                    </p>
-                  </div>
-                }
-                badge={
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {item.enforced ? (
-                      <SettingsBadge variant="warning">
-                        <ShieldCheck className="h-3 w-3" />
-                        LAW
-                      </SettingsBadge>
-                    ) : null}
-                    <SettingsBadge variant="violet">v{item.version}</SettingsBadge>
-                  </div>
-                }
-                actions={
-                  <>
-                    <SettingsSecondaryButton
-                      onClick={() => void beginEdit(item.name)}
-                    >
-                      <PencilLine className="h-3.5 w-3.5" />
-                      Edit
-                    </SettingsSecondaryButton>
-                    <SettingsGhostIconButton
-                      title="Remove procedure"
-                      onClick={() => setPendingRemove(item.name)}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </SettingsGhostIconButton>
-                  </>
-                }
-              />
-            ))}
-          </SettingsList>
-        )}
-      </SettingsSection>
+        ) : null}
+      </Modal>
 
       <ConfirmDialog
         isOpen={Boolean(pendingRemove)}
-        onClose={() => setPendingRemove(null)}
-        title="Remove culture pack"
-        message={`Remove "${pendingRemove}"?`}
-        confirmLabel="Remove"
+        onClose={cancelRemove}
+        title="Delete rule"
+        message={`Delete "${ruleTitle(pendingRemove ?? "")}"? Agents stop reading it.`}
+        confirmLabel="Delete rule"
+        danger
         busy={busy}
+        errorMessage={error ?? undefined}
         onConfirm={remove}
       />
     </div>

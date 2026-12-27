@@ -27,14 +27,16 @@ export async function GET(request: Request) {
     );
   }
 
+  let memberId: string;
   try {
     const authState = await getServerAuthState();
-    if (!authState.authenticated || authState.user?.organizationId !== organizationId) {
+    if (!authState.member || authState.user?.organizationId !== organizationId) {
       return NextResponse.json(
         { code: "ERR_FORBIDDEN", message: "Unauthorized for this organization." },
         { status: 403 },
       );
     }
+    memberId = authState.member.id;
   } catch {
     return NextResponse.json(
       { code: "ERR_UNAUTHORIZED", message: "Sign in before opening notifications." },
@@ -43,13 +45,7 @@ export async function GET(request: Request) {
   }
 
   return createSocketEventStream(request, {
-    subscription: {
-      organizationId,
-      channelIds: [],
-      threadIds: [],
-      memberIds: [],
-      runIds: [],
-    },
+    subscription: { organizationId, memberId },
     events: WORKSPACE_EVENTS,
   });
 }
@@ -64,4 +60,5 @@ const WORKSPACE_EVENTS = [
   SocketEventNames.runUpdated,
   SocketEventNames.runCompleted,
   SocketEventNames.workflowRunUpdated,
+  SocketEventNames.callUpdated,
 ] satisfies readonly SocketEventName[];

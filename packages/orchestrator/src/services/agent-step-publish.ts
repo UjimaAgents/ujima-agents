@@ -6,7 +6,7 @@ import { appendGoalTaskToolCalls } from './goal-task-card.js';
 import { appendScheduleToolCalls } from './schedule-card.js';
 import { buildAgentMessage } from './message-factory.js';
 import type { AgentLoopStep } from './agent-loop.js';
-import { normalizeToDottedToolName, runUsedThreadPublishingTool, stepContainsSilentTerminator } from './run-reply-guard.js';
+import { normalizeToDottedToolName, runUsedThreadPublishingTool } from './run-reply-guard.js';
 
 export interface StepPublicationTerminatorState {
   sawTerminatingTool: boolean;
@@ -16,8 +16,6 @@ export interface PrepareAgentStepPublicationInput {
   step: AgentLoopStep;
   teamRoot: string;
   reasoningFallback?: string;
-  allowEmptyWithoutArtifact?: boolean;
-  suppressSilentTerminatorText?: boolean;
   terminatorState?: StepPublicationTerminatorState;
   resolveRunStepArtifact?: (lastToolCallId?: string) => Promise<MessageToolCall | undefined>;
   isStepTerminated?: (step: AgentLoopStep) => boolean;
@@ -32,7 +30,6 @@ export interface PreparedAgentStepPublication {
   reasoningContent?: string;
   artifactPublished: boolean;
   stepText: string;
-  toolCallCount: number;
 }
 
 export function composedStepToolCalls(prepared: PreparedAgentStepPublication): MessageToolCall[] {
@@ -53,7 +50,7 @@ export function composedStepToolCalls(prepared: PreparedAgentStepPublication): M
 
 /**
  * The single step→messages assembler used by every publication path
- * (spirit bubbles, direct-run live steps, final reply trace). Splits
+ * (live steps, final reply trace). Splits
  * content parts, gates tool calls and reasoning onto the last part,
  * and stamps the shared metadata. Callers only choose the transport.
  */
@@ -131,11 +128,7 @@ export async function prepareAgentStepPublication(
     if (stepTerminatedRun) terminatorState.sawTerminatingTool = true;
   }
 
-  if (input.suppressSilentTerminatorText && stepContainsSilentTerminator(input.step)) {
-    return null;
-  }
-
-  if (!stepText && !artifact && cards.length === 0 && !input.allowEmptyWithoutArtifact) {
+  if (!stepText && !artifact && cards.length === 0) {
     return null;
   }
 
@@ -154,7 +147,6 @@ export async function prepareAgentStepPublication(
     reasoningContent,
     artifactPublished: Boolean(artifact),
     stepText,
-    toolCallCount: normalizedToolCalls.length,
   };
 }
 

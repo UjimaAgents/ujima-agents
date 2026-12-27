@@ -1,6 +1,8 @@
 import {
   ApprovalRequestSchema,
-  MemberSchema,
+  MemberAlertFailedEventSchema,
+  MessageReactionEventSchema,
+  MessageTakenEventSchema,
   MessageSchema,
   RunChunkEventSchema,
   RunStateSchema,
@@ -16,9 +18,8 @@ import {
   type RunTokenUsageEvent,
 } from "@ujima/shared/browser";
 import type { ApprovalCardData, ChatMessageData } from "./components/chat";
-import type { ConversationMessageMetadata, ConversationStreamEnvelope } from "./conversation-transport";
+import type { ConversationLiveEnvelope, ConversationMessageMetadata } from "./conversation-transport";
 import {
-  presenceToActivityState,
   runStatusToActivityState,
   type ActivityState,
 } from "./activity-state";
@@ -27,20 +28,17 @@ import {
   approvalToActivity,
   memberAlertedToActivity,
   memberAlertFailedToActivity,
-  memberToActivity,
   messageToActivity,
-  presenceToActivity,
   runToActivity,
   socketEventToActivity,
   toolToActivity,
-  type MemberAlertFailedPayload,
   type MemberAlertedPayload,
 } from "./activity-events";
 import { formatTimestamp } from "./lib/format-timestamp";
+import { runFailureMessage, type RunFailureDetail } from "./run-failure";
 
 export interface StreamEventActions {
   appendActivity(event: ActivityEvent): void;
-  appendMember(member: Member): void;
   appendRunChunk(chunk: RunChunkEvent, expectedConversationKey: string): void;
   flushRunChunks(expectedConversationKey: string): void;
   receiveMessage(
@@ -51,7 +49,9 @@ export interface StreamEventActions {
     expectedConversationKey?: string,
   ): void;
   removeMessage(id: string): void;
-  setConversationError(message: string | undefined): void;
+  patchMessage(messageId: string, patch: Pick<ChatMessageData, "reactions" | "takenBy">): void;
+  /** `detail` is set when the error comes from a failed run (enables Retry / settings links). */
+  setConversationError(message: string | undefined, detail?: RunFailureDetail): void;
   setLoading(loading: boolean): void;
   setMemberActivity(memberId: string, activity: ActivityState): void;
   storeMembers: Member[];
@@ -66,7 +66,7 @@ export interface StreamEventActions {
 }
 
 export function handleStreamEvent(
-  envelope: Exclude<ConversationStreamEnvelope, { type: "ready" } | { type: "error" }>,
+  envelope: ConversationLiveEnvelope,
   actions: StreamEventActions,
 ): void {
   if (envelope.type !== "socket") return;
@@ -84,6 +84,16 @@ export function handleStreamEvent(
       if (message.senderKind === "agent") {
         actions.setConversationError(undefined);
       }
+      return;
+    }
+    case "message:reaction": {
+      const parsed = MessageReactionEventSchema.safeParse(envelope.payload);
+      if (parsed.success) actions.patchMessage(parsed.data.messageId, { reactions: parsed.data.reactions });
+      return;
+    }
+    case "message:taken": {
+      const parsed = MessageTakenEventSchema.safeParse(envelope.payload);
+      if (parsed.success) actions.patchMessage(parsed.data.messageId, { takenBy: parsed.data.takenBy });
       return;
     }
     case "approval:requested":
@@ -106,7 +116,11 @@ export function handleStreamEvent(
       if (envelope.event === "run:started") {
         actions.setConversationError(undefined);
       } else if (envelope.event === "run:completed" && run.status === "failed") {
-        actions.setConversationError(run.summary || "Agent run failed.");
+        actions.setConversationError(runFailureMessage(run), {
+          runId: run.id,
+          agentId: run.agentId,
+          errorCode: run.errorCode,
+        });
       }
       const member = actions.storeMembers.find((m) => m.id === run.agentId);
       const nextActivity = runStatusToActivityState(run.status, member?.presence);
@@ -118,6 +132,11 @@ export function handleStreamEvent(
     case "run:chunk": {
       const chunk = parseRunChunkPayload(envelope.payload);
       if (!chunk) return;
+      if (chunk.restart) {
+        actions.flushRunChunks(actions.expectedConversationKey);
+        actions.removeMessage(`stream:${chunk.runId}:${chunk.agentId}`);
+        return;
+      }
       actions.appendRunChunk(chunk, actions.expectedConversationKey);
       return;
     }
@@ -135,9 +154,11 @@ export function handleStreamEvent(
       return;
     }
     case "member.alert_failed": {
-      const failure = parseMemberAlertFailedPayload(envelope.payload);
-      if (!failure) return;
-      actions.setConversationError(failure.error);
+      const parsed = MemberAlertFailedEventSchema.safeParse(envelope.payload);
+      if (!parsed.success) return;
+      const failure = parsed.data;
+      const { runId, memberId: agentId, errorCode } = failure;
+      actions.setConversationError(failure.error, runId ? { runId, agentId, errorCode } : undefined);
       actions.setMemberActivity(failure.memberId, "error");
       actions.appendActivity(memberAlertFailedToActivity(failure));
       return;
@@ -155,37 +176,15 @@ export function handleStreamEvent(
       actions.setConversationError("Agent was @mentioned but did not reply.");
       return;
     }
-    case "member:updated": {
-      const member = parseMemberPayload(envelope.payload);
-      if (!member) return;
-      actions.appendMember(member);
-      actions.appendActivity(memberToActivity(member));
-      return;
-    }
-    case "channel:presence": {
-      const presence = parsePresencePayload(envelope.payload);
-      if (presence?.memberId) {
-        actions.setMemberActivity(presence.memberId, presenceToActivityState(presence.state));
-      }
-      actions.appendActivity(presenceToActivity(envelope.payload));
-      return;
-    }
     case "tool:called":
     case "tool:result": {
       actions.appendActivity(toolToActivity(envelope.event, envelope.payload));
       return;
     }
-    case "agent:passed":
-    case "agent:passed_with_text":
-    case "agent:ack":
-    case "agent:handoff":
-    case "decision:verification_result":
     case "wake:suppressed":
     case "run:silent_completion":
     case "run:empty_completion":
-    case "agent:mirror_suppressed":
-    case "agent:echo_suppressed":
-    case "supervisor:replied": {
+    case "agent:mirror_suppressed": {
       actions.appendActivity(socketEventToActivity(envelope.event, envelope.payload));
       return;
     }
@@ -219,17 +218,6 @@ function parseRunPayload(payload: unknown): RunState | null {
   return parsed.success ? parsed.data : null;
 }
 
-function parseMemberPayload(payload: unknown): Member | null {
-  const parsed = MemberSchema.safeParse((payload as { member?: unknown })?.member);
-  return parsed.success ? parsed.data : null;
-}
-
-function parsePresencePayload(payload: unknown): { memberId?: string; state?: string } | null {
-  const body = payload as { memberId?: unknown; state?: unknown };
-  if (typeof body.memberId !== "string" || typeof body.state !== "string") return null;
-  return { memberId: body.memberId, state: body.state };
-}
-
 function parseMemberAlertedPayload(payload: unknown): MemberAlertedPayload | null {
   const body = payload as Partial<MemberAlertedPayload>;
   if (
@@ -249,38 +237,6 @@ function parseMemberAlertedPayload(payload: unknown): MemberAlertedPayload | nul
     messageId: body.messageId,
     byMemberId: body.byMemberId,
     reason: body.reason,
-  };
-}
-
-function parseMemberAlertFailedPayload(payload: unknown): MemberAlertFailedPayload | null {
-  const body = payload as Partial<MemberAlertFailedPayload>;
-  if (
-    typeof body.organizationId !== "string" ||
-    typeof body.memberId !== "string" ||
-    typeof body.messageId !== "string" ||
-    typeof body.byMemberId !== "string" ||
-    typeof body.reason !== "string" ||
-    typeof body.stage !== "string" ||
-    typeof body.error !== "string" ||
-    typeof body.occurredAt !== "string"
-  ) {
-    return null;
-  }
-  if (!["supervisor_dispatch", "run_create", "run_failed"].includes(body.stage)) {
-    return null;
-  }
-  return {
-    organizationId: body.organizationId,
-    memberId: body.memberId,
-    channelId: body.channelId,
-    threadId: body.threadId,
-    messageId: body.messageId,
-    byMemberId: body.byMemberId,
-    reason: body.reason,
-    stage: body.stage as MemberAlertFailedPayload["stage"],
-    runId: body.runId,
-    error: body.error,
-    occurredAt: body.occurredAt,
   };
 }
 
@@ -316,6 +272,9 @@ export function messageToChatMessage(message: Message, members: Member[]): ChatM
     outputTokens: message.outputTokens,
     ...(message.metadata?.taskNudge ? { taskNudge: message.metadata.taskNudge } : {}),
     ...(message.metadata?.traceOnly ? { traceOnly: true } : {}),
+    ...(message.metadata?.reactions ? { reactions: message.metadata.reactions } : {}),
+    ...(message.metadata?.call ? { call: message.metadata.call } : {}),
+    ...(message.metadata?.takenBy ? { takenBy: message.metadata.takenBy } : {}),
     ...(message.metadata?.runId ? { streamRunId: message.metadata.runId } : {}),
     ...(messageModeTag(message.metadata) ? { tag: messageModeTag(message.metadata) } : {}),
     ...(message.metadata?.delegateMarker

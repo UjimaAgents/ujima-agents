@@ -1,4 +1,5 @@
 import type { OnboardingRequest } from "@ujima/api-schema";
+import { PROVIDER_KINDS } from "@ujima/shared/browser";
 import {
   normalizeProviderKey,
   normalizeProviderToken,
@@ -6,46 +7,12 @@ import {
 import {
   OWNER_MANAGER_SENTINEL,
   type OnboardingDraft,
-  type TeamProviderDraft,
 } from "./types";
-
-export const MIN_TEAM_AGENTS = 1;
-
-const PROVIDER_NAME_MAP: Record<string, string> = {
-  anthropic: "anthropic",
-  openai: "openai",
-  google: "google",
-  openrouter: "openrouter",
-  ollama: "ollama",
-  deepseek: "deepseek",
-  xai: "xai",
-  mistral: "mistral",
-  kimi: "kimi",
-  "zhipu": "zhipu",
-  "zhipu-ai": "zhipu",
-  "z.ai": "zhipu",
-  "z-ai": "zhipu",
-  "openai-codex": "openai-codex",
-  "anthropic-claude-code": "anthropic-claude-code",
-};
 
 export function normalizeProviderName(value: string): string | null {
   // provider.name already stores the internal token (openai / openai-codex / …)
   const normalized = normalizeProviderKey(value);
-  return PROVIDER_NAME_MAP[normalized] ?? null;
-}
-
-export function isProviderDraftComplete(provider: TeamProviderDraft): boolean {
-  const name = provider.name.trim();
-  const normalized = normalizeProviderName(name);
-  return Boolean(
-    name &&
-      normalized &&
-      (normalized === "ollama" ||
-        normalized === "openai-codex" ||
-        normalized === "anthropic-claude-code" ||
-        provider.apiKey.trim()),
-  );
+  return PROVIDER_KINDS.find((kind) => kind === normalized) ?? null;
 }
 
 function toRoleTitle(name: string) {
@@ -70,6 +37,7 @@ export function buildOnboardingRequest(draft: OnboardingDraft, attemptId?: strin
       return {
         name,
         apiKey: provider.apiKey.trim(),
+        baseUrl: provider.baseUrl?.trim() || undefined,
         authMode: name === "openai-codex" ? ("chatgpt" as const) : name === "anthropic-claude-code" ? ("claude-code" as const) : undefined,
       };
     })
@@ -89,7 +57,7 @@ export function buildOnboardingRequest(draft: OnboardingDraft, attemptId?: strin
       instructions: role.instructions.trim() || `Operate as the ${toRoleTitle(roleName)} role.`,
       provider: requireProviderName(role.llm),
       model: role.model.trim() || undefined,
-      workspaceScopes: [],
+      workspaceScopes: ["."],
       tools: [],
       channels,
       skills: [],
@@ -152,12 +120,17 @@ export function buildOnboardingRequest(draft: OnboardingDraft, attemptId?: strin
           {
             kind: provider.name,
             authMode: provider.authMode,
+            ...(provider.baseUrl ? { baseUrl: provider.baseUrl } : {}),
             models: [],
           },
         ]),
       ),
       organizationChart: { reportsTo },
-      policies: draft.policies,
+      policies: {
+        ...draft.policies,
+        // The person can go back and choose another provider after this switch.
+        decider: providerEntries.some(({ name }) => name === draft.policies.decider?.provider) ? draft.policies.decider : undefined,
+      },
     },
   };
 }

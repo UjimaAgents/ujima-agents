@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback, type ReactNode } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 const TRUNCATED_HEIGHT = 280;
 
@@ -51,36 +52,19 @@ export function ExpandableOutput({
     <div className={`relative min-w-0 max-w-full ${className}`}>
       <div
         ref={contentRef}
-        className={isExpanded ? "overflow-x-auto" : "overflow-hidden"}
+        className={`${isExpanded ? "overflow-x-auto" : "overflow-hidden"} ${
+          !isExpanded && needsTruncation ? "[mask-image:linear-gradient(to_bottom,black_70%,transparent)]" : ""
+        }`}
         style={!isExpanded ? { maxHeight: TRUNCATED_HEIGHT } : undefined}
       >
         {children}
       </div>
-      {!isExpanded && needsTruncation ? (
-        <>
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-zinc-50 via-zinc-50/70 to-transparent dark:from-zinc-900 dark:via-zinc-900/70" />
-          <div className="absolute inset-x-0 bottom-0 z-10 flex justify-center">
-            <button
-              type="button"
-              onClick={() => setIsExpanded(true)}
-              className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-zinc-950/90 px-3 py-1 text-[10px] font-semibold text-white shadow-lg shadow-black/20 backdrop-blur-md transition hover:bg-zinc-900 focus:outline-none focus:ring-2 focus:ring-violet-400/70 dark:border-white/10 dark:bg-zinc-950/90 dark:text-white"
-            >
-              Show more
-              <ChevronDown className="h-3 w-3" />
-            </button>
-          </div>
-        </>
-      ) : null}
-      {isExpanded ? (
-        <div className="flex justify-center pt-1.5 pb-0.5">
-          <button
-            type="button"
-            onClick={() => setIsExpanded(false)}
-            className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-zinc-950/90 px-3 py-1 text-[10px] font-semibold text-white shadow-lg shadow-black/20 backdrop-blur-md transition hover:bg-zinc-900 focus:outline-none focus:ring-2 focus:ring-violet-400/70 dark:border-white/10 dark:bg-zinc-950/90 dark:text-white"
-          >
-            Show less
-            <ChevronUp className="h-3 w-3" />
-          </button>
+      {needsTruncation || isExpanded ? (
+        <div className={`flex justify-center font-sans ${isExpanded ? "py-1.5" : "absolute inset-x-0 bottom-1"}`}>
+          <Button kind="soft" size="xs" aria-expanded={isExpanded} onClick={() => setIsExpanded(!isExpanded)}>
+            {isExpanded ? "Show less" : "Show more"}
+            {isExpanded ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+          </Button>
         </div>
       ) : null}
     </div>

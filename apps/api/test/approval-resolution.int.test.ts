@@ -6,10 +6,8 @@ import { createBufferLogger, createRuntimeHost, Repository, type RuntimeHost } f
 import { ApprovalRequestSchema, MemberSchema, OrganizationSchema, RunStateSchema } from '@ujima/shared';
 import { AuthService } from '@ujima/orchestrator';
 import { createTransport, type Transport } from '../src/transport/server';
-import type { LanguageModel } from 'ai';
 
 const TOKEN = 'c'.repeat(64);
-const stubLanguageModel = {} as unknown as LanguageModel;
 
 describe('approval resolution route', () => {
   let homeDir: string;
@@ -43,19 +41,7 @@ describe('approval resolution route', () => {
 
   beforeAll(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'ujima-approval-route-'));
-    host = await createRuntimeHost(
-      {
-        homeDir,
-        logger: createBufferLogger(),
-        loadAgent: async () => undefined,
-        loadTeam: async () => undefined,
-        resolveMCPDef: async (_workspaceId, id) => {
-          throw new Error(`no mcp ${id}`);
-        },
-        getModel: () => stubLanguageModel,
-      },
-      {},
-    );
+    host = await createRuntimeHost({ homeDir, logger: createBufferLogger() });
 
     const repo = new Repository(host.db.raw);
     organizationId = 'org-1';
@@ -90,7 +76,6 @@ describe('approval resolution route', () => {
     const runs = {
       getRun: (orgId: string, runId: string) =>
         orgId === organizationId && runId === runRecord.id ? runRecord : null,
-      getRunDetail: () => null,
       listRuns: () => ({ data: [], nextCursor: undefined, hasMore: false }),
       createRun: async () => runRecord,
     };
@@ -147,10 +132,7 @@ describe('approval resolution route', () => {
             bootstrap: {},
             onboarding: {},
             settings: {},
-            taskSessions: {},
             goals: {},
-            spirits: {},
-            activeSpirits: {},
           } as any),
       },
     });
@@ -160,7 +142,7 @@ describe('approval resolution route', () => {
 
   afterAll(async () => {
     await transport.close();
-    await host.shutdown({ drainMs: 500 });
+    await host.shutdown();
     await rm(homeDir, { recursive: true, force: true });
   });
 
@@ -189,6 +171,7 @@ describe('approval resolution route', () => {
     const runResponse = await fetch(`${baseUrl}/api/runs/run-1?organizationId=${organizationId}`, {
       headers: {
         authorization: `Bearer ${TOKEN}`,
+        'x-ujima-session': sessionToken,
       },
     });
     expect(runResponse.status).toBe(200);
@@ -201,6 +184,7 @@ describe('approval resolution route', () => {
     const approvalsResponse = await fetch(`${baseUrl}/api/approvals?organizationId=${organizationId}`, {
       headers: {
         authorization: `Bearer ${TOKEN}`,
+        'x-ujima-session': sessionToken,
       },
     });
     expect(approvalsResponse.status).toBe(200);

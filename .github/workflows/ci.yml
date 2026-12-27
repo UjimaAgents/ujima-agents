@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # The release workflow runs the same checks before it publishes.
+  workflow_call:
+
+permissions:
+  contents: read
+  pull-requests: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -115,13 +121,6 @@ jobs:
       - run: bun run typecheck
 
   build:
-    if: >
-      github.event_name != 'push' ||
-      github.ref != 'refs/heads/main' ||
-      !(
-        startsWith(github.event.head_commit.message, 'Merge pull request') ||
-        startsWith(github.event.head_commit.message, 'Merge branch')
-      )
     needs: install
     runs-on: ubuntu-latest
     steps:
@@ -150,9 +149,7 @@ jobs:
             turbo-${{ runner.os }}-
       - run: bun run build
 
-  # Unit tests gate PR merges. Sharded so the wall-clock per shard
-  # is roughly half the unsharded test job. Integration tests live
-  # in the integration job below and DON'T gate PRs.
+  # Sharded so the wall-clock per shard is roughly half the unsharded job.
   test-unit:
     needs: install
     runs-on: ubuntu-latest
@@ -192,18 +189,8 @@ jobs:
             --exclude '**/*.integration.test.ts' \
             --shard=${{ matrix.shard }}/2
 
-  # Integration tests. Runs:
-  #   * On every push to main
-  #   * When a PR has the `run-integration` label
-  #   * Nightly via the scheduled workflow (see schedule below)
-  # They do NOT gate PR merges by default — flip the label when a
-  # change actually touches integration-sensitive paths.
   test-integration:
     needs: install
-    if: >
-      github.event_name == 'push' ||
-      (github.event_name == 'pull_request' &&
-       contains(github.event.pull_request.labels.*.name, 'run-integration'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -233,23 +220,11 @@ jobs:
           bun run build
           bun run test:integration:ci
 
-  # PR-blocking gate: collapses the parallel jobs into one required
-  # status check. GitHub branch protection only needs to require
-  # this single job; if any of the upstream jobs fail, this one
-  # fails too.
-  ci:
-    needs: [lint, typecheck, test-unit]
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "All gating jobs passed."
-
   changes:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: ci
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
     outputs:
       pack: ${{ steps.filter.outputs.pack }}
-      vsix: ${{ steps.filter.outputs.vsix }}
     steps:
       - uses: actions/checkout@v4
 
@@ -263,13 +238,10 @@ jobs:
               - 'scripts/release/**'
               - 'package.json'
               - 'bun.lock'
-            vsix:
-              - 'apps/vscode-extension/**'
-              - 'packages/webview/**'
 
   verify-pack:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.pack == 'true'
-    needs: [ci, changes]
+    if: needs.changes.outputs.pack == 'true'
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -295,34 +267,18 @@ jobs:
           bun run release:dist
           bun run release:e2e
 
-  package-vsix:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.vsix == 'true'
-    needs: [ci, changes]
+  # The one check that branch protection has to require. It always runs, because
+  # GitHub counts a skipped required check as passed.
+  ci:
+    if: always()
+    needs: [install, lint, typecheck, build, test-unit, test-integration, changes, verify-pack]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.3.11
-          cache: true
-
-      - name: Restore Turbo cache
-        uses: actions/cache@v4
-        with:
-          path: .turbo
-          key: turbo-${{ runner.os }}-${{ hashFiles('turbo.json', 'bun.lock') }}
-          restore-keys: |
-            turbo-${{ runner.os }}-
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Package VSIX
-        run: bun --filter ujima-vscode-extension package
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ujima-vsix
-          path: apps/vscode-extension/*.vsix
-          if-no-files-found: error
+      - name: Every job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          # The pack is not checked when nothing in it changed, or for a tag.
+          jq -e 'to_entries | map(select(.value.result != "success" and
+            ((.key == "changes" or .key == "verify-pack") and .value.result == "skipped" | not)) | .key)
+            | if length == 0 then true else ("Not passed: " + join(", ") | halt_error(1)) end' <<< "$NEEDS"

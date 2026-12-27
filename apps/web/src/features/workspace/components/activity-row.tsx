@@ -1,5 +1,6 @@
 import { memo, useSyncExternalStore } from "react";
 import { ChevronRight } from "lucide-react";
+import { MemberFace } from "@/components/ui/agent-face";
 import { formatTimestamp } from "../lib/format-timestamp";
 import { describeActivity } from "../activity-events";
 
@@ -23,6 +24,7 @@ function useMinuteTick() {
 
 export const ActivityRow = memo(function ActivityRow({
   event,
+  members,
   onOpenTask,
 }: {
   event: {
@@ -33,46 +35,30 @@ export const ActivityRow = memo(function ActivityRow({
     task_id?: string;
     payload?: unknown;
   };
+  members: { id: string; name: string; kind: string }[];
   /** Called with event.task_id when the row is clicked, if present. */
   onOpenTask?: (taskId: string) => void;
 }) {
   useMinuteTick();
   const display = describeActivity(event);
+  const member = members.find((item) => item.id === event.publisher || item.name === event.publisher);
   const clickable = Boolean(event.task_id && onOpenTask);
-
-  const inner = (
-    <>
-      <div className="min-w-0 flex-1">
-        <p className="font-semibold text-zinc-900 dark:text-white">{display.title}</p>
-        <p className="text-[10px] text-zinc-500">
-          {display.detail}
-        </p>
-      </div>
-      <span className="shrink-0 text-[10px] text-zinc-400">
-        {formatTimestamp(event.timestamp)}
-      </span>
-      {clickable ? (
-        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-300 transition-colors group-hover:text-violet-500 dark:text-zinc-600" />
-      ) : null}
-    </>
-  );
-
-  if (!clickable) {
-    return (
-      <div className="rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs dark:border-zinc-800 dark:bg-zinc-950">
-        <div className="flex items-center justify-between gap-3">{inner}</div>
-      </div>
-    );
-  }
+  const Row = clickable ? "button" : "div";
 
   return (
-    <button
-      type="button"
-      onClick={() => onOpenTask?.(event.task_id as string)}
-      title="View in Tasks"
-      className="group flex w-full items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-left text-xs transition-colors hover:border-violet-300 hover:bg-violet-50/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 dark:border-zinc-800 dark:bg-zinc-950 dark:hover:border-violet-500/40 dark:hover:bg-violet-500/5"
+    <Row
+      {...(clickable
+        ? { type: "button" as const, onClick: () => onOpenTask?.(event.task_id as string), title: "View in Tasks" }
+        : {})}
+      className={`-mx-2 flex items-center gap-3 rounded-field px-2 py-2 text-left ${clickable ? "hover:bg-fill" : ""}`}
     >
-      {inner}
-    </button>
+      {member ? <MemberFace member={member} members={members} size={28} /> : null}
+      <span className="min-w-0 flex-1">
+        <span className="block text-sub">{display.title}</span>
+        <span className="block line-clamp-2 text-label break-all text-mute">{display.detail}</span>
+      </span>
+      <span className="shrink-0 text-label text-faint">{formatTimestamp(event.timestamp)}</span>
+      {clickable ? <ChevronRight className="size-4 shrink-0 text-faint" aria-hidden="true" /> : null}
+    </Row>
   );
 });

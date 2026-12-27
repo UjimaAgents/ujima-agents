@@ -1,6 +1,4 @@
 import { memo } from "react";
-import { CheckCircle2, X } from "lucide-react";
-import { TERMINAL_PANEL, TERMINAL_SECTION } from "./terminal-chrome";
 import { TerminalPane } from "./terminal-pane";
 import { BackgroundShellJobPane } from "./background-shell-job-pane";
 import { FilesystemToolPane } from "./filesystem-tool-pane";
@@ -83,7 +81,7 @@ export const TraceStep = memo(function TraceStep({
       output={step.skillRead.output}
       status={step.status}
     />
-  ) : step.toolName?.startsWith("memory.") || step.toolName?.startsWith("channel.") || step.toolName === "message" ? (
+  ) : step.toolName?.startsWith("memory.") || step.toolName?.startsWith("channel.") || step.toolName === "message" || step.toolName === "message.react" ? (
     <SemanticToolPane
       op={{
         id: step.id,
@@ -98,7 +96,7 @@ export const TraceStep = memo(function TraceStep({
       }}
     />
   ) : step.detail.trim() ? (
-    <TraceMarkdown content={step.detail} tone="text-foreground/75" />
+    <TraceMarkdown content={step.detail} tone="text-ink/75" />
   ) : null;
 
   return (
@@ -111,12 +109,12 @@ export const TraceStep = memo(function TraceStep({
           <>
             <div className="flex min-h-5 items-baseline justify-between gap-3">
               <div className="min-w-0 flex flex-1 flex-wrap items-baseline gap-x-2 gap-y-0">
-                <p className="min-w-0 text-xs leading-5 text-foreground trace-step-title">
+                <p className="min-w-0 text-small leading-5 trace-step-title">
                   <span className="font-semibold">{subject}</span>
                   {remainder ? <span className="font-normal">{remainder}</span> : null}
                 </p>
               </div>
-              <div className="flex shrink-0 items-baseline gap-2.5 whitespace-nowrap text-[11px] tabular-nums leading-snug text-foreground/45">
+              <div className="flex shrink-0 items-baseline gap-2.5 whitespace-nowrap text-label tabular-nums leading-snug text-faint">
                 <span>{step.time}</span>
                 {step.duration && !["—", "0ms", "0s", "0"].includes(step.duration.trim()) && (
                   <span className="min-w-[4ch] text-end">{step.duration}</span>
@@ -125,15 +123,15 @@ export const TraceStep = memo(function TraceStep({
             </div>
             {step.reasoning ? (
               <details className="mt-2" open={step.status === "running"}>
-                <summary className="cursor-pointer list-none text-[11px] leading-snug text-foreground/45">
+                <summary className="cursor-pointer list-none text-label leading-snug text-faint">
                   Thinking
                 </summary>
-                <TraceMarkdown content={step.reasoning} tone="text-foreground/60" />
+                <TraceMarkdown content={step.reasoning} tone="text-ink/60" />
               </details>
             ) : null}
             {body ? <div className="mt-2">{body}</div> : null}
             {step.subtext ? (
-              <p className="mt-2 text-[11px] leading-snug text-foreground/45">{step.subtext}</p>
+              <p className="mt-2 text-label leading-snug text-faint">{step.subtext}</p>
             ) : null}
           </>
         )}
@@ -157,7 +155,9 @@ function getTraceOperationType(step: TraceStepData): AggregatedOperation["type"]
   if (toolName.startsWith("self.procedure.")) return "procedure";
   if (toolName === "schedule") return "schedule";
   if (toolName === "agent.delegate") return "delegate";
-  if (toolName === "message" || toolName.startsWith("channel.")) return "message";
+  if (toolName === "message" || toolName === "message.react" || toolName.startsWith("channel.")) return "message";
+  // What the agent wrote or thought has no tool. A run status line has no text.
+  if (!toolName && step.detail.trim()) return "message";
   return "tool";
 }
 
@@ -177,6 +177,8 @@ function splitTraceTitle(title: string): {subject: string; remainder: string} {
     " created ",
     " ran ",
     " finished ",
+    " wrote",
+    " thought about it",
   ];
 
   for (const separator of separators) {
@@ -208,153 +210,23 @@ function splitTraceTitle(title: string): {subject: string; remainder: string} {
   return {subject: trimmed, remainder: ""};
 }
 
-/* ── Run summary card ──────────────────────────────────────────────── */
-export interface RunSummaryData {
-  files: {name: string; additions: number; deletions: number}[];
-  tokens: string;
-  duration: string;
-}
-
-export function RunSummary({data}: {data: RunSummaryData}) {
-  return (
-    <div className={TERMINAL_PANEL}>
-      <div
-        className={`${TERMINAL_SECTION} flex items-center justify-between px-3 py-2`}
-      >
-        <p className="text-[9px] font-semibold uppercase tracking-wider text-foreground/45">
-          Files touched
-        </p>
-        <p className="text-[9px] font-semibold uppercase tracking-wider text-foreground/45">
-          Run summary
-        </p>
-      </div>
-      <div className="flex gap-3 px-3 py-2">
-        <div className="flex-1 space-y-0.5">
-          {data.files.map((f) => (
-            <div
-              key={f.name}
-              className="flex items-center justify-between text-[10px]"
-            >
-              <span className="text-foreground/70">{f.name}</span>
-              <span className="text-emerald-600/90 dark:text-emerald-400/90">
-                +{f.additions} -{f.deletions}
-              </span>
-            </div>
-          ))}
-        </div>
-        <div className="w-px shrink-0 bg-foreground/10" />
-        <div className="flex-1 space-y-0.5">
-          <div className="flex items-center justify-between text-[10px]">
-            <span className="text-foreground/55">Tokens</span>
-            <span className="font-semibold text-foreground">{data.tokens}</span>
-          </div>
-          <div className="flex items-center justify-between text-[10px]">
-            <span className="text-foreground/55">Duration</span>
-            <span className="font-semibold text-foreground">
-              {data.duration}
-            </span>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ── Workspace boundary card ───────────────────────────────────────── */
-export function BoundaryCard({label, scope}: {label: string; scope: string}) {
-  return (
-    <div className={TERMINAL_PANEL}>
-      <div
-        className={`${TERMINAL_SECTION} flex items-center justify-between px-3 py-2`}
-      >
-        <p className="text-[9px] font-semibold uppercase tracking-wider text-foreground/45">
-          {label}
-        </p>
-        <span className="inline-flex items-center gap-1 text-[9px] font-semibold text-emerald-600/85 dark:text-emerald-400/85">
-          <CheckCircle2 className="h-2.5 w-2.5" /> Enforced
-        </span>
-      </div>
-      <p className="px-3 py-2 text-[10px] leading-snug text-foreground/75">
-        {scope}
-      </p>
-    </div>
-  );
-}
-
-/* ── Full details sidebar ──────────────────────────────────────────── */
-export interface DetailsSidebarProps {
-  tabs: string[];
-  activeTab: string;
-  onTabChange: (tab: string) => void;
-  onClose: () => void;
-  children: React.ReactNode;
-}
-
-export function DetailsSidebar({
-  tabs,
-  activeTab,
-  onTabChange,
-  onClose,
-  children,
-}: DetailsSidebarProps) {
-  return (
-    <aside className="flex h-full min-h-0 animate-slide-in-right flex-col overflow-hidden bg-background/60 dark:bg-background/40">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-foreground/10 px-3 py-3">
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-          {tabs.map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => onTabChange(t)}
-              className={`whitespace-nowrap rounded-md px-2.5 py-1.5 text-[10px] font-semibold transition ${
-                activeTab === t
-                  ? "bg-foreground/[0.06] text-foreground dark:bg-foreground/[0.08]"
-                  : "text-foreground/50 hover:text-foreground/80"
-              }`}
-            >
-              {t}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="shrink-0 rounded-full p-1 text-foreground/45 transition hover:bg-foreground/5 hover:text-foreground/70"
-          aria-label="Close details sidebar"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 py-3 overscroll-contain">
-        {children}
-      </div>
-    </aside>
-  );
-}
-
 /* ── Changes tab (aggregated file diffs from a run) ────────────────── */
 export function ChangesTab({ steps }: { steps: TraceStepData[] }) {
   const changes = collectFileChanges(steps);
 
   if (changes.length === 0) {
-    return (
-      <div className="flex items-center justify-center h-full">
-        <p className="text-xs text-zinc-500 dark:text-zinc-400">No file changes yet.</p>
-      </div>
-    );
+    return <p className="py-6 text-center text-sub text-mute">No file changes yet.</p>;
   }
 
   return (
     <div className="space-y-3">
       {changes.map((change) => (
-        <div key={change.id} className="overflow-hidden rounded-lg border border-foreground/10">
-          <div className="flex items-center justify-between border-b border-foreground/[0.06] bg-foreground/[0.015] px-3 py-2">
-            <span className="text-xs font-semibold text-foreground/90 truncate">
-              {change.file}
-            </span>
-            <span className="shrink-0 flex items-center gap-1.5 font-medium tabular-nums text-[11px]">
-              <span className="text-emerald-600 dark:text-emerald-450 font-semibold">+{change.additions}</span>
-              <span className="text-red-500 dark:text-red-400 font-semibold">-{change.deletions}</span>
+        <div key={change.id} className="overflow-hidden rounded-field border border-line">
+          <div className="flex items-center justify-between gap-3 bg-soft px-3 py-2">
+            <span className="truncate font-mono text-label">{change.file}</span>
+            <span className="flex shrink-0 gap-1.5 text-label font-bold tabular-nums">
+              <span className="text-good-ink">+{change.additions}</span>
+              <span className="text-bad-ink">-{change.deletions}</span>
             </span>
           </div>
           <div className="max-h-96 overflow-y-auto p-3 select-text">

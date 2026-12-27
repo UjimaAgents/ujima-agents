@@ -73,6 +73,42 @@ describe("reasoning-trace ordering", () => {
     expect(step?.filesystem?.body).not.toContain('"edits"');
   });
 
+  it("shows a command that exits with an error as failed, with its output", () => {
+    const base = { publisher: "ava", timestamp: "2026-05-04T19:07:02.000Z" };
+    const ids = { runId: "run-1", threadId: "thread-1", agentId: "ava" };
+    const [step] = buildReasoningTraceSteps({
+      threadId: "thread-1",
+      conversationName: "general",
+      conversationType: "channel",
+      members: [{ id: "ava", name: "Ava", kind: "agent" }],
+      runs: [],
+      activity: [
+        {
+          ...base,
+          event_id: "called",
+          type: "tool_called",
+          order: 1,
+          payload: {
+            ...ids,
+            toolCall: { toolCallId: "tc-1", toolName: "shell", args: { cwd: "/w", command: "npm test" } },
+          },
+        },
+        {
+          ...base,
+          event_id: "result",
+          type: "tool_result",
+          order: 2,
+          payload: {
+            ...ids,
+            toolResult: { toolCallId: "tc-1", result: { stdout: "1 failed", stderr: "", exitCode: 1 }, isError: false },
+          },
+        },
+      ],
+    });
+    expect(step?.status).toBe("failed");
+    expect(step?.terminal).toMatchObject({ output: "1 failed\n\nExit code 1", outputTone: "error" });
+  });
+
   it("collapses consecutive run_chunk events before trace derivation", () => {
     const collapsed = collapseRunChunkActivities([
       {
@@ -199,10 +235,10 @@ describe("reasoning-trace ordering", () => {
 
     expect(steps.map((step) => step.title)).toEqual([
       "Run · Running",
-      "Quinn Mason · reasoning",
+      "Quinn Mason thought about it",
       "Quinn Mason · shell",
     ]);
-    expect(steps.find((step) => step.title === "Quinn Mason · reasoning")?.detail).toBe(
+    expect(steps.find((step) => step.title === "Quinn Mason thought about it")?.detail).toBe(
       "Thinking. Still thinking.",
     );
   });
@@ -354,12 +390,12 @@ describe("reasoning-trace ordering", () => {
 
     expect(steps.map((step) => step.title)).toEqual([
       "Run · Running",
-      "Quinn Mason · reasoning",
+      "Quinn Mason thought about it",
       "Quinn Mason · shell",
-      "Quinn Mason · reasoning",
-      "Quinn Mason · text",
+      "Quinn Mason thought about it",
+      "Quinn Mason wrote",
     ]);
-    const reasoningSteps = steps.filter((step) => step.title === "Quinn Mason · reasoning");
+    const reasoningSteps = steps.filter((step) => step.title === "Quinn Mason thought about it");
     expect(reasoningSteps.map((step) => step.detail)).toEqual([
       "Thinking first. Still thinking. More thinking.",
       " Thinking after tool call.",

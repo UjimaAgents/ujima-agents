@@ -11,6 +11,9 @@ import {
   ToolPolicyState,
   WorkspaceConfigSchema,
   PROVIDER_AUTH_MODES,
+  ReasoningEffortSchema,
+  type DiscoveredModel,
+  type ReasoningModes,
 } from '@ujima/shared';
 import { z } from 'zod';
 
@@ -25,6 +28,7 @@ const TeamSettingsRoleSchema = z.object({
   model: z.string().min(1).optional(),
   workspaceScopes: z.array(z.string().min(1)).default([]),
   tools: z.array(z.string().min(1)).default([]),
+  withheldTools: z.array(z.string()).optional(),
   channels: z.array(z.string().min(1)).default(['general']),
   skills: z.array(z.string().min(1)).default([]),
 });
@@ -40,12 +44,32 @@ const TeamSettingsChannelSchema = ChannelSchema.extend({
   id: z.string().min(1).optional(),
 });
 
+/** A model of a connected provider that makes small yes or no decisions. */
+export const DeciderSchema = z.object({ provider: z.string().min(1), model: z.string().min(1) });
+export type Decider = z.infer<typeof DeciderSchema>;
+
 const TeamSettingsPolicySchema = z.object({
   requireApprovalForWrites: z.boolean(),
   requireApprovalForShell: z.boolean().optional(),
   shellApprovalMode: ShellApprovalModeSchema,
+  decider: DeciderSchema.optional(),
   workspaceBoundaryMode: z.string(),
 });
+
+/** Tokens that agents used per UTC day, from GET /api/settings/token-usage. */
+export const TokenUsageResponseSchema = z.object({
+  /** First UTC day of the report, YYYY-MM-DD. */
+  since: z.string(),
+  usage: z.array(
+    z.object({
+      memberId: z.string(),
+      day: z.string(),
+      inputTokens: z.number().int().nonnegative(),
+      outputTokens: z.number().int().nonnegative(),
+    }),
+  ),
+});
+export type TokenUsageResponse = z.infer<typeof TokenUsageResponseSchema>;
 
 /** Team config returned by GET /api/settings/team (providers omitted). */
 export const TeamSettingsResponseSchema = z.object({
@@ -66,6 +90,8 @@ export const ProviderStatusSchema = z.object({
   hasKey: z.boolean(),
   authMode: z.enum(PROVIDER_AUTH_MODES).optional(),
   baseUrl: z.string().optional(),
+  /** Set on the provider that takes over when another one is down. */
+  fallbackModel: z.string().optional(),
 });
 export type ProviderStatus = z.infer<typeof ProviderStatusSchema>;
 
@@ -74,6 +100,8 @@ export const ProviderSecretsUpsertSchema = z.object({
   providerKeys: z.record(z.string().min(1)).default({}),
   providerAuthModes: z.record(z.enum(PROVIDER_AUTH_MODES)).default({}),
   providerBaseUrls: z.record(z.string()).default({}),
+  /** A model makes the provider the fallback; an empty one stops that. */
+  providerFallbackModels: z.record(z.string()).default({}),
 });
 export type ProviderSecretsUpsertRequest = z.infer<typeof ProviderSecretsUpsertSchema>;
 
@@ -83,19 +111,25 @@ export const ProviderSecretsUpsertResponseSchema = z.object({
 export type ProviderSecretsUpsertResponse = z.infer<typeof ProviderSecretsUpsertResponseSchema>;
 
 export const DiscoveredModelSchema = z.object({
+  releasedAt: z.string().optional(),
   id: z.string(),
-});
-export type DiscoveredModel = z.infer<typeof DiscoveredModelSchema>;
+  name: z.string().optional(),
+  contextLength: z.number().optional(),
+  inputPrice: z.number().optional(),
+  outputPrice: z.number().optional(),
+  tools: z.boolean().optional(),
+}) satisfies z.ZodType<DiscoveredModel>;
+
+export const ReasoningModesResponseSchema = z.object({
+  modes: z.array(z.object({ id: ReasoningEffortSchema, description: z.string().optional() })),
+  standard: ReasoningEffortSchema.optional(),
+}) satisfies z.ZodType<ReasoningModes>;
 
 export const DiscoverModelsResponseSchema = z.object({
+  needsConnection: z.boolean().optional(),
   models: z.array(DiscoveredModelSchema),
 });
 export type DiscoverModelsResponse = z.infer<typeof DiscoverModelsResponseSchema>;
-
-export const TeamSettingsQuerySchema = z.object({
-  organizationId: IdSchema.optional(),
-});
-export type TeamSettingsQuery = z.infer<typeof TeamSettingsQuerySchema>;
 
 export const OrganizationSettingsQuerySchema = z.object({
   organizationId: IdSchema,
@@ -122,7 +156,30 @@ export const PoliciesUpdateSchema = z.object({
   requireApprovalForWrites: z.boolean().optional(),
   requireApprovalForShell: z.boolean().optional(),
   shellApprovalMode: ShellApprovalModeSchema.optional(),
+  /** Null turns decisions off. */
+  decider: DeciderSchema.nullable().optional(),
+  voiceModel: DeciderSchema.optional(),
+  /** Adds to the voices that are saved. */
+  voices: z.record(IdSchema, z.string().min(1).max(40)).optional(),
 });
+
+/** Asks a model who would answer the last message of a person. */
+export const DecisionModelsResponseSchema = z.object({
+  /** Who decides now. Absent when no connected provider can decide. */
+  decider: DeciderSchema.optional(),
+  models: z.array(DiscoveredModelSchema),
+});
+export type DecisionModelsResponse = z.infer<typeof DecisionModelsResponseSchema>;
+
+export const DecisionModelTryRequestSchema = z.object({
+  organizationId: IdSchema,
+  decider: DeciderSchema,
+});
+export const DecisionModelTryResponseSchema = z.object({
+  memberIds: z.array(IdSchema),
+  text: z.string(),
+});
+export type DecisionModelTryResponse = z.infer<typeof DecisionModelTryResponseSchema>;
 
 export const MemberShellApprovalUpdateSchema = z.object({
   shellApprovalMode: MemberShellApprovalModeSchema.optional(),

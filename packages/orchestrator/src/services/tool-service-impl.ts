@@ -2,39 +2,33 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import type { AgentTeamHandle } from "@ujima/framework";
 import {
-  AGENT_KIND,
   SocketEventNames,
   classifyTool,
   evaluatePolicy,
-  memberRoom,
   normalizeOrgShellApprovalMode,
   resolveClassification,
   resolveEffectiveShellApprovalMode,
-  runRoom,
-  threadRoom,
+  toAuditValue,
   type AuditStatus,
   type Member,
-  type SpiritRole,
-  type WakeReason,
+  type RunState,
 } from "@ujima/shared";
 import type { RealtimeService } from "./context.js";
 import type { ConversationService } from "./conversation.js";
 import type { GoalSystemService } from "./goal-system.js";
 import { requireTeam } from "../utils/require-team.js";
-import { isAgentOnlyDmThread } from "../utils/wake-reply-policy.js";
+import { computerPolicy, inComputerTurn, prepareComputerCall } from "./computer.js";
 import { checkToolPolicy, policyResult } from "./policy.js";
 import { isToolApprovalSatisfied } from "./tool-approval-gate.js";
 import type { ApiRepository } from "./repository-reader.js";
 import type { TeamStore } from "./team-store.js";
-import {
-  ORCHESTRATOR_TOOLS,
-  SUPERVISOR_TOOL_ALLOWLIST,
-} from "../tools/index.js";
+import { ORCHESTRATOR_TOOLS } from "../tools/index.js";
 import type { DelegateHandlers, WorkflowEngineToolAccess } from "../tools/types.js";
 import {
   approvalWaitResult,
   buildToolApprovalScope,
   enrichToolApprovalScopeForRequest,
+  type ApprovalRequester,
   type ToolInvocationInput,
   type ToolInvocationResult,
   type ToolService,
@@ -47,39 +41,34 @@ import {
 } from "./workspace-root.js";
 import { pathEscapeToolResult } from "./tool-service.js";
 import { isGoalModeActiveForThread } from "./goal-mode-prompt.js";
-import { normalizeShellScope } from "./shell-scope.js";
+import { normalizeShellScope, parseCommandText } from "./shell-scope.js";
 import type { ModelResolver } from "./spirit-types.js";
-import { generateText, streamText, type LanguageModel } from 'ai';
-import { ShellAutoReviewService, parseReviewerJson, type ShellAutoReviewDecision } from "./shell-auto-review.js";
+import { runOnModels } from "../utils/create-spirit-model-resolver.js";
+import { ShellAutoReviewService } from "./shell-auto-review.js";
+import { connectorAuth } from "./connector-sign-in.js";
 import { materializeMcpDef, type McpRuntimePool } from "./mcp-runtime.js";
 import { isServerAttachedToSpirit } from "../tools/connector-meta-tools.js";
 import type { ApprovedRunScopeTracker } from "../utils/approved-run-scopes.js";
 import { isPathScopedToolId, usesPathResolution } from "../path-scoped-tools.js";
 
-const REVIEW_TIMEOUT_MS = 30_000;
+/** Only the approval replay needs the original text. A later step has no known field until the app is ready. */
+function traceInput({ toolId, input = {} }: ToolInvocationInput): Record<string, unknown> {
+  if (toolId !== "computer") return input;
+  const masked = (step: Record<string, unknown>) =>
+    step.action === "type" && step.secret !== false ? { ...step, text: undefined, secret: true } : step;
+  const first = masked(input);
+  return Array.isArray(input.then) ? { ...first, then: input.then.map(masked) } : first;
+}
 
 /** Merge top-level invocation fields into `input` for client / reasoning-trace payloads. */
 function toolCallArgsForClient(inv: ToolInvocationInput): Record<string, unknown> {
   return {
-    ...inv.input,
-    action: inv.action,
+    ...traceInput(inv),
+    // Every other tool names its action here. This one has more actions than the policy knows.
+    action: inv.toolId === "computer" ? inv.input?.action : inv.action,
     resourceType: inv.resourceType,
     ...(inv.resourcePath !== undefined ? { resourcePath: inv.resourcePath } : {}),
   };
-}
-
-export interface ApprovalRequester {
-  requestApproval(input: {
-    organizationId: string;
-    runId: string;
-    toolCallId: string;
-    requestedBy: string;
-    resourceType: ToolInvocationInput["resourceType"];
-    resourcePath: string;
-    action: ToolInvocationInput["action"];
-    reason: string;
-    approvalScope?: string;
-  }): { id: string; toolCallId?: string };
 }
 
 export class ToolServiceImpl implements ToolService {
@@ -103,15 +92,14 @@ export class ToolServiceImpl implements ToolService {
     this.approvedRunScopes.allowRun(organizationId, runId, approvalScope);
   }
 
-  async invoke(invocation: ToolInvocationInput): Promise<ToolInvocationResult> {
+  invoke(invocation: ToolInvocationInput): Promise<ToolInvocationResult> {
+    if (invocation.toolId !== "computer" || hasEnded(this.repo.getRun(invocation.organizationId, invocation.runId))) return this.invokeNow(invocation);
+    return inComputerTurn(invocation, (call) => this.invokeNow(call));
+  }
+
+  private async invokeNow(invocation: ToolInvocationInput): Promise<ToolInvocationResult> {
     const run = this.repo.getRun(invocation.organizationId, invocation.runId);
-    if (run && (run.status === "cancelled" || (run.status === "failed" && !invocation.bypassPermission))) {
-      return {
-        ok: false,
-        error: "Run is no longer active",
-        output: { status: "blocked", reason: "Run is no longer active" },
-      };
-    }
+    if (hasEnded(run)) return RUN_ENDED_RESULT;
 
     const member = this.repo.getMember(
       invocation.organizationId,
@@ -121,74 +109,6 @@ export class ToolServiceImpl implements ToolService {
       throw new Error(`Member not found: ${invocation.memberId}`);
     }
 
-    // Phase 2.C.2 — runtime supervisor allowlist enforcement.
-    //
-    // SpiritService restricts the model palette when role==='supervisor',
-    // but a forged or out-of-band invocation could still try to drive a
-    // non-allowlisted tool from supervisor mode. Reject anything that
-    // either:
-    //   (a) is tagged spiritRole='supervisor' but is not in the
-    //       allowlist — covers a supervisor turn somehow reaching a
-    //       forbidden tool (filesystem, shell, etc.), and
-    //   (b) is tagged permissionMcpId='supervisor' but is not in the
-    //       allowlist — covers a tool that hardcodes the supervisor
-    //       MCP id without being on the canonical list.
-    //
-    // (a) is the stronger signal. (b) is kept as defence in depth so a
-    // mis-registered tool is still rejected even when no spirit role
-    // tag is present.
-    const supervisorTagged =
-      invocation.spiritRole === "supervisor" ||
-      invocation.permissionMcpId === "supervisor";
-    if (
-      supervisorTagged &&
-      invocation.toolId !== "mcp" &&
-      !SUPERVISOR_TOOL_ALLOWLIST.includes(
-        invocation.toolId as (typeof SUPERVISOR_TOOL_ALLOWLIST)[number],
-      )
-    ) {
-      const reason = `Tool "${invocation.toolId}" is not in SUPERVISOR_TOOL_ALLOWLIST`;
-      const run = this.repo.getRun(invocation.organizationId, invocation.runId);
-      const threadId = invocation.threadId ?? run?.threadId;
-      const rooms = [
-        runRoom(invocation.runId),
-        memberRoom(invocation.memberId),
-        ...(threadId ? [threadRoom(threadId)] : []),
-      ];
-      this.audit(invocation, "blocked", { reason });
-      this.saveRunStep(invocation, "blocked", {
-        status: "blocked",
-        reason,
-        code: "ERR_SUPERVISOR_ALLOWLIST",
-      });
-      this.emitToolCalled(invocation, rooms);
-      this.realtime.emit(
-        SocketEventNames.toolResult,
-        {
-          organizationId: invocation.organizationId,
-          runId: invocation.runId,
-          threadId,
-          agentId: invocation.memberId,
-          toolResult: {
-            toolCallId: invocation.toolCallId,
-            result: { error: reason, code: "ERR_SUPERVISOR_ALLOWLIST" },
-            isError: true,
-          },
-        },
-        rooms,
-      );
-      return {
-        ok: false,
-        error: reason,
-        output: { status: "blocked", reason, code: "ERR_SUPERVISOR_ALLOWLIST" },
-      };
-    }
-
-    const rooms = this.getRooms(
-      invocation.organizationId,
-      invocation.runId,
-      invocation.memberId,
-    );
     const team = requireTeam(this.teamStore, invocation.organizationId);
     let preparedInvocation: ToolInvocationInput;
 
@@ -200,25 +120,20 @@ export class ToolServiceImpl implements ToolService {
       );
     } catch (error) {
       if (isPathEscapeError(error)) {
-        return this.finishPathEscapeFailure(invocation, rooms, error);
+        return this.finishPathEscapeFailure(invocation, error);
       }
       throw error;
     }
 
-    this.emitToolCalled(preparedInvocation, rooms);
+    this.emitToolCalled(preparedInvocation);
 
+    // Reading or stopping a job is free. Typing into one can run a new command.
     const isSubOperation =
       preparedInvocation.toolId === "shell" &&
       preparedInvocation.input?.operation &&
-      preparedInvocation.input.operation !== "execute";
+      preparedInvocation.input.operation !== "execute" &&
+      preparedInvocation.input.operation !== "send_input";
 
-    // Resolve wakeReason: prefer the value the caller passed in on
-    // the invocation (the spirit-supervisor path threads it directly);
-    // otherwise read it from the persisted run row. Either way it
-    // flows into checkToolPolicy so the mandatory-reply gate fires.
-    const wakeReason: WakeReason | null | undefined =
-      preparedInvocation.wakeReason ??
-      (run?.wakeReason as WakeReason | null | undefined);
     const threadId = preparedInvocation.threadId ?? run?.threadId;
     const goalModeActive = isGoalModeActiveForThread(
       this.repo,
@@ -232,7 +147,7 @@ export class ToolServiceImpl implements ToolService {
     });
 
     // `bypassPermission` is set by the resume path
-    // (replayApprovedToolSteps) when re-invoking a previously-approved
+    // (replayApprovedToolsForRun) when re-invoking a previously-approved
     // tool call. The OUTER tool-service wrapper already short-circuits
     // its permissions.check() on this flag; the INNER policy check
     // here must do the same, or else a dispatch-tier MCP call that hit
@@ -241,9 +156,17 @@ export class ToolServiceImpl implements ToolService {
     //
     // The unconditional short-circuit is safe because bypassPermission
     // is only ever set by trusted server-side code paths
-    // (spirit-service-base.replayApprovedToolSteps), never propagated
+    // (spirit-service-base.replayApprovedToolsForRun), never propagated
     // from a model-controlled input.
-    const policy = isSubOperation || preparedInvocation.bypassPermission
+    const policy = team.getRole(member.roleName)?.withheldTools?.includes(preparedInvocation.toolId)
+      // First, so that no approval, organization rule or resumed run gives the tool back.
+      ? policyResult(false, false, {
+          reason: `Role "${member.roleName}" does not have the tool "${preparedInvocation.toolId}". Change its tools in Settings → Team.`,
+        })
+      // Before the replay: a yes for a press does not count when the window changed since.
+      : preparedInvocation.toolId === "computer"
+      ? computerPolicy(preparedInvocation)
+      : isSubOperation || preparedInvocation.bypassPermission
       ? policyResult(true, false, { reason: isSubOperation ? "sub-operation" : "approved-replay" })
       : preparedInvocation.toolId === "mcp"
         ? this.resolveMcpPolicy(preparedInvocation)
@@ -254,30 +177,9 @@ export class ToolServiceImpl implements ToolService {
           preparedInvocation.action,
           preparedInvocation.resourcePath,
           {
-            spiritRole: preparedInvocation.spiritRole,
-            wakeReason,
-            threadId,
-            // Resolve DM-peer kind from the authoritative member roster so
-            // the gate's `channel.pass` decision matches the wake-time
-            // palette (which uses the same `repo.getMember().kind`). A
-            // name-only `team.agents` check would misclassify any org whose
-            // member ids differ from configured agent names.
-            dmPeerIsAgent: isAgentOnlyDmThread(
-              threadId ?? '',
-              (memberId) =>
-                this.repo.getMember(preparedInvocation.organizationId, memberId)?.kind ===
-                AGENT_KIND,
-            ),
             effectiveShellApprovalMode,
           },
         );
-
-    // In goal mode, auto-review handles actions that already require approval.
-    if (goalModeActive) {
-      if (policy.requiresApproval) {
-        policy.shellAutoReview = true;
-      }
-    }
 
     if (!policy.allowed) {
       this.audit(preparedInvocation, "blocked", { reason: policy.reason });
@@ -299,7 +201,6 @@ export class ToolServiceImpl implements ToolService {
             isError: true,
           },
         },
-        rooms,
       );
 
       return {
@@ -325,7 +226,6 @@ export class ToolServiceImpl implements ToolService {
         goalModeActive,
         shellAutoReview: policy.shellAutoReview,
         reason: policy.reason,
-        approvalScope,
       });
     }
 
@@ -346,8 +246,9 @@ export class ToolServiceImpl implements ToolService {
           member,
           teamRoleName: member.roleName,
           approvalScope,
-          spiritRole: preparedInvocation.spiritRole ?? "worker",
         });
+        // The review can take half a minute, and a person can stop the run meanwhile.
+        if (hasEnded(this.repo.getRun(invocation.organizationId, invocation.runId))) return RUN_ENDED_RESULT;
       }
 
       if (
@@ -366,20 +267,19 @@ export class ToolServiceImpl implements ToolService {
     }
 
     try {
-      const result = await this.executeTool(preparedInvocation);
-      // Consume the scope for bypass (replay) invocations since
-      // isToolApprovalSatisfied was skipped (requiresApproval: false).
-      // This prevents the scope from lingering unused and accidentally
-      // authorizing a subsequent tool call with the same scope.
       if (preparedInvocation.bypassPermission) {
-        this.approvedRunScopes.consumeApprovedRun(
-          preparedInvocation.organizationId,
-          preparedInvocation.runId,
-          approvalScope,
-        );
+        // "Allow once" ends with this call. The two approval gates name the
+        // folder differently, so the scope can be stored under either name.
+        for (const scope of new Set([approvalScope, buildToolApprovalScope(invocation)])) {
+          this.approvedRunScopes.consumeApprovedRun(invocation.organizationId, invocation.runId, scope);
+        }
       }
-      this.audit(preparedInvocation, "ok", { status: "completed" });
-      this.saveRunStep(preparedInvocation, "ok", result);
+      const result = await this.executeTool(preparedInvocation);
+      // Preserve the window and partial result for the model. An optional picture can fail after a successful action.
+      const failed = preparedInvocation.toolId === "computer" && !!result && typeof result === "object" &&
+        ("error" in result || (preparedInvocation.input?.action === "screenshot" && "no_picture" in result));
+      this.audit(preparedInvocation, failed ? "error" : "ok", { status: failed ? "failed" : "completed" });
+      this.saveRunStep(preparedInvocation, failed ? "error" : "ok", result);
       const run = this.repo.getRun(preparedInvocation.organizationId, preparedInvocation.runId);
       const threadId = preparedInvocation.threadId ?? run?.threadId;
 
@@ -393,28 +293,20 @@ export class ToolServiceImpl implements ToolService {
           toolResult: {
             toolCallId: preparedInvocation.toolCallId,
             result,
-            isError: false,
+            isError: failed,
           },
         },
-        rooms,
       );
 
       if (isWaitingForInputResult(result)) {
-        const waitingRun = this.repo.getRun(preparedInvocation.organizationId, preparedInvocation.runId);
-        if (waitingRun) {
-          this.realtime.emit(
-            SocketEventNames.runUpdated,
-            { organizationId: preparedInvocation.organizationId, run: waitingRun },
-            rooms,
-          );
-        }
+        this.emitRunUpdated(preparedInvocation);
         return { ok: true, output: result };
       }
 
       return { ok: true, output: { status: "completed", result } };
     } catch (error) {
       if (isPathEscapeError(error)) {
-        return this.finishPathEscapeFailure(preparedInvocation, rooms, error);
+        return this.finishPathEscapeFailure(preparedInvocation, error);
       }
       throw error;
     }
@@ -424,7 +316,6 @@ export class ToolServiceImpl implements ToolService {
 
   private finishPathEscapeFailure(
     invocation: ToolInvocationInput,
-    rooms: string[],
     error: PathEscapeError,
   ): ToolInvocationResult {
     const result = pathEscapeToolResult(error.message);
@@ -433,7 +324,7 @@ export class ToolServiceImpl implements ToolService {
       code: ERR_PATH_ESCAPE,
     });
     this.saveRunStep(invocation, "blocked", result.output);
-    this.emitToolCalled(invocation, rooms);
+    this.emitToolCalled(invocation);
     const run = this.repo.getRun(invocation.organizationId, invocation.runId);
     const threadId = invocation.threadId ?? run?.threadId;
     this.realtime.emit(
@@ -449,7 +340,6 @@ export class ToolServiceImpl implements ToolService {
           isError: true,
         },
       },
-      rooms,
     );
     return result;
   }
@@ -478,6 +368,13 @@ export class ToolServiceImpl implements ToolService {
         ...this.delegates,
         workflowEngine: this.workflowEngine,
         reportProgress: (output) => this.emitToolProgress(invocation, output),
+        reportJobsChanged: () => {
+          try {
+            this.emitRunUpdated(invocation);
+          } catch {
+            // A command can outlive the daemon's database during shutdown.
+          }
+        },
         agentAttachmentRoot: this.agentAttachmentRoot,
         attachmentStoreRoot: this.attachmentStoreRoot,
       });
@@ -589,7 +486,6 @@ export class ToolServiceImpl implements ToolService {
       throw new Error("MCP invocation is missing toolName");
     }
 
-    const role = invocation.spiritRole ?? "worker";
     // Validate against the §17.5.3 union: per-agent attachments AND the
     // channel attachments the member inherits via channel membership.
     // The V2 spawn builds the native palette from the same union
@@ -605,18 +501,16 @@ export class ToolServiceImpl implements ToolService {
         invocation.organizationId,
         invocation.memberId,
         serverId,
-        role,
+        "worker",
       )
     ) {
       throw new Error(
-        `MCP server "${serverId}" is not attached to member "${invocation.memberId}" for ${role} spirits`,
+        `MCP server "${serverId}" is not attached to member "${invocation.memberId}". Check its access in Settings → Tools.`,
       );
     }
     const server = this.repo.getMcpServer(invocation.organizationId, serverId);
-    if (!server) {
-      throw new Error(
-        `MCP server "${serverId}" is not attached to member "${invocation.memberId}" for ${role} spirits`,
-      );
+    if (server?.status !== "active") {
+      throw new Error(`MCP server "${server?.name ?? serverId}" is turned off. Enable it in Settings → Tools.`);
     }
 
     const def = materializeMcpDef(this.repo, server);
@@ -626,11 +520,11 @@ export class ToolServiceImpl implements ToolService {
     const connection = await this.mcpPool.get(def, {
       agentId: invocation.memberId,
       cwd: org?.workspace?.root,
+      auth: connectorAuth(this.repo, server),
     });
     const result = await connection.callTool(
       {
         agentId: invocation.memberId,
-        taskId: invocation.taskSessionId,
         sessionId: invocation.runId,
       },
       toolName,
@@ -660,7 +554,7 @@ export class ToolServiceImpl implements ToolService {
       metadata: {
         runId: invocation.runId,
         toolCallId: invocation.toolCallId,
-        ...invocation.input,
+        ...(toAuditValue(traceInput(invocation)) as Record<string, unknown>),
         ...metadata,
       },
       createdAt: new Date().toISOString(),
@@ -673,8 +567,7 @@ export class ToolServiceImpl implements ToolService {
     output: unknown,
   ): void {
     const existing = this.repo
-      .listRunSteps(invocation.organizationId, invocation.runId)
-      .find((step) => step.toolCallId === invocation.toolCallId);
+      .listRunSteps(invocation.organizationId, invocation.runId, { toolCallId: invocation.toolCallId })[0];
 
     this.repo.saveRunStep({
       id: existing?.id ?? randomUUID(),
@@ -687,7 +580,9 @@ export class ToolServiceImpl implements ToolService {
       action: invocation.action,
       resourceType: invocation.resourceType,
       resourcePath: invocation.resourcePath ?? "",
-      input: invocation.input ?? {},
+      input: output && typeof output === "object" && "status" in output && output.status === "waiting_for_approval"
+        ? invocation.input ?? {}
+        : traceInput(invocation),
       output,
       status,
       createdAt: existing?.createdAt ?? new Date().toISOString(),
@@ -695,7 +590,7 @@ export class ToolServiceImpl implements ToolService {
   }
 
   /** Emits tool:called so clients / traces see args before policy, approval, or execute. */
-  private emitToolCalled(invocation: ToolInvocationInput, rooms: string[]): void {
+  private emitToolCalled(invocation: ToolInvocationInput): void {
     const run = this.repo.getRun(invocation.organizationId, invocation.runId);
     const threadId = invocation.threadId ?? run?.threadId;
     this.realtime.emit(
@@ -711,12 +606,10 @@ export class ToolServiceImpl implements ToolService {
           args: toolCallArgsForClient(invocation),
         },
       },
-      rooms,
     );
   }
 
   private emitToolProgress(invocation: ToolInvocationInput, output: unknown): void {
-    const rooms = this.getRooms(invocation.organizationId, invocation.runId, invocation.memberId);
     const run = this.repo.getRun(invocation.organizationId, invocation.runId);
     const threadId = invocation.threadId ?? run?.threadId;
     this.realtime.emit(
@@ -732,28 +625,22 @@ export class ToolServiceImpl implements ToolService {
           isError: false,
         },
       },
-      rooms,
     );
   }
 
-  private getRooms(
-    organizationId: string,
-    runId: string,
-    memberId: string,
-  ): string[] {
-    const rooms = [runRoom(runId), memberRoom(memberId)];
+  private emitRunUpdated({ organizationId, runId }: ToolInvocationInput): void {
     const run = this.repo.getRun(organizationId, runId);
-    if (run?.threadId) {
-      rooms.push(threadRoom(run.threadId));
-    }
-    return rooms;
+    if (!run) return;
+    this.realtime.emit(SocketEventNames.runUpdated, { organizationId, run });
   }
+
 
   private async prepareInvocation(
     invocation: ToolInvocationInput,
     roleName: string,
     team: AgentTeamHandle,
   ): Promise<ToolInvocationInput> {
+    if (invocation.toolId === "computer") return prepareComputerCall(invocation, this.repo);
     if (!usesPathResolution(invocation.toolId)) {
       return invocation;
     }
@@ -794,16 +681,9 @@ export class ToolServiceImpl implements ToolService {
         : (invocation.resourcePath ?? resolver.scopePaths[0] ?? ".");
     const resolvedCwd = await resolver.resolve(requestedCwd);
     const explicitArgs = Array.isArray(input.args) ? input.args : undefined;
-    const normalizedShell = normalizeShellScope({
-      input: {
-        ...input,
-        command: commandText,
-        ...(explicitArgs ? { args: explicitArgs } : {}),
-      },
-      resourcePath: invocation.resourcePath,
-    });
-    const argsForScopeChecks = explicitArgs ?? normalizedShell.args;
-    const resolvePathOperands = normalizedShell.command === "cat";
+    const words = explicitArgs ? undefined : parseCommandText(commandText);
+    const argsForScopeChecks = explicitArgs ?? words?.args;
+    const resolvePathOperands = (words?.command ?? commandText) === "cat";
     const resolvedArgs =
       resolvePathOperands && argsForScopeChecks
         ? await Promise.all(
@@ -833,6 +713,14 @@ export class ToolServiceImpl implements ToolService {
     };
   }
 
+  /** Names the model that reads the window of an app, so that a person knows it before a yes. */
+  private readerOf({ toolId, organizationId, memberId }: ToolInvocationInput): string {
+    const member = toolId === "computer" ? this.repo.getMember(organizationId, memberId) : null;
+    if (!member) return "";
+    const model = member.model ?? requireTeam(this.teamStore, organizationId).getRole(member.roleName)?.model;
+    return model ? `;model=${encodeURIComponent(model)}` : "";
+  }
+
   private requestHumanApproval(
     preparedInvocation: ToolInvocationInput,
     approvalScope: string,
@@ -851,9 +739,9 @@ export class ToolServiceImpl implements ToolService {
       toolCallId: preparedInvocation.toolCallId,
       requestedBy: preparedInvocation.memberId,
       resourceType: preparedInvocation.resourceType,
-      resourcePath: preparedInvocation.resourcePath ?? "",
+      resourcePath: preparedInvocation.resourcePath || approvalScope,
       action: preparedInvocation.action,
-      reason: `Tool action requires approval;scope=${encodeURIComponent(displayScope)}`,
+      reason: `Tool action requires approval;scope=${encodeURIComponent(displayScope)}${this.readerOf(preparedInvocation)}`,
       approvalScope,
     });
     console.info('[approval-required]', {
@@ -865,8 +753,6 @@ export class ToolServiceImpl implements ToolService {
       action: preparedInvocation.action,
       resourceType: preparedInvocation.resourceType,
       resourcePath: preparedInvocation.resourcePath,
-      approvalScope,
-      displayScope,
     });
 
     this.audit(preparedInvocation, "ok", {
@@ -888,9 +774,9 @@ export class ToolServiceImpl implements ToolService {
     member: Member;
     teamRoleName: string;
     approvalScope: string;
-    spiritRole: SpiritRole;
   }): Promise<void> {
-    if (!this.modelResolver) {
+    const { modelResolver } = this;
+    if (!modelResolver) {
       this.audit(input.invocation, "ok", {
         status: "auto_review_escalated",
         reason: "auto_review:escalated;note=Model resolver unavailable",
@@ -898,44 +784,29 @@ export class ToolServiceImpl implements ToolService {
       return;
     }
     try {
-      const model = await Promise.resolve(
-        this.modelResolver({
-          organizationId: input.invocation.organizationId,
-          memberId: input.invocation.memberId,
-          role: input.spiritRole,
-        }),
-      );
-
-      const isShell =
-        input.invocation.toolId === 'shell' ||
-        input.invocation.resourceType === 'shell';
-      let review: ShellAutoReviewDecision;
-
-      if (isShell) {
-        const scope = normalizeShellScope({
-          input: input.invocation.input ?? {},
-          resourcePath: input.invocation.resourcePath,
-        });
-        console.info('[approval-auto-review]', {
-          organizationId: input.invocation.organizationId,
-          runId: input.invocation.runId,
-          memberId: input.invocation.memberId,
-          toolCallId: input.invocation.toolCallId,
-          toolId: input.invocation.toolId,
-          approvalScope: input.approvalScope,
-          command: [scope.command, ...(scope.args ?? [])].filter(Boolean).join(' '),
-          cwd: scope.cwd,
-          status: 'started',
-        });
-        review = await this.shellAutoReview.review({
-          model,
-          scope,
-          memberName: input.member.name,
-          roleName: input.teamRoleName,
-        });
-      } else {
-        review = await this.reviewGenericTool(input, model);
-      }
+      const scope = normalizeShellScope({
+        input: input.invocation.input ?? {},
+        resourcePath: input.invocation.resourcePath,
+      });
+      console.info('[approval-auto-review]', {
+        organizationId: input.invocation.organizationId,
+        runId: input.invocation.runId,
+        memberId: input.invocation.memberId,
+        toolCallId: input.invocation.toolCallId,
+        toolId: input.invocation.toolId,
+        cwd: scope.cwd,
+        status: 'started',
+      });
+      const review = await this.shellAutoReview.review({
+        onModel: (ask) => {
+          const { organizationId, memberId } = input.invocation;
+          const fallback = this.teamStore.getTeam(organizationId)?.config.fallbackProvider;
+          return runOnModels(modelResolver, { organizationId, memberId, fallback }, ask);
+        },
+        scope,
+        memberName: input.member.name,
+        roleName: input.teamRoleName,
+      });
 
       const note = review.rationale.trim() || "Auto review";
       console.info('[approval-auto-review]', {
@@ -944,7 +815,6 @@ export class ToolServiceImpl implements ToolService {
         memberId: input.invocation.memberId,
         toolCallId: input.invocation.toolCallId,
         toolId: input.invocation.toolId,
-        approvalScope: input.approvalScope,
         status: review.decision,
         reason: note,
       });
@@ -965,18 +835,15 @@ export class ToolServiceImpl implements ToolService {
         reason: `auto_review:escalated;note=${note}`,
       });
     } catch (error) {
-      const details = describeReviewError(error);
-      const message = details.message || "Auto review failed";
+      const message = (error instanceof Error && error.message) || "Auto review failed";
       console.info('[approval-auto-review]', {
         organizationId: input.invocation.organizationId,
         runId: input.invocation.runId,
         memberId: input.invocation.memberId,
         toolCallId: input.invocation.toolCallId,
         toolId: input.invocation.toolId,
-        approvalScope: input.approvalScope,
         status: 'error',
         reason: message,
-        error: details,
       });
       this.audit(input.invocation, "ok", {
         status: "auto_review_escalated",
@@ -984,132 +851,16 @@ export class ToolServiceImpl implements ToolService {
       });
     }
   }
-
-  private async reviewGenericTool(
-    input: {
-      invocation: ToolInvocationInput;
-      member: Member;
-    },
-    model: LanguageModel,
-  ): Promise<ShellAutoReviewDecision> {
-    const inv = input.invocation;
-    const inputSummary = inv.input
-      ? JSON.stringify(inv.input).slice(0, 2000)
-      : '(no input)';
-
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), REVIEW_TIMEOUT_MS);
-      try {
-        const text = isCodexResponsesModel(model)
-          ? await streamText({
-              model,
-              system: [
-                'You are a security reviewer for AI agent tool calls.',
-                'Respond with a single JSON object only — no markdown fences, no prose.',
-                'Shape: {"decision":"approve"|"escalate","rationale":"short reason"}',
-                'Approve only when the operation is clearly safe, scoped, and aligned with normal development work.',
-                'Escalate when the operation could be destructive, exfiltrate secrets, or intent is unclear.',
-                'When uncertain, escalate.',
-              ].join('\n'),
-              prompt: [
-                `Agent: ${input.member.name}`,
-                `Tool: ${inv.toolId}`,
-                inv.action ? `Action: ${inv.action}` : null,
-                inv.resourceType ? `Resource type: ${inv.resourceType}` : null,
-                inv.resourcePath ? `Resource path: ${inv.resourcePath}` : null,
-                `Input: ${inputSummary}`,
-              ]
-                .filter(Boolean)
-                .join('\n'),
-              maxOutputTokens: 512,
-              abortSignal: controller.signal,
-            }).text
-          : (await generateText({
-              model,
-              system: [
-                'You are a security reviewer for AI agent tool calls.',
-                'Respond with a single JSON object only — no markdown fences, no prose.',
-                'Shape: {"decision":"approve"|"escalate","rationale":"short reason"}',
-                'Approve only when the operation is clearly safe, scoped, and aligned with normal development work.',
-                'Escalate when the operation could be destructive, exfiltrate secrets, or intent is unclear.',
-                'When uncertain, escalate.',
-              ].join('\n'),
-              prompt: [
-                `Agent: ${input.member.name}`,
-                `Tool: ${inv.toolId}`,
-                inv.action ? `Action: ${inv.action}` : null,
-                inv.resourceType ? `Resource type: ${inv.resourceType}` : null,
-                inv.resourcePath ? `Resource path: ${inv.resourcePath}` : null,
-                `Input: ${inputSummary}`,
-              ]
-                .filter(Boolean)
-                .join('\n'),
-              maxOutputTokens: 512,
-              abortSignal: controller.signal,
-            })).text;
-
-        const parsed = parseReviewerJson(text);
-        if (!parsed) {
-          return { decision: 'escalate', rationale: 'Reviewer returned unparseable JSON' };
-        }
-        return parsed;
-      } finally {
-        clearTimeout(timeout);
-      }
-    } catch (error) {
-      const details = describeReviewError(error);
-      const message =
-        typeof details.message === 'string' && details.message.length > 0
-          ? details.message
-          : 'Reviewer failed';
-      console.info('[approval-auto-review]', {
-        status: 'error',
-        toolId: inv.toolId,
-        action: inv.action,
-        resourceType: inv.resourceType,
-        resourcePath: inv.resourcePath,
-        input: inputSummary,
-        error: details,
-      });
-      return { decision: 'escalate', rationale: message };
-    }
-  }
 }
 
-function isCodexResponsesModel(model: LanguageModel): boolean {
-  const meta = model as { provider?: unknown };
-  return meta.provider === 'openai.responses';
-}
+const RUN_ENDED_RESULT: ToolInvocationResult = {
+  ok: false,
+  error: "Run is no longer active",
+  output: { status: "blocked", reason: "Run is no longer active" },
+};
 
-function describeReviewError(error: unknown): Record<string, unknown> {
-  if (!error || typeof error !== 'object') {
-    return { message: String(error) };
-  }
-
-  const record = error as Record<string, unknown>;
-  const response = record.response as { status?: unknown; statusText?: unknown; body?: unknown } | undefined;
-  const cause = record.cause as Record<string, unknown> | Error | undefined;
-  return {
-    name: typeof record.name === 'string' ? record.name : undefined,
-    message: typeof record.message === 'string' ? record.message : String(record.message ?? ''),
-    stack: typeof record.stack === 'string' ? record.stack : undefined,
-    code: typeof record.code === 'string' ? record.code : undefined,
-    statusCode: typeof record.statusCode === 'number' ? record.statusCode : undefined,
-    responseStatus: response?.status,
-    responseStatusText: response?.statusText,
-    responseBody: typeof response?.body === 'string' ? response.body : undefined,
-    cause:
-      cause instanceof Error
-        ? { name: cause.name, message: cause.message }
-        : cause && typeof cause === 'object'
-          ? {
-              name: typeof cause.name === 'string' ? cause.name : undefined,
-              message: typeof cause.message === 'string' ? cause.message : undefined,
-              code: typeof cause.code === 'string' ? cause.code : undefined,
-            }
-          : cause,
-  };
+function hasEnded(run: RunState | null): boolean {
+  return run?.status === "cancelled" || run?.status === "failed";
 }
 
 function isWaitingForInputResult(value: unknown): value is { status: "waiting_for_input"; questionId: string } {

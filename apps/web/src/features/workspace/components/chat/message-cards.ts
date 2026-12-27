@@ -54,11 +54,6 @@ export function getArtifactFileCard(toolCalls?: ChatMessageData["toolCalls"]): A
   };
 }
 
-export function hasStructuredChatCard(toolCalls?: ChatMessageData["toolCalls"]): boolean {
-  if (getArtifactFileCard(toolCalls)) return true;
-  return getMessageCards(toolCalls).some((card) => card.kind !== "tool.call");
-}
-
 const BOILERPLATE_STEP_CONTENT = new Set(["Artifact updated.", "Task board updated.", "Schedule updated."]);
 
 export function isBoilerplateStepContent(content: string): boolean {

@@ -1,4 +1,5 @@
 import { readdirSync, statSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
@@ -17,13 +18,17 @@ import {
   type AuthService,
   type WorkspaceService,
   type McpRegistryService,
+  type PluginRegistryService,
+  canReadThread,
   listProceduresByScope,
 } from '@ujima/orchestrator';
 import {
   isSensitiveWorkspacePath,
+  organizationIdFromWorkspaceId,
   shouldSkipWorkspaceTreeDirectory,
 } from '@ujima/shared';
 import { readSessionToken } from '../session-token.js';
+import { resolveAttachmentPath } from './attachments.js';
 import { apiError, errorMessage } from './route-errors.js';
 
 const workspaceAuthResponses = {
@@ -45,6 +50,7 @@ export interface WorkspaceRoutesOptions {
   auth?: AuthService;
   workspaces?: WorkspaceService;
   mcpRegistry?: McpRegistryService;
+  pluginRegistry?: PluginRegistryService;
   repo?: ApiRepository;
 }
 
@@ -52,7 +58,7 @@ export function registerWorkspaceRoutes(
   _app: FastifyInstance,
   options: WorkspaceRoutesOptions,
 ): void {
-  const { host, auth, workspaces, mcpRegistry, repo } = options;
+  const { host, auth, workspaces, mcpRegistry, pluginRegistry, repo } = options;
   const app = _app.withTypeProvider<ZodTypeProvider>();
 
   function getOrganizationIdOrThrow(sessionToken: string | null | undefined): string {
@@ -348,7 +354,15 @@ export function registerWorkspaceRoutes(
 
     try {
       const { workspaceId } = req.params;
+      const organizationId = organizationIdFromWorkspaceId(workspaceId) ?? '';
+      const connectors = repo?.listMcpServers(organizationId) ?? [];
+      const plugins = repo?.listPluginInstalls(organizationId) ?? [];
       workspaces.deleteWorkspace(readSessionToken(req), workspaceId);
+      for (const { id } of connectors) mcpRegistry?.stop(id);
+      await pluginRegistry?.removeUnusedClones(plugins);
+      for (const folder of [organizationId, join('agent-generated', organizationId)]) {
+        await rm(resolveAttachmentPath(folder), { recursive: true, force: true });
+      }
       return { success: true } as const;
     } catch (err) {
       const message = errorMessage(err);
@@ -418,12 +432,21 @@ export function registerWorkspaceRoutes(
     try {
       const token = readSessionToken(req);
       const orgId = getOrganizationIdOrThrow(token);
-      const goals = new Map(repo.listGoals(orgId).map((goal) => [goal.id, goal.title]));
+      const memberId = auth.getAuthState(token).member?.id ?? '';
+      const goals = new Map(
+        repo
+          .listGoals(orgId)
+          .filter((goal) => canReadThread(repo, orgId, goal.channelId, memberId))
+          .map((goal) => [goal.id, goal.title]),
+      );
       const procedures = await listProceduresByScope(getWorkspaceRootOrThrow(token), 'org', '');
       return [
-        ...repo.listGoalTasksByOrganization(orgId).map((task) => ({
-          kind: 'task' as const, name: task.title, id: task.id, detail: goals.get(task.goalId) ?? '',
-        })),
+        ...repo
+          .listGoalTasksByOrganization(orgId)
+          .filter((task) => goals.has(task.goalId))
+          .map((task) => ({
+            kind: 'task' as const, name: task.title, id: task.id, detail: goals.get(task.goalId) ?? '',
+          })),
         ...procedures.map((procedure) => ({
           kind: 'culture' as const, name: procedure.name, id: procedure.name, detail: procedure.description,
         })),

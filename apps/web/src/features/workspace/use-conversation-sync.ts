@@ -16,9 +16,10 @@ import type { SelectedConversation } from "./types";
 import {
   buildConversationMessagePayload,
   buildConversationStreamParams,
+  parseStreamEnvelope,
   resolveConversationTransport,
+  type ConversationLiveEnvelope,
   type ConversationMessageMetadata,
-  type ConversationStreamEnvelope,
 } from "./conversation-transport";
 import {
   activityStateToStatus,
@@ -40,7 +41,14 @@ import {
   messageToChatMessage,
 } from "./stream-event-handler";
 import { StreamChunkBatcher, type RunChunkStoreItem } from "./stream-chunk-batcher";
+import { createLiveLoader } from "./live-loader";
 import { useWorkspaceStore } from "./workspace-store";
+import type { RunFailureDetail } from "./run-failure";
+import {
+  connectionAfterStreamError,
+  connectionStatusOverride,
+  type StreamConnection,
+} from "./connection-status";
 import { ClientApiError, clientApiUrl, clientFetchJson } from "@/lib/client-api";
 
 function isActiveRun(run: RunState): boolean {
@@ -57,13 +65,19 @@ export interface ConversationSyncResult {
   approvals: ApprovalCardData[];
   runs: RunState[];
   activity: ActivityEvent[];
-  selectedMember?: Member;
   status: {
     variant: "active" | "idle" | "offline" | "error";
     label: string;
   };
   loading: boolean;
   error?: string;
+  /** Present when `error` came from a failed agent run. */
+  errorDetail?: RunFailureDetail;
+  dismissError(): void;
+  /** Live state of the conversation event stream. */
+  connection: StreamConnection;
+  /** Re-open the event stream after it closed for good. */
+  reconnect(): void;
   sendMessage(
     content: string,
     parentMessageId?: string,
@@ -107,15 +121,22 @@ export function useConversationSync(
   const receiveMessage = useWorkspaceStore((state) => state.receiveMessage);
   const appendRunChunkBatchToStore = useWorkspaceStore((state) => state.appendRunChunkBatch);
   const removeMessage = useWorkspaceStore((state) => state.removeMessage);
+  const patchMessage = useWorkspaceStore((state) => state.patchMessage);
   const replaceApprovals = useWorkspaceStore((state) => state.replaceApprovals);
   const replaceRuns = useWorkspaceStore((state) => state.replaceRuns);
   const upsertApproval = useWorkspaceStore((state) => state.upsertApproval);
   const upsertRun = useWorkspaceStore((state) => state.upsertRun);
   const setRunTokens = useWorkspaceStore((state) => state.setRunTokens);
   const appendActivity = useWorkspaceStore((state) => state.appendActivity);
-  const appendMember = useWorkspaceStore((state) => state.appendMember);
   const setMemberActivity = useWorkspaceStore((state) => state.setMemberActivity);
-  const [error, setError] = useState<{ conversationKey: string; message: string } | undefined>(undefined);
+  const syncWorkspace = useWorkspaceStore((state) => state.syncWorkspace);
+  const [error, setError] = useState<
+    { conversationKey: string; message: string; detail?: RunFailureDetail } | undefined
+  >(undefined);
+  const [connectionState, setConnectionState] = useState<
+    { conversationKey: string; connection: StreamConnection } | undefined
+  >(undefined);
+  const [streamAttempt, setStreamAttempt] = useState(0);
   const [archivingState, setArchivingState] = useState<{
     conversationKey: string;
     mode: "summarize" | "clear";
@@ -170,17 +191,22 @@ export function useConversationSync(
         loadHistory(transport.organizationId, transport.threadId, signal),
         loadBootstrap(signal),
       ]);
-      if (signal.aborted || currentConversationKey !== conversationKey) return;
-      setError(undefined);
+      if (signal.aborted || useWorkspaceStore.getState().conversationKey !== currentConversationKey) return;
+      // Opening a conversation does not reload the page, so refresh the sidebar here.
+      // The workspace stream keeps the active runs current.
+      if (latestBootstrap) {
+        syncWorkspace({ channels: latestBootstrap.channels, members: latestBootstrap.members });
+      }
       hydrateMessages(
         history,
         (message) => messageToChatMessage(message, storeMembersRef.current),
         messageToActivity,
         currentConversationKey,
       );
-      const activeRuns = latestBootstrap?.activeRuns ?? bootstrap.activeRuns;
-      const pendingApprovals = latestBootstrap?.pendingApprovals ?? bootstrap.pendingApprovals;
-      const latestMembers = latestBootstrap?.members ?? bootstrap.members;
+      const workspace = useWorkspaceStore.getState();
+      const activeRuns = latestBootstrap?.activeRuns ?? workspace.globalActiveRuns;
+      const pendingApprovals = latestBootstrap?.pendingApprovals ?? workspace.pendingApprovals;
+      const latestMembers = latestBootstrap?.members ?? workspace.members;
       const threadRuns = activeRuns.filter((run) => run.threadId === transport.threadId);
       const visibleApprovals = pendingApprovals.filter((approval) =>
         shouldHydrateApproval(approval, {
@@ -213,16 +239,13 @@ export function useConversationSync(
       setLoading(false);
     },
     [
-      bootstrap.activeRuns,
-      bootstrap.members,
-      bootstrap.pendingApprovals,
       conversation,
-      conversationKey,
       hydrateMessages,
       replaceApprovals,
       replaceRuns,
       setLoading,
       setMemberActivity,
+      syncWorkspace,
       transport,
       upsertApproval,
       upsertRun,
@@ -234,89 +257,86 @@ export function useConversationSync(
       return;
     }
 
-    const abortController = new AbortController();
     const currentConversationKey = `${transport.organizationId}:${transport.threadId}`;
-    const loadTimer = window.setTimeout(() => {
-      resetConversationFeed(currentConversationKey);
-      void loadConversationState(abortController.signal, currentConversationKey).catch((err) => {
-        if (abortController.signal.aborted || currentConversationKey !== conversationKey) return;
+    const loader = createLiveLoader<ConversationLiveEnvelope>({
+      load: (signal) => loadConversationState(signal, currentConversationKey),
+      apply: (event) =>
+        handleStreamEvent(event, {
+          appendActivity,
+          receiveMessage,
+          removeMessage,
+          patchMessage,
+          setConversationError: (message, detail) =>
+            setError(
+              message
+                ? { conversationKey: currentConversationKey, message, detail }
+                : undefined,
+            ),
+          setLoading,
+          setMemberActivity,
+          storeMembers: storeMembersRef.current,
+          expectedConversationKey: currentConversationKey,
+          appendRunChunk: queueRunChunk,
+          flushRunChunks,
+          upsertApproval,
+          upsertRun,
+          setRunTokens,
+        }),
+      onError: (err) => {
         setLoading(false);
         setError({
           conversationKey: currentConversationKey,
           message: err instanceof Error ? err.message : "Unable to load conversation history.",
         });
-      });
-    }, 0);
+      },
+    });
+    // The history must still open when live updates are unavailable.
+    let loadStarted = false;
+    const loadWithoutStream = () => {
+      if (loadStarted) return setLoading(false);
+      loadStarted = true;
+      loader.load();
+    };
+    resetConversationFeed(currentConversationKey);
 
     const params = buildConversationStreamParams(transport);
     const source = new EventSource(clientApiUrl(`/api/conversations/stream?${params.toString()}`));
-    let seenReady = false;
     source.onmessage = (event) => {
       const parsed = parseStreamEnvelope(event.data);
       if (!parsed) return;
       if (parsed.type === "ready") {
+        setConnectionState({ conversationKey: currentConversationKey, connection: "connected" });
         setError(undefined);
-        if (seenReady) {
-          void loadConversationState(abortController.signal, currentConversationKey).catch((err) => {
-            if (abortController.signal.aborted || currentConversationKey !== conversationKey) return;
-            setLoading(false);
-            setError({
-              conversationKey: currentConversationKey,
-              message: err instanceof Error ? err.message : "Unable to load conversation history.",
-            });
-          });
-        } else {
-          seenReady = true;
-        }
+        loadStarted = true;
+        loader.load();
         return;
       }
       if (parsed.type === "error") {
-        setLoading(false);
+        loadWithoutStream();
         setError({ conversationKey: currentConversationKey, message: parsed.message });
         if (conversation.type === "agent") setMemberActivity(conversation.id, "error");
         return;
       }
-      handleStreamEvent(parsed, {
-        appendActivity,
-        appendMember,
-        receiveMessage,
-        removeMessage,
-        setConversationError: (message) =>
-          setError(
-            message
-              ? { conversationKey: currentConversationKey, message }
-              : undefined,
-          ),
-        setLoading,
-        setMemberActivity,
-        storeMembers: storeMembersRef.current,
-        expectedConversationKey: currentConversationKey,
-        appendRunChunk: queueRunChunk,
-        flushRunChunks,
-        upsertApproval,
-        upsertRun,
-        setRunTokens,
-      });
+      loader.receive(parsed);
     };
     source.onopen = () => {
-      setError(undefined);
+      setConnectionState({ conversationKey: currentConversationKey, connection: "connected" });
     };
     source.onerror = () => {
-      setLoading(false);
-      if (source.readyState === EventSource.CLOSED) {
-        setError({ conversationKey: currentConversationKey, message: "Conversation stream disconnected." });
-        if (conversation.type === "agent") setMemberActivity(conversation.id, "error");
+      loadWithoutStream();
+      const connection = connectionAfterStreamError(source.readyState);
+      setConnectionState({ conversationKey: currentConversationKey, connection });
+      if (connection === "offline" && conversation.type === "agent") {
+        setMemberActivity(conversation.id, "error");
       }
     };
 
     return () => {
-      abortController.abort();
-      window.clearTimeout(loadTimer);
+      loader.stop();
       source.close();
     };
   }, [
     appendActivity,
-    appendMember,
     conversation,
     conversation.id,
     conversation.type,
@@ -326,14 +346,28 @@ export function useConversationSync(
     queueRunChunk,
     receiveMessage,
     removeMessage,
+    patchMessage,
     resetConversationFeed,
     setLoading,
     setMemberActivity,
     setRunTokens,
+    streamAttempt,
     transport,
     upsertApproval,
     upsertRun,
   ]);
+
+  const connection: StreamConnection =
+    connectionState && connectionState.conversationKey === conversationKey
+      ? connectionState.connection
+      : "connecting";
+  const reconnect = useCallback(() => {
+    setConnectionState((current) => (current ? { ...current, connection: "reconnecting" } : current));
+    setStreamAttempt((attempt) => attempt + 1);
+  }, []);
+  const dismissError = useCallback(() => {
+    setError(undefined);
+  }, []);
 
   const selectedMember = useMemo(() => {
     if (conversation.type !== "agent") return undefined;
@@ -350,6 +384,8 @@ export function useConversationSync(
   }, [runs, transport]);
 
   const status = useMemo(() => {
+    const connectionOverride = connectionStatusOverride(connection);
+    if (connectionOverride) return connectionOverride;
     if (conversation.type !== "agent") {
       return { variant: "active" as const, label: "online" };
     }
@@ -361,7 +397,7 @@ export function useConversationSync(
         presence: selectedMember?.presence,
       });
     return activityStateToStatus(activityState);
-  }, [activeRun, conversation.id, conversation.type, loading, memberActivity, selectedMember?.presence]);
+  }, [activeRun, connection, conversation.id, conversation.type, loading, memberActivity, selectedMember?.presence]);
 
   const sendMessage = useCallback<ConversationSyncResult["sendMessage"]>(
     async (content, parentMessageId, attachmentIds, metadata, options) => {
@@ -457,6 +493,7 @@ export function useConversationSync(
       }
 
       setArchivingState({ conversationKey, mode });
+      setError(undefined);
       try {
         await clientFetchJson<unknown>(`/api/conversations/${encodeURIComponent(transport.threadId)}/archive`, {
           method: "POST",
@@ -468,6 +505,8 @@ export function useConversationSync(
 
         const controller = new AbortController();
         const currentConversationKey = `${transport.organizationId}:${transport.threadId}`;
+        // A summary takes a while: the person may have opened another conversation.
+        if (useWorkspaceStore.getState().conversationKey !== currentConversationKey) return;
         resetConversationFeed(currentConversationKey);
         await loadConversationState(controller.signal, currentConversationKey);
       } finally {
@@ -492,14 +531,13 @@ export function useConversationSync(
     }
   }, [activeRun, conversation.id, conversation.type, loading, selectedMember?.presence, setMemberActivity]);
 
-  const currentError =
-    error && error.conversationKey === conversationKey ? error.message : undefined;
+  const scopedError = error && error.conversationKey === conversationKey ? error : undefined;
   const archiving =
     archivingState && archivingState.conversationKey === conversationKey
       ? archivingState.mode
       : null;
 
-  // Trace-only records (silent channel.pass reasoning with empty content)
+  // Trace-only records (the reasoning of a turn without a reply)
   // stay in the store for the reasoning trace but must not render as blank
   // bubbles in the timeline.
   const visibleMessages = useMemo(
@@ -512,10 +550,13 @@ export function useConversationSync(
     approvals,
     runs,
     activity,
-    selectedMember,
     status,
     loading,
-    error: currentError,
+    error: scopedError?.message,
+    errorDetail: scopedError?.detail,
+    dismissError,
+    connection,
+    reconnect,
     sendMessage,
     archiveConversation,
     archiving,
@@ -565,16 +606,6 @@ async function loadBootstrap(signal: AbortSignal): Promise<BootstrapResponse | n
   const body = await clientFetchJson<unknown>("/api/bootstrap", { signal }).catch(() => null);
   const parsed = BootstrapResponseSchema.safeParse(body);
   return parsed.success ? parsed.data : null;
-}
-
-function parseStreamEnvelope(value: string): ConversationStreamEnvelope | null {
-  try {
-    const parsed = JSON.parse(value) as ConversationStreamEnvelope;
-    if (!parsed || typeof parsed !== "object" || !("type" in parsed)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
 }
 
 function shouldHydrateApproval(

@@ -4,7 +4,7 @@ import { join, resolve, sep } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { Repository } from '@ujima/runtime-core';
-import type { AuthService, AuthState, WorkflowEngineService } from '@ujima/orchestrator';
+import { canReadThread, type AuthService, type AuthState, type WorkflowEngineService } from '@ujima/orchestrator';
 import {
   WorkflowEdgeSchema,
   WorkflowNodeSchema,
@@ -13,6 +13,7 @@ import {
   normalizeWorkflowGraph,
   validateWorkflowGraph,
   type WorkflowDefinition,
+  type WorkflowRun,
 } from '@ujima/shared';
 import { z } from 'zod';
 import { buildWorkflowApprovalView, buildWorkflowRunView } from '../workflow-run-view.js';
@@ -83,16 +84,12 @@ function validate(
     (deps.repo.listOrganizationSkillInstalls?.(organizationId) ?? []).map((s) => s.commandName),
   );
   const toolIds = new Set(WORKFLOW_TOOL_CATALOG);
-  for (const server of deps.repo.listMcpServers(organizationId)) {
-    for (const tool of deps.repo.getMcpToolCache(organizationId, server.id)?.tools ?? []) {
-      toolIds.add(`mcp:${server.id}:${tool.name}`);
-    }
-  }
   const result = validateWorkflowGraph(normalizeWorkflowGraph(body), { agentIds, skillNames, toolIds });
   return result.issues.map((i) => ({ code: i.code, message: i.message }));
 }
 
 // Curated set of tools that make sense as agent sub-nodes in a workflow.
+// Connectors are not here: a step's agent already has the connectors attached to it.
 const WORKFLOW_TOOL_CATALOG = [
   'web_search',
   'fetch',
@@ -107,6 +104,14 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
   const app = api.withTypeProvider<ZodTypeProvider>();
 
   const register = (spec: RouteSpec) => registerRoute(app, spec, deps);
+
+  const mayRead = (auth: AuthedMember, run: WorkflowRun) =>
+    canReadThread(deps.repo, auth.user.organizationId, run.threadId, auth.member.id);
+  const requireRun = (auth: AuthedMember, id: string) => {
+    const run = deps.repo.getWorkflowRun(auth.user.organizationId, id);
+    if (!run || !mayRead(auth, run)) throw httpError(404, 'Workflow run not found');
+    return run;
+  };
 
   // sendRouteError semantics: /forbidden/i → 403, /not found/i → 404, else 400.
   const workflowError = { forbidden: true, notFound: /not found/i, fallback: 400 };
@@ -125,20 +130,7 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
         .filter((m) => m.kind === 'agent' && !m.retiredAt)
         .map((m) => ({ id: m.id, name: m.name, role: m.roleName }));
 
-      // Builtin tools + every MCP server's cached tools.
-      const tools: { id: string; label: string; group: string }[] = WORKFLOW_TOOL_CATALOG.map(
-        (id) => ({ id, label: id, group: 'builtin' }),
-      );
-      for (const server of deps.repo.listMcpServers(orgId)) {
-        const cache = deps.repo.getMcpToolCache(orgId, server.id);
-        for (const tool of cache?.tools ?? []) {
-          tools.push({
-            id: `mcp:${server.id}:${tool.name}`,
-            label: `${server.name} · ${tool.name}`,
-            group: server.name,
-          });
-        }
-      }
+      const tools = WORKFLOW_TOOL_CATALOG.map((id) => ({ id, label: id, group: 'builtin' }));
 
       const skills = (deps.repo.listOrganizationSkillInstalls?.(orgId) ?? []).map((s) => ({
         name: s.commandName,
@@ -273,7 +265,9 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
     handler: async (req, { authState }) => {
       const auth = authState as AuthedMember;
       return {
-        runs: deps.repo.listWorkflowRuns(auth.user.organizationId, req.query.status),
+        runs: deps.repo
+          .listWorkflowRuns(auth.user.organizationId, req.query.status)
+          .filter((run) => mayRead(auth, run)),
       };
     },
   });
@@ -284,8 +278,7 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
     auth: { kind: 'member' },
     handler: async (req, { authState }) => {
       const auth = authState as AuthedMember;
-      const run = deps.repo.getWorkflowRun(auth.user.organizationId, req.params.id);
-      if (!run) throw httpError(404, 'Workflow run not found');
+      const run = requireRun(auth, req.params.id);
       return buildWorkflowRunView(deps.repo, run);
     },
   });
@@ -299,7 +292,7 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
     auth: { kind: 'member' },
     handler: async (_req, { authState }) => {
       const auth = authState as AuthedMember;
-      return buildWorkflowApprovalView(deps.repo, auth.user.organizationId);
+      return buildWorkflowApprovalView(deps.repo, auth.user.organizationId, (run) => mayRead(auth, run));
     },
   });
 
@@ -312,8 +305,7 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
     auth: { kind: 'member' },
     handler: async (req, { authState, reply }) => {
       const auth = authState as AuthedMember;
-      const run = deps.repo.getWorkflowRun(auth.user.organizationId, req.params.id);
-      if (!run) throw httpError(404, 'Workflow run not found');
+      const run = requireRun(auth, req.params.id);
       const relPath = (req.query.path ?? '').trim();
       if (!relPath) return reply.status(400).send({ code: 'ERR_BAD_REQUEST', message: 'path is required' });
 
@@ -328,7 +320,7 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
       }
 
       const root = deps.repo.getOrganization(auth.user.organizationId)?.workspace?.root?.trim();
-      if (!root) return reply.status(400).send({ code: 'ERR_NO_WORKSPACE_ROOT', message: 'No workspace root' });
+      if (!root) return reply.status(400).send({ code: 'ERR_NO_WORKSPACE_ROOT', message: 'Choose a project folder in Settings → General.' });
 
       const rootResolved = resolve(root);
       const absResolved = resolve(join(root, relPath));
@@ -373,6 +365,11 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
       }
       const def = deps.repo.getWorkflowDefinition(auth.user.organizationId, req.params.id);
       if (!def) throw httpError(404, 'Workflow not found');
+      for (const id of [parsed.data.channelId, parsed.data.threadId]) {
+        if (!canReadThread(deps.repo, auth.user.organizationId, id, auth.member.id)) {
+          throw httpError(403, 'Forbidden: you do not have access to this conversation');
+        }
+      }
       const { workflowRunId } = await deps.workflowEngine.startRun({
         organizationId: auth.user.organizationId,
         definitionId: def.id,
@@ -398,8 +395,7 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
     error: workflowError,
     handler: async (req, { authState, reply }) => {
       const auth = authState as AuthedMember;
-      const run = deps.repo.getWorkflowRun(auth.user.organizationId, req.params.id);
-      if (!run) throw httpError(404, 'Workflow run not found');
+      const run = requireRun(auth, req.params.id);
       const parsed = TransitionBodySchema.safeParse(req.body);
       if (!parsed.success) {
         return reply.status(400).send({ code: 'ERR_BAD_REQUEST', message: 'action and idempotency_key are required' });
@@ -410,7 +406,9 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
         action: parsed.data.action,
         idempotencyKey: parsed.data.idempotency_key,
         rejectionReason: parsed.data.rejection_reason,
+        caller: { kind: 'person', memberId: auth.member.id },
       });
+      if (!result.ok) throw httpError(409, result.error ?? 'This action does not fit the state of the run.');
       return result;
     },
   });

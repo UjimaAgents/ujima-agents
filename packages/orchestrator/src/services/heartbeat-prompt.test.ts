@@ -16,8 +16,10 @@ describe('HEARTBEAT_SYSTEM_PROMPT', () => {
     expect(HEARTBEAT_SYSTEM_PROMPT).toContain('stay silent');
   });
 
-  it('instructs not to use channel.post without meaningful content', () => {
-    expect(HEARTBEAT_SYSTEM_PROMPT).toContain('channel.post');
+  it('names the tools that exist for posting and for staying silent', () => {
+    expect(HEARTBEAT_SYSTEM_PROMPT).toContain('channel.reply');
+    expect(HEARTBEAT_SYSTEM_PROMPT).toContain('message.react');
+    expect(HEARTBEAT_SYSTEM_PROMPT).not.toContain('channel.post');
   });
 
   it('mentions heartbeat mode', () => {
@@ -32,9 +34,9 @@ describe('SELF_IMPROVEMENT_SYSTEM_PROMPT', () => {
     expect(SELF_IMPROVEMENT_SYSTEM_PROMPT).toBe(SELF_IMPROVEMENT_SYSTEM_PROMPT.trim());
   });
 
-  it('mentions memory.write and procedure add', () => {
+  it('mentions memory.write and the procedure tool', () => {
     expect(SELF_IMPROVEMENT_SYSTEM_PROMPT).toContain('memory.write');
-    expect(SELF_IMPROVEMENT_SYSTEM_PROMPT).toContain('procedure add');
+    expect(SELF_IMPROVEMENT_SYSTEM_PROMPT).toContain('`procedure` with operation "add"');
   });
 
   it('mentions self-improvement mode', () => {

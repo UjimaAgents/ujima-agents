@@ -200,7 +200,7 @@ export function evaluatePolicy(
   }
 
   // risk_defaults only applies to *MCP* tools whose classification was
-  // looked up. Built-in tools (channel.*, self.*, supervisor.*, view,
+  // looked up. Built-in tools (channel.*, self.*, view,
   // ls, glob, …) never have a classification — they have their own
   // policy enforcement in the orchestrator (`checkToolPolicy`). If we
   // treated `classification === undefined` as the `unknown` bucket,
@@ -348,52 +348,4 @@ function specificity(rule: ToolPolicyRule): number {
   else if (rule.tool_name.endsWith('*')) toolScore = 1;
   else toolScore = 3;
   return mcpScore + toolScore;
-}
-
-export interface ToolCatalogEntry {
-  mcp_id: string;
-  mcp_name: string;
-  tool_name: string;
-  description?: string;
-  destructive?: boolean;
-  agents: string[];
-}
-
-export interface ToolCatalogInput {
-  agents: { id: string; mcp: string }[];
-  mcps: {
-    id: string;
-    name: string;
-    tools: { name: string; description?: string }[];
-    destructiveTools?: string[];
-  }[];
-}
-
-export function buildToolCatalog(input: ToolCatalogInput): ToolCatalogEntry[] {
-  const agentsByMcp = new Map<string, string[]>();
-  for (const a of input.agents) {
-    const list = agentsByMcp.get(a.mcp) ?? [];
-    list.push(a.id);
-    agentsByMcp.set(a.mcp, list);
-  }
-  const out: ToolCatalogEntry[] = [];
-  for (const mcp of input.mcps) {
-    const destructive = new Set(mcp.destructiveTools ?? []);
-    const users = agentsByMcp.get(mcp.id) ?? [];
-    for (const tool of mcp.tools) {
-      out.push({
-        mcp_id: mcp.id,
-        mcp_name: mcp.name,
-        tool_name: tool.name,
-        description: tool.description,
-        destructive: destructive.has(tool.name),
-        agents: users,
-      });
-    }
-  }
-  return out.sort((a, b) =>
-    a.mcp_id === b.mcp_id
-      ? a.tool_name.localeCompare(b.tool_name)
-      : a.mcp_id.localeCompare(b.mcp_id),
-  );
 }

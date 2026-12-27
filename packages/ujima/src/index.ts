@@ -1,4 +1,4 @@
-export { DEFAULT_TOOL_CATALOG, ROLE_PRESETS, PERSONALITY_PRESETS } from './constants.js';
+export { DEFAULT_TOOL_CATALOG, PERSONALITY_PRESETS } from './constants.js';
 
 export {
   loadAgentTeam,
@@ -10,7 +10,6 @@ export {
   AgentTeam,
   createEmptyWorkspaceTeamConfig,
   createStarterAgentTeamConfig,
-  validateAgentTeamConfig,
   type AgentTeamHandle,
   type NormalizedAgentTeamConfig,
 } from './team.js';
@@ -29,6 +28,8 @@ export {
 export type {
   ProviderConfig,
   ProviderKind,
+  Decider,
+  FallbackProvider,
   PolicyConfig,
   PersonalityPreset,
   RolePreset,
@@ -41,19 +42,16 @@ export type {
 
 export {
   buildAgentSystemPrompt,
-  MESSAGE_TOOL_USAGE_GUIDANCE,
   SHARED_AGENT_SYSTEM_PROMPT,
 } from './prompts.js';
 
 export {
-  listPersonalityPresets,
   getPersonalityPreset,
   createPersonalityFromPreset,
   definePersonality,
 } from './personality.js';
 
 export {
-  listRolePresets,
   listStarterRolePresets,
   listRoleIndustries,
   getRolePreset,
@@ -76,7 +74,7 @@ export {
   type ProviderModelOption,
 } from './model-catalog.js';
 
-export { defineTool, listDefaultToolNames, normalizeTools } from './tools.js';
+export { defineTool, normalizeTools } from './tools.js';
 
 export { createOrganizationChart } from './organization-chart.js';
 

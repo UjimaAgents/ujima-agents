@@ -1,4 +1,5 @@
-import type { MCPDef, McpServer } from '@ujima/shared';
+import type { ConnectorAuth } from '@ujima/mcp-client';
+import type { MCPDef, McpServer, McpToolDescriptor } from '@ujima/shared';
 
 export interface McpRuntimeConnection {
   listTools(): Promise<
@@ -21,8 +22,25 @@ export interface McpRuntimeConnection {
 export interface McpRuntimePool {
   get(
     def: MCPDef,
-    opts?: { agentId?: string; scopePaths?: string[]; cwd?: string },
+    opts?: { agentId?: string; scopePaths?: string[]; cwd?: string; auth?: ConnectorAuth },
   ): Promise<McpRuntimeConnection>;
+  /** Stops the server of a connector that was deleted or turned off, after its last call. */
+  closeOne?(mcpId: string): void;
+}
+
+export function toToolDescriptor(
+  tool: Awaited<ReturnType<McpRuntimeConnection['listTools']>>[number],
+): McpToolDescriptor {
+  return {
+    name: tool.name,
+    description: tool.description ?? '',
+    inputSchema:
+      tool.inputSchema && typeof tool.inputSchema === 'object' && !Array.isArray(tool.inputSchema)
+        ? (tool.inputSchema as Record<string, unknown>)
+        : undefined,
+    // Kept so that classifyTool honours the server's own intent before its verb heuristics.
+    ...(typeof tool.destructive === 'boolean' ? { destructive: tool.destructive } : {}),
+  };
 }
 
 export interface McpSecretReader {

@@ -1,5 +1,4 @@
 import type { BootstrapResponse } from "@ujima/api-schema";
-import type { WsFrame } from "@ujima/api-schema";
 import type { ReasoningEffort, SocketEventName } from "@ujima/shared/browser";
 import { getDirectMessageThreadId } from "@ujima/shared/browser";
 import type { SelectedConversation } from "./types";
@@ -19,7 +18,7 @@ export interface ConversationMessageMetadata {
   reasoningEffort?: ReasoningEffort;
   /**
    * Trace-only messages carry an agent's reasoning for a silent
-   * (channel.pass) turn with empty `content`. They feed the reasoning
+   * turn without a reply, with empty `content`. They feed the reasoning
    * trace but must NOT render as (blank) bubbles in the channel timeline.
    */
   traceOnly?: boolean;
@@ -28,8 +27,23 @@ export interface ConversationMessageMetadata {
 export type ConversationStreamEnvelope =
   | { type: "ready" }
   | { type: "error"; message: string }
-  | { type: "frame"; frame: WsFrame }
   | { type: "socket"; event: SocketEventName; payload: unknown };
+
+/** What the stream carries once it is open. */
+export type ConversationLiveEnvelope = Exclude<
+  ConversationStreamEnvelope,
+  { type: "ready" } | { type: "error" }
+>;
+
+export function parseStreamEnvelope(value: string): ConversationStreamEnvelope | null {
+  try {
+    const parsed = JSON.parse(value) as ConversationStreamEnvelope;
+    if (!parsed || typeof parsed !== "object" || !("type" in parsed)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 export function buildConversationStreamParams(transport: ConversationTransport): URLSearchParams {
   const params = new URLSearchParams({

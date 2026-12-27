@@ -1,26 +1,12 @@
 import type {
   ActivityEvent,
   ApprovalRequest,
-  Member,
+  MemberAlertFailedEvent,
   Message,
   RunChunkEvent,
   RunState,
   SocketEventName,
 } from "@ujima/shared/browser";
-
-export interface MemberAlertFailedPayload {
-  organizationId: string;
-  memberId: string;
-  channelId?: string;
-  threadId?: string;
-  messageId: string;
-  byMemberId: string;
-  reason: string;
-  stage: "supervisor_dispatch" | "run_create" | "run_failed";
-  runId?: string;
-  error: string;
-  occurredAt: string;
-}
 
 export interface MemberAlertedPayload {
   organizationId: string;
@@ -117,12 +103,11 @@ export function socketEventToActivity(event: SocketEventName, payload: unknown):
     stringField(body, "toMemberId") ??
     stringField(message, "senderId") ??
     "system";
-  const taskId = stringField(body, "runId") ?? stringField(body, "taskSessionId");
+  const taskId = stringField(body, "runId");
   const key =
     [
       stringField(body, "runId"),
       stringField(body, "messageId"),
-      stringField(body, "taskSessionId"),
       stringField(body, "threadId"),
       stringField(body, "channelId"),
       stringField(body, "memberId"),
@@ -145,27 +130,6 @@ export function socketEventToActivity(event: SocketEventName, payload: unknown):
   };
 }
 
-export function presenceToActivity(payload: unknown): ActivityEvent {
-  const body = payload as { memberId?: string; state?: string };
-  return {
-    event_id: `presence:${String(body.memberId ?? "unknown")}:${String(body.state ?? "unknown")}:${Date.now()}`,
-    type: "channel_presence",
-    publisher: String(body.memberId ?? "unknown"),
-    timestamp: new Date().toISOString(),
-    payload,
-  };
-}
-
-export function memberToActivity(member: Member): ActivityEvent {
-  return {
-    event_id: `member:${member.id}:${member.presence ?? "unknown"}:${member.createdAt ?? Date.now()}`,
-    type: "member_updated",
-    publisher: member.id,
-    timestamp: member.createdAt ?? new Date().toISOString(),
-    payload: member,
-  };
-}
-
 export function memberAlertedToActivity(payload: MemberAlertedPayload): ActivityEvent {
   return {
     event_id: `member-alerted:${payload.memberId}:${payload.messageId}:${payload.reason}`,
@@ -176,7 +140,7 @@ export function memberAlertedToActivity(payload: MemberAlertedPayload): Activity
   };
 }
 
-export function memberAlertFailedToActivity(payload: MemberAlertFailedPayload): ActivityEvent {
+export function memberAlertFailedToActivity(payload: MemberAlertFailedEvent): ActivityEvent {
   return {
     event_id: `member-alert-failed:${payload.memberId}:${payload.messageId}:${payload.stage}:${payload.occurredAt}`,
     type: "member_alert_failed",

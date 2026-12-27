@@ -1,11 +1,15 @@
-import { memo } from "react";
-import { Layers } from "lucide-react";
+import { memo, type ReactNode } from "react";
+import { Workflow } from "lucide-react";
+import { AgentFace, agentIndex } from "@/components/ui/agent-face";
+import { Tile } from "@/components/ui/parts";
+import { useWorkspaceStore } from "../../workspace-store";
+import { BubbleRow } from "./chat-message";
 import { ApprovalCard, type ApprovalCardData } from "./approval-card";
 
 type Resolution = "allow_once" | "allow_always" | "allow_family" | "reject";
 
 /**
- * Serializes pending approvals into a one-at-a-time queue: a header counter
+ * Serializes pending approvals into a one-at-a-time queue: a counter
  * ("1 of N") plus the single oldest pending approval. As each is resolved it
  * drops out of `approvals` (recomputed by the parent) and the next one
  * surfaces automatically — so there is no index state to track here.
@@ -18,32 +22,44 @@ export const ApprovalQueue = memo(function ApprovalQueue({
   resolving = {},
   errors = {},
   onResolve,
+  face,
 }: {
   approvals: ApprovalCardData[];
   resolving?: Record<string, boolean>;
   errors?: Record<string, string>;
   onResolve?: (approvalId: string, resolution: Resolution) => void;
+  /** Instead of the usual face, on a call. */
+  face?: ReactNode;
 }) {
-  const [current, ...rest] = approvals;
+  const members = useWorkspaceStore((state) => state.members);
+  const current = approvals[0];
   if (!current) return null;
+  const isAgent = members.some((member) => member.id === current.requestedByMemberId && member.kind === "agent");
 
   return (
-    <div className="space-y-2">
-      {approvals.length > 1 ? (
-        <div className="flex items-center justify-between rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/50 dark:text-zinc-300">
-          <span className="flex items-center gap-1.5">
-            <Layers className="h-3.5 w-3.5 text-violet-500" />
-            Approval 1 of {approvals.length}
-          </span>
-          <span className="text-zinc-400">{rest.length} more queued</span>
-        </div>
-      ) : null}
+    <BubbleRow
+      face={
+        face ? (
+          face
+        ) : isAgent ? (
+          <AgentFace name={current.requestedBy} index={agentIndex(members, current.requestedByMemberId)} state="waiting" />
+        ) : (
+          <Tile icon={Workflow} />
+        )
+      }
+      header={
+        <>
+          <span className="font-bold text-ink">{current.requestedBy}</span>
+          {approvals.length > 1 ? <span>Approval 1 of {approvals.length}</span> : null}
+        </>
+      }
+    >
       <ApprovalCard
         key={current.id}
         data={{ ...current, error: errors[current.id] }}
         resolving={!!resolving[current.id]}
         onResolve={onResolve}
       />
-    </div>
+    </BubbleRow>
   );
 });

@@ -204,6 +204,14 @@ describe('LiveWorkflowEffects (integration)', () => {
     });
   });
 
+  it('does not take the file of an earlier run for new output', async () => {
+    writeFileSync(join(tmp, 'weekly.md'), 'last week');
+    const written = (since: number) =>
+      effects.statOutput({ organizationId: 'org1', path: 'weekly.md', since: new Date(since).toISOString() });
+    expect(await written(Date.now() + 5_000)).toBeNull();
+    expect(await written(Date.now())).toMatchObject({ sizeBytes: 9 });
+  });
+
   it('does not verify output outside the workspace root', async () => {
     const outsidePath = relative(tmp, '/etc/passwd');
     expect(await effects.statOutput({organizationId: 'org1', path: outsidePath})).toBeNull();

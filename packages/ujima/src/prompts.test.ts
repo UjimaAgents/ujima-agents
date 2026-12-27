@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, rm, mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { buildAgentSystemPrompt, createAgent, defineRole, getPersonalityPreset } from './index.js';
+import { buildAgentSystemPrompt, createAgent, defineRole, getPersonalityPreset, normalizeRoles } from './index.js';
 
 describe('buildAgentSystemPrompt', () => {
   let root = '';
@@ -50,7 +50,8 @@ describe('buildAgentSystemPrompt', () => {
       undefined,
     );
 
-    expect(system).toContain(`Workspace root: ${root}`);
+    expect(system).toContain(`- Working Directory: ${root} (the workspace root)`);
+    expect(system).not.toContain(process.cwd());
     expect(system).toContain('## Workspace Layout');
     expect(system).toContain('- backend');
     expect(system).toContain('- cli');
@@ -58,7 +59,7 @@ describe('buildAgentSystemPrompt', () => {
     expect(system).not.toContain('apps/frontend');
     expect(system).toContain('Use these names first when choosing a shell cwd or repo path.');
     expect(system).toContain('Use grep, ls, and glob to find files and lines first.');
-    expect(system).toContain('Background shell commands return a job id');
+    expect(system).toContain('Background shell commands return a job_id');
     expect(system).toContain('Allowed scopes: frontend');
     expect(system).toContain(
       'channel.read: channel id/name from the list above; DMs use dm_thread_id or peer member_id from channel.list.',
@@ -91,6 +92,81 @@ describe('buildAgentSystemPrompt', () => {
 
     expect(system).toContain('You are Phoebe Hunter, an employee of Ujima Demo, acting as QA Engineer (qa-engineer).');
     expect(system).toContain(`- Ivy Brooks | qa-engineer | ${getPersonalityPreset('skeptical')?.title ?? 'Skeptical'} | agent | joined 2026-05-04`);
+  });
+
+  it('lists each teammate once, with their id and place in the hierarchy', () => {
+    const member = (id: string, name: string, extra = {}) =>
+      ({ id, name, roleName: 'engineer', kind: 'agent', createdAt: '2026-05-04T00:00:00.000Z', ...extra });
+    const system = buildAgentSystemPrompt(
+      '.', 'Ujima Demo', 'alice', 'Alice', 'dm:alice:pm-1', createAgent('alice', 'engineer', 'direct'),
+      defineRole({ name: 'engineer', title: 'Engineer', instructions: 'Build.' }),
+      [
+        member('pm-1', 'Priya'), member('dev-1', 'Bob'), member('dev-2', 'Cleo'),
+        member('old-1', 'Gone', { retiredAt: '2026-06-01T00:00:00.000Z' }),
+      ] as never,
+      [], [], { reportsTo: { alice: 'pm-1', 'dev-1': 'alice', 'dev-2': 'pm-1' } },
+    );
+
+    const lines = system.split('\n');
+    expect(lines.filter((line) => /Priya/.test(line) && line.startsWith('- Priya'))).toEqual([
+      '- Priya | engineer | agent | joined 2026-05-04 | id pm-1 | your manager',
+    ]);
+    expect(lines.filter((line) => line.includes('dev-1'))).toEqual([
+      '- Bob | engineer | agent | joined 2026-05-04 | id dev-1 | reports to you',
+    ]);
+    expect(lines.filter((line) => line.includes('dev-2'))).toEqual([
+      '- Cleo | engineer | agent | joined 2026-05-04 | id dev-2 | reports to Priya',
+    ]);
+    expect(system).not.toContain('Gone');
+  });
+
+  it('names only skills that are installed', async () => {
+    root = await mkdtemp(join(tmpdir(), 'ujima-prompt-'));
+    const role = defineRole({ name: 'engineer', title: 'Engineer', instructions: 'Build.', skills: ['not-installed'] });
+    const build = (skills: unknown[]) =>
+      buildAgentSystemPrompt(
+        root, 'Ujima Demo', 'alice', 'Alice', 'thread-1', createAgent('alice', 'engineer', 'direct'),
+        normalizeRoles([role], root)[0]!, [], [], [], { reportsTo: {} }, skills as never,
+      );
+
+    const installed = build([{ commandName: 'define-goal', description: 'Define a goal.', skillPath: 'SKILL.md' }]);
+    expect(installed).toContain('<name>define-goal</name>');
+    expect(installed).not.toMatch(/not-installed|test-driven-development|whats-next/);
+    expect(build([])).not.toMatch(/skill/i);
+  });
+
+  it('takes the rule file nearest to the root, whatever the case of its name', async () => {
+    root = await mkdtemp(join(tmpdir(), 'ujima-prompt-rules-'));
+    await mkdir(join(root, 'aaa', 'deep'), { recursive: true });
+    await mkdir(join(root, 'zzz'));
+    await writeFile(join(root, 'AGENTS.md'), 'Root rules.');
+    await writeFile(join(root, 'aaa', 'Agents.md'), 'Nested rules.');
+    await writeFile(join(root, 'aaa', 'deep', 'cursor.md'), 'Deep cursor rules.');
+    await writeFile(join(root, 'zzz', 'cursor.md'), 'Near cursor rules.');
+
+    const system = buildAgentSystemPrompt(
+      root, 'Ujima Demo', 'alice', 'Alice', 'thread-1', createAgent('alice', 'engineer', 'direct'),
+      defineRole({ name: 'engineer', title: 'Engineer', instructions: 'Build.' }),
+    );
+
+    expect(system).toContain('Root rules.');
+    expect(system).not.toContain('Nested rules.');
+    expect(system).toContain('Near cursor rules.');
+    expect(system).not.toContain('Deep cursor rules.');
+  });
+
+  it('reports only real tools as missing', () => {
+    const agent = createAgent('alice', 'engineer', 'direct');
+    const role = defineRole({ name: 'engineer', title: 'Engineer', instructions: 'Build.' });
+    const build = (toolIds: string[]) =>
+      buildAgentSystemPrompt(
+        '.', 'Ujima Demo', 'alice', 'Alice', 'thread-1', agent, role,
+        [], [], [], { reportsTo: {} }, undefined, toolIds,
+      );
+    const all = ['edit', 'write', 'multiedit', 'shell', 'fetch', 'download', 'web_search'];
+
+    expect(build(all)).not.toContain('Tools NOT available');
+    expect(build(all.filter((id) => id !== 'shell'))).toContain('Tools NOT available to you in this org: shell.');
   });
 
   it('produces the same prompt for shuffled catalog inputs', () => {
@@ -201,7 +277,6 @@ describe('buildAgentSystemPrompt', () => {
       undefined,
       undefined,
       undefined,
-      undefined,
       { provider: 'anthropic', modelId: 'claude-sonnet-4-6' }
     );
 
@@ -224,7 +299,6 @@ describe('buildAgentSystemPrompt', () => {
       [] as never,
       [] as never,
       { reportsTo: {} },
-      undefined,
       undefined,
       undefined,
       undefined,

@@ -25,14 +25,14 @@ export function assertReadyWorkspaceRoot(
   if (!root) {
     throw new WorkspaceRootNotReadyError(
       organizationId,
-      'root_path is not set - complete onboarding first',
+      'Choose a project folder in Settings → General.',
     );
   }
 
   if (!existsSync(root)) {
     throw new WorkspaceRootNotReadyError(
       organizationId,
-      `workspace root "${root}" does not exist on disk`,
+      `workspace root "${root}" does not exist on disk. Choose a project folder in Settings → General.`,
     );
   }
 }

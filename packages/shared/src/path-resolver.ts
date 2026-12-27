@@ -1,5 +1,7 @@
+import { existsSync } from 'fs';
 import { realpath } from 'fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'path';
+import { realPathOf } from './workspace-paths.js';
 import { formatPathEscapeError, type PathEscapeReason } from './path-escape.js';
 
 export const ERR_PATH_ESCAPE = 'ERR_PATH_ESCAPE';
@@ -40,10 +42,6 @@ export interface PathResolver {
   readonly scopePaths: readonly string[];
 }
 
-export async function createWorkspaceBoundaryPathResolver(root: string): Promise<PathResolver> {
-  return createPathResolver({ root, scopePaths: [], enforceRoleScopes: false });
-}
-
 export async function createRoleScopedPathResolver(
   root: string,
   scopePaths: readonly string[],
@@ -66,7 +64,7 @@ export async function createPathResolver(opts: PathResolveOptions): Promise<Path
       declaredRoot,
       realRoot,
     );
-    const resolvedScope = await resolveCandidatePath(candidate);
+    const resolvedScope = resolveCandidatePath(candidate);
     if (
       !withinRoot(realRoot, resolvedScope.targetPath) ||
       !withinRoot(realRoot, resolvedScope.boundaryPath)
@@ -86,7 +84,7 @@ export async function createPathResolver(opts: PathResolveOptions): Promise<Path
         declaredRoot,
         realRoot,
       );
-      const resolved = await resolveCandidatePath(candidate);
+      const resolved = resolveCandidatePath(candidate);
       if (
         !withinRoot(realRoot, resolved.targetPath) ||
         !withinRoot(realRoot, resolved.boundaryPath)
@@ -136,38 +134,7 @@ function withinRoot(root: string, path: string): boolean {
   return path.startsWith(prefix);
 }
 
-async function realpathOrParent(path: string): Promise<string> {
-  try {
-    return await realpath(path);
-  } catch (err) {
-    if (!isEnoent(err)) throw err;
-    const parent = dirnameStrict(path);
-    if (parent === path) return path;
-    return realpathOrParent(parent);
-  }
-}
-
-async function resolveCandidatePath(
-  path: string,
-): Promise<{ targetPath: string; boundaryPath: string }> {
-  try {
-    const real = await realpath(path);
-    return { targetPath: real, boundaryPath: real };
-  } catch (err) {
-    if (!isEnoent(err)) throw err;
-    return {
-      targetPath: path,
-      boundaryPath: await realpathOrParent(path),
-    };
-  }
-}
-
-function dirnameStrict(p: string): string {
-  const idx = p.lastIndexOf(sep);
-  if (idx <= 0) return sep;
-  return p.slice(0, idx);
-}
-
-function isEnoent(err: unknown): boolean {
-  return !!err && typeof err === 'object' && (err as { code?: string }).code === 'ENOENT';
+function resolveCandidatePath(path: string): { targetPath: string; boundaryPath: string } {
+  const boundaryPath = realPathOf(path);
+  return { targetPath: existsSync(path) ? boundaryPath : path, boundaryPath };
 }

@@ -79,18 +79,6 @@ export function listScheduledJobs(db: DbHandle, organizationId: string): Schedul
   return rows.map(rowToScheduledJob);
 }
 
-export function listDueScheduledJobs(db: DbHandle, organizationId: string): ScheduledJob[] {
-  const rows = db
-    .prepare(
-      `SELECT * FROM scheduled_jobs
-       WHERE organization_id = ? AND status = 'active'
-         AND (next_run_at IS NULL OR next_run_at <= ?)
-       ORDER BY next_run_at ASC`,
-    )
-    .all(organizationId, now()) as Row[];
-  return rows.map(rowToScheduledJob);
-}
-
 export function deleteScheduledJob(db: DbHandle, organizationId: string, jobId: string): void {
   db.prepare('DELETE FROM scheduled_jobs WHERE id = ? AND organization_id = ?').run(jobId, organizationId);
 }
