@@ -502,7 +502,7 @@ function ChatInputComponent({
    * Programmatic composer fill (e.g. a suggested prompt). Each new `nonce`
    * replaces the draft with `content` and focuses the editor.
    */
-  prefill?: { content: string; nonce: number; keepsDraft?: boolean };
+  prefill?: { content: string; nonce: number };
   /** When set, sending is disabled and this text explains why (tooltip). */
   sendBlockedReason?: string;
   mentionSuggestions?: MentionSuggestion[];
@@ -580,7 +580,7 @@ function ChatInputComponent({
   const [appliedPrefillNonce, setAppliedPrefillNonce] = useState(prefill?.nonce);
   if (prefill && prefill.nonce !== appliedPrefillNonce) {
     setAppliedPrefillNonce(prefill.nonce);
-    setContent(prefill.keepsDraft ? prefill.content + content : prefill.content);
+    setContent(prefill.content);
     setSelection({ start: prefill.content.length, end: prefill.content.length });
   }
 

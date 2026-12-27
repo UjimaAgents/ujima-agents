@@ -612,18 +612,10 @@ export function ChannelView({
     [isAgent, openDetailsForAgentMessage, panel],
   );
 
-  const [composerPrefill, setComposerPrefill] = useState<{ content: string; nonce: number; keepsDraft?: boolean }>();
-  const prefillComposer = useCallback((content: string, keepsDraft = false) => {
-    setComposerPrefill((current) => ({ content, keepsDraft, nonce: (current?.nonce ?? 0) + 1 }));
+  const [composerPrefill, setComposerPrefill] = useState<{ content: string; nonce: number }>();
+  const prefillComposer = useCallback((content: string) => {
+    setComposerPrefill((current) => ({ content, nonce: (current?.nonce ?? 0) + 1 }));
   }, []);
-  const askToo = useCallback(
-    (message: ChatMessageData, name: string) => {
-      setReplyTo(message);
-      prefillComposer(`@${name} `, true);
-    },
-    [prefillComposer],
-  );
-
   const failedRun = useMemo(() => {
     const runId = feed.errorDetail?.runId;
     return runId ? feed.runs.find((run) => run.id === runId) : undefined;
@@ -930,8 +922,6 @@ export function ChannelView({
                           onOpenWorkflowRun={openWorkflowRunDrawer}
                           colorIndex={agentIndex(members, message.senderId ?? "")}
                           onReply={setReplyTo}
-                          onAskToo={isReadOnly ? undefined : askToo}
-                          channelAgents={listeners}
                           selfId={bootstrap.auth.member?.id}
                           steps={
                             message.streamRunId && lastMessageByRun.get(message.streamRunId) === message.id

@@ -9,8 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Direct calls by name and clear follow-ups can start immediately. The decision model now sees who replied to whom, when, and who reacted.
+- Connect ChatGPT from setup or Settings with an existing login or a browser sign-in. Remote sessions can use a code.
+- Chat keeps reactions visible without listing who will answer. You can review and save approval rules directly in the chat.
+
 - Error messages link to the setting that fixes them. From a failed chat, add or reconnect a provider, change the agent’s model, or open the provider’s billing page.
-- Agents decide when to answer. Write without naming anyone, and a small model wakes the agents that fit. The line under the message shows who takes it. Ujima picks the model: one made for decisions, or else a cheap one of a provider or subscription you connected. Choose another one in the last step of the setup or under **Settings → Providers**.
+- Agents decide when to answer. Write without naming anyone, and a small model wakes the agents that fit. Ujima picks the model: one made for decisions, or else a cheap one of a provider or subscription you connected. Choose another one in the last step of the setup or under **Settings → Providers**.
 - Your phone gets fewer messages. A small model finds the ones that need a person now. Progress notes and chats between agents stay in the chat. Approvals and questions always arrive, and webhooks still get everything.
 - An agent at work leaves a separate request for later and answers it in a turn of its own. Corrections and questions about the work still reach it before its next step.
 - Write "Stop" to end the work in a chat at once, or mention an agent to stop only that one.

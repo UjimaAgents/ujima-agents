@@ -1,10 +1,7 @@
 import { withSettingsLinks } from "@/features/settings/shared/settings-links";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { memo, useState, type ReactNode } from "react";
-import Link from "next/link";
 import { AppWindow, ChevronDown, MousePointer2, Server } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Menu, MenuItem, MenuLine } from "@/components/ui/menu";
 import { Chip } from "@/components/ui/parts";
 import { MarkdownInline } from "../markdown";
 import { shellInvocationDisplayLine, type ComputerScope, type ParsedFilesystemScope } from "@ujima/shared/browser";
@@ -13,11 +10,9 @@ import { ExpandableOutput } from "./expandable-output";
 import { looksLikeUnifiedDiff, UnifiedDiffView } from "./unified-diff-view";
 import {
   approvalOptionLabels,
-  isPersistentGrant,
   type ApprovalResolution,
-  type ScopedLabel,
+  scopedLabelText,
 } from "../../approval-scope-labels";
-import { POLICY_SETTINGS_HREF } from "../../run-failure";
 
 export interface ApprovalCardData {
   id: string;
@@ -106,16 +101,15 @@ export interface ApprovalCardData {
   error?: string;
 }
 
-function ScopedLabelText({ label }: { label: ScopedLabel }) {
-  return (
-    <>
-      {label.before}
-      {label.code ? (
-        <code className="rounded-[7px] bg-tint-strong px-1 font-mono text-[0.88em] break-words text-accent-ink">{label.code}</code>
-      ) : null}
-      {label.after}
-    </>
-  );
+/** The card already shows the full request and its location. */
+function ruleLabel(data: ApprovalCardData, grant: "allow_always" | "allow_family") {
+  const exact = grant === "allow_always";
+  if (data.shellScope) return exact ? "This command only" : <>All <code>{data.shellScope.command}</code> commands here</>;
+  if (data.filesystemScope?.action === "read") return "Read this file";
+  if (data.filesystemScope) return exact ? "This edit only" : "Any edit to this file";
+  if (data.connectorScope) return "This tool with these arguments";
+  if (data.computerScope) return `Use ${data.computerScope.name}`;
+  return "This exact action";
 }
 
 const CODE_CLASS =
@@ -242,24 +236,12 @@ export const ApprovalCard = memo(function ApprovalCard({
     }
     onResolve?.(data.id, resolution);
   };
-  function resolveApproval(resolution: ApprovalResolution) {
-    // Persistent grants get one confirmation step; session-scoped and
-    // once-only resolutions go straight through.
-    if (resolution !== "allow_once" && resolution !== "reject" && isPersistentGrant(resolution, data)) {
-      setConfirmingGrant(resolution);
-      return;
-    }
-    void resolve(resolution);
-  }
+  const canRemember = !data.workflowScope && !data.attachmentRequestScope && computer?.kind !== "press";
   const optionLabels = approvalOptionLabels(data);
   const showDescription = data.description && !data.shellScope && !data.filesystemScope && !data.commandPreview;
-  const moreLabel = data.shellScope
-    ? "Always allow commands like this"
-    : data.filesystemScope
-      ? `Always allow ${data.filesystemScope.action === "read" ? "reads" : "edits"} like this`
-      : data.connectorScope
-        ? "Allow more"
-        : "Always allow";
+  const grants = data.shellScope || data.filesystemScope?.action === "write"
+    ? (["allow_always", "allow_family"] as const)
+    : (["allow_always"] as const);
 
   return (
     <div className="flex animate-in flex-col gap-3 rounded-bubble rounded-bl-lg bg-fill px-5 pt-3.5 pb-4 text-ink">
@@ -279,74 +261,56 @@ export const ApprovalCard = memo(function ApprovalCard({
             {data.status === "approved" ? "Approved" : "Rejected"}
           </Chip>
         </div>
+      ) : confirmingGrant ? (
+        <fieldset className="min-w-0 space-y-2" disabled={resolving}>
+          <legend className="pb-2 font-semibold">Always allow for everyone?</legend>
+          {grants.length === 1 ? (
+            <p className="text-small">{ruleLabel(data, "allow_always")}</p>
+          ) : grants.map((grant) => (
+            <label
+              key={grant}
+              className="flex cursor-pointer items-start gap-2.5 py-1 text-small"
+            >
+              <input
+                type="radio"
+                className="mt-1 shrink-0 accent-accent"
+                name={`rule-${data.id}`}
+                aria-label={scopedLabelText(optionLabels[grant])}
+                checked={confirmingGrant === grant}
+                onChange={() => setConfirmingGrant(grant)}
+              />
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {ruleLabel(data, grant)}
+              </span>
+            </label>
+          ))}
+          {computer && <p className="text-small text-mute">Important actions still need approval.</p>}
+          <div className="flex flex-wrap gap-2 pt-1">
+            <Button size="sm" busy={resolving} onClick={() => void resolve(confirmingGrant)}>Save and allow</Button>
+            <Button size="sm" kind="card" onClick={() => setConfirmingGrant(null)}>Cancel</Button>
+          </div>
+        </fieldset>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <Button className="flex-1 sm:flex-none" disabled={resolving} onClick={() => resolveApproval("allow_once")}>
-            {data.workflowScope ? "Approve" : optionLabels.allow_once.before}
+          <Button size="sm" disabled={resolving} onClick={() => void resolve("allow_once")}>
+            {data.workflowScope || data.attachmentRequestScope ? "Approve" : optionLabels.allow_once.before}
           </Button>
-          <Button kind="card" className="flex-1 sm:flex-none" disabled={resolving} onClick={() => resolveApproval("reject")}>
+          {data.connectorScope ? (
+            <Button size="sm" kind="card" disabled={resolving} onClick={() => void resolve("allow_family")}>
+              Allow for this run
+            </Button>
+          ) : null}
+          <Button size="sm" kind="card" disabled={resolving} onClick={() => void resolve("reject")}>
             {optionLabels.reject.before}
           </Button>
-          {/* A workflow gate is a yes or no, not a permission. */}
-          {data.workflowScope || computer?.kind === "press" ? null : computer ? (
-            <Button kind="ghost" className="w-full sm:w-auto" disabled={resolving} onClick={() => resolveApproval("allow_always")}>
-              {optionLabels.allow_always.before}
+          {canRemember ? (
+            <Button size="sm" kind="ghost" disabled={resolving} onClick={() => setConfirmingGrant("allow_always")}>
+              Always allow
+              <ChevronDown aria-hidden="true" />
             </Button>
-          ) : (
-            <Menu
-              label={moreLabel}
-              side="top"
-              align="start"
-              className="flex w-full justify-center sm:w-auto"
-              panelClassName="w-80 max-w-[calc(100vw-4rem)]"
-              trigger={(props) => (
-                <Button {...props} kind="ghost" disabled={resolving}>
-                  {moreLabel}
-                  <ChevronDown />
-                </Button>
-              )}
-            >
-              <MenuItem disabled={resolving} onClick={() => resolveApproval("allow_always")}>
-                <ScopedLabelText label={optionLabels.allow_always} />
-              </MenuItem>
-              <MenuItem disabled={resolving} onClick={() => resolveApproval("allow_family")}>
-                <ScopedLabelText label={optionLabels.allow_family} />
-              </MenuItem>
-              <MenuLine />
-              <p className="px-3 py-1.5 text-small text-mute">
-                &ldquo;Always allow&rdquo; rules stay until you remove them. Change this anytime in{" "}
-                <Link href={POLICY_SETTINGS_HREF} className="font-bold text-accent-ink underline underline-offset-2">
-                  Settings → Policies
-                </Link>
-                .
-              </p>
-            </Menu>
-          )}
+          ) : null}
         </div>
       )}
-
-      <ConfirmDialog
-        isOpen={confirmingGrant !== null}
-        onClose={() => setConfirmingGrant(null)}
-        title="Always allow"
-        message={
-          <>
-            {data.requestedBy} won&apos;t ask again {computer ? "to use" : "for this:"}{" "}
-            <strong className="text-ink">
-              {computer ? computer.name : confirmingGrant ? <ScopedLabelText label={optionLabels[confirmingGrant]} /> : null}
-            </strong>
-            .{computer ? " An important press still needs your yes each time." : ""}{" "}
-            You can take this back in {withSettingsLinks(computer ? "Settings → Tools" : "Settings → Policies")}.
-          </>
-        }
-        cancelLabel="Go back"
-        confirmLabel="Always allow"
-        busy={resolving}
-        onConfirm={() => {
-          if (confirmingGrant) void resolve(confirmingGrant);
-          setConfirmingGrant(null);
-        }}
-      />
       {computer && needsAccess ? (
         <ComputerAccessDialog
           organizationId={computer.organizationId}
