@@ -174,19 +174,16 @@ function ApprovalContent({ data }: { data: ApprovalCardData }) {
   if (shellScope) {
     const commandLine = shellInvocationDisplayLine(shellScope);
     return (
-      <>
-        <ExpandableOutput storageKey={`approval:${data.id}:shell`}>
-          <button
-            type="button"
-            title="Click to copy command"
-            onClick={() => void navigator.clipboard.writeText(commandLine)}
-            className={CODE_CLASS}
-          >
-            {commandLine}
-          </button>
-        </ExpandableOutput>
-        <p className={note}>In {shellScope.cwd}</p>
-      </>
+      <ExpandableOutput storageKey={`approval:${data.id}:shell`}>
+        <button
+          type="button"
+          title="Click to copy command"
+          onClick={() => void navigator.clipboard.writeText(commandLine)}
+          className={CODE_CLASS}
+        >
+          {commandLine}
+        </button>
+      </ExpandableOutput>
     );
   }
   if (filesystemScope) {
