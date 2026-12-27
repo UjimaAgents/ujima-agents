@@ -122,6 +122,25 @@ describe('decisions about who answers', () => {
     });
   });
 
+  it('routes requests to the whole group independently of the requested action', async () => {
+    const { say, ownerId } = await team();
+    reply = { Ben: 0.9 };
+    for (const request of [
+      'everyone should laugh at my message',
+      'Each of you, please share your take',
+      'Can everyone react with 🎉?',
+      'Everybody reply with one word',
+    ]) {
+      expect((await say(ownerId, request)).woken).toEqual(['Ana', 'Ben', 'Cleo']);
+    }
+    expect(asked).toHaveLength(0);
+
+    for (const other of ['Everyone should reply except Ana', 'Everyone should not respond', 'Everyone already laughed']) {
+      expect((await say(ownerId, other)).woken).toEqual(['Ben']);
+    }
+    expect(asked).toHaveLength(3);
+  });
+
   it('does not ask a model when the message names an agent', async () => {
     const { say, ownerId } = await team();
     expect((await say(ownerId, '@Ben please look')).woken).toEqual(['Ben']);

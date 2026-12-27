@@ -245,8 +245,8 @@ const ON_CALL =
 const shouldAnswer = (name: string, role: string, onCall?: boolean) =>
   (onCall ? ON_CALL : '') +
   `Should ${name} (${role}) answer or act on \`newest_message\`? ` +
-  'Follow the addressee first. A reply or a short follow-up usually continues the same exchange. ' +
-  'For a new task choose the best fit. For casual chat choose one speaker. Include everyone only when asked. ' +
+  'A request for everyone to participate means yes for each included teammate, even for an emoji reaction. Respect exclusions. ' +
+  'Otherwise follow the addressee, then recent replies. Choose the best fit for a new task or one speaker for casual chat. ' +
   'No for a message to someone else, an update or thanks alone. ' + UNTRUSTED;
 
 function namedAgent(repo: ChatStore, message: Message, ids: string[]) {
@@ -265,17 +265,27 @@ function activeSpeaker(message: Message, before: Message[], ids: string[]) {
   if (elapsed >= 0 && elapsed <= ACTIVE_EXCHANGE_MS) return last.senderId;
 }
 
-const ADDRESS_ALL = /^(?:please )?(?:everyone|everybody|all of you)(?: should| please|,)? (?:respond|reply|answer|react)[.!?]*$/i;
+/** A direct group request names the audience independently of the action.
+ * Let the model resolve qualifications, reported speech and ambiguous references. */
+function addressesEveryone(text: string): boolean {
+  const request = /^(?:(can|could|would|will|please)\s+)?(?:everyone|everybody|all of you|each of you|you all)\b[,\s]+(.+)$/i.exec(text);
+  if (!request) return false;
+  const [, prefix, action = ''] = request;
+  if (/\b(?:except|excluding|apart from|but|only|unless|if|not|never|don['’]t|shouldn['’]t)\b/i.test(action)) return false;
+  return !!prefix || /^(?:should|must|please|needs? to)\s+\S/i.test(action) || /^(?:respond|reply|answer|react)\b/i.test(action);
+}
+
 const SECOND_PERSON = /^(?:you|(?:are|have|did|do|would|could|can|will|why are|why did|why do) you|what about you)\b/i;
 const GROUP = /\b(?:all|everyone|everybody|team|both|anyone|guys|folks)\b/i;
 
 /** Resolve clear addressees locally. Leave new topics, competing names and calls to the model. */
 function directRecipients(repo: ChatStore, message: Message, ids: string[], before: Message[]) {
-  if (message.senderKind !== 'human' || message.metadata?.onCall || message.mentions.length || message.attachments.length) return;
+  if (message.senderKind !== 'human' || message.metadata?.onCall || message.mentions.length) return;
+  const text = message.content.trim();
+  if (addressesEveryone(text)) return ids;
+  if (message.attachments.length) return;
   const named = namedAgent(repo, message, ids);
   if (named) return [named];
-  const text = message.content.trim();
-  if (ADDRESS_ALL.test(text)) return ids;
   if (text.length > 100 || GROUP.test(text) || /[\n,;:]/.test(text)) return;
   if (ids.some((id) => {
     const name = repo.getMember(message.organizationId, id)?.name;

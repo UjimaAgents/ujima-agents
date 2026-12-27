@@ -37,6 +37,7 @@ const CHANNEL_WAKE_SCAFFOLD = [
   'When the work is done, call exactly one of these tools and write no other text with it:',
   '- channel.reply posts a visible message: an answer, a result, a question or a changed status.',
   '- message.react puts an emoji on the message instead of a reply. Choose any emoji that fits. Use it when you have nothing new to add: thanks, FYI, or a point already covered.',
+  'If the person asks for a reaction, use message.react with the requested emoji or emotion. When everyone is asked, add your own reaction even if others already reacted.',
   'Use the first rule that fits:',
   '1. The last message only acknowledges your work and asks nothing: react, even if it mentions you.',
   '2. <reply-obligation> is optional-backpressure: agents have woken each other many times, so a reply is optional. Reply only if it is useful to the reader. Otherwise react.',

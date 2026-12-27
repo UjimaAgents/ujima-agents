@@ -201,6 +201,23 @@ describe('message.react', () => {
       body: '@ava thanks!',
     });
 
+  it('keeps one reaction per agent when everyone is asked to laugh', async () => {
+    const agents = ['ava', 'ben', 'cleo'];
+    const team = await createTeam(agents, () => react('😂'));
+    const posted = team.services.conversations.postToChannel({
+      organizationId: team.organizationId,
+      senderId: team.ownerId,
+      channelId: 'general',
+      body: 'everyone should laugh at my message',
+    });
+    await team.settled();
+
+    const reactions = team.repo.getMessage(team.organizationId, posted.id)?.metadata?.reactions;
+    expect(reactions?.map(({ memberId }) => memberId).sort()).toEqual(agents);
+    expect(team.requests).toHaveLength(3);
+    expect(team.emit.mock.calls.filter(([event]) => event === 'message:reaction')).toHaveLength(3);
+  });
+
   it('answers a mention with an emoji, ends the turn and wakes nobody', async () => {
     const team = await createTeam(['ava', 'ben'], () => react('🙌'));
     const posted = thank(team);
