@@ -61,7 +61,11 @@ Pushing a `v*` tag publishes `@ujima/agents` to npm. The version is in [`package
    git push origin main && git push origin v0.2.0
    ```
 
-The [release workflow](.github/workflows/release.yml) builds the package, runs a smoke test, publishes to npm, and creates the GitHub release. It needs the `NPM_TOKEN` repository secret. It does not run the test suite.
+The tag must be on `main`. The [release workflow](.github/workflows/release.yml) runs all CI checks, builds the package and every platform bundle, and publishes only when all of that passes: first npm, then the GitHub release, the Docker image, and the website. If a publishing step fails, run the failed jobs again; a version that is already on npm is skipped. It needs the `NPM_TOKEN`, `FIREBASE_PROJECT_ID`, and `FIREBASE_SERVICE_ACCOUNT` repository secrets.
+
+A version with a suffix, such as `0.2.0-beta.1`, goes to the `next` channel on npm and does not replace `latest`.
+
+Pull requests that change release files run the same workflow as a rehearsal, which publishes nothing. After the workflow is on `main`, you can also start a rehearsal by hand: **Actions**, **Release**, **Run workflow**.
 
 The npm page shows the root `README.md`, which the build copies into `packages/distribution`. Use absolute links there, because npm does not have the rest of the repository.
 
