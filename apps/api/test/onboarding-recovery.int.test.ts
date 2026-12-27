@@ -108,7 +108,7 @@ describe('onboarding recovery routes', () => {
     expect(await res.json()).toEqual({
       ok: false,
       code: 'model_not_found',
-      message: 'Model "mistral" isn\'t available on Ollama. Pick another model in the agent\'s settings, or run: ollama pull mistral',
+      message: 'Model "mistral" isn\'t available on Ollama. Pick another model, or run: ollama pull mistral',
     });
     // `llama3.1` matches `llama3.1:latest`.
     const ok = await post('/api/onboarding/test-provider', {
@@ -128,7 +128,7 @@ describe('onboarding recovery routes', () => {
     expect(await res.json()).toEqual({
       ok: false,
       code: 'auth',
-      message: 'OpenRouter rejected the API key. Update it in Settings → Providers, then retry.',
+      message: 'OpenRouter rejected the API key. Check it and try again.',
     });
   });
 

@@ -13,7 +13,7 @@ import {
 } from '@ujima/llm';
 
 const CONTEXT_WINDOW_EXCEEDED_MESSAGE =
-  'Context window exceeded — the conversation is too long for this model. Try archiving the conversation or switching to a model with a larger context window.';
+  'Context window exceeded — the conversation is too long for this model. Archive the conversation or choose a model with a larger context window in Settings → Team.';
 
 export function errorMessage(error: unknown): string {
   if (error instanceof Error) {
@@ -47,6 +47,8 @@ function causeMessage(error: Error): string | null {
 // raw provider text stays in logs and the run's error step detail.
 
 export interface RunFailureContext {
+  /** During setup the connection is edited right on the form. */
+  onboarding?: boolean;
   /** Display name of the agent whose turn failed. */
   agentName?: string;
   /** Provider kind (`openai`, `ollama`, ...) the agent is configured for. */
@@ -68,10 +70,10 @@ export interface RunFailure {
 
 const PROVIDERS_SETTINGS_PATH = 'Settings → Providers';
 
-/** Providers that use a sign-in on this computer, with the command that renews it. */
-const SIGN_IN_COMMANDS: Record<string, string> = {
-  'openai-codex': 'codex login',
-  'anthropic-claude-code': 'claude auth login',
+/** Providers that use a sign-in on this computer, with the way to renew it. */
+const SIGN_IN_AGAIN: Record<string, string> = {
+  'openai-codex': `Reconnect it in ${PROVIDERS_SETTINGS_PATH}`,
+  'anthropic-claude-code': 'Run "claude auth login"',
 };
 
 const DEFAULT_PROVIDER_ORIGINS: Record<string, string> = {
@@ -104,28 +106,28 @@ export function friendlyProviderErrorMessage(
   const kind = context.providerKind?.trim().toLowerCase() || undefined;
   const provider = providerDisplayName(kind);
   const isOllama = kind === 'ollama';
-  const signInCommand = SIGN_IN_COMMANDS[kind ?? ''];
+  const signInAgain = SIGN_IN_AGAIN[kind ?? ''];
   switch (code) {
+    case 'no_credit':
+      return `${provider} has no credit left.`;
     case 'auth':
-      if (signInCommand) return `${provider} rejected your sign-in. Run "${signInCommand}", then retry.`;
+      if (context.onboarding) return `${provider} rejected the API key. Check it and try again.`;
+      if (signInAgain) return `${provider} rejected your sign-in. ${signInAgain}, then retry.`;
       return `${provider} rejected the API key. Update it in ${PROVIDERS_SETTINGS_PATH}, then retry.`;
     case 'unreachable': {
       const baseUrl = displayBaseUrl(kind, context.baseUrl, context.url);
-      if (isOllama) {
-        return `Can't reach Ollama at ${baseUrl ?? 'http://127.0.0.1:11434'}. Start it with "ollama serve", then retry.`;
-      }
-      return baseUrl
-        ? `Can't reach ${provider} at ${baseUrl}. Check that it's running, then retry.`
-        : `Can't reach ${provider}. Check that it's running, then retry.`;
+      const action = isOllama ? 'Start it with "ollama serve"' : "Check that it's running";
+      const next = context.baseUrl && !context.onboarding ? ` or change its address in ${PROVIDERS_SETTINGS_PATH}` : ', then retry';
+      return `Can't reach ${provider}${baseUrl ? ` at ${baseUrl}` : ''}. ${action}${next}.`;
     }
     case 'rate_limited':
-      if (signInCommand) return `${provider} is limiting your usage.`;
+      if (signInAgain && !context.onboarding) return `${provider} is limiting your usage. Choose a fallback model in ${PROVIDERS_SETTINGS_PATH}.`;
       return `${provider} is rate-limiting requests. Wait a minute, then retry.`;
     case 'not_configured':
       return `No model provider is connected for ${context.agentName ?? 'this agent'}. Add one in ${PROVIDERS_SETTINGS_PATH}.`;
     case 'model_not_found': {
       const model = context.model ? `Model "${context.model}"` : 'The selected model';
-      const base = `${model} isn't available on ${provider}. Pick another model in the agent's settings`;
+      const base = `${model} isn't available on ${provider}. Pick another model${context.onboarding ? "" : " in Settings → Team"}`;
       return isOllama && context.model ? `${base}, or run: ollama pull ${context.model}` : `${base}.`;
     }
     default:
@@ -145,7 +147,7 @@ export function describeRunFailure(error: unknown, context: RunFailureContext = 
   }
   // A plan's usage limit can last for hours, and only the provider's own words say so.
   const showReason =
-    classified.code !== 'unreachable' && SIGN_IN_COMMANDS[context.providerKind ?? ''] !== undefined;
+    classified.code !== 'no_credit' && classified.code !== 'unreachable' && SIGN_IN_AGAIN[context.providerKind ?? ''] !== undefined;
   return {
     message: showReason ? `${friendly} (${errorMessage(error)})` : friendly,
     code: classified.code,

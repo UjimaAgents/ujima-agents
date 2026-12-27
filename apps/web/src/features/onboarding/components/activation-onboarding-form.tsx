@@ -71,6 +71,11 @@ export interface OnboardingSubmitError {
   showSignIn: boolean;
 }
 
+// Older daemons may still suggest leaving setup to change a setting.
+function setupError(message: string) {
+  return message.includes("Settings →") ? "Check the details on this form and try again." : message;
+}
+
 /** A round choice: a provider, a role, an industry. */
 const CHIP =
   "h-11.5 shrink-0 rounded-full border border-line bg-card px-4.5 font-medium aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:font-bold aria-pressed:text-white";
@@ -198,7 +203,7 @@ export function ActivationOnboardingForm(props: Props) {
   const featured = FEATURED_ROLES.flatMap((name) => templates.find((template) => template.name === name) ?? []);
   const selectedTemplate = templates.find((template) => template.name === role?.name);
   const roleChoices = selectedTemplate && !featured.includes(selectedTemplate) ? [selectedTemplate, ...featured] : featured;
-  const testError = providerTest.status === "error" ? providerTest.message : undefined;
+  const testError = providerTest.status === "error" ? setupError(providerTest.message) : undefined;
   const industries = Array.from(new Set(templates.map((template) => template.industry))).sort();
   const visibleTemplates = templates.filter((template) => {
     if (roleIndustry !== "all" && template.industry !== roleIndustry) return false;
@@ -244,7 +249,7 @@ export function ActivationOnboardingForm(props: Props) {
           <FieldShell label="Organization name" htmlFor="organizationName">
             <TextInput id="organizationName" value={draft.organizationName} onChange={(e) => update("organizationName", e.target.value)} />
           </FieldShell>
-          <FieldShell label="Project folder" htmlFor="workspaceRoot" error={pickError ?? undefined}>
+          <FieldShell label="Project folder" htmlFor="workspaceRoot" error={pickError ? setupError(pickError) : undefined}>
             <div className="flex gap-2">
               <TextInput id="workspaceRoot" className="min-w-0 font-mono text-small" value={draft.workspaceRoot} onChange={(e) => update("workspaceRoot", e.target.value)} placeholder="/path/to/your/project" />
               <Button kind="card" size="lg" busy={picking} onClick={() => void pickFolder()}>
@@ -502,7 +507,7 @@ export function ActivationOnboardingForm(props: Props) {
       {props.submitError ? (
         <Notice
           kind="bad"
-          title={props.submitError.message}
+          title={setupError(props.submitError.message)}
           actions={
             props.submitError.showSignIn ? (
               <Button kind="card" size="sm" href="/login">

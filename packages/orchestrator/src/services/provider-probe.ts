@@ -14,7 +14,7 @@ import { hasCodexAccessToken } from '../utils/codex-auth.js';
 import { hasClaudeCodeLogin } from '../utils/claude-code-auth.js';
 
 /** Codes a connection probe can fail with. */
-export type ProviderProbeCode = 'auth' | 'unreachable' | 'rate_limited' | 'model_not_found' | 'unknown';
+export type ProviderProbeCode = 'auth' | 'no_credit' | 'unreachable' | 'rate_limited' | 'model_not_found' | 'unknown';
 
 export type ProviderProbeResult =
   | { ok: true; message: string; models?: DiscoveredModel[] }
@@ -28,6 +28,7 @@ export interface ProviderProbeInput {
   /** When given and the provider lists models, verify this one exists. */
   model?: string;
   includeReleaseDates?: boolean;
+  onboarding?: boolean;
   /** Test seam. */
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -104,7 +105,7 @@ export async function probeProviderConnection(input: ProviderProbeInput): Promis
   }
   if (!url) return failure('unknown', `No test endpoint is available for ${label}.`);
 
-  const context = { providerKind: kind, baseUrl: configuredBaseUrl, model: input.model };
+  const context = { providerKind: kind, baseUrl: configuredBaseUrl, model: input.model, onboarding: input.onboarding };
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), input.timeoutMs ?? (isRouterKind(kind) ? ROUTER_LIST_TIMEOUT_MS : 15_000));
   try {

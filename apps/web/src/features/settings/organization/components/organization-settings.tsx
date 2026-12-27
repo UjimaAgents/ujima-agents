@@ -9,6 +9,7 @@ import type {
 import type { McpServerPublic } from "@ujima/shared";
 import type { RolePresetTemplate } from "@/features/onboarding/types";
 import type { TeamSettingsSummary } from "@/features/team/role-instructions";
+import { chatStorageKey } from "@/features/workspace/conversation-routing";
 import { SettingsLayout } from "@/features/settings/shared/settings-layout";
 import { settingsTab } from "@/features/settings/shared/settings-pages";
 import {
@@ -108,7 +109,7 @@ function OrganizationSettingsContent({
   };
 
   return (
-    <SettingsLayout page={page} workspaceName={organizationName} personName={auth.member?.name ?? ""}>
+    <SettingsLayout chatKey={chatStorageKey(bootstrap)} page={page} workspaceName={organizationName} personName={auth.member?.name ?? ""}>
         {activeTab === "general" && (
           <GeneralTab
             orgId={orgId}

@@ -743,7 +743,7 @@ export class McpRegistryService {
   }): { attachment: AgentToolAttachment } {
     const server = this.requireServer(input.organizationId, input.mcpServerId);
     if (server.status === 'disabled') {
-      throw new Error(`MCP server "${server.name}" is disabled`);
+      throw new Error(`MCP server "${server.name}" is disabled. Enable it in Settings → Tools.`);
     }
     // Reject phantom tool names BEFORE any persistence. A typo could
     // otherwise persist a grant that doesn't match any live tool,
@@ -929,7 +929,7 @@ export class McpRegistryService {
     this.requireOrganization(input.organizationId);
     const server = this.requireServer(input.organizationId, input.mcpServerId);
     if (server.status === 'disabled') {
-      throw new Error(`MCP server "${server.name}" is disabled`);
+      throw new Error(`MCP server "${server.name}" is disabled. Enable it in Settings → Tools.`);
     }
     const member = this.repo.getMember(input.organizationId, input.memberId);
     if (!member) {
@@ -1005,7 +1005,7 @@ export class McpRegistryService {
     this.requireOrganization(input.organizationId);
     const server = this.requireServer(input.organizationId, input.mcpServerId);
     if (server.status === 'disabled') {
-      throw new Error(`MCP server "${server.name}" is disabled`);
+      throw new Error(`MCP server "${server.name}" is disabled. Enable it in Settings → Tools.`);
     }
     const member = this.repo.getMember(input.organizationId, input.memberId);
     if (!member) {
@@ -1087,7 +1087,7 @@ export class McpRegistryService {
     this.requireOrganization(input.organizationId);
     const server = this.requireServer(input.organizationId, input.mcpServerId);
     if (server.status === 'disabled') {
-      throw new Error(`MCP server "${server.name}" is disabled`);
+      throw new Error(`MCP server "${server.name}" is disabled. Enable it in Settings → Tools.`);
     }
     // Validate the channel — without this, an UPSERT against a
     // non-existent channelId would succeed and produce attachment
@@ -1148,7 +1148,7 @@ export class McpRegistryService {
     this.requireOrganization(input.organizationId);
     const server = this.requireServer(input.organizationId, input.mcpServerId);
     if (server.status === 'disabled') {
-      throw new Error(`MCP server "${server.name}" is disabled`);
+      throw new Error(`MCP server "${server.name}" is disabled. Enable it in Settings → Tools.`);
     }
     const channel = this.repo.getChannel(input.organizationId, input.channelId);
     if (!channel) {

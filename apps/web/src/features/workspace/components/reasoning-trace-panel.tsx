@@ -1,5 +1,6 @@
 "use client";
 
+import { withSettingsLinks } from "@/features/settings/shared/settings-links";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { ArrowDown, Loader2 } from "lucide-react";
 import { RunTraceListResponseSchema, type RunTraceEntry } from "@ujima/api-schema";
@@ -44,7 +45,7 @@ function getTraceScrollContainer(root: HTMLDivElement | null) {
 function TraceEmpty({ label, detail }: { label: string; detail?: string }) {
   return (
     <div className="py-6 text-center text-sub">
-      <p className="font-bold">{label}</p>
+      <p className="font-bold">{withSettingsLinks(label)}</p>
       {detail ? <p className="text-mute">{detail}</p> : null}
     </div>
   );
@@ -330,7 +331,7 @@ export function ReasoningTracePanel({
             </TraceRow>
           </div>
         ) : null}
-        {error ? <p role="alert" className="text-small text-bad-ink">{error}</p> : null}
+        {error ? <p role="alert" className="text-small text-bad-ink">{withSettingsLinks(error)}</p> : null}
         <div className="h-px w-full" aria-hidden />
       </div>
       {newTraceCount > 0 || showScrollBottom ? (

@@ -33,7 +33,7 @@ export function resolveWorkspaceAccess(
     return {
       allowed: false,
       canonicalPath,
-      reason: `Role has no workspace scope for ${input.operation} access to "${input.resourcePath}"`,
+      reason: `Role has no workspace scope for ${input.operation} access to "${input.resourcePath}". Set its folders in Settings → Team.`,
     };
   }
 
@@ -45,7 +45,7 @@ export function resolveWorkspaceAccess(
     return {
       allowed: false,
       canonicalPath,
-      reason: `Path "${input.resourcePath}" is outside the role workspace scopes`,
+      reason: `Path "${input.resourcePath}" is outside the role workspace scopes. Check its folders in Settings → Team.`,
     };
   }
 

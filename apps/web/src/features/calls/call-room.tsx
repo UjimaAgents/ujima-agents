@@ -1,5 +1,6 @@
 "use client";
 
+import { withSettingsLinks } from "@/features/settings/shared/settings-links";
 import { useEffect, useRef, type ReactNode } from "react";
 import { CallFace, FaceShape, agentIndex, type CallFaceState } from "@/components/ui/agent-face";
 import { Button } from "@/components/ui/button";
@@ -71,7 +72,7 @@ export function CallRoom({
 
   const { small, big, hint } = wordsOf();
   function wordsOf(): { small?: string; big: string; hint?: ReactNode } {
-    if (stuck) return { big: phase === "blocked" ? "I cannot hear you." : "I cannot pick up.", hint: problem };
+    if (stuck) return { big: phase === "blocked" ? "I cannot hear you." : "I cannot pick up.", hint: withSettingsLinks(problem) };
     if (phase === "permission") return { small: "Your browser asks once.", big: `Press Allow, and ${direct ? "I" : "we"} can hear you.` };
     if (!call) return { big: "One moment, I pick up." };
     const you = call.heard ? "You" : undefined;
@@ -94,7 +95,7 @@ export function CallRoom({
         hint: why ? (
           <span className="flex flex-wrap items-center justify-center gap-3 rounded-[24px] bg-card px-5 py-2 text-sub text-ink has-[a]:pr-2">
             <span className="py-1.5">
-              <strong>{why}</strong> The call goes on.
+              <strong>{withSettingsLinks(why)}</strong> The call goes on.
             </span>
             {credit ? (
               <Button kind="soft" size="sm" href={credit}>

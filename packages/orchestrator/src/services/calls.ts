@@ -128,7 +128,7 @@ export class CallService {
     const { current } = this.settings(organizationId);
     const chosen = tryModel ?? current;
     const account = chosen && this.account(team, organizationId, chosen.provider);
-    if (!chosen || !account) throw new CallError('Your provider has no voice for calls.');
+    if (!chosen || !account) throw new CallError('Your provider has no voice for calls. Connect one in Settings → Providers → Voice.');
 
     // One person has one microphone.
     for (const call of this.calls.values()) {
@@ -234,7 +234,7 @@ export class CallService {
     const { current } = this.settings(organizationId);
     const account = current && this.account(team, organizationId, current.provider);
     const agent = this.deps.repo.getMember(organizationId, agentId);
-    if (!account || !agent) throw new CallError('Your provider has no voice for calls.');
+    if (!account || !agent) throw new CallError('Your provider has no voice for calls. Connect one in Settings → Providers → Voice.');
     const known = VOICES.find((name) => name === voice);
     return readAloud(account, known ?? this.voices(team, organizationId).get(agentId) ?? VOICES[0], `Hi, I am ${agent.name}. This is how I sound on a call.`);
   }

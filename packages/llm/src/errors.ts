@@ -8,10 +8,11 @@
 // folds all of them into one small set of machine codes so callers can pick
 // user-facing copy without re-parsing provider responses.
 
-import { ROUTERS } from '@ujima/shared';
+import { DIRECT_BILLING, ROUTERS } from '@ujima/shared';
 
 export const PROVIDER_ERROR_CODES = [
   'auth',
+  'no_credit',
   'unreachable',
   'rate_limited',
   'model_not_found',
@@ -52,6 +53,7 @@ const MODEL_NOT_FOUND_PATTERN =
   /model[^\n]{0,80}\bnot found\b|model_not_found|\bno such model\b|unknown model|model[^\n]{0,80}does not exist|try pulling it first/i;
 const AUTH_PATTERN =
   /invalid[ _-]?api[ _-]?key|incorrect api key|invalid x-api-key|authentication[ _]error|\bunauthori[sz]ed\b|not logged in|login (?:needed|required)|invalid_api_key|\b401\b/i;
+const NO_CREDIT_PATTERN = /\binsufficient_quota\b|credit balance is too low|\b(?:HTTP|returned) 402\b/i;
 const RATE_LIMIT_PATTERN = /rate[ _-]?limit|too many requests|\b429\b/i;
 // Text-only classification is restricted to errors that demonstrably came
 // from a model transport, so an unrelated failure that happens to say
@@ -60,6 +62,7 @@ const PROVIDER_ORIGIN_PATTERN = /Claude Code|Codex|returned \d{3}\b|OpenAI|Anthr
 
 /** Classify an HTTP status (plus the response body, when known). */
 export function providerErrorCodeFromStatus(status: number, body = ''): ProviderErrorCode {
+  if (status === 402 || NO_CREDIT_PATTERN.test(body)) return 'no_credit';
   if (status === 401 || status === 403) return 'auth';
   if (status === 429) return 'rate_limited';
   if (status === 404) return 'model_not_found';
@@ -96,6 +99,7 @@ export function isTransientProviderError(error: unknown): boolean {
 
 const LLM_ERROR_CODE_MAP: Record<string, ProviderErrorCode> = {
   auth: 'auth',
+  no_credit: 'no_credit',
   unreachable: 'unreachable',
   rate_limited: 'rate_limited',
   model_not_found: 'model_not_found',
@@ -110,8 +114,13 @@ export function classifyProviderError(error: unknown): ClassifiedProviderError {
   const chain = walkErrorChain(error);
   const detail = rawDetail(error);
 
-  // 1. Explicit codes win (LLMError from our own adapters).
+  // A 429 can carry a permanent quota rejection inside the provider's error object.
   for (const link of chain) {
+    const status = readNumber(link, 'statusCode') ?? readNumber(link, 'status');
+    const noCredit = ['code', 'type', 'message', 'responseBody'].some((key) => NO_CREDIT_PATTERN.test(readString(link, key) ?? ''));
+    if (status === 402 || noCredit) return { code: 'no_credit', status, url: readString(link, 'url'), detail };
+
+    // Prefer an explicit code from one of our own adapters.
     if (readString(link, 'name') !== 'LLMError') continue;
     const mapped = LLM_ERROR_CODE_MAP[readString(link, 'code') ?? ''];
     if (mapped) {
@@ -119,7 +128,7 @@ export function classifyProviderError(error: unknown): ClassifiedProviderError {
     }
   }
 
-  // 2. HTTP status from AI SDK APICallError (or anything shaped like it).
+  // HTTP status from AI SDK APICallError (or anything shaped like it).
   for (const link of chain) {
     const status = readNumber(link, 'statusCode') ?? readNumber(link, 'status');
     if (status === undefined || status < 400) continue;
@@ -130,13 +139,13 @@ export function classifyProviderError(error: unknown): ClassifiedProviderError {
     }
   }
 
-  // 3. Connection failures.
+  // Connection failures.
   if (isNetworkError(error)) {
     const url = chain.map((link) => readString(link, 'url')).find(Boolean);
     return { code: 'unreachable', url, detail };
   }
 
-  // 4. Text-only signals (Claude Code SDK, Codex WebSocket, legacy text).
+  // Text-only signals (Claude Code SDK, Codex WebSocket, legacy text).
   const text = chain.map((link) => readString(link, 'message') ?? '').join('\n');
   const fromProvider = chain.some((link) => /^AI_/.test(readString(link, 'name') ?? ''))
     || PROVIDER_ORIGIN_PATTERN.test(text);
@@ -149,19 +158,8 @@ export function classifyProviderError(error: unknown): ClassifiedProviderError {
 }
 
 const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
-  ...Object.fromEntries(Object.entries(ROUTERS).map(([kind, { label }]) => [kind, label])),
-  anthropic: 'Anthropic',
-  openai: 'OpenAI',
-  google: 'Google Gemini',
-  meta: 'Meta',
+  ...Object.fromEntries(Object.entries({ ...ROUTERS, ...DIRECT_BILLING }).map(([kind, { label }]) => [kind, label])),
   ollama: 'Ollama',
-  deepseek: 'DeepSeek',
-  xai: 'xAI',
-  mistral: 'Mistral',
-  kimi: 'Kimi',
-  zhipu: 'Zhipu AI',
-  'openai-codex': 'OpenAI Codex',
-  'anthropic-claude-code': 'Claude Code',
   'openai-compat': 'OpenAI-compatible provider',
 };
 
@@ -182,7 +180,7 @@ function walkErrorChain(error: unknown): Record<string, unknown>[] {
     seen.add(current);
     const record = current as Record<string, unknown>;
     out.push(record);
-    queue.push(record.cause, record.lastError, record.error);
+    queue.push(record.cause, record.lastError, record.error, record.data);
     if (Array.isArray(record.errors)) queue.push(...record.errors);
   }
   return out;

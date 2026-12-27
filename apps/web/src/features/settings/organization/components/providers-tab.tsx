@@ -1,5 +1,6 @@
 "use client";
 
+import { withSettingsLinks } from "@/features/settings/shared/settings-links";
 import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -13,9 +14,10 @@ import type { ProviderSecretsUpsertResponse, ProviderStatus } from "@ujima/api-s
 import { settingsFetch } from "@/features/settings/shared/settings-api";
 import { SettingsTabActions } from "@/features/settings/shared/settings-layout";
 import { useSettingsPage } from "@/features/settings/shared/settings-workspace-context";
-import { PROVIDER_OPTIONS, normalizeProviderKey, providerLabelFromToken } from "@/features/providers/catalog";
+import { PROVIDER_OPTIONS, normalizeProviderKey, providerLabelFromToken, resolveUiProviderToken } from "@/features/providers/catalog";
 import { credentialStatusLabel } from "@/features/providers/provider-status-copy";
 import { agentIndex } from "@/components/ui/agent-face";
+import { creditUrl } from "@/features/decisions/decision-model";
 import { DeciderRow } from "@/features/decisions/decider-row";
 import { useDecisionModels } from "@/features/decisions/use-decision-models";
 import { ProviderFormModal } from "./providers/provider-form-modal";
@@ -29,11 +31,14 @@ export const ProvidersTab = memo(function ProvidersTab({
   providers: ProviderStatus[];
   onProvidersChange: (providers: ProviderStatus[]) => void;
 }) {
-  const requested = useSearchParams().get("provider");
-  const initial = PROVIDER_OPTIONS.find(option => option.token === requested)?.token;
-  const existing = providers.find(item => item.hasKey && normalizeProviderKey(item.name) === initial);
-  const [showAdd, setShowAdd] = useState(Boolean(initial && !existing));
-  const [initialName,setInitialName] = useState(initial);
+  const params = useSearchParams();
+  const adding = params.get("add") === "1";
+  const requested = normalizeProviderKey(params.get("provider") ?? "");
+  const uiToken = resolveUiProviderToken(requested);
+  const initial = PROVIDER_OPTIONS.some((option) => option.token === uiToken) ? requested : undefined;
+  const existing = adding ? undefined : providers.find((item) => normalizeProviderKey(item.name) === requested);
+  const [showAdd, setShowAdd] = useState(adding || Boolean(initial && !existing));
+  const [initialName, setInitialName] = useState(initial);
   const [editTarget, setEditTarget] = useState<ProviderStatus | null>(existing ?? null);
   const [testingName, setTestingName] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{ name: string; ok: boolean; message: string } | null>(null);
@@ -150,6 +155,7 @@ export const ProvidersTab = memo(function ProvidersTab({
             {configured.map((provider) => {
               const label = providerLabelFromToken(provider.name);
               const result = testResult?.name === provider.name ? testResult : null;
+              const credit = result && !result.ok && creditUrl(result.message);
               const status = credentialStatusLabel(provider.name, provider.hasKey, provider.authMode);
               return (
                 <Row
@@ -167,12 +173,13 @@ export const ProvidersTab = memo(function ProvidersTab({
                         <p>Takes over with {provider.fallbackModel} when another provider does not answer</p>
                       ) : null}
                       <p role="status" className={result?.ok ? "text-good-ink" : "text-bad-ink"}>
-                        {result ? (result.ok ? "Test passed" : result.message) : null}
+                        {result ? (result.ok ? "Test passed" : withSettingsLinks(result.message)) : null}
                       </p>
                     </>
                   }
                   actions={
                     <>
+                      {credit && <Button kind="card" size="sm" href={credit}>Add credit</Button>}
                       <Button kind="soft" size="sm"
                         busy={testingName === provider.name}
                         onClick={() => void testProvider(provider.name)}
@@ -210,7 +217,7 @@ export const ProvidersTab = memo(function ProvidersTab({
         isOpen={showAdd}
         orgId={orgId}
         initialName={initialName}
-        onClose={() => {setShowAdd(false); setInitialName(undefined);}}
+        onClose={() => { setShowAdd(false); setInitialName(undefined); }}
         usedProviderNames={usedNames}
         onSave={saveProvider}
         mode="add"

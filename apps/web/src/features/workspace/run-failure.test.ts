@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   RUN_FAILURE_FALLBACK,
-  failureNeedsProviderSettings,
+  runFailureAction,
   resolveRetryContent,
   runFailureMessage,
 } from "./run-failure";
@@ -16,14 +16,18 @@ describe("runFailureMessage", () => {
   });
 });
 
-describe("failureNeedsProviderSettings", () => {
-  it("links to provider settings only for provider-config failures", () => {
-    expect(failureNeedsProviderSettings("auth")).toBe(true);
-    expect(failureNeedsProviderSettings("not_configured")).toBe(true);
-    expect(failureNeedsProviderSettings("model_not_found")).toBe(true);
-    expect(failureNeedsProviderSettings("unreachable")).toBe(false);
-    expect(failureNeedsProviderSettings("rate_limited")).toBe(false);
-    expect(failureNeedsProviderSettings(undefined)).toBe(false);
+describe("runFailureAction", () => {
+  it("opens the fix for the failing provider or agent", () => {
+    expect(runFailureAction({ errorCode: "auth" }, "openai-codex")?.href).toBe("/settings/organization?tab=providers&provider=openai-codex");
+    expect(runFailureAction({ errorCode: "not_configured" })?.href).toBe("/settings/organization?tab=providers&add=1");
+    expect(runFailureAction({ errorCode: "model_not_found", agentId: "Team Lead" })?.href).toBe("/settings/organization?tab=agents&agent=Team%20Lead");
+    expect(runFailureAction({ errorCode: "no_credit" }, "openai", "OpenRouter has no credit left.")).toEqual({
+      label: "Add credit", href: "https://openrouter.ai/settings/credits",
+    });
+    expect(runFailureAction({ errorCode: "no_credit" }, "openai")?.href).toContain("platform.openai.com");
+    expect(runFailureAction({ errorCode: "unreachable" })).toBeUndefined();
+    expect(runFailureAction({ errorCode: "rate_limited" })).toBeUndefined();
+    expect(runFailureAction({})).toBeUndefined();
   });
 });
 

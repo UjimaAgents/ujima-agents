@@ -9,6 +9,7 @@ export type LLMErrorCode =
   | 'bad_config'
   | 'auth'
   | 'unreachable'
+  | 'no_credit'
   | 'rate_limited'
   | 'model_not_found';
 

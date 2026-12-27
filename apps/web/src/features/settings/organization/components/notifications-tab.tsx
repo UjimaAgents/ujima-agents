@@ -371,7 +371,7 @@ function GuideModal({ provider, onClose }: { provider: Provider | null; onClose:
             </div>
           </li>
           <li><div>
-              <p><strong>Discord:</strong> Server Settings → Integrations → Webhooks → New Webhook</p>
+              <p><strong>Discord:</strong> Open Server Settings, then Integrations → Webhooks → New Webhook</p>
               <p><strong>Slack:</strong> Create an <a href="https://api.slack.com/messaging/webhooks" target="_blank" rel="noopener noreferrer" className="text-accent-ink underline">Incoming Webhook</a> app</p>
             </div>
           </li>

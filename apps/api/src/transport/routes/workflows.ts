@@ -320,7 +320,7 @@ export function registerWorkflowRoutes(api: FastifyInstance, deps: WorkflowRoute
       }
 
       const root = deps.repo.getOrganization(auth.user.organizationId)?.workspace?.root?.trim();
-      if (!root) return reply.status(400).send({ code: 'ERR_NO_WORKSPACE_ROOT', message: 'No workspace root' });
+      if (!root) return reply.status(400).send({ code: 'ERR_NO_WORKSPACE_ROOT', message: 'Choose a project folder in Settings → General.' });
 
       const rootResolved = resolve(root);
       const absResolved = resolve(join(root, relPath));

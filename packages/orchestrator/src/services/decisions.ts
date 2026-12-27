@@ -47,13 +47,13 @@ export async function askDecisions(
     const service = DECISION_SERVICES[kind];
     if (service && !config?.baseUrl && (kind !== 'openai' || model === service.model)) {
       const key = getProviderCredential(organizationId, provider)?.trim();
-      if (!key) throw new NoDecisionError(`${label} is not connected.`);
+      if (!key) throw new NoDecisionError(`${label} is not connected. Connect it in Settings → Providers.`);
       answers = await (kind === 'openai' ? askOpenAi : askDecisionModel)(service.url, key, model, state, questions);
     } else {
       // Without this a model thinks as long as its maker finds best, and a person waits.
       const reasoningEffort = (await canThinkLittle(kind, model)) ? 'low' : undefined;
       const chat = providerModel({ organizationId, team, providerName: provider, modelId: model, getProviderCredential, reasoningEffort });
-      if (!chat) throw new NoDecisionError(`${label} is not connected.`);
+      if (!chat) throw new NoDecisionError(`${label} is not connected. Connect it in Settings → Providers.`);
       answers = await askChatModel(chat, state, questions, reasoningEffort && THINK_LITTLE);
     }
   } catch (error) {
@@ -63,16 +63,14 @@ export async function askDecisions(
   return questions.map((_question, index) => {
     const chance = answers[index];
     if (typeof chance === 'number' && chance >= 0 && chance <= 1) return chance;
-    throw new NoDecisionError('The model that decides gave no answer. Choose another one.');
+    throw new NoDecisionError('The model that decides gave no answer. Choose another one in Settings → Providers.');
   });
 }
 
 function whyNot(error: unknown, label: string, context: RunFailureContext): string {
-  const { name, status, statusCode = status } = error as { name?: string; status?: number; statusCode?: number };
-  if (name === 'TimeoutError') return `${label} did not reply in time.`;
-  if (statusCode === 402) return `${label} has no credit left.`;
+  if ((error as { name?: string } | null)?.name === 'TimeoutError') return `${label} did not reply in time.`;
   const { code, message } = describeRunFailure(error, context);
-  if (code === 'model_not_found') return 'The model that decides is not available. Choose another one.';
+  if (code === 'model_not_found') return 'The model that decides is not available. Choose another one in Settings → Providers.';
   if (code) return message;
   console.error('decision failed', error);
   return `${label} could not decide.`;

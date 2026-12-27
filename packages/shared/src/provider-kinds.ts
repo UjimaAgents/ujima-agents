@@ -69,6 +69,21 @@ export function isRouterKind(kind: string): kind is RouterKind {
   return Object.hasOwn(ROUTERS, kind);
 }
 
+/** Direct services use the same names in run summaries and billing links. */
+export const DIRECT_BILLING = {
+  anthropic: { label: "Anthropic", creditPage: "https://platform.claude.com/settings/billing" },
+  openai: { label: "OpenAI", creditPage: "https://platform.openai.com/settings/organization/billing/overview" },
+  google: { label: "Google Gemini", creditPage: "https://aistudio.google.com/app/billing" },
+  meta: { label: "Meta", creditPage: "https://dev.meta.ai/billing" },
+  deepseek: { label: "DeepSeek", creditPage: "https://platform.deepseek.com/top_up" },
+  xai: { label: "xAI", creditPage: "https://console.x.ai/team/default/billing" },
+  mistral: { label: "Mistral", creditPage: "https://admin.mistral.ai/organization/billing" },
+  kimi: { label: "Kimi", creditPage: "https://platform.moonshot.ai/console/pay" },
+  zhipu: { label: "Zhipu AI", creditPage: "https://open.bigmodel.cn/finance/pay" },
+  "openai-codex": { label: "OpenAI Codex", creditPage: "https://chatgpt.com/codex/settings/usage" },
+  "anthropic-claude-code": { label: "Claude Code", creditPage: "https://claude.ai/settings/usage" },
+} satisfies Record<Exclude<ProviderKind, keyof typeof ROUTERS | "ollama">, { label: string; creditPage: string }>;
+
 /** Providers that run on the user's machine and need no credential. */
 export function isKeylessProviderKind(kind: string): boolean {
   return kind === "ollama";

@@ -1,5 +1,6 @@
 "use client";
 
+import { withSettingsLinks } from "@/features/settings/shared/settings-links";
 import { IconButton } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -120,7 +121,7 @@ export const SchedulesTab = memo(function SchedulesTab() {
                     {cronWords(schedule.cronExpression)}
                     {schedule.runCount > 0 ? ` · ${schedule.runCount} ${schedule.runCount === 1 ? "run" : "runs"}` : null}
                   </span>
-                  {schedule.lastError ? <span className="block text-small text-bad-ink">Error: {schedule.lastError}</span> : null}
+                  {schedule.lastError ? <span className="block text-small text-bad-ink">Error: {withSettingsLinks(schedule.lastError)}</span> : null}
                 </>
               }
               actions={

@@ -303,7 +303,7 @@ export function buildConnectorMetaTools(
         return toModelToolErrorOutput(
           new Error(
             `Connector "${server_id}" is not attached to this agent. ` +
-              'Pick a server_id from the catalog in your system prompt.',
+              'Pick a server_id from the catalog in your system prompt or ask the operator to check access in Settings → Tools.',
           ),
         );
       }
@@ -315,7 +315,7 @@ export function buildConnectorMetaTools(
         return toModelToolErrorOutput(
           new Error(
             `Connector "${server_id}" is not attached to this agent. ` +
-              'Pick a server_id from the catalog in your system prompt.',
+              'Pick a server_id from the catalog in your system prompt or ask the operator to check access in Settings → Tools.',
           ),
         );
       }
@@ -327,7 +327,7 @@ export function buildConnectorMetaTools(
         return toModelToolErrorOutput(
           new Error(
             `Connector "${server_id}" is disabled. Ask the operator to ` +
-              're-enable it before retrying.',
+              're-enable it in Settings → Tools before retrying.',
           ),
         );
       }
@@ -356,10 +356,10 @@ export function buildConnectorMetaTools(
             "No cached tool inventory for this server. Common causes:\n" +
             "(1) The connector requires credentials (PAT, env vars, OAuth) " +
             "that haven't been set yet — ask the operator to provide them via " +
-            "Settings → Tools → <connector> → Edit.\n" +
+            "Edit in Settings → Tools.\n" +
             "(2) The connector requires config args (file paths, dataset ids, " +
             "etc.) that need real values — ask the operator to fill them in via " +
-            "Settings → Tools → <connector> → Edit.\n" +
+            "Edit in Settings → Tools.\n" +
             "(3) The connector is reachable but hasn't been tested yet — ask " +
             "the operator to click Test in Settings → Tools.\n" +
             "Pick the most likely cause based on the connector name and " +
@@ -457,7 +457,7 @@ export function buildConnectorMetaTools(
       ) {
         return denyWithAudit(
           new Error(
-            `Connector "${server_id}" is not attached to this agent.`,
+            `Connector "${server_id}" is not attached to this agent. Check its access in Settings → Tools.`,
           ),
         );
       }
@@ -465,13 +465,13 @@ export function buildConnectorMetaTools(
       if (!server) {
         return denyWithAudit(
           new Error(
-            `Connector "${server_id}" is not attached to this agent.`,
+            `Connector "${server_id}" is not attached to this agent. Check its access in Settings → Tools.`,
           ),
         );
       }
       if (server.status !== 'active') {
         // Opaque server_id rather than server.name (admin-controllable).
-        return denyWithAudit(new Error(`Connector "${server_id}" is disabled.`));
+        return denyWithAudit(new Error(`Connector "${server_id}" is disabled. Enable it in Settings → Tools.`));
       }
       // Cache lookup is the typed gate. A tool_name that doesn't
       // appear in the persisted cache cannot be dispatched, period.

@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
 import { PersonFace } from "@/components/ui/agent-face";
@@ -11,6 +11,19 @@ import { PAGES, SETTINGS_PATH, VIEWS, settingsHref, type SettingsTabId } from ".
 /** On a phone each part of the list is one white box. The list shows only without a page, so nothing is selected. */
 const phoneGroup =
   "rounded-group bg-card p-1 md:contents max-md:[&_a]:bg-transparent max-md:[&_a]:font-normal max-md:[&_a]:text-ink";
+
+// Only the workspace writes to this tab's storage, while Settings is unmounted.
+const noSubscription = () => () => {};
+
+function returnToChat(chatKey: string) {
+  try {
+    const search = sessionStorage.getItem(chatKey);
+    if (search?.startsWith("?")) return `/workspace${search}`;
+  } catch {
+    // Storage may be disabled.
+  }
+  return "/workspace";
+}
 
 const HeaderActions = createContext<(node: ReactNode) => void>(() => undefined);
 
@@ -27,16 +40,19 @@ export function SettingsTabActions({ children }: { children: ReactNode }) {
 /** Settings and profile: the list on the left, one page on the right. Without a page, a phone shows the list. */
 export function SettingsLayout({
   page,
+  chatKey,
   workspaceName,
   personName,
   children,
 }: {
   page: SettingsTabId | "profile" | undefined;
+  chatKey: string;
   workspaceName: string;
   personName: string;
   children: ReactNode;
 }) {
   const [actions, setActions] = useState<ReactNode>(null);
+  const workspaceHref = useSyncExternalStore(noSubscription, () => returnToChat(chatKey), () => "/workspace");
   const shown = page ?? "general";
   const view = VIEWS.find((item) => item.id === shown);
 
@@ -48,10 +64,10 @@ export function SettingsLayout({
         nav={
           <>
             <div className="md:hidden">
-              <PageHeader title="Settings" back={{ href: "/workspace", label: `Back to ${workspaceName}` }} />
+              <PageHeader title="Settings" back={{ href: workspaceHref, label: `Back to ${workspaceName}` }} />
             </div>
             <div className="max-md:hidden">
-              <NavItem icon={ChevronLeft} label={<strong>{workspaceName}</strong>} href="/workspace" />
+              <NavItem icon={ChevronLeft} label={<strong>{workspaceName}</strong>} href={workspaceHref} />
             </div>
             <MiniCall />
             <div className={`md:mt-4 ${phoneGroup}`}>

@@ -11,12 +11,13 @@ import { FaceRow } from "@/features/system/face-row";
 import { clientFetchJson } from "@/lib/client-api";
 
 interface LoginFormProps {
+  destination: string;
   organizations: { id: string; name: string }[];
 }
 
 const CHOOSE_ORGANIZATION = "Choose an organization.";
 
-export function LoginForm({ organizations }: LoginFormProps) {
+export function LoginForm({ organizations, destination }: LoginFormProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [organizationId, setOrganizationId] = useState(organizations.length === 1 ? organizations[0]?.id ?? "" : "");
@@ -58,7 +59,7 @@ export function LoginForm({ organizations }: LoginFormProps) {
       }
 
       // Full navigation ensures the session cookie from Set-Cookie is sent on the next request.
-      window.location.replace("/workspace");
+      window.location.replace(destination);
     });
   };
 

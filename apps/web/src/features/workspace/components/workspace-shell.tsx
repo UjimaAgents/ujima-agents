@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Hash } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { redirect, usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   getDirectMessageThreadId,
   SocketEventNames,
@@ -31,6 +31,8 @@ import {
   type BootstrapResponse,
 } from "@ujima/api-schema";
 import {
+  chatStorageKey,
+  workspaceLocationSearch,
   resolveSelectedConversationFromSearchParams,
   workspaceSearch,
 } from "../conversation-routing";
@@ -90,6 +92,11 @@ type WorkspaceTeamSettings = {
     workspaceBoundaryMode: string;
   };
 } | null;
+
+// Layouts don't receive searchParams. Read the requested chat before leaving it.
+export function WorkspaceLoginRedirect() {
+  return redirect(`/login${workspaceLocationSearch(useSearchParams())}`);
+}
 
 export function WorkspaceShell(props: {
   bootstrap: BootstrapResponse;
@@ -210,12 +217,19 @@ export function WorkspaceShell(props: {
         : undefined,
     [resolvedType, resolvedId, resolvedName],
   );
+  const chatKey = chatStorageKey(bootstrap);
   const activeConversation = view || !onWorkspaceRoute ? undefined : resolvedSelected;
   useEffect(() => {
     activeConversationRef.current = activeConversation;
     // Back, Forward and deep links change the URL without a click.
-    if (activeConversation) setSelectedConversation(activeConversation);
-  }, [activeConversation, setSelectedConversation]);
+    if (!activeConversation) return;
+    setSelectedConversation(activeConversation);
+    try {
+      sessionStorage.setItem(chatKey, workspaceSearch("", activeConversation));
+    } catch {
+      // Storage is optional. The chat URL still works on its own.
+    }
+  }, [activeConversation, chatKey, setSelectedConversation]);
 
   const navigateTo = useCallback((target: SelectedConversation | "tasks" | "questions") => {
     // Native history, not router.push: the page's server work must not run again

@@ -1,11 +1,14 @@
-import { ROUTERS, type DiscoveredModel } from "@ujima/shared/browser";
+import { DIRECT_BILLING, ROUTERS, type DiscoveredModel } from "@ujima/shared/browser";
 
 /** `face` is from `agentIndex`. */
 export type DecidedAgent = { id: string; name: string; face: number };
 
+const billing = Object.entries({ ...ROUTERS, ...DIRECT_BILLING });
+
 /** Where to add credit, when a problem says that there is none. */
-export const creditUrl = (problem: string) =>
-  Object.values(ROUTERS).find(({ label }) => problem.startsWith(`${label} has no credit`))?.creditPage;
+export const creditUrl = (problem: string, provider?: string) =>
+  billing.find(([, { label }]) => problem.startsWith(`${label} has no credit`))?.[1].creditPage ??
+  billing.find(([kind]) => kind === provider)?.[1].creditPage;
 
 /** "TypeSafe: Jev Latest" is the model Jev of TypeSafe. */
 export function modelTitle({ id, name = id }: Pick<DiscoveredModel, "id" | "name">) {

@@ -1,3 +1,4 @@
+import { withSettingsLinks } from "@/features/settings/shared/settings-links";
 import { AlertTriangle } from "lucide-react";
 import type { InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from "react";
 
@@ -31,7 +32,7 @@ export function FieldShell({
       {error ? (
         <p role="alert" className="mx-1 mt-1.5 flex items-center gap-1.5 text-sub font-semibold text-bad-ink">
           <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
-          {error}
+          <span>{withSettingsLinks(error)}</span>
         </p>
       ) : null}
     </div>

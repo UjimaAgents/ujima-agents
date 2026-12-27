@@ -283,7 +283,7 @@ function partialEventParts(value: unknown, state: StreamState): LanguageModelV2S
 // to LLMError codes so the run surface can show actionable copy.
 const CLAUDE_CODE_ERROR_CODES: Record<string, LLMErrorCode> = {
   authentication_failed: 'auth',
-  billing_error: 'auth',
+  billing_error: 'no_credit',
   rate_limit: 'rate_limited',
   model_not_found: 'model_not_found',
 };

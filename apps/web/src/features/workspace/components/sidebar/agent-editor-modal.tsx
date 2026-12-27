@@ -96,6 +96,7 @@ function TagField({
 
 export function AgentEditorModal({
   agent,
+  startTab = "About",
   teamSettings,
   rolePresets,
   visibleChannels,
@@ -106,6 +107,7 @@ export function AgentEditorModal({
   onUpdateAgent,
 }: {
   agent: BootstrapResponse["members"][number] | null;
+  startTab?: (typeof TABS)[number];
   teamSettings: WorkspaceSidebarProps["teamSettings"];
   rolePresets: RolePresetTemplate[];
   visibleChannels: BootstrapResponse["channels"];
@@ -125,7 +127,7 @@ export function AgentEditorModal({
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const [instructionsError, setInstructionsError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [tab, setTab] = useState<(typeof TABS)[number]>("About");
+  const [tab, setTab] = useState<(typeof TABS)[number]>(startTab);
   const workspaceMembers = useWorkspaceStore((state) => state.members);
   const faceState = useFaceState();
 

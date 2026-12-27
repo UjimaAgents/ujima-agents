@@ -20,6 +20,9 @@ describe('providerErrorCodeFromStatus', () => {
   it.each([
     [401, '', 'auth'],
     [403, '', 'auth'],
+    [402, '', 'no_credit'],
+    [429, '{"error":{"code":"insufficient_quota"}}', 'no_credit'],
+    [400, 'Your credit balance is too low to access the Anthropic API.', 'no_credit'],
     [429, '', 'rate_limited'],
     [404, '', 'model_not_found'],
     [400, '{"error":{"code":"model_not_found"}}', 'model_not_found'],
