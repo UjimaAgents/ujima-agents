@@ -121,7 +121,7 @@ const CHAT_INSTRUCTIONS =
 /** For the providers that `providerModel` never tells how much to think, because a longer chat with them would break. */
 const THINK_LITTLE = { openai: { reasoningEffort: 'low' }, deepseek: { thinking: { type: 'disabled' } } };
 
-async function askChatModel(
+export async function askChatModel(
   model: LanguageModel,
   state: object,
   questions: string[],
