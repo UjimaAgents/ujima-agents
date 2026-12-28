@@ -107,6 +107,9 @@ export function isComputerAvailable(): boolean {
   }
 }
 
+/** So long after its last step in an app, the agent rests and the live picture stands still. */
+const PREVIEW_REST_MS = 15_000;
+
 class Helper {
   private readonly child: ChildProcessByStdio<Writable, Readable, null>;
   private readonly waiting = new Map<number, { resolve: (answer: never) => void; reject: (error: Error) => void }>();
@@ -138,12 +141,16 @@ class Helper {
 
   // One capture per window at a time, shared across tabs until the next preview tick.
   private frame?: Promise<Partial<ComputerScreen> | undefined>;
+  /** The last picture. It stays when the agent rests: a chat inside its own live picture changes it without end. */
+  private still?: Partial<ComputerScreen>;
+  private usedAt = 0;
 
   preview(canWatch: () => boolean): Promise<Partial<ComputerScreen> | undefined> {
     if (this.frame) return this.frame;
     if (!canWatch()) return Promise.resolve(undefined);
+    if (this.still && performance.now() - this.usedAt > PREVIEW_REST_MS) return Promise.resolve(this.still);
     const started = performance.now();
-    const capture = this.ask<Partial<ComputerScreen>>('frame').catch(() => undefined).finally(() => {
+    const capture = this.ask<Partial<ComputerScreen>>('frame').then((picture) => (this.still = picture.image ? picture : undefined), () => undefined).finally(() => {
       setTimeout(() => { this.frame = undefined; }, Math.max(0, 120 - (performance.now() - started))).unref();
     });
     // A hung capture cannot stop other windows from updating.
@@ -153,6 +160,7 @@ class Helper {
 
   ask<T>(cmd: string, input: object = {}): Promise<T> {
     if (this.closed) return Promise.reject(new HelperError('The helper is not running.', 'crash'));
+    if (cmd !== 'frame') this.usedAt = performance.now();
     const id = ++this.nextId;
     // Longer than any action takes, so a frozen app cannot hold the agent forever.
     const timer = setTimeout(() => this.close('crash'), 30_000);
@@ -174,7 +182,7 @@ class Helper {
 
   private end(code: 'stopped' | 'crash'): void {
     this.closed = true;
-    this.frame = undefined;
+    this.frame = this.still = undefined;
     for (const { reject } of this.waiting.values()) reject(new HelperError(code === 'crash' ? 'The helper stopped by itself.' : 'Stopped.', code));
     this.waiting.clear();
   }
@@ -306,8 +314,9 @@ export interface ComputerScreen {
 }
 /** The windows that the agent works in, as they are this moment. For the chat: nothing is saved, and no action waits for it. */
 export async function computerScreens(runId: string): Promise<ComputerScreen[]> {
-  const pictures = [...(sessions.get(runId)?.lanes.values() ?? [])].map(async ({ helper, app, canWatch }) => {
-    if (!app || !helper || helper.closed || !canWatch) return [];
+  const pictures = [...(sessions.get(runId)?.lanes.values() ?? [])].map(async ({ helper, app, canWatch, view }) => {
+    // Ujima inside its own live picture would show itself again and again.
+    if (!app || !helper || helper.closed || !canWatch || (view && showsUjima(view))) return [];
     const picture = await helper.preview(canWatch);
     return !helper.closed && picture?.image ? [{ ...picture, app: app.name } as ComputerScreen] : [];
   });
@@ -364,9 +373,6 @@ function findControls({ controls }: ComputerView, action: string, name: string):
 
 /** A shortcut for the browser, not for the page: cmd with one letter or digit. */
 const BROWSER_KEY = /^(cmd|command|meta)\+(shift\+)?[a-z0-9]$/i;
-/** Whether the person still has to answer an agent. Then no agent may do it for them. */
-const answerIsOpen = (repo: ApiRepository, organizationId: string) =>
-  repo.listPendingApprovals(organizationId).length > 0 || repo.listPendingInteractiveQuestions(organizationId).length > 0;
 
 /** Whether one action may happen in the window as it is now. `seen` is the window that the agent knew when it chose. */
 function judge(repo: ApiRepository, invocation: ToolInvocationInput, app: MacApp, args: PreparedArgs, seen: ComputerView, view: ComputerView): Partial<PreparedArgs> & { missing?: boolean } {
@@ -393,11 +399,11 @@ function judge(repo: ApiRepository, invocation: ToolInvocationInput, app: MacApp
   }
   const known = { ...(n !== undefined && { n }), target };
   if (args.action === 'scroll') return known;
-  if (showsUjima(view) && answerIsOpen(repo, invocation.organizationId)) {
-    // Tabs, the address bar and menus are around the page, so no answer is given there.
+  if (showsUjima(view)) {
+    // Tabs, the address bar and menus are around the page, so an agent can leave Ujima there.
     const around = args.action === 'menu' || (args.action === 'key' && BROWSER_KEY.test(args.text ?? '')) ||
       (args.action !== 'click' && args.action !== 'drag' && (control ?? view.controls.find(({ state }) => state.includes('focused')))?.inPage === false);
-    if (!around) return refuse('Ujima waits for an answer of the person on this page, so you cannot press or type in the page now. You can still use the tabs, the address bar and the menus of the browser. Work in a new tab, or go on here after the person has answered.');
+    if (!around) return refuse('This page is Ujima, where the person talks to you, so you cannot press or type in it. Do not try another way. Use the tabs, the address bar and the menus of the browser to work in another tab, or ask the person to do this part.');
   }
   if (args.action === 'type') {
     const field = control ?? view.controls.find(({ state }) => state.includes('focused'));

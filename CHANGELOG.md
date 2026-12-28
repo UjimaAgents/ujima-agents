@@ -85,7 +85,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - You can interrupt an agent on a call also when you speak softly. The voice model alone decides when you speak.
 - On a call, an agent knows which tools it has, also that it can use the apps on your Mac, and starts the work instead of saying that it cannot. It also tells you a result that the voice provider did not take the first time.
-- Agents can work in a browser window that shows Ujima, for example to open a new tab. Only while Ujima waits for your answer is its page closed to them.
+- In a browser window that shows Ujima, agents can use the tabs, the address bar, and the menus, for example to open a new tab. The page of Ujima stays closed to them.
+- The live picture of an app never shows Ujima inside itself again and again, and stands still while the agent does something else.
 - A click on a file opens it in Ujima instead of downloading it: pictures, PDFs, text, sound, and video. **Files** shows a small picture of each image. A button in the preview downloads the file.
 - Reply and copy stand under a message, and pictures that you send line up with it on the right.
 - An agent that types a web address after a shortcut no longer opens extra tabs. The shortcut key counted as still held, so each "t" in the address opened a tab, and each "n" a window.
