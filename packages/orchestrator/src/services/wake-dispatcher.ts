@@ -49,7 +49,10 @@ export interface WakeDispatcherDeps {
   realtime: RealtimeService;
   /** Picks who answers, the best agent first. Null when no model can decide. */
   decide?: (message: Message, agentIds: string[]) => Promise<string[] | null>;
+  /** The idle agents, when a message starts larger work for the team. Each of them then reads it and judges for itself. */
+  volunteers?: (message: Message, agentIds: string[]) => Promise<string[]>;
   onTaken?: (message: Message, takenBy: MessageTakenBy) => void;
+  onVolunteers?: (message: Message, memberIds: string[]) => void;
   onMemberAlerted?: (input: {
     organizationId: string;
     memberId: string;
@@ -138,7 +141,9 @@ export class WakeDispatcher {
       const member = repo.getMember(message.organizationId, mention.memberId);
       return member?.kind === AGENT_KIND && !member.retiredAt;
     });
-    if (addressesAnAgent) return;
+    // A mention names who answers. Only volunteers can still wake.
+    const volunteers = channel.volunteers && message.senderKind === 'human' ? this.deps.volunteers : undefined;
+    if (addressesAnAgent && !volunteers) return;
 
     const candidates =
       channel.memberIds.length === 0
@@ -174,9 +179,16 @@ export class WakeDispatcher {
         this.emitWakeSuppressed(message, channel, member.id, 'mode-passive');
         continue;
       }
-      ready.push(member.id);
+      if (!mentions.some((mention) => mention.memberId === member.id)) ready.push(member.id);
     }
-    const chosen = await this.chooseAnswers(message, ready);
+    // Both ask about the same message at once, so one request to the model carries both.
+    const [answers, willing]: [string[], string[]] = await Promise.all([
+      addressesAnAgent ? [] : this.chooseAnswers(message, ready),
+      volunteers?.(message, ready).catch(() => []) ?? [],
+    ]);
+    const unasked = willing.filter((memberId) => ready.includes(memberId) && !answers.includes(memberId));
+    if (unasked.length) this.deps.onVolunteers?.(message, unasked);
+    const chosen = [...answers, ...unasked];
     await Promise.all(
       ready.map((memberId) =>
         chosen.includes(memberId)

@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConversationService, SettingsService, answerDecider } from '@ujima/orchestrator';
+import { ConversationService, SettingsService, answerDecider, createDecisions, volunteerDecider } from '@ujima/orchestrator';
 import { MessageSchema } from '@ujima/shared';
 import { createOnboardedFixture } from './helpers/create-onboarded-fixture.js';
 
@@ -25,7 +25,9 @@ describe('decisions about who answers', () => {
       if (typeof reply === 'function') return reply();
       const chances = reply;
       const answers = Object.entries(decision.questions).map(([key, { instructions }]) => {
-        const name = Object.keys(chances).find((agent) => instructions.includes(`Should ${agent} (`));
+        // "+" is the chance that the message starts larger work.
+        const name = Object.keys(chances).find((agent) =>
+          instructions.includes(agent === '+' ? 'start larger work' : `Should ${agent} (`));
         return [key, { type: 'noul', noul: chances[name ?? ''] ?? 0 }];
       });
       return Response.json({ answers: Object.fromEntries(answers) });
@@ -46,10 +48,15 @@ describe('decisions about who answers', () => {
     const events: string[] = [];
     const name = (id: string) => repo.getMember(organizationId, id)!.name;
     const id = (agent: string) => repo.listMembers(organizationId).find((member) => member.name === agent)!.id;
+    const decisions = createDecisions(repo, teamStore);
     const conversations = new ConversationService(
       repo,
       { emit: (event) => void events.push(event) },
-      { decide: answerDecider(repo, teamStore), onMemberAlerted: ({ memberId }) => void woken.push(name(memberId)) },
+      {
+        decide: answerDecider(repo, teamStore, decisions),
+        volunteers: volunteerDecider(repo, teamStore, decisions),
+        onMemberAlerted: ({ memberId }) => void woken.push(name(memberId)),
+      },
     );
     const say = async (senderId: string, content: string, parentMessageId?: string) => {
       woken.length = 0;
@@ -201,6 +208,30 @@ describe('decisions about who answers', () => {
       takenBy: { memberIds: ['Ana', 'Ben', 'Cleo'], problem },
     });
     expect((await say(id('Ana'), 'The header needs a test')).woken).toEqual([]);
+  });
+
+  it('lets every idle agent read a message that starts larger work, only in a channel that allows it', async () => {
+    const { say, ownerId, settings, organizationId, repo, id } = await team();
+    reply = { Ana: 0.9, '+': 0.9 };
+    expect((await say(ownerId, 'We start the sprint today')).woken).toEqual(['Ana']);
+    expect((await say(ownerId, '@Ana start the sprint')).woken).toEqual(['Ana']);
+    expect(asked).toHaveLength(1);
+
+    settings.updateChannel({ organizationId, channelId: 'general', volunteers: true });
+    // One request carries who answers and whether work starts.
+    expect(await say(ownerId, 'We start the sprint today')).toEqual({
+      woken: ['Ana', 'Ben', 'Cleo'],
+      takenBy: { memberIds: ['Ana', 'Ben', 'Cleo'], volunteerIds: [id('Ben'), id('Cleo')] },
+    });
+    expect(asked).toHaveLength(2);
+    expect((await say(ownerId, '@Ana start the sprint')).woken).toEqual(['Ana', 'Ben', 'Cleo']);
+    reply = { Ana: 0.9, '+': 0.1 };
+    expect((await say(ownerId, 'Thanks, that looks good')).woken).toEqual(['Ana']);
+    // The switch survives a save of the channel that does not name it.
+    settings.updateChannel({ organizationId, channelId: 'general', topic: 'Sprints' });
+    expect(repo.getChannel(organizationId, 'general')?.volunteers).toBe(true);
+    reply = () => new Response('', { status: 402 });
+    expect((await say(ownerId, '@Ana start the sprint')).woken).toEqual(['Ana']);
   });
 
   it('lets an agent hand work on without a name, and never to itself', async () => {

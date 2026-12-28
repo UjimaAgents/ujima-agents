@@ -293,6 +293,8 @@ export class ConfigSyncService {
         name: configChannel.name,
         kind: configChannel.kind,
         topic: configChannel.topic,
+        // The team file does not know this switch. A person sets it in Settings.
+        volunteers: existing?.volunteers,
         memberIds: configChannel.memberIds ?? [],
         createdAt: existing?.createdAt ?? now,
         archivedAt: undefined,

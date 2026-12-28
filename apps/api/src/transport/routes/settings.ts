@@ -650,6 +650,7 @@ export function registerSettingsRoutes(
         channelId: req.params.channelId,
         name: req.body.name,
         topic: req.body.topic,
+        volunteers: req.body.volunteers,
         memberIds: req.body.memberIds,
       }),
   });

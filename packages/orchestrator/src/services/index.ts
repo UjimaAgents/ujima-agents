@@ -18,7 +18,7 @@ import { createAuthDomain } from './auth-domain.js';
 import { createNotificationsDomain } from './notifications-domain.js';
 import type { ApiServiceContext } from './context.js';
 import { onComputerStop } from './computer.js';
-import { answerDecider, createDecisions } from './decisions.js';
+import { answerDecider, createDecisions, volunteerDecider } from './decisions.js';
 import { interjectionDecider, isStopRequest } from './interjections.js';
 import { CallService } from './calls.js';
 import { ConversationService, type ConversationServiceOptions } from './conversation.js';
@@ -108,7 +108,7 @@ export {
   TEAM_CONFIG_SETTING_KEY,
   persistTeamConfig,
 } from './config-sync.js';
-export { answerDecider } from './decisions.js';
+export { answerDecider, createDecisions, volunteerDecider } from './decisions.js';
 export { publicDecisionModels } from './decision-models.js';
 export { CallService } from './calls.js';
 export { ConversationService } from './conversation.js';
@@ -1011,6 +1011,7 @@ export function createApiServices(input: ApiServicesContext): ApiServices {
     stopWork,
     summarizeConversation: (...args) => summarizeConversationPort.call(...args),
     decide,
+    volunteers: volunteerDecider(context.repo, context.teamStore, decisions),
     autoCompactConversations: true,
     contextWindowTokens: (organizationId, threadId) => {
       const thread = threadId ? context.repo.getThread(organizationId, threadId) : null;

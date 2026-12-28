@@ -58,20 +58,20 @@ export const ChannelsTab = memo(function ChannelsTab({
     updateChannels([...channels, created]);
   }, [orgId, channels, updateChannels]);
 
-  const saveEdit = useCallback(async (name: string, topic: string) => {
+  const saveEdit = useCallback(async (name: string, topic: string, volunteers: boolean) => {
     if (!editingChannel || !orgId) return;
     await settingsFetch(
       `/api/orgs/${encodeURIComponent(orgId)}/channels/${encodeURIComponent(editingChannel.id)}`,
       {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, topic }),
+        body: JSON.stringify({ name, topic, volunteers }),
       },
       "Failed to update channel.",
     );
     updateChannels(
       channels.map((c) =>
-        c.id === editingChannel.id ? { ...c, name, topic } : c,
+        c.id === editingChannel.id ? { ...c, name, topic, volunteers } : c,
       ),
     );
   }, [editingChannel, orgId, channels, updateChannels]);

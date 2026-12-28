@@ -12,12 +12,13 @@ export function ChannelFormModal({
   onClose,
   onSubmit,
 }: {
-  channel: { name: string; topic?: string } | null;
+  channel: { name: string; topic?: string; volunteers?: boolean } | null;
   onClose: () => void;
-  onSubmit: (name: string, topic: string) => Promise<void>;
+  onSubmit: (name: string, topic: string, volunteers: boolean) => Promise<void>;
 }) {
   const [name, setName] = useState(channel?.name ?? "");
   const [topic, setTopic] = useState(channel?.topic ?? "");
+  const [volunteers, setVolunteers] = useState(channel?.volunteers ?? false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,7 +31,7 @@ export function ChannelFormModal({
     setSaving(true);
     setError(null);
     try {
-      await onSubmit(trimmedName, topic.trim());
+      await onSubmit(trimmedName, topic.trim(), volunteers);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save.");
@@ -73,6 +74,18 @@ export function ChannelFormModal({
             placeholder="What is this channel for?"
           />
         </FieldShell>
+        {channel ? (
+        <label className="ml-1 flex items-start gap-2 text-sub text-mute">
+          <input
+            type="checkbox"
+            checked={volunteers}
+            className="mt-0.5 size-4.5 accent-accent"
+            onChange={(e) => setVolunteers(e.target.checked)}
+          />
+          When a message starts larger work, like a sprint or a launch, let every idle agent read it and start its own part.
+          Each agent that reads it is an extra run.
+        </label>
+        ) : null}
         {error ? <Notice kind="bad" title={error} /> : null}
       </div>
     </Modal>

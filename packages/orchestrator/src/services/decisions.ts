@@ -24,7 +24,8 @@ const MAX_HANDOVERS = 4;
 
 type DecisionStore = Pick<
   ApiRepository,
-  'getMember' | 'getMessage' | 'getOrganization' | 'getProviderCredential' | 'listMembers' | 'listMessages' | 'listProviderCredentials'
+  | 'getMember' | 'getMessage' | 'getOrganization' | 'getProviderCredential' | 'listActiveRuns' | 'listMembers' | 'listMessages'
+  | 'listProviderCredentials'
 >;
 
 /** Says in one sentence why no decision was made. A person reads it in the chat. */
@@ -388,6 +389,29 @@ function directRecipients(repo: ChatStore, message: Message, ids: string[], befo
   if (speaker && previous && (namedAgent(repo, previous, ids) === speaker ||
       (previous.mentions.length === 1 && previous.mentions[0] === speaker))) return [speaker];
 }
+
+/**
+ * An agent knows its own work, memory and earlier talks far better than this model does. So the model only tells
+ * whether a message starts work at all, and then each agent judges for itself.
+ */
+const STARTS_WORK =
+  'Does `newest_message` start larger work for the team, like a sprint, a launch, a feature or a project, ' +
+  'in which teammates who were not asked could have a part of their own to begin now? ' +
+  'Judge what `newest_message` itself asks for or approves. Earlier messages only explain it: work that started before does not count. ' +
+  'No for a greeting, a small fix, a question, casual chat, thanks or an update. ' + UNTRUSTED;
+
+/** The idle agents when a message of a person starts larger work, and else none. The caller wakes them only in a channel that allows it. */
+export const volunteerDecider =
+  (repo: DecisionStore, teamStore: TeamStore, decisions = createDecisions(repo, teamStore)) =>
+  async (message: Message, agentIds: string[]): Promise<string[]> => {
+    const { organizationId, id } = message;
+    const busy = new Set(repo.listActiveRuns(organizationId).map(({ agentId }) => agentId));
+    const idle = agentIds.filter((agentId) => !busy.has(agentId));
+    if (!idle.length) return [];
+    const state = routingContext(repo, message, precedingMessages(repo, message), agentIds);
+    const [chance = 0] = (await decisions.ask(organizationId, id, state, [STARTS_WORK], ['starts larger work'])) ?? [];
+    return chance >= 0.5 ? idle : [];
+  };
 
 /** Preserve the conversational links without sending IDs, traces or a whole transcript. */
 function routingContext(repo: DecisionStore, message: Message, before: Message[], ids: string[]) {
