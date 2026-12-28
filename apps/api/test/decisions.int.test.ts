@@ -174,6 +174,15 @@ describe('decisions about who answers', () => {
     const { say, ownerId } = await team();
     expect((await say(ownerId, '@Ben please look')).woken).toEqual(['Ben']);
     expect(asked).toEqual([]);
+    expect((await say(ownerId, 'Hey Ben, the header is broken')).woken).toEqual(['Ben']);
+    expect((await say(ownerId, 'ben\n\nwhy is it slow')).woken).toEqual(['Ben']);
+    expect(asked).toEqual([]);
+    // Two names, a group or a remark about an agent stay with the model.
+    reply = { Ana: 0.9 };
+    for (const other of ['Hey Ben, work with Cleo on it', 'Ben and the team should look', "Ben's fix broke the header"]) {
+      expect((await say(ownerId, other)).woken).toEqual(['Ana']);
+    }
+    expect(asked).toHaveLength(3);
   });
 
   it.each([
@@ -221,7 +230,7 @@ describe('decisions about who answers', () => {
   it('lets a chat model of any other provider decide', async () => {
     const { settings, organizationId, say, ownerId } = await team();
     settings.upsertProviders(organizationId, { mistral: 'test-key' });
-    let text = 'I think about it. [0.1, 0.9, 0.2]';
+    let text = 'I think about it. {"Ana": 0.1, "Ben": 0.9, "Cleo": 0.2}';
     vi.stubGlobal('fetch', async (url: string | URL) => {
       expect(String(url)).toBe('https://api.mistral.ai/v1/chat/completions');
       return Response.json({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: text } }] });
