@@ -78,9 +78,11 @@ export async function startVoiceProvider() {
       } else if (path === '/v1/chat/completions') {
         const { chances } = provider;
         if (typeof chances === 'number') return json(chances, { error: { message: 'refused' } });
-        const content = JSON.stringify(
-          [...body.matchAll(/Should (\w+) \(/g)].map(([, name]) => (fromAgent(body) ? 0 : (chances[name!] ?? 0))),
-        );
+        const { messages } = JSON.parse(body);
+        const { questions } = JSON.parse(messages.at(-1).content) as { questions: Record<string, string> };
+        const afterAgent = fromAgent(body);
+        const answers = Object.keys(questions).map((key) => [key, afterAgent ? 0 : (chances[key] ?? 0)]);
+        const content = JSON.stringify(Object.fromEntries(answers));
         json(200, { id: 'x', object: 'chat.completion', created: 1, model: 'x', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] });
       } else {
         json(404, { error: { message: `no stand-in for ${path}` } });
