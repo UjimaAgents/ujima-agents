@@ -371,6 +371,40 @@ function findControls({ controls }: ComputerView, action: string, name: string):
   return [];
 }
 
+/** Keep the original numbers. A value match can narrow a read, never select a field for an action. */
+function nearMatches(view: ComputerView, needle: string): ComputerView | undefined {
+  const rows = new Set<number>();
+  let matches = 0;
+  for (const [index, item] of view.controls.entries()) {
+    const found = item.name.toLowerCase().includes(needle) ||
+      (item.value && !isSecretField(item) && item.value.toLowerCase().includes(needle));
+    if (!found) continue;
+    rows.add(index - 1).add(index).add(index + 1);
+    if (++matches === 8) break;
+  }
+  if (matches) return { ...view, controls: view.controls.filter((_, index) => rows.has(index)) };
+}
+
+async function searchView(start: ComputerView, args: ComputerArgs, scroll: () => Promise<ComputerView>) {
+  const needle = args.name?.trim().toLowerCase();
+  if (!needle) return { error: 'Give some text to find.' };
+  const visited = new Set<string>();
+  const limit = args.direction ? Math.min(6, Math.floor(args.amount ?? 4)) : 0;
+  for (let view = start; ; view = await scroll()) {
+    if (view.lost || view.window !== start.window || view.dialog !== start.dialog) {
+      return { error: 'The window changed during the search. Check it before continuing.' };
+    }
+    const focused = nearMatches(view, needle);
+    if (focused) return { focused };
+    if (visited.size >= limit || view.busy || view.hidden || showsUjima(view)) {
+      return { error: 'No match in the scanned text. Check the view or use the app’s search.' };
+    }
+    const mark = fingerprint(view);
+    if (visited.has(mark)) return { error: 'Scrolling stopped changing the text. Target the pane or use the app’s search.' };
+    visited.add(mark);
+  }
+}
+
 /** A shortcut for the browser, not for the page: cmd with one letter or digit. */
 const BROWSER_KEY = /^(cmd|command|meta)\+(shift\+)?[a-z0-9]$/i;
 
@@ -612,15 +646,31 @@ export async function runComputerCall(context: ToolExecutionContext): Promise<un
     if (!app || !before) return { error: 'Read the window again first.' };
     const late = (wanted?: string) => `there is still no "${wanted}".`;
 
+    const checkAccess = () => {
+      if (!allowed()) {
+        helper.close();
+        throw new HelperError('App access was withdrawn. Ask for permission again before continuing.', 'revoked');
+      }
+    };
+    let focused: ComputerView | undefined;
     const sequence: PreparedArgs[] = [args, ...(args.then ?? [])];
     for (const next of sequence) {
       step += 1;
       if (lane.view?.lost && next !== args) return problem('your window closed. Check the new window before continuing.', app, lane.view);
       if (LOOKS.includes(next.action)) {
-        // Wait already returns a fresh scan. A trailing read would just scan the same window twice.
-        if (next.action === 'read' && sequence[step - 2]?.action === 'wait') continue;
-        if (next !== args) await (next.action === 'wait' ? waitFor(next) : look());
+        const previous = sequence[step - 2];
+        if (next !== args && next.action === 'wait') await waitFor(next);
         if (missing) return problem(late(next.name), app, lane.view ?? before);
+        if (next.action !== 'read') continue;
+        // Opening and waiting already returned a scan. After a quick action, refresh before reading.
+        if (previous && !LOOKS.includes(previous.action)) await look();
+        if (!next.name) continue;
+        const result = await searchView(lane.view ?? before, next, async () => {
+          checkAccess();
+          return (lane.view = await helper.ask<ComputerView>('scroll', { pid: app.pid, bundleId, direction: next.direction }));
+        });
+        if (result.error) return problem(result.error, app, lane.view ?? before);
+        if (step === steps) focused = result.focused;
         continue;
       }
       if (next !== args) {
@@ -643,16 +693,14 @@ export async function runComputerCall(context: ToolExecutionContext): Promise<un
       const { action, target, ask: _ask, bundleId: _bundleId, then: _then, ...rest } = next;
       const act = () => {
         // Approval may have been revoked while a wait or another app's menu held up this sequence.
-        if (!allowed()) {
-          helper.close();
-          throw new HelperError('App access was withdrawn. Ask for permission again before continuing.', 'revoked');
-        }
+        checkAccess();
         return helper.ask<ComputerView>(action, { ...rest, ...target, pid: app.pid, bundleId, quick: step < steps });
       };
       // macOS shows one open menu at a time, whatever the app.
       lane.view = await (action === 'menu' || action === 'choose' ? inLine('menu', act) : act());
     }
-    const seen = show(app, lane.view ?? before, looks ? undefined : before);
+    const seen = show(app, focused ?? lane.view ?? before, looks || focused ? undefined : before);
+    if (focused) seen.content = 'Up to 8 matches with nearby elements. Omit name to read the whole window.\n' + seen.content;
     const lastAction = sequence.reverse().find((item) => !LOOKS.includes(item.action));
     if (lastAction?.action === 'scroll' && seen.content.includes('Nothing changed.')) {
       seen.content += '\nNo visible text changed after scrolling. Check the picture or target the scrollable area with n or x and y. Do not reopen the page.';

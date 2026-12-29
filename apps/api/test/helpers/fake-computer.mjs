@@ -44,6 +44,7 @@ function answer({ cmd, bundleId, ...request }) {
   appendFileSync(world.log, [cmd, where, request.how, request.text].filter(Boolean).join(' ') + '\n');
   // One app can hang while the others go on.
   if (world.slow === true || world.slow === bundleId) return undefined;
+  if (cmd === 'scroll' && world.pages?.length) change({ ...world.pages[0], pages: world.pages.slice(1) });
   if (cmd === 'type') change({ controls: world.controls.map((item) => (item.n === request.n ? { ...item, value: request.text } : item)) });
   if (cmd === 'press' && world.after?.[request.name]) change(world.after[request.name]);
   return view();

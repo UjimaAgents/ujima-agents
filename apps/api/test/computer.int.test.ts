@@ -427,6 +427,33 @@ describe('agents that use an app on this Mac', () => {
     expect(outputs(id).filter((output) => output.includes('must answer your question first'))).toHaveLength(1);
   });
 
+  it('finds a value several scrolls away in one call and keeps the original control numbers', async () => {
+    const pages = [1, 2, 3].map((page) => ({ controls: [
+      control(1, 'text', 'Unrelated'), control(2, 'text', 'Password', 'hidden'),
+      control(7, 'edit', 'Parcel', 'Code ' + page), control(8, 'button', 'Track'),
+    ] }));
+    world({ pages });
+    const { id } = await run('kofi', [use('open', { app: 'parcel', then: [{ action: 'read', name: 'code 3', direction: 'down' }] })], [use('press', { n: 8 })]);
+    await approve();
+    await settled(id, 'completed');
+    expect(actions()).toEqual(['scroll', 'scroll', 'scroll', 'press Track']);
+    expect(outputs(id)[0]).toContain('Code 3');
+    expect(outputs(id)[0]).toContain('8 button');
+    expect(outputs(id)[0]).not.toMatch(/Unrelated|hidden/);
+  });
+
+  it('stops on unchanged text without matching secret values or running later steps', async () => {
+    world({ controls: [control(1, 'edit', 'Password', 'hidden'), control(2, 'button', 'Save')] });
+    const { id } = await run('kofi', [use('open', { app: 'parcel', then: [
+      { action: 'read', name: 'hidden', direction: 'down' }, { action: 'press', name: 'Save' },
+    ] })]);
+    await approve();
+    await settled(id, 'completed');
+    expect(actions()).toEqual(['scroll']);
+    expect(outputs(id)[0]).toContain('Scrolling stopped');
+    expect(outputs(id)[0]).not.toContain('hidden');
+  });
+
   it('waits for an element by its name, and for a page that still loads', async () => {
     world({ after: { Save: { loads: { window: 'Saved', controls: [control(9, 'button', 'New label')] } } } });
     const { id } = await run('kofi', [use('open', { app: 'parcel', then: [{ action: 'press', name: 'Save' }, { action: 'press', name: 'New label' }] })], [use('wait', { name: 'Printed', amount: 1 })]);

@@ -29,7 +29,7 @@ const ComputerSchema = StepSchema.extend({
     [
       'open: open an app and read its window, with "text" also a file or a web address in it. A tab that shows the site already is used again. Use this or the address field to go to a web address, never cmd+t or cmd+n.',
       'screenshot: take a picture of the window. You see it, and you can attach it to a reply.',
-      'read: read the window again. wait: until the window is ready, or with "name" until that element is there.',
+      'read: get the window, or with "name" find text and nearby rows. Add "direction" to scroll until found. A miss stops the sequence. wait: until ready or until "name" appears.',
       'press: press an element, the best way when it has a number or a name.',
       'click: click like a mouse on an element or a place in the last picture.',
       'drag: drag from there to toX and toY.',
@@ -40,8 +40,8 @@ const ComputerSchema = StepSchema.extend({
     ].join(' '),
   ),
   then: z.array(StepSchema).max(30).optional().describe(
-    'All that you want to do after this action, in order, with the same fields as here. ALWAYS put every step that you can foresee in here instead of one call for each: it is many times faster. ' +
-      'Example: open the app, then press name "New chat", type text "Hi", key "return". Name elements that you have not seen yet with "name". It waits by itself until pages are loaded and elements are there, so add no waits. It stops at the first problem and shows you the window.',
+    'All that you want to do after this action, in order, with the same fields as here. Batch predictable steps. Stop before a decision or a step needing its own approval. ' +
+      'Example: open the app, then type name "Search", key "return", read name "Results". Name elements that you have not seen yet with "name". It waits by itself until pages are loaded and elements are there, so add no waits. It stops at the first problem and shows you the window.',
   ),
   app: z.string().min(1).optional().describe(
     'Name of the app, else the one of your last call. The name that the person used is enough, such as "word" for Microsoft Word. ' +
@@ -58,7 +58,7 @@ const ComputerSchema = StepSchema.extend({
     'For type the text, for choose the option, for open a file path or web address, for key the key: return, tab, escape, space, delete, up, pagedown, f5, or a shortcut such as cmd+s, ctrl+c or cmd+shift+t.',
   ),
   path: shape.path.describe('For menu, such as ["File", "Save"].'),
-  amount: shape.amount.describe('Lines to scroll, or for wait the most seconds. Leave it out: every action, open and wait go on as soon as the window is ready.'),
+  amount: shape.amount.describe('Lines for scroll, seconds for wait, or maximum scrolls for read with name and direction (default 4, capped at 6).'),
   front: z.boolean().optional().describe('For open: bring the app to the front. It takes the screen from the person, so only when the app ignores you in the background.'),
   picture: z.boolean().optional().describe('Also take a picture after the last step. Slow, so only when the text of the window does not tell enough, or when the person wants a picture.'),
   important: shape.important.describe('True when this sends, pays, buys, deletes, installs or signs in, or cannot be undone. Also for each step in "then".'),
