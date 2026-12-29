@@ -10,6 +10,9 @@ import { readDistributionPackage } from "./lib/package.ts";
 
 const NODE_VERSION = "22.14.0";
 
+// Git Bash can shadow the Windows tar that supports zip archives.
+const windowsTar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+
 const PLATFORMS: Record<string, Record<string, { node: string; rust: string }>> = {
   darwin: { arm64: { node: "darwin-arm64", rust: "aarch64-apple-darwin" }, x86_64: { node: "darwin-x64", rust: "x86_64-apple-darwin" } },
   linux: { x86_64: { node: "linux-x64", rust: "x86_64-unknown-linux-gnu" }, arm64: { node: "linux-arm64", rust: "aarch64-unknown-linux-gnu" } },
@@ -43,7 +46,8 @@ async function downloadNode(stagingDir: string, nodeTriple: string) {
   mkdirSync(d, { recursive: true });
   const e = join(stagingDir, "node-v" + NODE_VERSION + "-" + nodeTriple);
   if (isWin) {
-    await $`unzip -o ${archive} -d ${stagingDir}`.quiet();
+    if (process.platform === "win32") await $`${windowsTar} -xf ${archive} -C ${stagingDir}`;
+    else await $`unzip -o ${archive} -d ${stagingDir}`.quiet();
     if (existsSync(e)) {
       const binDir = join(d, "bin");
       mkdirSync(binDir, { recursive: true });
@@ -129,8 +133,8 @@ async function makeArchive(stagingDir: string, triple: string, version: string, 
   const p = join(TARBALLS_DIR, name);
   log("Creating " + name + "...");
   if (isWin) {
-    const sourceDir = join(stagingDir, "ujima");
-    await $`powershell -Command "Compress-Archive -Path '${sourceDir}' -DestinationPath '${p}' -Force"`;
+    if (process.platform === "win32") await $`${windowsTar} -a -cf ${p} -C ${stagingDir} ujima`;
+    else await $`zip -qr ${p} ujima`.cwd(stagingDir);
   } else {
     await $`tar czf ${p} -C ${stagingDir} ujima`;
   }
