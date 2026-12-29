@@ -6,6 +6,7 @@ export async function askModel(request: {
   system?: string;
   prompt: string;
   maxOutputTokens: number;
+  temperature?: number;
   maxRetries?: number;
   providerOptions?: Parameters<typeof generateText>[0]['providerOptions'];
   abortSignal?: AbortSignal;

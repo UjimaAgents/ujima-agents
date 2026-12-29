@@ -57,7 +57,7 @@ describe('the model that decides', () => {
       if (reply) return reply;
       const events = [
         { type: 'response.created', response: { id: 'r', created_at: 1, model: 'gpt-6-luna' } },
-        { type: 'response.output_text.delta', item_id: 'm', delta: '[0.2, 0.9]' },
+        { type: 'response.output_text.delta', item_id: 'm', delta: '{"q0": 0.2, "q1": 0.9}' },
         { type: 'response.completed', response: { usage: { input_tokens: 1, output_tokens: 1 } } },
       ];
       return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
@@ -118,7 +118,7 @@ describe('the model that decides', () => {
   it('thinks little at a provider with the address of OpenAI too', async () => {
     const { team, repo } = setup(['mistral']);
     asked = [];
-    reply = Response.json({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '[1]' } }] });
+    reply = Response.json({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '{"q0": 1}' } }] });
     const withKey = Object.assign(repo, { getProviderCredential: () => 'test-key' });
     const decider = { provider: 'mistral', model: 'mistral-small-latest' };
     expect(await askDecisions(withKey, team, 'org', decider, {}, ['Ana?'])).toEqual([1]);
