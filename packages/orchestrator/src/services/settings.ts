@@ -148,6 +148,7 @@ export interface UpdateChannelInput {
   channelId: string;
   name?: string;
   topic?: string;
+  volunteers?: boolean;
   memberIds?: string[];
 }
 
@@ -855,6 +856,7 @@ export class SettingsService {
         ...existing,
         name: input.name ?? existing.name,
         topic: input.topic !== undefined ? input.topic : existing.topic,
+        volunteers: input.volunteers ?? existing.volunteers,
       }),
     );
     if (input.memberIds !== undefined) {

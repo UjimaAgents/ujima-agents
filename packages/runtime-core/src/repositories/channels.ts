@@ -22,14 +22,15 @@ export function saveChannel(db: DbHandle, channel: Channel): Channel {
   const timestamp = now();
 
   db.prepare(
-    `INSERT INTO channels (id, organization_id, name, kind, topic, created_at, updated_at, parent_message_id, archived_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO channels (id, organization_id, name, kind, topic, created_at, updated_at, parent_message_id, archived_at, volunteers)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(organization_id, id) DO UPDATE SET
        name = excluded.name,
        kind = excluded.kind,
        topic = excluded.topic,
        parent_message_id = excluded.parent_message_id,
        archived_at = excluded.archived_at,
+       volunteers = excluded.volunteers,
        updated_at = excluded.updated_at`,
   ).run(
     payload.id,
@@ -41,6 +42,7 @@ export function saveChannel(db: DbHandle, channel: Channel): Channel {
     timestamp,
     payload.parentMessageId ?? null,
     payload.archivedAt ?? null,
+    payload.volunteers ? 1 : 0,
   );
 
   return payload;
@@ -69,6 +71,7 @@ function rowToChannel(row: Row, memberIds: string[]): Channel {
     name: rowString(row, 'name'),
     kind: rowString(row, 'kind'),
     topic: rowString(row, 'topic'),
+    volunteers: row.volunteers === 1 || undefined,
     memberIds,
     parentMessageId: typeof row.parent_message_id === 'string' ? row.parent_message_id : undefined,
     createdAt: typeof row.created_at === 'string' ? row.created_at : undefined,

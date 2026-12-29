@@ -194,6 +194,8 @@ export const ChannelSchema = z.object({
   name: z.string().min(1),
   kind: ChannelKindSchema,
   topic: z.string().default(""),
+  /** When a message starts larger work, every idle agent reads it and may start a part of its own. */
+  volunteers: z.boolean().optional(),
   memberIds: z.array(IdSchema).default([]),
   parentMessageId: IdSchema.optional(),
   createdAt: TimestampSchema.optional(),
@@ -303,6 +305,8 @@ export const MessageTakenBySchema = z.object({
   memberIds: z.array(IdSchema),
   /** Why no decision was made. Then every agent answers. */
   problem: z.string().optional(),
+  /** Those of them that nobody asked. They start work of their own. */
+  volunteerIds: z.array(IdSchema).optional(),
 });
 export type MessageTakenBy = z.infer<typeof MessageTakenBySchema>;
 

@@ -59,6 +59,7 @@ export interface ConversationServiceOptions {
   ) => Promise<string>;
   contextWindowTokens?: (organizationId: string, threadId: string) => number;
   decide?: WakeDispatcherDeps['decide'];
+  volunteers?: WakeDispatcherDeps['volunteers'];
   autoCompactConversations?: boolean;
 }
 
@@ -94,7 +95,12 @@ export class ConversationService {
       realtime: this.realtime,
       onMemberAlerted: this.onMemberAlerted,
       decide: options.decide,
+      volunteers: options.volunteers,
       onTaken: (message, takenBy) => this.saveTakenBy(message, takenBy),
+      onVolunteers: (message, volunteerIds) => {
+        const taken = this.repo.getMessage(message.organizationId, message.id)?.metadata?.takenBy;
+        this.saveTakenBy(message, { ...taken, memberIds: [...(taken?.memberIds ?? []), ...volunteerIds], volunteerIds });
+      },
     });
 
     this.writer = new MessageWriter({

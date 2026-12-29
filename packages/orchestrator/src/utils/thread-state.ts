@@ -136,6 +136,11 @@ export function buildThreadStateBlock(input: BuildThreadStateInput): string | nu
     lines.push(
       `    <reply-obligation>${isChannelReadWake ? 'optional-backpressure' : 'normal'}</reply-obligation>`,
     );
+    if (sourceMessage.metadata?.takenBy?.volunteerIds?.includes(input.currentMember.id)) {
+      lines.push(
+        '    <you-volunteer>Nobody asked you. This message starts work for the team, and in this channel every teammate reads such a message. If your role has a part of its own that nobody else was given, start it and say in one line what you start. Otherwise react.</you-volunteer>',
+      );
+    }
     lines.push('  </addressing>');
   }
 

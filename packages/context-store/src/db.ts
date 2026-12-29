@@ -1954,6 +1954,13 @@ const MIGRATIONS: Migration[] = [
       db.exec("ALTER TABLE runs ADD COLUMN output_tokens INTEGER");
     },
   },
+  {
+    id: "073_channel_volunteers",
+    up: (db) => {
+      if (!hasTable(db, "channels")) return;
+      db.exec("ALTER TABLE channels ADD COLUMN volunteers INTEGER NOT NULL DEFAULT 0");
+    },
+  },
 ];
 
 export interface DbOptions {
