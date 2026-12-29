@@ -107,6 +107,9 @@ export function isComputerAvailable(): boolean {
   }
 }
 
+/** So long after its last step in an app, the agent rests and the live picture stands still. */
+const PREVIEW_REST_MS = 15_000;
+
 class Helper {
   private readonly child: ChildProcessByStdio<Writable, Readable, null>;
   private readonly waiting = new Map<number, { resolve: (answer: never) => void; reject: (error: Error) => void }>();
@@ -138,12 +141,16 @@ class Helper {
 
   // One capture per window at a time, shared across tabs until the next preview tick.
   private frame?: Promise<Partial<ComputerScreen> | undefined>;
+  /** The last picture. It stays when the agent rests: a chat inside its own live picture changes it without end. */
+  private still?: Partial<ComputerScreen>;
+  private usedAt = 0;
 
   preview(canWatch: () => boolean): Promise<Partial<ComputerScreen> | undefined> {
     if (this.frame) return this.frame;
     if (!canWatch()) return Promise.resolve(undefined);
+    if (this.still && performance.now() - this.usedAt > PREVIEW_REST_MS) return Promise.resolve(this.still);
     const started = performance.now();
-    const capture = this.ask<Partial<ComputerScreen>>('frame').catch(() => undefined).finally(() => {
+    const capture = this.ask<Partial<ComputerScreen>>('frame').then((picture) => (this.still = picture.image ? picture : undefined), () => undefined).finally(() => {
       setTimeout(() => { this.frame = undefined; }, Math.max(0, 120 - (performance.now() - started))).unref();
     });
     // A hung capture cannot stop other windows from updating.
@@ -153,6 +160,7 @@ class Helper {
 
   ask<T>(cmd: string, input: object = {}): Promise<T> {
     if (this.closed) return Promise.reject(new HelperError('The helper is not running.', 'crash'));
+    if (cmd !== 'frame') this.usedAt = performance.now();
     const id = ++this.nextId;
     // Longer than any action takes, so a frozen app cannot hold the agent forever.
     const timer = setTimeout(() => this.close('crash'), 30_000);
@@ -174,7 +182,7 @@ class Helper {
 
   private end(code: 'stopped' | 'crash'): void {
     this.closed = true;
-    this.frame = undefined;
+    this.frame = this.still = undefined;
     for (const { reject } of this.waiting.values()) reject(new HelperError(code === 'crash' ? 'The helper stopped by itself.' : 'Stopped.', code));
     this.waiting.clear();
   }
@@ -306,8 +314,9 @@ export interface ComputerScreen {
 }
 /** The windows that the agent works in, as they are this moment. For the chat: nothing is saved, and no action waits for it. */
 export async function computerScreens(runId: string): Promise<ComputerScreen[]> {
-  const pictures = [...(sessions.get(runId)?.lanes.values() ?? [])].map(async ({ helper, app, canWatch }) => {
-    if (!app || !helper || helper.closed || !canWatch) return [];
+  const pictures = [...(sessions.get(runId)?.lanes.values() ?? [])].map(async ({ helper, app, canWatch, view }) => {
+    // Ujima inside its own live picture would show itself again and again.
+    if (!app || !helper || helper.closed || !canWatch || (view && showsUjima(view))) return [];
     const picture = await helper.preview(canWatch);
     return !helper.closed && picture?.image ? [{ ...picture, app: app.name } as ComputerScreen] : [];
   });
@@ -362,11 +371,42 @@ function findControls({ controls }: ComputerView, action: string, name: string):
   return [];
 }
 
+/** Keep the original numbers. A value match can narrow a read, never select a field for an action. */
+function nearMatches(view: ComputerView, needle: string): ComputerView | undefined {
+  const rows = new Set<number>();
+  let matches = 0;
+  for (const [index, item] of view.controls.entries()) {
+    const found = item.name.toLowerCase().includes(needle) ||
+      (item.value && !isSecretField(item) && item.value.toLowerCase().includes(needle));
+    if (!found) continue;
+    rows.add(index - 1).add(index).add(index + 1);
+    if (++matches === 8) break;
+  }
+  if (matches) return { ...view, controls: view.controls.filter((_, index) => rows.has(index)) };
+}
+
+async function searchView(start: ComputerView, args: ComputerArgs, scroll: () => Promise<ComputerView>) {
+  const needle = args.name?.trim().toLowerCase();
+  if (!needle) return { error: 'Give some text to find.' };
+  const visited = new Set<string>();
+  const limit = args.direction ? Math.min(6, Math.floor(args.amount ?? 4)) : 0;
+  for (let view = start; ; view = await scroll()) {
+    if (view.lost || view.window !== start.window || view.dialog !== start.dialog) {
+      return { error: 'The window changed during the search. Check it before continuing.' };
+    }
+    const focused = nearMatches(view, needle);
+    if (focused) return { focused };
+    if (visited.size >= limit || view.busy || view.hidden || showsUjima(view)) {
+      return { error: 'No match in the scanned text. Check the view or use the app’s search.' };
+    }
+    const mark = fingerprint(view);
+    if (visited.has(mark)) return { error: 'Scrolling stopped changing the text. Target the pane or use the app’s search.' };
+    visited.add(mark);
+  }
+}
+
 /** A shortcut for the browser, not for the page: cmd with one letter or digit. */
 const BROWSER_KEY = /^(cmd|command|meta)\+(shift\+)?[a-z0-9]$/i;
-/** Whether the person still has to answer an agent. Then no agent may do it for them. */
-const answerIsOpen = (repo: ApiRepository, organizationId: string) =>
-  repo.listPendingApprovals(organizationId).length > 0 || repo.listPendingInteractiveQuestions(organizationId).length > 0;
 
 /** Whether one action may happen in the window as it is now. `seen` is the window that the agent knew when it chose. */
 function judge(repo: ApiRepository, invocation: ToolInvocationInput, app: MacApp, args: PreparedArgs, seen: ComputerView, view: ComputerView): Partial<PreparedArgs> & { missing?: boolean } {
@@ -393,11 +433,11 @@ function judge(repo: ApiRepository, invocation: ToolInvocationInput, app: MacApp
   }
   const known = { ...(n !== undefined && { n }), target };
   if (args.action === 'scroll') return known;
-  if (showsUjima(view) && answerIsOpen(repo, invocation.organizationId)) {
-    // Tabs, the address bar and menus are around the page, so no answer is given there.
+  if (showsUjima(view)) {
+    // Tabs, the address bar and menus are around the page, so an agent can leave Ujima there.
     const around = args.action === 'menu' || (args.action === 'key' && BROWSER_KEY.test(args.text ?? '')) ||
       (args.action !== 'click' && args.action !== 'drag' && (control ?? view.controls.find(({ state }) => state.includes('focused')))?.inPage === false);
-    if (!around) return refuse('Ujima waits for an answer of the person on this page, so you cannot press or type in the page now. You can still use the tabs, the address bar and the menus of the browser. Work in a new tab, or go on here after the person has answered.');
+    if (!around) return refuse('This page is Ujima, where the person talks to you, so you cannot press or type in it. Do not try another way. Use the tabs, the address bar and the menus of the browser to work in another tab, or ask the person to do this part.');
   }
   if (args.action === 'type') {
     const field = control ?? view.controls.find(({ state }) => state.includes('focused'));
@@ -606,15 +646,31 @@ export async function runComputerCall(context: ToolExecutionContext): Promise<un
     if (!app || !before) return { error: 'Read the window again first.' };
     const late = (wanted?: string) => `there is still no "${wanted}".`;
 
+    const checkAccess = () => {
+      if (!allowed()) {
+        helper.close();
+        throw new HelperError('App access was withdrawn. Ask for permission again before continuing.', 'revoked');
+      }
+    };
+    let focused: ComputerView | undefined;
     const sequence: PreparedArgs[] = [args, ...(args.then ?? [])];
     for (const next of sequence) {
       step += 1;
       if (lane.view?.lost && next !== args) return problem('your window closed. Check the new window before continuing.', app, lane.view);
       if (LOOKS.includes(next.action)) {
-        // Wait already returns a fresh scan. A trailing read would just scan the same window twice.
-        if (next.action === 'read' && sequence[step - 2]?.action === 'wait') continue;
-        if (next !== args) await (next.action === 'wait' ? waitFor(next) : look());
+        const previous = sequence[step - 2];
+        if (next !== args && next.action === 'wait') await waitFor(next);
         if (missing) return problem(late(next.name), app, lane.view ?? before);
+        if (next.action !== 'read') continue;
+        // Opening and waiting already returned a scan. After a quick action, refresh before reading.
+        if (previous && !LOOKS.includes(previous.action)) await look();
+        if (!next.name) continue;
+        const result = await searchView(lane.view ?? before, next, async () => {
+          checkAccess();
+          return (lane.view = await helper.ask<ComputerView>('scroll', { pid: app.pid, bundleId, direction: next.direction }));
+        });
+        if (result.error) return problem(result.error, app, lane.view ?? before);
+        if (step === steps) focused = result.focused;
         continue;
       }
       if (next !== args) {
@@ -637,16 +693,14 @@ export async function runComputerCall(context: ToolExecutionContext): Promise<un
       const { action, target, ask: _ask, bundleId: _bundleId, then: _then, ...rest } = next;
       const act = () => {
         // Approval may have been revoked while a wait or another app's menu held up this sequence.
-        if (!allowed()) {
-          helper.close();
-          throw new HelperError('App access was withdrawn. Ask for permission again before continuing.', 'revoked');
-        }
+        checkAccess();
         return helper.ask<ComputerView>(action, { ...rest, ...target, pid: app.pid, bundleId, quick: step < steps });
       };
       // macOS shows one open menu at a time, whatever the app.
       lane.view = await (action === 'menu' || action === 'choose' ? inLine('menu', act) : act());
     }
-    const seen = show(app, lane.view ?? before, looks ? undefined : before);
+    const seen = show(app, focused ?? lane.view ?? before, looks || focused ? undefined : before);
+    if (focused) seen.content = 'Up to 8 matches with nearby elements. Omit name to read the whole window.\n' + seen.content;
     const lastAction = sequence.reverse().find((item) => !LOOKS.includes(item.action));
     if (lastAction?.action === 'scroll' && seen.content.includes('Nothing changed.')) {
       seen.content += '\nNo visible text changed after scrolling. Check the picture or target the scrollable area with n or x and y. Do not reopen the page.';

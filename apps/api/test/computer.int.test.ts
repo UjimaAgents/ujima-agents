@@ -200,30 +200,17 @@ describe('agents that use an app on this Mac', () => {
     expect(outputs(id)[0]).toContain('your window closed');
   });
 
-  it('works in a window that shows Ujima', async () => {
-    world({ window: 'Ujima Agents - general - Google Chrome' });
-    const { id } = await run('kofi', [open], [use('press', { n: 1 })], [use('key', { text: 'cmd+t' })], [use('click', { x: 1, y: 1 })]);
-    await approve('allow_always');
-    await settled(id, 'completed');
-    expect(actions()).toEqual(['press Save', 'key cmd+t', 'click 1,1']);
-  });
-
-  it('never answers for the person: while Ujima waits for an answer, only the browser around its page can be used', async () => {
+  it('never presses or types in Ujima: only the browser around its page can be used, and it has no live picture', async () => {
     world({
       window: 'Ujima Agents - general - Google Chrome',
       controls: [{ ...control(1, 'button', 'New Tab'), inPage: false }, { ...control(2, 'button', 'Allow'), inPage: true }],
-    });
-    fixture.repo.saveInteractiveQuestion({
-      id: 'open-question', organizationId: organizationId(), channelId: 'general', runId: 'another-run', toolCallId: 'call',
-      questionText: 'Shall I go on?', options: ['Yes', 'No'], status: 'pending',
-      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     });
     const { id } = await run('kofi', [open], [use('press', { n: 2 })], [use('key', { text: 'return' })], [use('click', { x: 1, y: 1 })],
       [use('press', { n: 1 })], [use('key', { text: 'cmd+t' })]);
     await approve('allow_always');
     await settled(id, 'completed');
     expect(actions()).toEqual(['press New Tab', 'key cmd+t']);
-    expect(outputs(id).filter((output) => output.includes('waits for an answer of the person'))).toHaveLength(3);
+    expect(outputs(id).filter((output) => output.includes('This page is Ujima'))).toHaveLength(3);
   });
 
   it('shows the picture to the model, also after the pause for the first question', async () => {
@@ -418,6 +405,13 @@ describe('agents that use an app on this Mac', () => {
     const viewers = await Promise.all(Array.from({ length: 20 }, () => computerScreens(id)));
     for (const screens of viewers) expect(screens.map(({ app, pointer }) => [app, pointer?.act])).toEqual([['Parcel Desk', 'press'], ['Notes', 'press']]);
     expect(readFileSync(frames, 'utf8').trim().split('\n')).toHaveLength(2);
+    // An agent that rests gets no new picture taken, and the last one stays.
+    await new Promise((done) => setTimeout(done, 150));
+    const later = performance.now() + 60_000;
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(later);
+    expect(await computerScreens(id)).toHaveLength(2);
+    clock.mockRestore();
+    expect(readFileSync(frames, 'utf8').trim().split('\n')).toHaveLength(2);
     // Another agent may use a third app, but none of these.
     services.runs.cancelRun(organizationId(), id);
     await both;
@@ -431,6 +425,33 @@ describe('agents that use an app on this Mac', () => {
     await approve();
     await settled(id, 'completed');
     expect(outputs(id).filter((output) => output.includes('must answer your question first'))).toHaveLength(1);
+  });
+
+  it('finds a value several scrolls away in one call and keeps the original control numbers', async () => {
+    const pages = [1, 2, 3].map((page) => ({ controls: [
+      control(1, 'text', 'Unrelated'), control(2, 'text', 'Password', 'hidden'),
+      control(7, 'edit', 'Parcel', 'Code ' + page), control(8, 'button', 'Track'),
+    ] }));
+    world({ pages });
+    const { id } = await run('kofi', [use('open', { app: 'parcel', then: [{ action: 'read', name: 'code 3', direction: 'down' }] })], [use('press', { n: 8 })]);
+    await approve();
+    await settled(id, 'completed');
+    expect(actions()).toEqual(['scroll', 'scroll', 'scroll', 'press Track']);
+    expect(outputs(id)[0]).toContain('Code 3');
+    expect(outputs(id)[0]).toContain('8 button');
+    expect(outputs(id)[0]).not.toMatch(/Unrelated|hidden/);
+  });
+
+  it('stops on unchanged text without matching secret values or running later steps', async () => {
+    world({ controls: [control(1, 'edit', 'Password', 'hidden'), control(2, 'button', 'Save')] });
+    const { id } = await run('kofi', [use('open', { app: 'parcel', then: [
+      { action: 'read', name: 'hidden', direction: 'down' }, { action: 'press', name: 'Save' },
+    ] })]);
+    await approve();
+    await settled(id, 'completed');
+    expect(actions()).toEqual(['scroll']);
+    expect(outputs(id)[0]).toContain('Scrolling stopped');
+    expect(outputs(id)[0]).not.toContain('hidden');
   });
 
   it('waits for an element by its name, and for a page that still loads', async () => {
@@ -491,7 +512,7 @@ describe('agents that use an app on this Mac', () => {
     expect(actions()).toEqual(['type Weight, kg 1.2', 'press Buy label', 'press Save']);
   });
 
-  it('stops a sequence at an element that is not there, and goes on in a window that shows Ujima', async () => {
+  it('stops a sequence at an element that is not there, and at a window that shows Ujima', async () => {
     world({ after: { Save: { window: 'Ujima Agents - general', controls: [control(1, 'button', 'Allow')] } } });
     const { id } = await run('kofi',
       [use('open', { app: 'parcel', then: [{ action: 'press', name: 'Nothing like it' }, { action: 'press', n: 1 }] })],
@@ -499,7 +520,8 @@ describe('agents that use an app on this Mac', () => {
     await approve('allow_always');
     await settled(id, 'completed');
     expect(outputs(id)[0]).toMatch(/Step 2 of 3 was not done.*there is no element.*Weight, kg/);
-    expect(actions()).toEqual(['press Save', 'press Allow']);
+    expect(outputs(id)[1]).toContain('This page is Ujima');
+    expect(actions()).toEqual(['press Save']);
   });
 
   it('shows the window together with a problem, so that the agent can go on at once', async () => {

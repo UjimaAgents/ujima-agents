@@ -194,7 +194,8 @@ unixDescribe('shellTool commands', () => {
     expect(result).toMatchObject({ timedOut: true, message: expect.stringContaining('after 1 seconds') });
     const childPid = Number(result.stdout);
     expect(childPid).toBeGreaterThan(0);
-    expect(() => process.kill(childPid, 0)).toThrow('ESRCH');
+    // A killed process stays listed until the system has cleared it.
+    await vi.waitFor(() => expect(() => process.kill(childPid, 0)).toThrow('ESRCH'));
   }, 10_000);
 
   it('does not wait for input that nobody can give', async () => {
